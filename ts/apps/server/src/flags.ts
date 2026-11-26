@@ -360,6 +360,26 @@ export function domainDispatchEnabled(env: NodeJS.ProcessEnv = process.env): boo
 	return flagEnabled("CHANCELLOR_DOMAIN_DISPATCH", env);
 }
 
+/**
+ * 召回关键词闸门（2026-11-26）：`recall` 工具只返回与 query 有字面关键词交集的记忆。
+ *
+ * 默认开：候选集里"最近窗口"一路与 query 无关，不开闸时库里有记忆就一定查得出东西
+ * （模型会把无关旧事当答案，且每条返回都触发召回强化）。关 = 逐字节回到旧行为。
+ */
+export function recallKeywordGateEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return flagEnabled("MEMORY_RECALL_KEYWORD_GATE", env);
+}
+
+/**
+ * 召回跳过已注入（2026-11-26）：`recall` 不再重复返回本轮自动注入里已有的条目。
+ *
+ * 默认开：自动注入把偏好 / 高重要度事实放进请求尾部，recall 再查会原样返回同一批
+ * （用户实测两次查询同样五条）。关 = 不做剔除，逐字节回到旧行为。
+ */
+export function memoryRecallSkipInjectedEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return flagEnabled("MEMORY_RECALL_SKIP_INJECTED", env);
+}
+
 export function flagsPath(env: NodeJS.ProcessEnv = process.env): string {
 	return resolve(env.AGENT_FLAGS_PATH?.trim() || ".data/agent-flags.json");
 }

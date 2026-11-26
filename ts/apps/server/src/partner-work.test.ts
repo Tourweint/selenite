@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -526,7 +526,7 @@ test("routine_manage 上架开关：不传 / false → 工具不上架；true �
 	);
 });
 
-test("routine_manage 工具：非执事会话拒；执事会话 create 落库并排链；描述带盘点口径", async () => {
+test("routine_manage 工具：非执事会话拒；执事会话 create 落库并排链；描述指路盘点手册", async () => {
 	const scheduled: string[] = [];
 	const tools = createTools({
 		memory: null,
@@ -583,7 +583,9 @@ test("routine_manage 工具：非执事会话拒；执事会话 create 落库并
 	assert.equal(created.partnerId, partnerA.id, "partnerId 绑定调用者会话，不是模型传的");
 	assert.equal(scheduled.filter((id) => id === created.id).length, 1, "create 排一次 durable 闹钟");
 
-	// 提示词层口径：不自动建周回顾规则、盘点落 episode、向主人汇报、不搞 KPI。
-	assert.match(String(tool.description), /不打分、不列 KPI 数字/);
-	assert.match(String(tool.description), /不要自己悄悄创建回顾规则/);
+	// 2026-11-26：完整盘点流程搬进 core 技能 work_review；描述只留一行指路。
+	assert.match(String(tool.description), /skill\(\{name:"work_review"\}\)/);
+	const manual = readFileSync(new URL("../skills/work_review.md", import.meta.url), "utf8");
+	assert.match(manual, /不打分、不列 KPI 数字/);
+	assert.match(manual, /不要自己悄悄创建回顾规则/);
 });

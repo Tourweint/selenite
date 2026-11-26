@@ -184,8 +184,9 @@
   border-radius: var(--r-sm);
   transition: color .18s ease;
 }
-/* 命中区外扩（2026-11-25 用户报悬停闪烁）：可见环只有 16px 宽，手稍微一歪
-   指针就离开元素、收起计时开跑，卡跟着淡出再弹回。外扩只影响命中，不占布局。 */
+/* 命中区外扩（2026-11-26）：可见环只有 16px 宽，手稍微一歪指针就离开元素。
+   这层只负责让指针一靠近就能触发 pointerenter（悬停判定与显隐在 chat-notice.js
+   的 ctxRegion 里做），不占布局、不改观感。 */
 .ctx-ring::before {
   content: "";
   position: absolute;
@@ -227,19 +228,6 @@
   -webkit-user-select: none;
   user-select: none;
 }
-/* 环与卡之间那 10px 视觉缝是命中死区（2026-11-25 用户报悬停闪烁）：
-   指针从环移向卡时会先离开环、再"迟到"进卡，慢一点卡就在指针下淡出。
-   这里补一条透明桥接层把那 10px 吃进卡里——缝看得见，但不再掉出悬停区。
-   贴哪条边由 chat-notice.js 的 placeCtxCard 写的 data-side 决定（默认向上弹）。 */
-.ctx-card::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 11px;
-}
-.ctx-card[data-side="above"]::before { bottom: -11px; }
-.ctx-card[data-side="below"]::before { top: -11px; }
 .ctx-card-head { display: flex; align-items: baseline; gap: 12px; }
 .ctx-card-title { font-size: 13px; font-weight: 600; letter-spacing: .01em; }
 .ctx-card-usage {

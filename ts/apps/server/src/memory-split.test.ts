@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { InMemoryStore, MemoryEngine } from "@lifediary/memory";
+import { InMemoryStore, MemoryEngine, type MemoryKind } from "@lifediary/memory";
 import { applySplitPlan, buildSplitPlan } from "./memory-split.ts";
 
-function engineWithLongFact(content: string): { engine: MemoryEngine; id: string } {
+function engineWithLongFact(content: string, kind: MemoryKind = "fact"): { engine: MemoryEngine; id: string } {
 	const store = new InMemoryStore({ redact: false });
 	const engine = new MemoryEngine({ store });
 	const record = engine.remember({
-		kind: "fact",
+		kind,
 		scope: { type: "global" },
 		content,
 		source: "test",
@@ -88,4 +88,36 @@ test("短记忆不进入拆分候选", () => {
 	const { engine } = engineWithLongFact("我养了一只叫豆豆的猫。");
 	const preview = buildSplitPlan(engine, "global");
 	assert.equal(preview.candidates.length, 0);
+});
+
+test("英文长记忆按句切，不产出半截句子", () => {
+	const english = [
+		"Maintains a delivery management system with order intake, routing, and teacher-class binding.",
+		" Communicates in Chinese.",
+		" Expects reviews to compare claims against actual code and flag the highest-risk item.",
+		" Values execution-order recommendations and cross-document dependency mapping.",
+	].join("");
+	const { engine } = engineWithLongFact(english, "preference");
+	const preview = buildSplitPlan(engine, "global");
+	const plan = preview.plans[0]!;
+	assert.equal(plan.atoms.length, 4, `expected 4 sentence atoms, got ${plan.atoms.length}`);
+	for (const atom of plan.atoms) {
+		assert.match(atom.content, /^[A-Z]/, `atom starts mid-sentence: ${atom.content}`);
+		assert.match(atom.content, /[.!?]$/, `atom does not end a sentence: ${atom.content}`);
+		assert.ok(plan.doc.content.includes(atom.quote), `quote not in doc: ${atom.quote}`);
+	}
+	assert.ok(
+		plan.atoms.every((atom) => atom.content !== "recommendations and cross-document dependency mapping."),
+		"半截英文不能单独成条",
+	);
+});
+
+test("单句略超上限时整句保留，不硬切出下半截", () => {
+	const sentence = `The reviewer expects ${"a very concrete ".repeat(25)}recommendation at the end of every review.`;
+	assert.ok(sentence.length > 400 && sentence.length <= 600, `unexpected fixture length ${sentence.length}`);
+	const { engine } = engineWithLongFact(sentence, "preference");
+	const preview = buildSplitPlan(engine, "global");
+	const plan = preview.plans[0]!;
+	assert.equal(plan.atoms.length, 1);
+	assert.equal(plan.atoms[0]!.content, sentence);
 });

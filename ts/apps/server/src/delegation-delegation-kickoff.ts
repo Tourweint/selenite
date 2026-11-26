@@ -383,12 +383,10 @@ export const ATTENTION_ONE_QUESTION = [
 	"- 问题若是因为某条消息 / 某个文件引起的，点名那条消息或文件，别让人自己去回忆。",
 ].join("\n");
 
-export const WORK_REVIEW_GUIDANCE = [
-	"按周期盘点自己干过的活时：读自己的 work 工作履历，用一段自然语言说清这一阵子",
-	"接了几单、成了几单、哪一单卡过、有什么该记取的教训（不打分、不列 KPI 数字）；",
-	"把这段总结用 remember 落一条 kind=episode 的记忆，再向主人汇报。",
-	"不要自己悄悄创建回顾规则——要主人配，或主人说一句你再用 routine_manage 建。",
-].join("\n");
+// 2026-11-26：完整盘点流程搬进 core 技能 skills/work_review.md（工具描述与执事上下文
+// 各只留一行指路，按需 skill() 取）。这里只留指路句，别再回拼原文。
+export const WORK_REVIEW_HINT =
+	"要做周期盘点（总结这一阵子接单、成败、教训）时，先调 skill({name:\"work_review\"}) 读流程。";
 
 export const REPORT_FOUR_LINES = [
 	"状态：完成 / 部分完成 / 卡住",

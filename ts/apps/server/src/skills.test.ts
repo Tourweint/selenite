@@ -562,10 +562,11 @@ test("技能端点：列表带 usageCount / lastUsedAt；>90 天未用标 stale�
 
 /* ── 内置技能 core（2026-11-16 工具裁剪 A）────────────────── */
 
-test("core 名单只认代码常量：delegate 是 core，普通技能不是", async () => {
+test("core 名单只认代码常量：delegate / work_review 是 core，普通技能不是", async () => {
 	const { CORE_SKILL_NAMES, isCoreSkill } = await import("./core-skills.ts");
-	assert.deepEqual([...CORE_SKILL_NAMES], ["delegate"]);
+	assert.deepEqual([...CORE_SKILL_NAMES], ["delegate", "work_review"]);
 	assert.equal(isCoreSkill("delegate"), true);
+	assert.equal(isCoreSkill("work_review"), true);
 	assert.equal(isCoreSkill("normal"), false);
 	assert.equal(isCoreSkill("Delegate"), false, "大小写敏感，不认 frontmatter 自封");
 });

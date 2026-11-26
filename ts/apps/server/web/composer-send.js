@@ -249,8 +249,11 @@ async function send(text, images = [], files = []) {
   /** 当前这段是否已经封口（工具动过手，下一句话要另起一段）。 */
   let segmentClosed = false;
   /** 下一个 delta 落到哪段正文：封口了就新开一段，接在灰块后面。 */
-  const ensureSegment = () => {
-    if (!segmentClosed) return;
+  const ensureSegment = (text) => {
+    if (!segmentClosed) return true;
+    // 空白 delta 不建段（2026-11-26）：气泡模式下 .body 有底色和内边距，
+    // 一个空的 .body 就是一枚没有字的空气泡。等真有字再建。
+    if (!String(text || "").trim()) return false;
     segmentClosed = false;
     // 上一段话已经落定，累积器清零——否则新段会从上一段开头重放一遍。
     answer = "";
@@ -262,14 +265,17 @@ async function send(text, images = [], files = []) {
       ? createStreamRevealer({ body: next, renderHtml: renderMarkdown, canAnimate: canReveal })
       : null;
     if (caret) next.append(caret);
+    return true;
   };
   const closeSegment = () => {
-    if (segmentClosed) return;
+    if (segmentClosed) return false;
+    const hadText = Boolean(answer.trim());
     if (streamView) streamView.finish(answer);
     else if (body.isConnected) body.innerHTML = renderMarkdown(answer);
     // 空段（没说话就动手）不占位：留着会在"话/块"之间多出一条 8px 的缝。
-    if (!answer.trim() && body.isConnected) body.remove();
+    if (!hadText && body.isConnected) body.remove();
     segmentClosed = true;
+    return hadText;
   };
 
   // 思考块（2026-11-17 用户口径）：不再是消息顶上那张展开式折叠卡，
@@ -300,8 +306,10 @@ async function send(text, images = [], files = []) {
     ensureWork();
     // 连续动第二次（中间没说话）：留在同一组灰块里，别把一动手拆成一行一枚。
     if (segmentClosed) return;
-    closeSegment();
-    // 另起一组：start() 的灰块接在这段话后面。
+    // 只有**真的留下了气泡**才切断组：空白段被 closeSegment 撤掉后，它两边
+    // 的块仍属于"两个气泡之间"的同一组（2026-11-26 用户口径）。
+    // 以前这里无条件 breakGroup，空段一出现就会堆出两排没有话隔开的块。
+    if (!closeSegment()) return;
     work.breakGroup();
   };
   /**
@@ -561,7 +569,8 @@ async function send(text, images = [], files = []) {
             addNotice(event.text || "");
           } else if (event.type === "delta") {
             // 工具动过手之后来的第一句话：另起一段正文，接在灰块后面。
-            ensureSegment();
+            // 空白 delta 不建段（气泡模式下会是一枚没字的空气泡），等真文字。
+            if (!ensureSegment(event.text)) continue;
             answer += event.text;
             endThink();
             schedule();

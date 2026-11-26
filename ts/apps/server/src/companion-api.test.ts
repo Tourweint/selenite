@@ -1402,7 +1402,7 @@ test("PATCH projectIds：挂多个 / 替换 / 清空 / 投影带字段；未知�
 
 // ── 人设页工具勾选（2026-11-16 工具裁剪 B）──────────────────
 
-test("GET /partners/:id/tools：默认全开 + 固定形状 + no-store + 未知执事 404", async () => {
+test("GET /partners/:id/tools：默认只关总管专用工具 + 固定形状 + no-store + 未知执事 404", async () => {
 	const partner = store.create("工具目录执事");
 	const res = await app.request(`/api/v1/partners/${partner.id}/tools`);
 	assert.equal(res.status, 200);
@@ -1416,9 +1416,11 @@ test("GET /partners/:id/tools：默认全开 + 固定形状 + no-store + 未知�
 	};
 	assert.equal(body.ok, true);
 	assert.equal(body.enabled, true);
-	assert.deepEqual(body.disabled, []);
+	// 2026-11-26：新建执事默认关掉总管专用的两个工具，其余仍全开。
+	assert.deepEqual(body.disabled, ["partner_manage", "group_manage"]);
 	assert.equal(body.groups.length, 6);
 	assert.ok(body.tools.length > 0, "真实 extension 已装：目录非空");
+	const reserved = new Set(["partner_manage", "group_manage"]);
 	assert.ok(
 		body.tools.every(
 			(tool) =>
@@ -1426,9 +1428,9 @@ test("GET /partners/:id/tools：默认全开 + 固定形状 + no-store + 未知�
 				tool.name.length > 0 &&
 				typeof tool.group === "string" &&
 				typeof tool.summary === "string" &&
-				tool.enabled === true,
+				tool.enabled === !reserved.has(tool.name),
 		),
-		"默认全开：每项 enabled=true 且字段齐全",
+		"默认全开（总管专用工具除外）：字段齐全、enabled 与取消名单一致",
 	);
 	const missing = await app.request("/api/v1/partners/no-such-id/tools");
 	assert.equal(missing.status, 404);
@@ -1455,7 +1457,12 @@ test("PUT /partners/:id/tools：未知名 400、保存回读、清空回全开�
 	const badBody = (await bad.json()) as { message: string; unknown: string[] };
 	assert.match(badBody.message, /未知工具：no_such_tool、another_bad/);
 	assert.deepEqual(badBody.unknown, ["no_such_tool", "another_bad"]);
-	assert.deepEqual(store.get(partner.id)?.disabledTools, [], "400 不写入");
+	// 2026-11-26：新档案默认关掉两个总管专用工具；非法 PUT 不改这份默认名单。
+	assert.deepEqual(
+		store.get(partner.id)?.disabledTools,
+		["partner_manage", "group_manage"],
+		"400 不写入",
+	);
 
 	const notArray = await put("write");
 	assert.equal(notArray.status, 400, "非数组 400");

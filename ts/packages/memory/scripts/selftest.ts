@@ -156,6 +156,48 @@ console.log(
 	`✓ 候选窗口：floor=50 召回 ${narrowHits.length} 条（不含最老），floor=200 召回 ${wideHits.length} 条（含最老）`,
 );
 
+// ── 7b. 召回关键词闸门（2026-11-26）────────────
+// 「最近窗口」那一路与 query 无关：不闸门时，无关但重要的记忆也会被带回；
+// 闸门在候选集这一层过滤，所以被挡下的不占名额、也不触发 touchRecall 强化。
+// InMemoryStore 不建索引、text 一律忽略，正好模拟"FTS 捞不到 → 窗口兜底"的真路径。
+const gateScope: MemoryScope = { type: "session", id: "selftest-gate" };
+const gateStore = new InMemoryStore();
+const gateEngine = new MemoryEngine({ store: gateStore });
+const keptRecord = gateEngine.remember({
+	kind: "fact",
+	scope: gateScope,
+	content: "豆豆是只三岁的橘猫",
+	importance: 0.9,
+});
+const droppedRecord = gateEngine.remember({
+	kind: "fact",
+	scope: gateScope,
+	content: "周末喜欢去海边爬山",
+	importance: 0.9,
+});
+const gateQuery = { text: "豆豆 猫", scopes: ["session:selftest-gate"], limit: 5 };
+
+const gatedHits = gateEngine.recall({ ...gateQuery, requireKeyword: true });
+assert(
+	!gatedHits.some((hit) => hit.record.id === droppedRecord.id),
+	"闸门应挡掉零关键词命中的记忆",
+);
+assert(
+	gateStore.get(droppedRecord.id)?.recallCount === 0,
+	"被闸门挡下的记忆不应被 touchRecall 强化",
+);
+assert(gateStore.get(keptRecord.id)?.recallCount === 1, "命中的记忆照旧 +1 次召回");
+assert(
+	gateEngine.recall({ ...gateQuery, text: "量子计算", requireKeyword: true }).length === 0,
+	"关键词全不命中时应如实回空",
+);
+assert(gateEngine.recall(gateQuery).length === 2, "不开闸 = 旧行为：无关记忆也会被带回");
+assert(
+	gateEngine.recall({ ...gateQuery, text: "猫", requireKeyword: true }).length === 2,
+	"切不出关键词的短查询应放行，不造新的假阴性",
+);
+console.log("✓ 关键词闸门：无关记忆被挡住（含强化写回），短查询放行");
+
 // ── 8. FTS 文本检索（2026-11-04 批次三 A2-F）────
 // 夹具是 Sqlite（`:memory:`），构造支持内存库，不落盘。
 // 120 条严格递增 createdAt + 最老一条含关键词，和批次一窗口用例同构；

@@ -29,6 +29,8 @@
 				"MEMORY_EXTRACT",
 				"MEMORY_EXTERNAL",
 				"MEMORY_INJECT_DEDUPE",
+				"MEMORY_RECALL_KEYWORD_GATE",
+				"MEMORY_RECALL_SKIP_INJECTED",
 				"PARTNER_MEMORY_RECALL",
 				"AGENT_RECALL_SESSIONS",
 				"AGENT_SESSIONS_SEARCH",
@@ -722,6 +724,38 @@
 			"requires": [
 				"MEMORY_ENABLED",
 				"PARTNER_MEMORY_RECALL"
+			]
+		},
+		{
+			"key": "MEMORY_RECALL_KEYWORD_GATE",
+			"label": "召回关键词闸门",
+			"summary": "它主动查记忆（recall 工具）时，只回和这次问题字面相关的条目；查不到就如实说没查到，不拿最近的旧事凑数。前置：记忆总闸。关 = 回到「怎么查都查得出东西」。默认开，即时生效。",
+			"group": "memory",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"defaultValue": "true",
+			"hot": true,
+			"requires": [
+				"MEMORY_ENABLED"
+			]
+		},
+		{
+			"key": "MEMORY_RECALL_SKIP_INJECTED",
+			"label": "召回跳过已注入",
+			"summary": "它主动查记忆（recall）时，本轮已经自动带进上下文的条目不再重复返回；查到的全在上下文里就直说，不拿同一批凑数。前置：记忆总闸。关 = 回到旧行为（recall 会再回一遍同一批）。默认开，即时生效。",
+			"group": "memory",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"defaultValue": "true",
+			"hot": true,
+			"requires": [
+				"MEMORY_ENABLED"
 			]
 		},
 		{

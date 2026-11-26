@@ -200,6 +200,53 @@ test("会话考古：searchSessionsPage 同一份读取，额外回 total；工�
 	assert.equal(toolShaped.length, 1);
 });
 
+test("会话考古：excludeInternalId 跳过当前会话（模型搜自己只会回声）", async () => {
+	process.env.AGENT_CHAT_META_PATH = join(tmpdir(), "lifediary-no-such-chat-meta-exclude.json");
+	const entry = (kind: "pi.user" | "pi.assistant", text: string, at: number) => ({
+		kind,
+		model: [{ role: kind === "pi.user" ? "user" : "assistant", content: [{ type: "text", text }], timestamp: at }],
+	});
+	const opened: number[] = [];
+	const reader: SessionReader = {
+		async snapshot() {
+			return { byExternal: { "conv-main": 1, "task-T-9": 2 } };
+		},
+		async conversation(id: never) {
+			opened.push(Number(id));
+			const entries =
+				Number(id) === 1
+					? [entry("pi.user", "周末去爬山吧", NOW - 2 * DAY)]
+					: [entry("pi.user", "整理纪要：爬山装备清单", NOW - 1 * DAY)];
+			return { context: async () => ({ entries }) } as never;
+		},
+	};
+
+	const hits = await searchSessions(reader, "爬山", { excludeInternalId: 1 }, NOW);
+	assert.equal(hits.length, 1, "当前会话不参与检索");
+	assert.equal(hits[0]!.conversationId, "task-T-9", "其他会话照常命中");
+	assert.deepEqual(opened, [2], "被排除的会话连 context 都不读");
+
+	const all = await searchSessions(reader, "爬山", {}, NOW);
+	assert.equal(all.length, 2, "不传 excludeInternalId 时行为与以前一致");
+});
+
+test("recall_sessions 工具：把当前会话内部 id 作为排除项传给检索", async () => {
+	let seen: unknown;
+	const tools = createTools({
+		memory: null,
+		scopeOf: () => ({ type: "global" as const }),
+		delegate: false,
+		recallSessions: async (_query, options) => {
+			seen = options;
+			return [];
+		},
+	});
+	const tool = tools.find((entry) => entry.name === "recall_sessions");
+	assert.ok(tool, "注入后工具应上架");
+	await tool!.execute({ query: "爬山" }, { conversationId: 7 } as never, {} as never);
+	assert.deepEqual(seen, { excludeInternalId: 7 }, "工具侧总是带当前会话 id");
+});
+
 test("会话考古：开关与条件注册（不传 = 工具不上架）", () => {
 	assert.equal(recallSessionsEnabled({}), true, "缺省开");
 	assert.equal(recallSessionsEnabled({ AGENT_RECALL_SESSIONS: "false" }), false, "false 关");

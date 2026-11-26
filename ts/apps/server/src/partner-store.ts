@@ -17,8 +17,21 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { CHIEF_PARTNER_ID, CHIEF_PARTNER_NAME, DEFAULT_DB_PATH, DEFAULT_HOMES_ROOT, PARTNER_SLOT_LIMIT, partnerContractEnabled, partnerContractTemplate } from "./partner-contract.ts";
 import type { GroupMessageRow, GroupRow, ModelChainItemLike, PartnerRow, PartnerSessionLinkRow, PartnerStatus, RoutineDef, RoutineTrigger } from "./partner-types.ts";
-import { defaultSoul, toGroup, toGroupMessage, toLink, toPartner, toProjectIds, toRoutine } from "./partner-rows.ts";
+import { defaultSoul, toDisabledTools, toGroup, toGroupMessage, toLink, toPartner, toProjectIds, toRoutine } from "./partner-rows.ts";
 import { PartnerGoalStore } from "./partner-goal-store.ts";
+
+/**
+ * 新建执事默认关闭的工具（2026-11-26）。
+ *
+ * `partner_manage`（建 / 停 / 列执事、切派发权）与 `group_manage`（建群 / 列群）
+ * 都只有总管 / 主对话能调用，普通执事即使拿到工具也会被权限闸拒。
+ * 默认放进取消名单：人设页「能用的工具」显示未勾选，不再让新执事看得见却用不了。
+ * 总管是虚拟 id（`chief`），不落 partners 表，不受影响。
+ */
+const DEFAULT_PARTNER_DISABLED_TOOLS = ["partner_manage", "group_manage"] as const;
+
+/** 一次性迁移标记（PRAGMA user_version）：存量执事合并默认名单只跑一次。 */
+const DEFAULT_TOOLS_MIGRATION_VERSION = 1;
 
 export class PartnersStore {
 	private readonly db: DatabaseSync;
@@ -252,6 +265,34 @@ export class PartnersStore {
 			this.migrateModelChainOutOfVersions();
 			this.db.exec("DROP TABLE partner_versions");
 		}
+		// 存量执事补默认取消名单（2026-11-26）：`partner_manage` / `group_manage` 只有总管能调用，
+		// 新档案由 create() 写入；旧档案（含主人建过的）在这里并进去。PRAGMA user_version 标记
+		// 只跑一次——之后主人在人设页把工具勾回去，不会被启动迁移再次覆盖。
+		const version = Number(
+			(
+				this.db.prepare("PRAGMA user_version").get() as { user_version?: unknown } | undefined
+			)?.user_version ?? 0,
+		);
+		if (version < DEFAULT_TOOLS_MIGRATION_VERSION) {
+			const rows = this.db.prepare("SELECT id, disabled_tools FROM partners").all() as Array<{
+				id: unknown;
+				disabled_tools: unknown;
+			}>;
+			const update = this.db.prepare(
+				"UPDATE partners SET disabled_tools = ?, updated_at = ? WHERE id = ?",
+			);
+			const now = new Date().toISOString();
+			for (const row of rows) {
+				const current = toDisabledTools(row.disabled_tools as string | null);
+				const merged = [...current];
+				for (const name of DEFAULT_PARTNER_DISABLED_TOOLS) {
+					if (!merged.includes(name)) merged.push(name);
+				}
+				if (merged.length === current.length) continue;
+				update.run(JSON.stringify(merged), now, String(row.id));
+			}
+			this.db.exec(`PRAGMA user_version = ${DEFAULT_TOOLS_MIGRATION_VERSION}`);
+		}
 	}
 
 	/** sqlite_master 探表：迁移只关心"表在不在"，不用 PRAGMA 逐列看。 */
@@ -297,9 +338,9 @@ export class PartnersStore {
 		const domain = opts?.domain ?? null;
 		this.db
 			.prepare(
-				"INSERT INTO partners (id, name, status, current_version, created_at, updated_at, domain) VALUES (?, ?, 'active', NULL, ?, ?, ?)",
+				"INSERT INTO partners (id, name, status, current_version, created_at, updated_at, domain, disabled_tools) VALUES (?, ?, 'active', NULL, ?, ?, ?, ?)",
 			)
-			.run(id, name, now, now, domain);
+			.run(id, name, now, now, domain, JSON.stringify(DEFAULT_PARTNER_DISABLED_TOOLS));
 		// 建档案即建家 + 身份计数从 1 起（2026-11-15 快照退役）：执事生下来就有身份。
 		// 执事用「一句话版本」SOUL 播种（批次D D2），普通执事用默认模板。
 		this.ensureHome(id, name, opts?.soulSeed);

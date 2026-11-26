@@ -209,6 +209,13 @@ export interface RecallQuery {
 	 */
 	gatedScopes?: string[];
 	limit?: number;
+	/**
+	 * 只保留与 text 有字面关键词交集的候选（2026-11-26 召回关键词闸门）。
+	 *
+	 * 默认关 = 旧行为。候选集里"最近窗口"一路与 query 无关，开着它才有"查不到就是
+	 * 查不到"；text 切不出关键词（单个汉字 / 两字母英文）时本项不生效，避免短查询恒空。
+	 */
+	requireKeyword?: boolean;
 	/** 只召回这个时间点之后创建的 */
 	since?: string;
 }

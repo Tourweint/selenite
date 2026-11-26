@@ -17,6 +17,7 @@ import { isCoreSkill } from "../core-skills.ts";
 import { getSkillState, skillStateEnabled } from "../skill-state.ts";
 import { proactiveForTurn } from "../memory-proactive.ts";
 import { memoryInjectDedupeEnabled, memoryInjectLimit, memoryInjectMaxChars } from "../memory-inject.ts";
+import { clearInjectedMemoryText, noteInjectedMemoryText } from "../memory-injected.ts";
 import { isExternalBankActive } from "../memory-bank.ts";
 import {
 } from "../partner-contract.ts";
@@ -393,9 +394,21 @@ function memoryEntry(text: string): InjectionEntry {
  * 或读库失败都不拦（宁可按旧行为带上记忆）。
  */
 export const memoryRecallProvider: InjectionProvider = (ctx) => {
-	if (memoryRecallOff(Number(ctx.conversationId))) return undefined;
-	const text = recallContext(Number(ctx.conversationId), ctx.userText ?? "");
-	return text ? memoryEntry(text) : undefined;
+	const conversationId = Number(ctx.conversationId);
+	if (memoryRecallOff(conversationId)) {
+		// 没有自动注入就不该继续拿旧快照剔 recall（旧快照可能来自上一轮 / 另一个开关形态）。
+		clearInjectedMemoryText(conversationId);
+		return undefined;
+	}
+	const text = recallContext(conversationId, ctx.userText ?? "");
+	if (!text) {
+		clearInjectedMemoryText(conversationId);
+		return undefined;
+	}
+	// 2026-11-26 注入 / 召回去重：记下这次真正渲染进上文的正文，recall 工具据此
+	// 不再原样返回同一批（用户实测两次查询同样五条）。
+	noteInjectedMemoryText(conversationId, text);
+	return memoryEntry(text);
 };
 
 /**

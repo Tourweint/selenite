@@ -204,10 +204,17 @@ interface Span {
 	end: number;
 }
 
-/** 按句号 / 问号 / 感叹号 / 分号 / 换行切 span，保留原文偏移。 */
+/**
+ * 按句号 / 问号 / 感叹号 / 分号 / 换行切 span，保留原文偏移。
+ *
+ * 2026-11-26 补英文句末：英文 . ! ? 之前不在切分符里，一段英文会整段当成一句，
+ * 再被 `splitLongSpan` 按字数硬切成半截（"Values execution-order" / "recommendations…"
+ * 就是那次切出来的）。`.` 只在「后面是空白 + 大写字母或中文」时算句末，
+ * 避开 `e.g.` / `i.e.` / `v1.2` / 小数这类句内句点；`! ?` 后面是空白即算。
+ */
 function sentenceSpans(raw: string): Span[] {
 	const spans: Span[] = [];
-	const re = /[^。！？；;\n]+(?:[。！？；;]|\n|$)/g;
+	const re = /[^。！？；;\n]+?(?:[。！？；;]|\n|[!?](?=\s|$)|\.(?=\s+[A-Z\u4e00-\u9fff])|$)/g;
 	let match: RegExpExecArray | null;
 	while ((match = re.exec(raw))) {
 		const text = match[0];
@@ -223,6 +230,16 @@ function sentenceSpans(raw: string): Span[] {
 }
 
 /**
+ * 单句略超上限时容忍的倍数（2026-11-26）。
+ *
+ * 原来的硬切会在上限处按空格断开：400 字的偏好切成「…Values execution-order」
+ * 和「recommendations and cross-document dependency mapping.」，后半截作为一条
+ * 偏好被召回 22 次。单句超上限 50% 以内就整句保留——宁可一条多几十字，
+ * 也不产出不成句的原子；超过 1.5 倍才继续按原逻辑硬切。
+ */
+const MAX_SENTENCE_OVERRUN = 1.5;
+
+/**
  * 把超长 span 切到 maxChars 以内。
  *
  * 默认**不按逗号切**（2026-11-16 实测：英文段落按逗号切会产出
@@ -230,7 +247,9 @@ function sentenceSpans(raw: string): Span[] {
  * 英文优先在最后一个空格处断开，别把单词劈两半。
  */
 function splitLongSpan(raw: string, span: Span, maxChars: number): Span[] {
-	if (span.end - span.start <= maxChars) return [span];
+	const length = span.end - span.start;
+	if (length <= maxChars) return [span];
+	if (length <= Math.floor(maxChars * MAX_SENTENCE_OVERRUN)) return [span];
 	const out: Span[] = [];
 	let at = span.start;
 	while (at < span.end) {

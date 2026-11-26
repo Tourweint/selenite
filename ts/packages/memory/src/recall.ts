@@ -84,16 +84,25 @@ export class WeightedRetriever implements Retriever {
 		// impression（2026-11-15 批2）同理：印象块由执事轮装配按 subject 结构化读取，
 		// 混进语义召回会让同一条印象既在【印象】块又在本轮召回里出现两遍。
 		// 排除在候选集这一层做，两者因此也不进 hits、不触发 touchRecall 的衰减 / 强化写回。
+
+		const keywords = extractKeywords(query.text);
+		// 关键词闸门（2026-11-26）：候选集里「最近窗口」那一路与 query 无关，只要库里有
+		// 记忆就一定回满 limit 条——模型会把无关旧事当成"想起来的答案"，而且返回即
+		// touchRecall（召回次数 +1、重要性 +0.05），噪声被越查越重。
+		// requireKeyword = 只留与 text 有字面关键词交集的候选；text 切不出词（单个汉字 /
+		// 两字母英文）时不过滤：没证据就维持旧行为，不造新的假阴性。
+		// 放在候选集这一层、打分与写回之前：被挡下的不占名额，也不被反向强化。
+		const keywordGate = query.requireKeyword === true && keywords.length > 0;
 		// gated 来源的候选再过一道字面相关过滤：FTS 不可用时 store 会静默回落窗口
 		// SQL（text 变提示），gated 记录可能经那条路进来——这里兜住，闸门不留缝。
 		const candidates = [...byId.values()].filter((record) => {
 			if (record.kind === "work" || record.kind === "impression") return false;
+			if (keywordGate && keywordScore(record.content, keywords) === 0) return false;
 			if (gatedKeys.has(record.scope) && !directlyRelevant(record.content, query.text))
 				return false;
 			return true;
 		});
 
-		const keywords = extractKeywords(query.text);
 		const hits: RecallHit[] = [];
 
 		for (const record of candidates) {

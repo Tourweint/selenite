@@ -664,7 +664,12 @@ test("执事：setDisabledTools 往返 + 坏 JSON 当空 + 不 bump 身份版本
 	try {
 		const partner = store.create("工具勾选测试");
 		assert.equal(partner.currentVersion, 1);
-		assert.deepEqual(partner.disabledTools, [], "新档案默认全开");
+		// 2026-11-26：新档案默认只关掉总管专用的两个工具，其余全开。
+		assert.deepEqual(
+			partner.disabledTools,
+			["partner_manage", "group_manage"],
+			"新档案默认关掉总管专用工具",
+		);
 
 		const updated = store.setDisabledTools(partner.id, ["write", "delegate"]);
 		assert.ok(updated);
@@ -680,6 +685,47 @@ test("执事：setDisabledTools 往返 + 坏 JSON 当空 + 不 bump 身份版本
 		assert.equal(store.setDisabledTools("不存在的执事", ["read"]), null);
 	} finally {
 		store.close();
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("存量迁移：旧执事补默认取消名单，且只跑一次（2026-11-26）", () => {
+	const { root, db, homes } = tempRoot();
+	const first = new PartnersStore(db, homes);
+	const bare = first.create("旧执事");
+	const custom = first.create("自定义的旧执事");
+	first.setDisabledTools(bare.id, []);
+	first.setDisabledTools(custom.id, ["write"]);
+	first.close();
+
+	// 回到迁移前的状态：版本号归零、名单保持旧值
+	const raw = new DatabaseSync(db);
+	raw.exec("PRAGMA user_version = 0");
+	raw.close();
+
+	const migrated = new PartnersStore(db, homes);
+	try {
+		assert.deepEqual(
+			migrated.get(bare.id)?.disabledTools,
+			["partner_manage", "group_manage"],
+			"全开的旧档案补上默认名单",
+		);
+		assert.deepEqual(
+			migrated.get(custom.id)?.disabledTools,
+			["write", "partner_manage", "group_manage"],
+			"已有取消名单的档案只追加、不覆盖",
+		);
+		// 迁移后主人手动勾回去
+		migrated.setDisabledTools(bare.id, []);
+	} finally {
+		migrated.close();
+	}
+
+	const reopened = new PartnersStore(db, homes);
+	try {
+		assert.deepEqual(reopened.get(bare.id)?.disabledTools, [], "只迁移一次，不覆盖主人的选择");
+	} finally {
+		reopened.close();
 		rmSync(root, { recursive: true, force: true });
 	}
 });

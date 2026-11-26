@@ -106,7 +106,9 @@
    环从起跑就转、不播这颗弹入——运行中的样子不动（用户口径）。 */
 .tchips-wrap.is-live .tchip { animation: tchipGrowClip .3s var(--ease-decelerate) both; }
 .tchips-wrap.is-live .tchip .tchip-icon { animation: tchipGrowIcon .2s var(--ease-emphasized) both; }
-.tchips-wrap.is-live .tchip .tchip-verb { animation: tchipGrowText .22s var(--ease-decelerate) .12s both; }
+/* 文字不再比块体晚 120ms 才淡入（2026-11-26）：那 120ms 里块已经露出一小截、
+   但一个字都没有，看起来像一枚"空气泡"。现在块一揭开文字就跟着出来。 */
+.tchips-wrap.is-live .tchip .tchip-verb { animation: tchipGrowText .16s var(--ease-decelerate) both; }
 @keyframes tchipGrowClip {
   from { clip-path: inset(0 100% 0 0 round 6px); }
   to { clip-path: inset(0 0 0 0 round 6px); }
@@ -247,9 +249,36 @@
   .tchips-fold[data-running="1"]::after { animation: none; }
 }
 
-/* 行尾「+N」（2026-11-24 分页回归）：复用 .tchip 的皮，只多一条数字等宽——
-   9→10、99→100 时块宽不跳（JS 也按这个前提量占位宽）。 */
-.tchip-more { font-variant-numeric: tabular-nums; }
+/* 行尾操作块（2026-11-26）：一枚灰块皮里住两段——左格「+N」翻页 / 「收起」，
+   右格一角向上箭头收起整轮。两段合成一块，跑动中不再出现「+N」和「收起」
+   两个并排的小方块（用户口径：尾部两个方块不美观）。
+   左格没得翻（展开态铺完）时改写成「收起」，右格退场，整块就是一个收起入口。 */
+.tchip-tail {
+  padding: 0;
+  gap: 0;
+  font-variant-numeric: tabular-nums;
+}
+.tchip-tail-more,
+.tchip-tail-collapse {
+  appearance: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 100%; padding: 0 10px;
+  border: 0; background: transparent; color: inherit;
+  font: inherit; line-height: 1.2; cursor: pointer;
+}
+.tchip-tail-collapse { padding: 0 7px; }
+.tchip-tail-more + .tchip-tail-collapse { box-shadow: inset 1px 0 0 var(--chat-hairline); }
+/* 左格没露出来（只剩收起一角）时不要那道分隔线 */
+.tchip-tail-more[hidden] + .tchip-tail-collapse { box-shadow: none; }
+.tchip-tail-more:hover,
+.tchip-tail-collapse:hover { background: var(--card-high); }
+.tchip-tail-more:focus-visible,
+.tchip-tail-collapse:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent-line); }
+.tchip-tail-collapse svg {
+  width: 11px; height: 11px;
+  /* 指向上的收起箭头：全局 chevron 是指右，转 90° 用同一套图标 */
+  transform: rotate(-90deg);
+}
 
 /* 「涌出」展开（2026-11-21 用户拍板，对比页 C 版——"发牌"）：
    点「工作 N 步」那刻，整组块从折叠条的位置飞回自己这一格，按 --i 逐枚排队
@@ -290,6 +319,12 @@
   .tchips.expand-in .tchip,
   .tchips.collapse-out .tchip { animation: none; }
 }
+
+/* 行尾操作块不是"一枚步骤块"：入场生长、发牌、收牌都不该带动它
+   （它没有 --i/--dx/--dy，跟着播只会凭空弹一下）。2026-11-26。 */
+.tchips-wrap.is-live .tchip-tail,
+.tchips.expand-in .tchip-tail,
+.tchips.collapse-out .tchip-tail { animation: none; }
 
 /* 收起 / 展开的高度过渡（2026-11-19）：行数会变（多行块 → 一行「工作 N 步」），
    高度由 JS 量出真实值后用 WAAPI 过渡；这一层只负责在动画期间把溢出的内容裁住。 */

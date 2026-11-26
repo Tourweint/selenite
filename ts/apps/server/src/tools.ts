@@ -45,7 +45,7 @@ import {
 import { MAX_TASKS_DEFAULT } from "../../../packages/chancellor/src/config.ts";
 import { validateTaskInput } from "../../../packages/chancellor/src/plan.ts";
 import {
-	WORK_REVIEW_GUIDANCE,
+	WORK_REVIEW_HINT,
 	chancellorWorkRoot,
 	emitDelegation,
 	normalizeDelegationIsolation,
@@ -80,6 +80,9 @@ import { delegationRunSource, priorityOfRunSource, runSourceEnabled } from "./ru
 import { currentApprovalLevel, currentAuthority } from "./delegation-authority.ts";
 import { isRoutineTurn } from "./unattended.ts";
 import { pruneSessionMemory } from "./memory-prune.ts";
+// 注入 / 召回去重（2026-11-26）：自动注入记下本轮正文，recall 剔除已注入的条目。
+// 零依赖小模块，不从这里 carry assist（同 project-scope 的注解）。
+import { dropInjectedHits, injectedMemoryTextOf } from "./memory-injected.ts";
 // 会话归属项目（2026-11-15 项目记忆方案）：remember/recall 的 project scope 解析。
 // 零依赖小模块：不能从这里 carry assist（partner-work 等测试动态 import 本文件时
 // 刻意不起全局记忆引擎，assist 一加载就握住它们的临时目录）。
@@ -116,7 +119,8 @@ import {
 	routingToRequestFields,
 } from "./delegate-routing.ts";
 // 领域派活入口（2026-11-23）：默认关 = 不暴露 domain、一律直派 worker；代码全保留。
-import { domainDispatchEnabled } from "./flags.ts";
+// 召回关键词闸门（2026-11-26）：默认开 = recall 查不到就说查不到。
+import { domainDispatchEnabled, memoryRecallSkipInjectedEnabled, recallKeywordGateEnabled } from "./flags.ts";
 // 设备矩阵（2026-11-05 阶段二）：远程分支晚绑定取中继客户端。
 // relay-matrix → agent → tools 的环是运行期安全的（agent 绑定只在函数体内解引用）。
 import {
@@ -347,8 +351,9 @@ export interface ToolDeps {
 	 * 会话考古（2026-11-09 T4 §4）：传了才注册 `recall_sessions`。
 	 * 装配层按 `AGENT_RECALL_SESSIONS`（默认开）决定传不传——不传 = 工具不上架
 	 * （模型侧 tool_unavailable，一行回滚）。实现由 lifecycle 注入，tools 不碰 durable。
+	 * `excludeInternalId` 由工具调用侧填当前会话：不搜自己正在说的这段（2026-11-26）。
 	 */
-	recallSessions?: ((query: string, options: { days?: number; limit?: number }) => Promise<SessionSearchHit[]>) | null;
+	recallSessions?: ((query: string, options: { days?: number; limit?: number; excludeInternalId?: number }) => Promise<SessionSearchHit[]>) | null;
 	/**
 	 * 记忆库槽位（2026-11-23 外部记忆库接入）：按槽位分发 recall / remember。
 	 * 装配层（lifecycle）恒注入；不传 = 内置引擎形态（单测 / 探针不需要真 python 路径）。
@@ -818,7 +823,9 @@ export function createTools(deps: ToolDeps) {
 		name: "recall",
 		description:
 			"在长期记忆里检索。和对方有关的事想不起来了，先用它查，不要猜。" +
-			"当前对话的上下文里通常已经带了相关记忆，只有在不够用时才调用。",
+			"当前对话的上下文里通常已经带了相关记忆，只有在不够用时才调用。" +
+			"已经在本轮上下文里的条目会自动略去，不重复返回。" +
+			"结果和问题对不上就如实说没查到，不要拿最近的旧事凑答案。",
 		parameters: Type.Object({
 			query: Type.String({ description: "要查什么，用关键词或一句话" }),
 			limit: Type.Optional(Type.Number({ description: "最多返回几条，默认 5" })),
@@ -917,21 +924,53 @@ export function createTools(deps: ToolDeps) {
 				text: args.query,
 				scopes: ["global", ...new Set(projectKeys), scopeKey(scopeOf(api.conversationId))],
 				limit: Math.max(1, Math.min(20, Math.floor(args.limit ?? 5))),
+				// 相关性闸门（2026-11-26）：默认只回与 query 有字面关键词交集的那批，
+				// 切不出关键词的短查询放行。回滚 MEMORY_RECALL_KEYWORD_GATE=false。
+				requireKeyword: recallKeywordGateEnabled(),
 			});
-			if (hits.length === 0) {
-				return textToolResult(ok({ count: 0, message: "没有找到相关记忆。" }));
+			// 注入 / 召回去重（2026-11-26）：本轮自动注入里已有的条目不重复返回。
+			// 回滚 MEMORY_RECALL_SKIP_INJECTED=false → 不做剔除，回到旧行为。
+			const injected = memoryRecallSkipInjectedEnabled()
+				? injectedMemoryTextOf(Number(api.conversationId))
+				: "";
+			const fresh = dropInjectedHits(hits, injected);
+			// 被剔掉的条目把「记录日期」带回来：注入行没有日期，模型问「什么时候说的」
+			// 时不能因为不重复返回就丢掉这个信息。
+			const dropped = hits.filter((hit) => !fresh.includes(hit));
+			const droppedDates = dropped
+				.map((hit) => hit.record.createdAt.slice(0, 10))
+				.filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date));
+			const datesText =
+				droppedDates.length > 0
+					? `，记录日期：${[...new Set(droppedDates)].join("、")}`
+					: "";
+			if (fresh.length === 0) {
+				return textToolResult(
+					ok({
+						count: 0,
+						message:
+							hits.length > 0
+								? `相关记忆已经在当前上下文里（${dropped.length} 条${datesText}），不重复列出；不要换个说法重试。`
+								: "没有找到相关记忆。",
+					}),
+				);
 			}
+			const droppedTailNote =
+				dropped.length > 0
+					? `\n（另有 ${dropped.length} 条已在当前上下文${datesText}）`
+					: "";
 			return textToolResult(
 				ok({
-					count: hits.length,
+					count: fresh.length,
 					// 正文只走 message（与迁移前逐字节一致）；不把 record 原样塞进 data，
 					// 那里带 scope / id 等内部字段，模型不需要。
-					message: hits
-						.map(
-							(hit) =>
-								`- [${hit.record.kind}] ${hit.record.content}（${hit.record.createdAt.slice(0, 10)}）`,
-						)
-						.join("\n"),
+					message:
+						fresh
+							.map(
+								(hit) =>
+									`- [${hit.record.kind}] ${hit.record.content}（${hit.record.createdAt.slice(0, 10)}）`,
+							)
+							.join("\n") + droppedTailNote,
 				}),
 			);
 		},
@@ -1254,13 +1293,14 @@ export function createTools(deps: ToolDeps) {
 						"不填 = 项目主文件夹。续跑（resume）时不生效，沿用原单目录。",
 				}),
 			),
-			permission: Type.Optional(
-				Type.Union([Type.Literal("read"), Type.Literal("edit"), Type.Literal("full")], {
-					description:
-						"这张单的工具权限档：read=只读、edit=可改文件、full=可跑任意命令。只对 Claude / Codex / OpenCode / 豆包 / CodeBuddy / Qoder 执行器生效（豆包没有只读档，read 只是不额外放权）；" +
-						"不填 = 跟随设置里「派活」的默认档。续跑不生效。",
-				}),
-			),
+				permission: Type.Optional(
+					Type.Union([Type.Literal("read"), Type.Literal("edit"), Type.Literal("full")], {
+						description:
+							"这张单的工具权限档：read=只读、edit=可改文件、full=可跑任意命令；只对 CLI 执行器生效（豆包没有只读档，read 只是不额外放权）。" +
+							"各执行器的实际档位见 skill(delegate) 的「权限」一节。" +
+							"不填 = 跟随设置里「派活」的默认档。续跑不生效。",
+					}),
+				),
 			isolation: Type.Optional(
 				Type.Union(
 					[Type.Literal("auto"), Type.Literal("worktree"), Type.Literal("direct")],
@@ -1715,12 +1755,14 @@ export function createTools(deps: ToolDeps) {
 						Type.Number({ description: "最多返回几条，默认 5", minimum: 1, maximum: 20 }),
 					),
 				}),
-				execute: async (args) => {
+				execute: async (args, api) => {
 					let hits: SessionSearchHit[];
 					try {
 						hits = await searchSessions(args.query, {
 							...(args.days === undefined ? {} : { days: args.days }),
 							...(args.limit === undefined ? {} : { limit: args.limit }),
+							// 当前会话不搜：内容已在本轮上下文里，命中自己的话只是回声（2026-11-26）
+							excludeInternalId: Number(api.conversationId),
 						});
 					} catch (error) {
 						// 只记原因，不记 query 原文（日志纪律）
@@ -1783,12 +1825,10 @@ export function createTools(deps: ToolDeps) {
 					}
 					const manual = skills.manual(args.name, partnerId);
 					if (!manual) {
+						// 2026-11-26：失败就只回失败。不再列可用技能（索引每轮都在 system 里），
+						// 也不带下一步提示——技能名对不上时模型自己看索引。
 						return textToolResult(
-							err(
-								"skill_not_found",
-								`没有叫「${args.name}」的技能。可用：${skills.names(partnerId).join("、") || "（无）"}`,
-								"从会话的 skills 索引里挑一个名字再取。",
-							),
+							err("skill_not_found", `没有叫「${args.name}」的技能。`),
 						);
 					}
 					// 取到才计数（2026-11-10 批 17 §四）：拿不到手册不算使用。
@@ -2236,8 +2276,8 @@ export function createTools(deps: ToolDeps) {
 					"管理**你自己**的例行规则（到点自动跑一轮）：create 建、disable 停用、enable 启用、delete 删除。" +
 					"只能动自己名下的规则，动别人的一律当找不到；每个执事最多 10 条活动规则。" +
 					"create 的 name / prompt / triggers / sessionMode 与可选 untilNote、maxRuns 的格式见参数；其余动作带 id。" +
-					"例：主人说「你每周五自己盘点」，就用 create 建一条 cron「0 18 * * 5」的周盘点规则。\n" +
-					WORK_REVIEW_GUIDANCE,
+					"例：主人说「你每周五自己盘点」，就用 create 建一条 cron「0 18 * * 5」的周盘点规则。" +
+					WORK_REVIEW_HINT,
 				parameters: Type.Object({
 					action: Type.Unsafe<RoutineManageAction>({
 						type: "string",
@@ -2353,7 +2393,8 @@ export function createTools(deps: ToolDeps) {
 				name: "web_search",
 				description:
 					"查公开网络资料拿事实（新闻、行情、论文、文档、政策），适合需要实时性或外部资料的问题。" +
-					"不适合：内部文件（用 read）、闲聊、以及一次搜索就能答完却反复搜；一次能答就别多搜。",
+					"不适合：内部文件（用 read）、闲聊、以及一次搜索就能答完却反复搜；一次能答就别多搜。" +
+					"结果和问题对不上就如实说没查到，不要拿形似页面凑答案。",
 				parameters: Type.Object({
 					query: Type.String({ description: "搜索关键词或一句话问题" }),
 					count: Type.Optional(

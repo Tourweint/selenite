@@ -57,6 +57,8 @@ test("encodeToolResult：同输入逐字节相同，且能原样解回来", () =
 // 落点隔离：别让这组用例在仓库 `.data/` 里留执事库与技能用量账。
 process.env.PARTNERS_DB_PATH = join(tmpdir(), `lifediary-tool-contract-${process.pid}.sqlite`);
 process.env.AGENT_SKILL_USAGE_PATH = join(tmpdir(), `lifediary-tool-contract-${process.pid}.json`);
+// 开关隔离（2026-11-26）：召回闸门的默认值不能被开发机 .data/agent-flags.json 左右。
+process.env.AGENT_FLAGS_PATH = join(tmpdir(), `lifediary-tool-contract-flags-${process.pid}.json`);
 
 const { createTools } = await import("./tools.ts");
 
@@ -130,6 +132,28 @@ test("recall：没有命中仍是 ok（count 0），不是错误", async () => {
 	const tools = createTools(deps({ recall: () => [] }));
 	const out = await runTool(toolNamed(tools, "recall"), { query: "茶" });
 	assert.deepEqual(out, { ok: true, data: { count: 0, message: "没有找到相关记忆。" } });
+});
+
+test("recall：关键词闸门默认开，MEMORY_RECALL_KEYWORD_GATE=false 逐字节回滚", async () => {
+	const calls: Array<{ requireKeyword?: boolean }> = [];
+	const tools = createTools(
+		deps({
+			recall: (query: { requireKeyword?: boolean }) => {
+				calls.push(query);
+				return [MEMORY_HIT];
+			},
+		}),
+	);
+	await runTool(toolNamed(tools, "recall"), { query: "茶" });
+	assert.equal(calls[0]?.requireKeyword, true, "默认应当开闸门");
+
+	process.env.MEMORY_RECALL_KEYWORD_GATE = "false";
+	try {
+		await runTool(toolNamed(tools, "recall"), { query: "茶" });
+		assert.equal(calls[1]?.requireKeyword, false, "关掉开关应回到旧行为");
+	} finally {
+		delete process.env.MEMORY_RECALL_KEYWORD_GATE;
+	}
 });
 
 test("web_search：命中包 ok + 结构化 hits（2026-11-25 起不再重复 message）", async () => {
@@ -253,7 +277,9 @@ test("skill：取到手册包 ok，手册正文就在 message 里（内容逐字
 	const miss = await runTool(toolNamed(tools, "skill"), { name: "没有这个" });
 	assert.equal(miss.ok, false);
 	assert.equal(miss.error?.code, "skill_not_found");
-	assert.equal(miss.error?.message, "没有叫「没有这个」的技能。可用：daily-brief");
+	// 2026-11-26：失败就只回失败——不再列可用技能，也不带下一步提示。
+	assert.equal(miss.error?.message, "没有叫「没有这个」的技能。");
+	assert.equal(miss.error?.hint, undefined);
 });
 
 /**

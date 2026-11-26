@@ -1,0 +1,13 @@
+diff --git a/dist/harness/tool.js b/dist/harness/tool.js
+index 63f2b88a8d177ad134533fd3132f80aea4c83561..56cd9dd94009f8f2e73378c5c8a8103f711af2f3 100644
+--- a/dist/harness/tool.js
++++ b/dist/harness/tool.js
+@@ -749,7 +749,7 @@ export async function appendToolResult(tx, conversationId, call, result, meta) {
+     return tx.appendEntry(ToolResultEntry, conversationId, { model: [message], data: { diagnostics } });
+ }
+ function renderDiagnostics(diagnostics) {
+-    return `<harness>\n${diagnostics.map((diagnostic) => `[${diagnostic.severity}] ${diagnostic.message}`).join("\n")}\n</harness>`;
++    return diagnostics.map((diagnostic) => `[${diagnostic.severity}] ${diagnostic.message}`).join("\n");
+ }
+ /**
+  * Bound the text of result content. When the joined text exceeds the limits, the text items are replaced by one bounded

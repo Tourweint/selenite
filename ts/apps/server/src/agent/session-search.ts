@@ -43,6 +43,12 @@ export interface SessionSearchOptions {
 	limit?: number;
 	/** 跳过最新的多少条命中（分页用），默认 0，收敛到 0..1000000。 */
 	offset?: number;
+	/**
+	 * 跳过这个会话（durable 内部 id，不是对外 uuid）。
+	 * `recall_sessions` 从当前对话里调用时，当前对话的内容已经在本轮上下文里，
+	 * 搜出来只是回声（2026-11-26）。纯行检索函数拿不到内部 id，只在本层生效。
+	 */
+	excludeInternalId?: number;
 }
 
 /** 一条可检索的 transcript 行（角色不在工具输出里，留着给测试与将来扩展）。 */
@@ -281,7 +287,7 @@ export async function searchSessions(
 	now: number = Date.now(),
 ): Promise<SessionSearchHit[]> {
 	if (query.trim().length < 2) return [];
-	return searchTranscriptLines(await readTranscriptSources(reader), query, options, now);
+	return searchTranscriptLines(await readTranscriptSources(reader, options), query, options, now);
 }
 
 /**
@@ -295,7 +301,7 @@ export async function searchSessionsPage(
 	now: number = Date.now(),
 ): Promise<{ hits: SessionSearchHit[]; total: number }> {
 	if (query.trim().length < 2) return { hits: [], total: 0 };
-	return searchTranscriptPage(await readTranscriptSources(reader), query, options, now);
+	return searchTranscriptPage(await readTranscriptSources(reader, options), query, options, now);
 }
 
 /**
@@ -304,12 +310,18 @@ export async function searchSessionsPage(
  * 2026-11-19 批4 起导出：提醒沉淀（reminder-distill.ts）复用同一份读取逻辑
  * （跳过隐藏轮、剥定时头、标题脱敏），不另抄一份——两处口径分叉就是 bug。
  */
-export async function readTranscriptSources(reader: SessionReader): Promise<TranscriptSource[]> {
+export async function readTranscriptSources(
+	reader: SessionReader,
+	options: Pick<SessionSearchOptions, "excludeInternalId"> = {},
+): Promise<TranscriptSource[]> {
 	const chats = await reader.snapshot(Chats, CTX);
 	const titles = readChatTitles();
 	const sources: TranscriptSource[] = [];
+	const exclude = options.excludeInternalId;
 
 	for (const [conversationId, internalId] of Object.entries(chats?.byExternal ?? {})) {
+		// 当前会话不读：搜自己只会把本轮已经带着的话再捞回来一次（2026-11-26）
+		if (exclude !== undefined && Number(internalId) === exclude) continue;
 		try {
 			const conversation = await reader.conversation(internalId as never, CTX);
 			if (!conversation) continue;

@@ -15,6 +15,11 @@
     "hooks:install": "bash ../scripts/install-hooks.sh"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["esbuild"]
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ],
+    "patchedDependencies": {
+      "@earendil-works/pi-durable@1.4.0": "patches/@earendil-works__pi-durable@1.4.0.patch"
+    }
   }
 }

@@ -23,6 +23,30 @@ test("一行装得下：不收起，全部显示", () => {
   assert.deepEqual(plan, { keep: 5, folded: false, pinnedShown: [] });
 });
 
+test("块自己刚好塞满、加上行首折叠条就超：必须收起，不能把最后一枚挤到第二行", () => {
+  const widths = [100, 100, 100, 100, 100];
+  // 块 520 正好压线；折叠条 40 再占就没地方了
+  const plan = planRowChips({ widths, containerWidth: 520, gap, moreWidth: 40, foldWidth: 40 });
+  assert.equal(plan.folded, true);
+  assert.equal(plan.keep, 4);
+  const used = 4 * 100 + gap * 4 + 40;
+  assert.ok(used <= 520);
+  assert.ok(used + 100 + gap > 520);
+});
+
+test("折叠条放得下、行尾 +N 放不下：保持全摊（+N 只有收起时才出现）", () => {
+  const widths = [90, 90, 90, 90];
+  // 块 375 + 折叠条 40 = 415 ≤ 420；再加 +N 的 50 就 465 > 420
+  const plan = planRowChips({
+    widths,
+    containerWidth: 420,
+    gap,
+    foldWidth: 40,
+    moreWidth: 90,
+  });
+  assert.deepEqual(plan, { keep: 4, folded: false, pinnedShown: [] });
+});
+
 test("差一点点就放不下：收起到刚好一行，并把行首折叠条的宽度算进去", () => {
   const widths = [100, 100, 100, 100, 100];
   const plan = planRowChips({ widths, containerWidth: 420, gap, moreWidth: 40 });

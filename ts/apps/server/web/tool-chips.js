@@ -13,13 +13,16 @@
  * 1. **详情面板限高**：输出/思考再多也不许无限撑开，超出部分面板内部滚动。
  * 2. **最多一行**（2026-11-19 用户改口径）：一行装得下就全部摊开，装不下才收起来。
  *
- * 开合开关只有一处（2026-11-21 用户口径）：行首一枚「工作 N 步」折叠条——
- * 跑动中就常驻报数（每次思考过程都看得到干到第几步），点开铺第一页、再点收回去；
- * 位置永远在行首不动，鼠标不用挪去找「收起」。行尾「收起」按钮已退役。
+ * 开合开关：**展开**只有一处（行首「工作 N 步」折叠条）；**收起**两处——
+ * 折叠条本身，以及每组行尾的操作块（2026-11-26 用户口径：轮一长折叠条滚出屏幕，
+ * 过程中只能展开不能收）。行尾操作块是一枚灰块皮里的两段：左格「+N」翻页
+ * （铺完时改写「收起」），右格一角向上箭头收起；两段合成一块，不并排两个方块。
+ * 位置永远在行尾不动；行尾「+N」不再承担唯一的开合入口。
  *
  * 分页展开（2026-11-24 用户拍板）：行尾「+N」以分页形式回归——展开态一次只铺
  * CHIP_PAGE（30）枚，点「+N」再要下一批，到顶消失；跑动中那一行装不下的块也数进「+N」。
- * 2026-11-21 退役的是固定枚数（以前最多 8 枚）与行尾「收起」按钮，不是「+N」本身。
+ * 2026-11-21 退役的是固定枚数（以前最多 8 枚）与行尾独立的「收起」按钮；
+ * 2026-11-24「+N」以分页回归；2026-11-26 收起以行尾操作块右格回归（每组可收）。
  * 点「+N」时先把「+N」克隆钉在旧位置，发完牌再滑到新位置（否则牌会从"水下"往上飞）。
  * 回滚开关 `TOOL_CHIP_PAGING=false`：展开就是全部、跑动行没有「+N」，即 2026-11-24 之前的形态。
  *
@@ -136,19 +139,32 @@ function el(tag, className, text) {
  * @param {number[]} input.widths 每枚的真实像素宽（按当前容器量出来）
  * @param {number} input.containerWidth 这一行的可用宽（.tchips 的 clientWidth）
  * @param {number} [input.gap] 块间距，取 CSS 的 columnGap
- * @param {number} [input.moreWidth] 行首固定占位（折叠条）连一个 gap 的宽；分页开着时
- *        再加上行尾「+N」一格（2026-11-21 固定枚数「+N」退役，2026-11-24 分页回归）
+ * @param {number} [input.foldWidth] 不收起时也一定占掉的宽度：行首折叠条 + 行尾「收起」
+ *        一角，各自连一个 gap（2026-11-26 补：以前这里漏了折叠条，块刚好塞满时最后一枚
+ *        会被 flex 挤到第二行）
+ * @param {number} [input.moreWidth] 收起时行首 + 行尾的总占位：折叠条、「+N」一格、
+ *        「收起」一角，各自连 gap（2026-11-24 分页回归后的「+N」只有收起时才出现）
  * @param {number[]} [input.pinned] 运行中的块下标：优先保留，但不能把一行挤成两行
  * @returns {{keep:number, folded:boolean, pinnedShown:number[]}} keep=显示前几枚；
  *          folded=是否收了尾巴；pinnedShown=这次真正留在一行里的运行块下标
  *          （装不下的旧运行块也要让位——"最多一行"优先于"每一枚运行块都露脸"）
  */
-export function planRowChips({ widths, containerWidth, gap = 5, moreWidth = 0, pinned = [] }) {
+export function planRowChips({
+  widths,
+  containerWidth,
+  gap = 5,
+  moreWidth = 0,
+  foldWidth = 0,
+  pinned = [],
+}) {
   const n = widths.length;
   if (!n) return { keep: 0, folded: false, pinnedShown: [] };
   const all = widths.reduce((sum, width) => sum + width, 0) + gap * (n - 1);
   // 容器还没量出来（未挂载 / 宽度 0）：先按"不收起"处理，等 ResizeObserver 再来一次。
-  if (!containerWidth || all <= containerWidth + 0.5) return { keep: n, folded: false, pinnedShown: [] };
+  if (!containerWidth) return { keep: n, folded: false, pinnedShown: [] };
+  // 块自己装得下还不够：行首折叠条和行尾「收起」一角是不收起也一直在的。
+  // 2026-11-26 之前这里只比 all，块刚好塞满时最后一枚会被挤到第二行。
+  if (all + foldWidth <= containerWidth + 0.5) return { keep: n, folded: false, pinnedShown: [] };
 
   // 运行中的块优先保留，但只留装得下的（2026-11-25 用户口径「最多一行」）：
   // 最新的排前面，先保"现在在干嘛"；旧运行块让位进行尾「+N」，绝不折到第二行。
@@ -379,7 +395,7 @@ export function createToolChips(host, options = {}) {
   // 折叠条 = 整轮唯一的开合开关（2026-11-21 用户口径：鼠标只点一处；
   // 2026-11-25 起一轮一份，只有第一组画它）。行首常驻：跑动中报数「工作 N 步」，
   // 点开铺第一页、再点收回去；收尾后整轮只剩它。位置从头到尾不动。
-  // 行尾「+N」只负责翻页（2026-11-24 分页回归），不承担开合。
+  // 行尾操作块（2026-11-24 分页回归 / 2026-11-26 加收起）：左格翻页，右格滚回。
   // 箭头走全站统一的 chevSvg（icons.js），旋转行为在 style-27-chevron.css。
   const fold = el("button", "tchips-fold");
   fold.type = "button";
@@ -422,12 +438,30 @@ export function createToolChips(host, options = {}) {
   let openPanel = null;
   let popover = null;
 
-  // 行尾的「+N」：和工具块同一套小灰块皮，但只负责翻页，不弹详情。
-  const pager = el("button", "tchip tchip-more");
+  // 行尾操作块（2026-11-26）：一枚灰块皮里住两段——
+  // 左段是「+N」翻页（没得翻时写「收起」），右段是一角向上箭头，点它整轮收起。
+  // 两段合成一个块，不再出现「+N」和「收起」两个并排的小方块（用户口径：
+  // 跑动中这一组尾部已经有 +N，再加一个方块就重了）。
+  // 收起只收整轮（2026-11-25 一轮一份）：计数仍只由首组那枚折叠条报。
+  const tail = el("span", "tchip tchip-tail");
+  tail.hidden = true;
+  tail.setAttribute("role", "group");
+  tail.setAttribute("aria-label", "工作步骤操作");
+  const collapse = el("button", "tchip-tail-collapse");
+  collapse.type = "button";
+  collapse.title = "收起这一轮";
+  collapse.setAttribute("aria-label", "收起这一轮");
+  collapse.innerHTML = chevSvg("chev");
+  const pager = el("button", "tchip-tail-more");
   pager.type = "button";
   pager.hidden = true;
   pager.addEventListener("click", (event) => {
     event.stopPropagation();
+    // 这一格写着「收起」时（展开态且本组已经铺完、没有 +N 可翻）它就是收起入口。
+    if (pager.dataset.mode === "collapse") {
+      collapseTurn();
+      return;
+    }
     if (!chipPagingEnabled) return;
     if (!turn.expanded) {
       // 跑动中那一行点的「+N」：不直接全铺，先进展开态的第一页。
@@ -442,31 +476,43 @@ export function createToolChips(host, options = {}) {
     }
     revealMore();
   });
-  line.append(pager);
+  collapse.addEventListener("click", (event) => {
+    event.stopPropagation();
+    collapseTurn();
+  });
+  tail.append(pager, collapse);
+  line.append(tail);
 
   let pagerCount = 0;
+  /** 发牌期间露在旧位置的是克隆：数字/文案也要跟着换，不能停在旧值。 */
+  const syncGhostPager = () => {
+    if (!pagerGhost) return;
+    const more = pagerGhost.querySelector(".tchip-tail-more");
+    if (more) more.textContent = pager.textContent;
+    const collapseGhost = pagerGhost.querySelector(".tchip-tail-collapse");
+    if (collapseGhost) collapseGhost.hidden = collapse.hidden;
+    pagerGhost.title = pager.title;
+  };
   /**
-   * 行尾「+N」的数字与显隐。数字一变就弹一下（180ms 小弹跳）——
+   * 行尾左格「+N」的数字与显隐。数字一变就弹一下（180ms 小弹跳）——
    * 跑动中每多一步，让人看见"后面又压了一枚"。
    */
   const setPagerCount = (count) => {
     const next = Math.max(0, Math.round(Number(count) || 0));
     if (next <= 0) {
       pager.hidden = true;
+      pager.dataset.mode = "";
       pagerCount = 0;
       return;
     }
     pager.hidden = false;
+    pager.dataset.mode = "more";
     const changed = next !== pagerCount;
     pager.textContent = `+${next}`;
     pager.title = `还有 ${next} 步，点开下一批（每次 ${CHIP_PAGE} 步）`;
     pager.setAttribute("aria-label", `还有 ${next} 步，展开下一批`);
     pagerCount = next;
-    if (pagerGhost) {
-      // 发牌期间露在旧位置的是克隆：数字也要跟着换，不能停在旧值。
-      pagerGhost.textContent = pager.textContent;
-      pagerGhost.title = pager.title;
-    }
+    syncGhostPager();
     if (changed && typeof pager.animate === "function") {
       // 数字变了：小灰块向上弹一下再落回，让人看见"后面又压了一步"。
       pager.animate(
@@ -479,6 +525,16 @@ export function createToolChips(host, options = {}) {
       );
     }
   };
+  /** 展开态已经把本组铺完：左格改写成「收起」，点它整轮收回去（不再需要右格箭头）。 */
+  const setPagerCollapse = () => {
+    pager.hidden = false;
+    pager.dataset.mode = "collapse";
+    pager.textContent = "收起";
+    pager.title = "收起这一轮";
+    pager.setAttribute("aria-label", "收起这一轮");
+    pagerCount = 0;
+    syncGhostPager();
+  };
 
   const cleanupPagerGhost = () => {
     if (pagerGhostTimer) {
@@ -489,52 +545,76 @@ export function createToolChips(host, options = {}) {
       pagerGhost.remove();
       pagerGhost = null;
     }
-    pager.style.removeProperty("visibility");
+    tail.style.removeProperty("visibility");
   };
 
   /**
-   * 把「+N」钉在旧位置：真身在流里占新位置但先不显示，页面上放一枚克隆
+   * 整轮收起（2026-11-26）：行首折叠条和每组行尾的「收起」都走这一条路。
+   * 锚点永远用首组那枚折叠条的位置——牌飞回它，和点折叠条收起完全一样。
+   * 从下面几组收起时锚点可能在屏幕外，牌往上飞出去；正文照样平滑收回，
+   * 不为了看动画把用户滚回轮首。
+   */
+  const collapseTurn = () => {
+    if (turn.collapsed) return;
+    cleanupPagerGhost();
+    turn.closeDetails();
+    const master = turn.master;
+    const anchor =
+      master && typeof master.foldRect === "function"
+        ? master.foldRect()
+        : fold.getBoundingClientRect();
+    turn.prepareCollapse(anchor);
+    turn.collapsed = true;
+    turn.expanded = false;
+    turn.relayout();
+  };
+
+  /**
+   * 把行尾操作块钉在旧位置：真身在流里占新位置但先不显示，页面上放一枚克隆
    * 继续露在旧位置。发牌动画从克隆那里发出，发完再由 releasePager 挪到新位置。
+   * 克隆的是整个 tail（「+N」和「收起」一角一起），不是一个按钮。
    */
   const freezePager = () => {
     cleanupPagerGhost();
-    const rect = pager.getBoundingClientRect();
+    const rect = tail.getBoundingClientRect();
     if (!rect.width) return null;
     // 挂进这条消息里（不是 body）：对话区滚动时克隆跟着内容走，不会浮在屏幕上。
     const host = wrap.closest(".msg") || wrap.parentElement || document.body;
     const hostRect = host.getBoundingClientRect();
-    const ghost = pager.cloneNode(true);
+    const ghost = tail.cloneNode(true);
     ghost.hidden = false;
-    ghost.classList.add("tchip-more-ghost");
+    ghost.classList.add("tchip-tail-ghost");
     ghost.removeAttribute("aria-label");
+    for (const button of ghost.querySelectorAll("button")) button.tabIndex = -1;
     // 发牌期间先隐藏：旧数字不能留在旧位置干等；牌发完再把新数字滑过去。
     ghost.style.cssText =
       `position:absolute;left:${rect.left - hostRect.left}px;top:${rect.top - hostRect.top}px;` +
       "margin:0;z-index:70;pointer-events:none;opacity:0;";
     host.append(ghost);
-    pager.style.visibility = "hidden";
+    tail.style.visibility = "hidden";
     pagerGhost = ghost;
     return rect;
   };
 
-  /** 发牌结束再把「+N」挪到新位置：克隆滑过去，落定后换成真身。 */
+  /** 发牌结束再把行尾操作块挪到新位置：克隆滑过去，落定后换成真身。 */
   const releasePager = () => {
     const ghost = pagerGhost;
     pagerGhostTimer = 0;
     if (!ghost) {
-      pager.style.removeProperty("visibility");
+      tail.style.removeProperty("visibility");
       return;
     }
     const settle = () => {
       if (pagerGhost !== ghost) return;
       ghost.remove();
       pagerGhost = null;
-      pager.style.removeProperty("visibility");
+      tail.style.removeProperty("visibility");
     };
-    ghost.textContent = pager.textContent;
-    ghost.title = pager.title;
+    syncGhostPager();
+    const ghostCollapse = ghost.querySelector(".tchip-tail-collapse");
+    if (ghostCollapse) ghostCollapse.hidden = collapse.hidden;
     const from = ghost.getBoundingClientRect();
-    const target = pager.hidden ? null : pager.getBoundingClientRect();
+    const target = tail.hidden ? null : tail.getBoundingClientRect();
     if (!target || !target.width) {
       // 没有下一批了（+N 已消失）：克隆一直是隐藏的，直接收掉。
       settle();
@@ -862,6 +942,8 @@ export function createToolChips(host, options = {}) {
     if (!chips.length) {
       pager.hidden = true;
       pagerCount = 0;
+      pager.dataset.mode = "";
+      tail.hidden = true;
       // 第一组即使自己没块，只要整轮还有别的组，就继续承载那一枚折叠条。
       if (isMaster && total > 0) {
         wrap.hidden = false;
@@ -898,6 +980,8 @@ export function createToolChips(host, options = {}) {
         line.classList.remove("expand-in");
         pager.hidden = true;
         pagerCount = 0;
+        pager.dataset.mode = "";
+        tail.hidden = true;
         if (isMaster) {
           wrap.hidden = false;
           fold.hidden = false;
@@ -928,12 +1012,14 @@ export function createToolChips(host, options = {}) {
       if (turn.expanded) {
         // 收牌途中又点开：先停掉收牌，剩下的交给下面的发牌。
         stopCollapse();
-        // 分页关掉（TOOL_CHIP_PAGING=false）：回到旧形态——展开就是全部，没有「+N」。
+        tail.hidden = false;
+        // 分页关掉（TOOL_CHIP_PAGING=false）：回到旧形态——展开就是全部，没有「+N」；
+        // 行尾左格直接写「收起」，不再另摆一角箭头（一个块，两个并排方块的问题不存在）。
         if (!chipPagingEnabled) {
           cleanupPagerGhost();
           for (const chip of chips) chip.hidden = false;
-          pager.hidden = true;
-          pagerCount = 0;
+          setPagerCollapse();
+          collapse.hidden = true;
           fold.hidden = !isMaster;
           syncFold(true);
           if (opening) playDeal();
@@ -946,7 +1032,15 @@ export function createToolChips(host, options = {}) {
           chip.hidden = index >= revealed;
         });
         const remaining = chips.length - revealed;
-        setPagerCount(remaining);
+        if (remaining > 0) {
+          // 还有下一批：左格「+N」翻页，右格一角箭头收起。
+          setPagerCount(remaining);
+          collapse.hidden = false;
+        } else {
+          // 这一组已经铺完：左格改写成「收起」，整块就是一个收起入口。
+          setPagerCollapse();
+          collapse.hidden = true;
+        }
         fold.hidden = !isMaster;
         syncFold(true);
         // 「涌出」铺开：点开那一刻这一页块从点击处飞回自己这一格。
@@ -961,8 +1055,9 @@ export function createToolChips(host, options = {}) {
       // 还没挂到页面上（历史回读先建后插）：让 ResizeObserver 的首次回调来接。
       if (!width) {
         for (const chip of chips) chip.hidden = false;
-        pager.hidden = true;
-        pagerCount = 0;
+        tail.hidden = false;
+        setPagerCollapse();
+        collapse.hidden = true;
         fold.hidden = !isMaster;
         syncFold(false);
         return;
@@ -970,30 +1065,56 @@ export function createToolChips(host, options = {}) {
       for (const chip of chips) chip.hidden = false;
       fold.hidden = !isMaster;
       syncFold(false);
+      tail.hidden = false;
       // 折叠条占掉行首一段宽：连同它与首块之间的一个 gap 一起让出来。
-      // 非首组没有折叠条，不必让位。
+      // 非首组没有折叠条，不必让位。行尾操作块一样要占位（收起随组可达）。
       const gap = gapOf(line);
       const foldReserved = isMaster ? fold.getBoundingClientRect().width + gap : 0;
-      // 分页关掉（TOOL_CHIP_PAGING=false）：旧形态只给折叠条让位，不摆「+N」。
+      // 行尾操作块按「最宽」（左格 +N + 右格箭头）和「最窄」（左格只写收起）两档量：
+      // 不收起的行是「收起」一格；收起时才需要给 +N + 箭头让位。
+      const measureTail = () => {
+        pager.hidden = false;
+        collapse.hidden = false;
+        pager.dataset.mode = "more";
+        pager.textContent = `+${chips.length}`;
+        pager.title = `还有 ${chips.length} 步，点开下一批（每次 ${CHIP_PAGE} 步）`;
+        pager.setAttribute("aria-label", `还有 ${chips.length} 步，展开下一批`);
+        const wide = tail.getBoundingClientRect().width + gap;
+        // 不收起的形态：左格写「收起」、右格箭头退场（整块一个入口）。
+        collapse.hidden = true;
+        pager.textContent = "收起";
+        pager.title = "收起这一轮";
+        pager.setAttribute("aria-label", "收起这一轮");
+        const narrow = tail.getBoundingClientRect().width + gap;
+        return { wide, narrow };
+      };
+      // 分页关掉（TOOL_CHIP_PAGING=false）：旧形态没有「+N」，行尾就是一枚「收起」。
       if (!chipPagingEnabled) {
-        pager.hidden = true;
-        pagerCount = 0;
+        setPagerCollapse();
+        collapse.hidden = true;
+        const tailReserved = tail.getBoundingClientRect().width + gap;
+        const reserved = foldReserved + tailReserved;
         const widths = chips.map((chip) => chip.getBoundingClientRect().width);
         const pinned = [];
         chips.forEach((chip, index) => {
           // 运行中的块优先保留（它是"现在在干嘛"），但装不下就让位，绝不折成两行。
           if (chip.dataset.state === "run") pinned.push(index);
         });
-        const plan = planRowChips({ widths, containerWidth: width, gap, moreWidth: foldReserved, pinned });
+        const plan = planRowChips({
+          widths,
+          containerWidth: width,
+          gap,
+          moreWidth: reserved,
+          foldWidth: reserved,
+          pinned,
+        });
         chips.forEach((chip, index) => {
           chip.hidden = plan.folded && index >= plan.keep && !plan.pinnedShown.includes(index);
         });
         return;
       }
       // 「+N」也要占一格：先按最大位数把宽度量出来，再和折叠条一起让位。
-      pager.hidden = false;
-      pager.textContent = `+${chips.length}`;
-      const pagerReserved = pager.getBoundingClientRect().width + gap;
+      const tailWidth = measureTail();
       const widths = chips.map((chip) => chip.getBoundingClientRect().width);
       const pinned = [];
       chips.forEach((chip, index) => {
@@ -1004,7 +1125,10 @@ export function createToolChips(host, options = {}) {
         widths,
         containerWidth: width,
         gap,
-        moreWidth: foldReserved + pagerReserved,
+        // 2026-11-26：不收起时折叠条和收起一角也一直在，必须算进 foldWidth；
+        // 否则「块刚好塞满、加上它们就超」时最后一枚会被挤到第二行。
+        moreWidth: foldReserved + tailWidth.wide,
+        foldWidth: foldReserved + tailWidth.narrow,
         pinned,
       });
       let hiddenCount = 0;
@@ -1012,11 +1136,13 @@ export function createToolChips(host, options = {}) {
         chip.hidden = plan.folded && index >= plan.keep && !plan.pinnedShown.includes(index);
         if (chip.hidden) hiddenCount += 1;
       });
+      collapse.hidden = false;
       if (hiddenCount > 0) {
         setPagerCount(hiddenCount);
       } else {
-        pager.hidden = true;
-        pagerCount = 0;
+        // 没有可翻的：左格直接写「收起」，右格箭头退场（一块就是一个入口）。
+        setPagerCollapse();
+        collapse.hidden = true;
       }
     };
 
@@ -1047,7 +1173,14 @@ export function createToolChips(host, options = {}) {
       chip.hidden = index >= revealed;
     });
     const remaining = chips.length - revealed;
-    setPagerCount(remaining);
+    if (remaining > 0) {
+      setPagerCount(remaining);
+      collapse.hidden = false;
+    } else {
+      // 这一组已经铺完：行尾左格变成「收起」，右格箭头退场（整块一个入口）。
+      setPagerCollapse();
+      collapse.hidden = true;
+    }
     const added = chips.slice(from, next);
     added.forEach((chip, index) => {
       const rect = chip.getBoundingClientRect();
@@ -1104,6 +1237,8 @@ export function createToolChips(host, options = {}) {
     hasRunning: () => chips.some((chip) => chip.dataset.state === "run"),
     queueLayout,
     syncFold,
+    /** 本组折叠条的位置：行尾「收起」要飞回首组那一枚（2026-11-26）。 */
+    foldRect: () => fold.getBoundingClientRect(),
     /**
      * 展开前的一次性准备：分页回到第一页；记下锚点（「涌出」从那里发起）；
      * 把这一页的排队号写成**整轮连号**（`startIndex` 是前面几组已经发掉的枚数），
@@ -1165,10 +1300,11 @@ export function createToolChips(host, options = {}) {
           placePopover(chip, popover);
         }
       };
-      // 折叠条钉在行首：块直接排到行尾，新块永远在最右；「+N」恒排最后。
-      // 展开后新到的块不再自动铺开（2026-11-24 用户口径）：全部压进「+N」，
-      // 下一次点「+N」仍然只加 30 枚；否则跑动中点第二下就会把后面全放出来。
-      line.insertBefore(chip, pager);
+      // 折叠条钉在行首：块直接排到行尾，新块永远在最右；行尾操作块恒排最后。
+      // 先 hidden、等这一帧的排版决定露不露：否则新块会先摊在行尾（多出一行/
+      // 一枚没字的空气泡），下一帧才被收进「+N」（2026-11-26 修）。
+      chip.hidden = true;
+      line.insertBefore(chip, tail);
       chips.push(chip);
       // 排队号给「涌出」展开用：点开那刻按 --i 逐枚延迟（16ms 一枚，24 号封顶，
       // 长轮也在半秒内铺完）。已摊开的组里新进的块排 0 号——就地浮现，进度不等动画。
@@ -1222,10 +1358,13 @@ export function createToolChips(host, options = {}) {
       chips.length = 0;
       specs.clear();
       // 折叠条钉在行首，清空时留在原地，否则整条行连同按钮一起没了。
-      line.replaceChildren(fold, pager);
+      line.replaceChildren(fold, tail);
       pager.hidden = true;
       pager.textContent = "";
       pagerCount = 0;
+      pager.dataset.mode = "";
+      collapse.hidden = false;
+      tail.hidden = true;
       fold.hidden = true;
       fold.setAttribute("aria-expanded", "false");
       line.classList.remove("expand-in"); // 新组重新开始，别带上上一组的铺开态
@@ -1264,7 +1403,7 @@ export function createToolChips(host, options = {}) {
   fold.addEventListener("click", (event) => {
     event.stopPropagation();
     cleanupPagerGhost();
-    // 行首这枚既是「工作 N 步」的计数条，也是整轮唯一的开合开关
+    // 行首这枚既是「工作 N 步」的计数条，也是整轮的开合开关
     // （2026-11-21 用户口径：鼠标只点一处）。2026-11-25 用户口径：
     // 只要块还露在外面（含跑动中的一行报数），点它就整轮收起；
     // 已经收起的，点它铺开第一页。收起时顺手关掉展开的详情卡。
@@ -1273,14 +1412,11 @@ export function createToolChips(host, options = {}) {
       turn.collapsed = false;
       turn.expanded = true;
       turn.prepareOpen(rect);
-    } else {
-      turn.closeDetails();
-      // 收牌锚点：点下去那一刻折叠条在哪，牌就飞回哪（展开态下它在首组行首不动）。
-      turn.prepareCollapse(fold.getBoundingClientRect());
-      turn.collapsed = true;
-      turn.expanded = false;
+      turn.relayout();
+      return;
     }
-    turn.relayout();
+    // 收起走和行尾「收起」同一条路：锚点都是首组这枚折叠条。
+    collapseTurn();
   });
 
   turn.groups.add(api);

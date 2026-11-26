@@ -517,8 +517,11 @@ export function executorLine(
     } else {
       modelText = "干活模型跟随启动 env";
     }
+    // 2026-11-26：这一段只讲运行时事实（默认派给谁、什么模型）。池内白名单枚举
+    // 留在 skills/delegate.md 的「权限」一节——它既不是这次能传的参数，也不是
+    // `delegate.permission` 的适用对象，写在这里与工具描述重复。
     return (
-      `派活默认交给：执行器池（${modelText}；权限由池内工具白名单管：read/write/edit/bash/escalate）。` +
+      `派活默认交给：执行器池（${modelText}）。` +
       "换默认只影响新单；续跑沿用原单的工人。"
     );
   }

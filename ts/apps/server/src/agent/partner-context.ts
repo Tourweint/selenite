@@ -17,7 +17,7 @@ import {
 	ATTENTION_ONE_QUESTION,
 	ATTENTION_REPLY_GUIDANCE,
 	GROUNDING_DISCIPLINE,
-	WORK_REVIEW_GUIDANCE,
+	WORK_REVIEW_HINT,
 	WORK_SILENCE_DISCIPLINE,
 	chancellorWorkRoot,
 } from "../delegation.ts";
@@ -384,10 +384,11 @@ export function buildPartnerStatusSection(
 		lines.push("", ATTENTION_REPLY_GUIDANCE);
 	}
 	if (!lines.length && !workLine) return undefined;
-	// 段末尾挂一行履历摘要 + 周期盘点口径（刀二 E2/E4）：有履历才出现。
+	// 段末尾挂一行履历摘要 + 周期盘点指路（刀二 E2；2026-11-26 完整流程搬进
+	// core 技能 work_review，这里只留一句，按需 skill() 取）：有履历才出现。
 	if (workLine) {
 		if (lines.length) lines.push("");
-		lines.push(workLine, "", WORK_REVIEW_GUIDANCE);
+		lines.push(workLine, "", WORK_REVIEW_HINT);
 	}
 	return lines.join("\n");
 }

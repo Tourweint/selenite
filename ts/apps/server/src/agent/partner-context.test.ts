@@ -428,19 +428,19 @@ test("刀二：当前目标 + 履历摘要在同一装配点；顺序 = 契约 �
 		assert.equal(context.goal, "【当前目标】本季度把安装包做稳");
 		// ② 契约段照旧
 		assert.match(context.contract ?? "", /【岗位契约】/);
-		// ③ 在办段末尾的履历摘要（过去时）+ 盘点口径（不打分 / 不自动建规则）
+		// ③ 在办段末尾的履历摘要（过去时）+ 盘点指路（完整流程在 core 技能 work_review）
 		assert.match(context.status ?? "", /【当前在办】/);
 		assert.match(context.status ?? "", /近 10 单：完成 8、失败 1、中止 1/);
-		assert.match(context.status ?? "", /不打分、不列 KPI 数字/);
-		assert.match(context.status ?? "", /不要自己悄悄创建回顾规则/);
+		assert.match(context.status ?? "", /skill\(\{name:"work_review"\}\)/);
+		assert.ok(!(context.status ?? "").includes("不打分、不列 KPI 数字"), "完整流程不再每轮注入");
 		const text = context.text ?? "";
 		assert.ok(text.indexOf("【岗位契约】") < text.indexOf("【当前目标】"));
 		assert.ok(text.indexOf("【当前目标】") < text.indexOf("【当前在办】"));
 
-		// 零记录：段还在（有在办单），但不加履历摘要行、不带盘点口径。
+		// 零记录：段还在（有在办单），但不加履历摘要行、不带盘点指路。
 		const zero = buildPartnerTurnContext(partner.id, 505, { ...deps, workSummary: () => null });
 		assert.ok(!(zero.status ?? "").includes("近 10 单"), "零记录不加");
-		assert.ok(!(zero.status ?? "").includes("不打分"), "零记录不带盘点口径");
+		assert.ok(!(zero.status ?? "").includes("work_review"), "零记录不带盘点指路");
 		assert.match(zero.status ?? "", /【当前在办】/, "在办段照常");
 
 		// 清除目标：目标段消失，其余不变。

@@ -194,6 +194,9 @@ function toolFlowFromSteps(root, steps) {
   let chips = null;
   const groups = [];
   const segment = (text) => {
+    // 空白 say 不算一个气泡，也不切断组（2026-11-26 用户口径：两个气泡之间的
+    // 块都算一组）。现场路径同样只按"真的留下了气泡"才 breakGroup。
+    if (!String(text || "").trim()) return;
     if (chips) {
       chips.seal();
       chips = null;

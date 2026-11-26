@@ -12,7 +12,6 @@ import { send } from "./composer-send.js";
 import { el } from "./dom.js";
 import { chevSvg } from "./icons.js";
 import { request } from "./net.js";
-import { popAnimateIn, popAnimateOut } from "./pop-anim.js";
 import { formatTokenCount } from "./providers.js";
 import { currentRoute } from "./route.js";
 import { state } from "./state.js";
@@ -424,11 +423,18 @@ const CTX_SOURCE_LABEL = {
 let ctxPayload = null;
 let ctxCard = null;
 let ctxPinned = false;
-let ctxHideTimer = 0;
-/* 进出场动画（2026-11-25）：收起跑 140ms 才 hidden=true，这期间 hidden 还是 false。
- * 逻辑开合单记一份，代际号防"关到一半又被 hover 打开、旧回调晚到把新开的卡藏掉"。 */
-let seq = 0;
-let ctxCardShown = false;
+let ctxFocused = false;
+let ctxHovering = false;
+let ctxVisible = false;
+/* 渲染缓存（2026-11-26）：内容是「上一次拉回的 ctxPayload」，悬停只负责显隐，
+ * 同一份 payload 不重画 DOM。旧的写法每次指针进来都 rebuild 一遍进度条和 legend，
+ * 卡本身就抖；这也是用户说的「第二次不出现 / 卡」的温床。 */
+let ctxRenderedPayload = null;
+/* 悬停判定区（2026-11-26）：显示时量一次「环 + 卡」的并集外框，
+ * 之后 pointermove 只做纯算术，不再靠 enter/leave 计时器接力。 */
+let ctxRegion = null;
+const CTX_HIT_PAD_X = 5;
+const CTX_HIT_PAD_Y = 6;
 
 function ctxPct(used, windowSize) {
   return Math.min(100, Math.max(0, Math.round((used / windowSize) * 100)));
@@ -505,15 +511,8 @@ function placeCtxCard() {
   let left = ring.left + ring.width / 2 - box.width / 2;
   left = Math.min(Math.max(8, left), window.innerWidth - box.width - 8);
   let top = ring.top - box.height - gap;
-  // 卡在哪一侧决定透明桥接层贴哪条边（见 CSS 的 .ctx-card::before）：
-  // 默认向上弹，桥接在卡的下缘；翻到下方时桥接改贴上缘。
-  let side = "above";
   // 上面放不下就翻到下面；两端都越界时贴住上边
-  if (top < 8) {
-    top = Math.min(ring.bottom + gap, window.innerHeight - box.height - 8);
-    side = "below";
-  }
-  ctxCard.dataset.side = side;
+  if (top < 8) top = Math.min(ring.bottom + gap, window.innerHeight - box.height - 8);
   ctxCard.style.left = `${Math.round(left)}px`;
   ctxCard.style.top = `${Math.round(top)}px`;
 }
@@ -533,100 +532,144 @@ function ensureCtxCard() {
     <div class="ctx-bar" aria-hidden="true"><div class="ctx-bar-fill"></div></div>
     <ul class="ctx-legend"></ul>`;
   document.body.append(ctxCard);
-  // 指针移进卡里要「救回」而不是只清计时器：卡收起动画已经开跑、或收起计时
-  // 已到点时才进卡（人手慢一点就会这样），只清计时器不管用——卡会在指针下面
-  // 淡出消失，再回环上又弹出来，看起来就是闪烁（2026-11-25 用户报）。
-  ctxCard.addEventListener("pointerenter", keepCtxCardOpen);
-  ctxCard.addEventListener("pointerleave", scheduleCtxClose);
   return ctxCard;
 }
 
-function cancelCtxClose() {
-  if (ctxHideTimer) {
-    clearTimeout(ctxHideTimer);
-    ctxHideTimer = 0;
-  }
+/** 悬停判定区：环与卡的并集外框（2026-11-26）。卡在环上方时就是「卡 + 那 10px 缝 + 环」，
+ *  指针从环往上走进卡、在卡里挪、再回环，全程都在这一个框里，没有 enter/leave 接力。 */
+function measureCtxRegion() {
+  const ring = el.ctxRing.getBoundingClientRect();
+  const card = ctxCard.getBoundingClientRect();
+  return {
+    left: Math.min(ring.left, card.left) - CTX_HIT_PAD_X,
+    right: Math.max(ring.right, card.right) + CTX_HIT_PAD_X,
+    top: Math.min(ring.top, card.top) - CTX_HIT_PAD_Y,
+    bottom: Math.max(ring.bottom, card.bottom) + CTX_HIT_PAD_Y,
+  };
 }
 
-/** 指针落回「环 / 卡」这块悬停区：取消收起计时；已经在收起就重新打开。 */
-function keepCtxCardOpen() {
-  cancelCtxClose();
-  if (!ctxCardShown) openCtxCard(false);
+function ctxPointInside(x, y) {
+  const box = ctxRegion;
+  return Boolean(box) && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
 }
 
-function scheduleCtxClose() {
-  if (ctxPinned) return;
-  cancelCtxClose();
-  // 200ms 宽限：环只有 16px 宽，指针蹭出边界一点、或从环移向卡时都还在
-  // 「想继续看」的意图里，别一到 140ms 就起收起动画。
-  ctxHideTimer = setTimeout(() => closeCtxCard(), 200);
+/** 卡的真身只受三件事驱动：钉住 / 键盘焦点 / 指针在判定区内。
+ *  每次输入变化都按这三项重新结算一遍，没有计时器、没有异步收尾，
+ *  所以「闪一下 / 第二次不出来」这类状态卡死从结构上不存在。 */
+function syncCtxCard() {
+  if (ctxPinned || ctxFocused || ctxHovering) showCtxCard();
+  else hideCtxCard();
 }
 
-function openCtxCard(pin = false) {
+function showCtxCard() {
   if (!ctxPayload || ctxPayload.conv !== state.conversationId || el.ctxRing.hidden) return;
   ensureCtxCard();
-  cancelCtxClose();
-  renderCtxCard(ctxPayload);
-  seq += 1; // 让还在跑的关闭回调失效
-  const fresh = !ctxCardShown;
-  if (fresh) {
-    ctxCardShown = true;
+  // 同一份 payload 不重画：显隐只是 hidden 开关，悬停不进渲染路径
+  const payloadChanged = ctxRenderedPayload !== ctxPayload;
+  if (payloadChanged) {
+    renderCtxCard(ctxPayload);
+    ctxRenderedPayload = ctxPayload;
+  }
+  const wasHidden = !ctxVisible;
+  if (wasHidden) {
+    ctxVisible = true;
     ctxCard.hidden = false;
     el.ctxRing.setAttribute("aria-expanded", "true");
   }
-  // 显示之后才量得到高度，位置随即校正（已经开着时内容可能变了，照样重新对齐）
-  placeCtxCard();
-  // 入场只在「隐藏 → 显示」那一下播；hover 反复进出时已经开着就别重播
-  if (fresh) popAnimateIn(ctxCard);
-  if (pin) ctxPinned = true;
+  // 内容变了高度会变、刚显示时量不到位置：这两种情况才重新摆位 + 重量判定框
+  if (payloadChanged || wasHidden) {
+    placeCtxCard();
+    ctxRegion = measureCtxRegion();
+  }
 }
 
-function closeCtxCard(force = false) {
-  if (ctxPinned && !force) return;
-  cancelCtxClose();
-  ctxPinned = false;
-  // 已经关着 / 收起动画正在跑：别起第二遍（pointerleave + blur + 外点击会连着进来）
-  if (!ctxCard || !ctxCardShown) return;
-  ctxCardShown = false;
+function hideCtxCard() {
+  if (!ctxCard || !ctxVisible) return;
+  ctxVisible = false;
+  ctxRegion = null;
+  ctxCard.hidden = true;
   el.ctxRing.setAttribute("aria-expanded", "false");
-  const mine = ++seq;
-  popAnimateOut(ctxCard).then(() => {
-    if (mine !== seq) return; // 已被重新打开，别藏
-    ctxCard.hidden = true;
-  });
 }
 
 function toggleCtxCard() {
-  if (ctxCard && !ctxCard.hidden && ctxPinned) closeCtxCard(true);
-  else openCtxCard(true);
+  if (ctxPinned) {
+    // 再点一次 = 取消钉住并立即收：不等指针挪开（旧口径也是点了就收）
+    ctxPinned = false;
+    ctxFocused = false;
+    ctxHovering = false;
+    hideCtxCard();
+    el.ctxRing.blur();
+    return;
+  }
+  ctxPinned = true;
+  syncCtxCard();
+}
+
+function onCtxPointerMove(event) {
+  if (!ctxVisible || ctxPinned) return;
+  const inside = ctxPointInside(event.clientX, event.clientY);
+  if (inside === ctxHovering) return;
+  ctxHovering = inside;
+  syncCtxCard();
+}
+
+/* 外部点击 / Esc / 指针离开窗口：统一「三输入归零 + 立即收」。
+   这里的收起是同步的，没有动画收尾，点了就一定收得掉。 */
+function dismissCtxCard() {
+  ctxPinned = false;
+  ctxFocused = false;
+  ctxHovering = false;
+  hideCtxCard();
 }
 
 function mountCtxCard() {
+  ensureCtxCard(); // 提前建好空壳：第一次悬停只做 hidden 开关，不在指针帧里建 DOM
   el.ctxRing.setAttribute("tabindex", "0");
   el.ctxRing.setAttribute("role", "button");
   el.ctxRing.setAttribute("aria-haspopup", "dialog");
   el.ctxRing.setAttribute("aria-expanded", "false");
-  el.ctxRing.addEventListener("pointerenter", () => openCtxCard(false));
-  el.ctxRing.addEventListener("pointerleave", scheduleCtxClose);
-  el.ctxRing.addEventListener("focus", () => openCtxCard(false));
-  el.ctxRing.addEventListener("blur", scheduleCtxClose);
+  el.ctxRing.addEventListener("pointerenter", () => {
+    ctxHovering = true;
+    syncCtxCard();
+  });
+  el.ctxRing.addEventListener("focus", () => {
+    ctxFocused = true;
+    syncCtxCard();
+  });
+  el.ctxRing.addEventListener("blur", () => {
+    ctxFocused = false;
+    syncCtxCard();
+  });
   el.ctxRing.addEventListener("click", toggleCtxCard);
   el.ctxRing.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       toggleCtxCard();
     } else if (event.key === "Escape") {
-      closeCtxCard(true);
+      dismissCtxCard();
       el.ctxRing.blur();
     }
   });
+  document.addEventListener("pointermove", onCtxPointerMove);
   document.addEventListener("pointerdown", (event) => {
-    if (!ctxCard || ctxCard.hidden) return;
+    if (!ctxVisible) return;
     if (el.ctxRing.contains(event.target) || ctxCard.contains(event.target)) return;
-    closeCtxCard(true);
+    dismissCtxCard();
   });
-  window.addEventListener("resize", placeCtxCard);
-  window.addEventListener("scroll", placeCtxCard, true);
+  // 指针整个离开窗口：mouseleave 不冒泡，挂在 <html> 上收这一种情况
+  document.documentElement.addEventListener("pointerleave", () => {
+    if (!ctxVisible) return;
+    ctxHovering = false;
+    syncCtxCard();
+  });
+  // 只在 resize 时重新摆位：环在固定位置的 composer 里，页面纵向滚动不会带跑它；
+  // 旧版本用 capture 监听 scroll，聊天区自动滚动每帧都会触发一次量测（强制布局），
+  // 悬停时发卡会跟着掉帧（2026-11-26 性能收口）。
+  window.addEventListener("resize", () => {
+    if (!ctxVisible) return;
+    placeCtxCard();
+    ctxRegion = measureCtxRegion();
+  });
 }
 
 /**
@@ -643,7 +686,7 @@ async function syncCtxMeter(stillCurrent = () => true, retries = 1) {
   if (!convId || currentRoute() !== "chat") {
     el.ctxRing.hidden = true;
     ctxPayload = null;
-    closeCtxCard(true);
+    dismissCtxCard();
     return;
   }
   try {
@@ -659,7 +702,7 @@ async function syncCtxMeter(stillCurrent = () => true, retries = 1) {
       // 窗口本身读不到（mock / 未配置 / 模型目录缺失）：没有占比可画，维持旧口径整块隐藏。
       el.ctxRing.hidden = true;
       ctxPayload = null;
-      closeCtxCard(true);
+      dismissCtxCard();
       return;
     }
     const measured = typeof data.used === "number" && data.used > 0;
@@ -677,13 +720,24 @@ async function syncCtxMeter(stillCurrent = () => true, retries = 1) {
         ? `上下文已用 ${formatTokenCount(data.used)} / ${formatTokenCount(windowSize)}`
         : `上下文尚未统计（窗口 ${formatTokenCount(windowSize)}）`,
     );
-    if (ctxCard && !ctxCard.hidden) renderCtxCard(ctxPayload);
     // 阈值：<70% 中性灰；70–90% 警示；>90% 错误
     el.ctxRing.classList.toggle("warn", measured && pct >= 70 && pct <= 90);
     el.ctxRing.classList.toggle("danger", measured && pct > 90);
     el.ctxRing.classList.toggle("unmeasured", !measured);
     el.ctxRing.dataset.conv = convId;
     el.ctxRing.hidden = false;
+    // 渲染跟着数据走，不跟着悬停走（2026-11-26）：新数据一到就在后台画好，
+    // 悬停时只切 hidden；已经开着就按新高度重新摆位，指针在环上也能直接出卡。
+    if (ctxRenderedPayload !== ctxPayload) {
+      renderCtxCard(ctxPayload);
+      ctxRenderedPayload = ctxPayload;
+    }
+    if (ctxVisible) {
+      placeCtxCard();
+      ctxRegion = measureCtxRegion();
+    } else {
+      syncCtxCard();
+    }
   } catch {
     if (!stillCurrent() || state.conversationId !== convId) return;
     if (retries > 0) {
@@ -698,8 +752,8 @@ async function syncCtxMeter(stillCurrent = () => true, retries = 1) {
     if (el.ctxRing.dataset.conv === convId) return;
     el.ctxRing.hidden = true;
     ctxPayload = null;
-    closeCtxCard(true);
+    dismissCtxCard();
   }
 }
 
-export { CTX_C, CTX_R, FILECHANGE_TOOLS, KEY_NOTIFY, KEY_NOTIFY_TIMING, addError, addNotice, attachUsage, collectFileChangesFromSteps, diffStats, fileChangeCollector, hideChatError, maybeNotify, mountCtxCard, mountFileSummary, scrollToEnd, showChatError, syncCtxMeter };
+export { CTX_C, CTX_R, FILECHANGE_TOOLS, KEY_NOTIFY, KEY_NOTIFY_TIMING, addError, addNotice, attachUsage, collectFileChangesFromSteps, diffStats, dismissCtxCard, fileChangeCollector, hideChatError, maybeNotify, mountCtxCard, mountFileSummary, scrollToEnd, showChatError, syncCtxMeter };

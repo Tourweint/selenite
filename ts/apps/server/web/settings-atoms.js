@@ -80,18 +80,23 @@ function syncSegmented(root, { animate = true } = {}) {
   const buttonRect = active.getBoundingClientRect();
   // 面板隐藏时量出来全是 0：先不定位，等 ResizeObserver 在可见时再量
   if (!buttonRect.width || !buttonRect.height) return;
+  // rect 是视觉坐标：容器带 zoom（字号放大，见 style-04 的 --zoom-*）时已乘过一次，
+  // 直接写回 translate/width 会被 zoom 再乘一次，越靠右偏得越多（2026-11-26 修：
+  // 字体放大后「完全访问」那格胶囊跑到按钮外面）。用 rect/offsetWidth 求出有效缩放，
+  // 把量值折回容器本地 px 再写。
+  const scale = root.offsetWidth > 0 ? rootRect.width / root.offsetWidth : 1;
   // 绝对定位的 left/top 原点是 padding box，getBoundingClientRect 是 border box，
   // 所以减掉容器 border（clientLeft/clientTop），否则会差 1px。
-  const x = buttonRect.left - rootRect.left - root.clientLeft;
-  const y = buttonRect.top - rootRect.top - root.clientTop;
+  const x = (buttonRect.left - rootRect.left) / scale - root.clientLeft;
+  const y = (buttonRect.top - rootRect.top) / scale - root.clientTop;
   const first = !root.hasAttribute("data-plate");
   if (first || !animate) {
     // 首帧/无动画：先关过渡再写值，写完强制回流，然后恢复过渡（不会从 (0,0) 滑进来）
     plate.style.transition = "none";
   }
   plate.style.transform = `translate(${x}px, ${y}px)`;
-  plate.style.width = `${buttonRect.width}px`;
-  plate.style.height = `${buttonRect.height}px`;
+  plate.style.width = `${buttonRect.width / scale}px`;
+  plate.style.height = `${buttonRect.height / scale}px`;
   if (first || !animate) {
     void plate.offsetWidth;
     plate.style.transition = "";

@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+/**
+ * 注入 / 召回去重（2026-11-26）：自动注入记下真正渲染进上文的正文，recall 剔除已注入条目。
+ *
+ * 前半是纯函数的边界；后半走真记忆引擎 + 真 provider + 真工具，守"接线没漏"。
+ * 全程临时目录，不碰真实 .data；memtest 不该为这条单测被拉起（不需要 python）。
+ */
+
+const root = mkdtempSync(join(tmpdir(), "lifediary-skip-injected-"));
+process.env.MEMORY_DB_PATH = join(root, "memory.db");
+process.env.PARTNERS_DB_PATH = join(root, "partners.sqlite");
+process.env.PARTNER_HOMES_ROOT = join(root, "homes");
+process.env.AGENT_FLAGS_PATH = join(root, "agent-flags.json");
+process.env.MEMORY_ENABLED = "true";
+delete process.env.MEMORY_RECALL_SKIP_INJECTED;
+delete process.env.MEMORY_RECALL_KEYWORD_GATE;
+
+test("快照：记正文 / 空串清掉 / 按会话隔离", async () => {
+	const {
+		clearInjectedMemoryText,
+		injectedMemoryTextOf,
+		noteInjectedMemoryText,
+	} = await import("./memory-injected.ts");
+	clearInjectedMemoryText(1);
+	clearInjectedMemoryText(2);
+	assert.equal(injectedMemoryTextOf(1), "");
+	noteInjectedMemoryText(1, "<memory>甲</memory>");
+	assert.equal(injectedMemoryTextOf(1), "<memory>甲</memory>");
+	assert.equal(injectedMemoryTextOf(2), "");
+	noteInjectedMemoryText(1, "   ");
+	assert.equal(injectedMemoryTextOf(1), "", "空正文 = 清掉，不拿旧快照继续剔");
+});
+
+test("剔除：整条正文出现在注入文本里才剔；空注入不剔", async () => {
+	const { dropInjectedHits } = await import("./memory-injected.ts");
+	const hits = [
+		{ record: { content: "用户偏好：深夜写代码" } },
+		{ record: { content: "用户在修 教师职业道德 SPOC" } },
+	];
+	const injected = "【用户偏好】\n- 用户偏好：深夜写代码\n";
+	assert.deepEqual(
+		dropInjectedHits(hits, injected).map((hit) => hit.record.content),
+		["用户在修 教师职业道德 SPOC"],
+		"只有逐字包含的那条被剔",
+	);
+	assert.equal(dropInjectedHits(hits, "").length, 2, "没有注入快照 = 不打折");
+	// 注入侧会把换行压成空格；比对也按同一口径（否则跨行正文永远剔不掉）。
+	assert.equal(
+		dropInjectedHits([{ record: { content: "多行\n偏好" } }], "- 多行 偏好\n").length,
+		0,
+	);
+});
+
+test("接线：注入过的条目 recall 不再返回；清掉后恢复；开关关 = 旧行为", async () => {
+	const { memoryEngine, memoryRecallProvider } = await import("./agent/assist.ts");
+	assert.ok(memoryEngine, "记忆总闸开着应建出引擎");
+	const content = "用户偏好：深夜写代码，白天不要排会";
+	memoryEngine.remember({ kind: "preference", scope: { type: "global" }, content });
+
+	const { createTools } = await import("./tools.ts");
+	const tools = createTools({
+		memory: memoryEngine,
+		scopeOf: () => ({ type: "global" }),
+	});
+	const recall = tools.find((tool) => tool.name === "recall");
+	assert.ok(recall, "recall 应注册");
+	const run = async (query: string): Promise<{ count: number; message: string }> => {
+		const output = await recall.execute({ query, limit: 5 } as never, { conversationId: 1 } as never, {} as never);
+		const text = (output.output ?? [])
+			.map((item) => (item.type === "text" ? item.text : ""))
+			.join("");
+		const parsed = JSON.parse(text) as { data?: { count: number; message: string } };
+		return parsed.data ?? { count: -1, message: "" };
+	};
+
+	// 1) 没有注入快照：正常返回。
+	const plain = await run("深夜 写代码");
+	assert.equal(plain.count, 1);
+	assert.match(plain.message, /深夜写代码/);
+
+	// 2) provider 真渲染一次（走 recallContext + buildContext）：recall 只说"已在上下文"。
+	const entry = memoryRecallProvider({ conversationId: 1, userText: "深夜 写代码" });
+	assert.ok(entry && !Array.isArray(entry), "provider 应返回一条注入");
+	assert.match(entry.text, /深夜写代码/);
+	const skipped = await run("深夜 写代码");
+	assert.equal(skipped.count, 0);
+	assert.match(skipped.message, /已经在当前上下文里/);
+	// 注入行没有日期；被剔除的条目要把记录日期带回结果（否则模型答不了「什么时候说的」）。
+	assert.match(skipped.message, /记录日期：\d{4}-\d{2}-\d{2}/);
+
+	// 3) 回滚开关：不做剔除，回到旧行为。
+	process.env.MEMORY_RECALL_SKIP_INJECTED = "false";
+	try {
+		const legacy = await run("深夜 写代码");
+		assert.equal(legacy.count, 1);
+	} finally {
+		delete process.env.MEMORY_RECALL_SKIP_INJECTED;
+	}
+
+	// 4) 自动注入被清掉（下一轮为空）：快照清空，不再误剔。
+	const { clearInjectedMemoryText } = await import("./memory-injected.ts");
+	clearInjectedMemoryText(1);
+	const again = await run("深夜 写代码");
+	assert.equal(again.count, 1);
+});

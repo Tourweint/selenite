@@ -8,7 +8,7 @@
  */
 
 import { formatBranchOrigin } from "./branch.js";
-import { addError, addNotice, attachUsage, collectFileChangesFromSteps, mountFileSummary, scrollToEnd, syncCtxMeter } from "./chat-notice.js";
+import { addError, addNotice, attachUsage, collectFileChangesFromSteps, dismissCtxCard, mountFileSummary, scrollToEnd, syncCtxMeter } from "./chat-notice.js";
 import { clearChatProject, setChatWorkdir, syncChatProjectPill } from "./chat-project.js";
 import { addMessage, clearThread, syncEditEntry } from "./chat-thread.js";
 import { renderChats } from "./chats-list.js";
@@ -347,7 +347,11 @@ async function openChat(conversationId, { anchor = null, deep = false } = {}) {
   syncSideRowsCurrent();
   // 切会话先把上一会话的环藏掉（2026-11-13）：/context 回来之前旧数字停在
   // 新会话的角落里，看起来像"上下文没按这个会话加载"。同一会话重开不闪。
-  if (el.ctxRing.dataset.conv !== conversationId) el.ctxRing.hidden = true;
+  if (el.ctxRing.dataset.conv !== conversationId) {
+    el.ctxRing.hidden = true;
+    // 卡也要同步收起：上一会话的数字不能挂在新会话的屏幕上（2026-11-26）
+    dismissCtxCard();
+  }
   // seq 游标跟着会话走：切会话就是重新全量回读，游标归零（2026-11-04 seq 方案）。
   state.maxSeq = 0;
   renderChats();
@@ -526,6 +530,7 @@ function startNewChat(kind = "chief") {
   syncChatHeadAvatar(); // 新会话没有对手：头像整块收起
   el.ctxRing.hidden = true;
   delete el.ctxRing.dataset.conv;
+  dismissCtxCard();
   el.input.focus();
 }
 
