@@ -41,3 +41,5 @@
 @import url("./style-28-select.css");
 /* 布局调试描边（2026-11-24 开发工具）：只在 html.dev-box 下生效，默认无视觉。 */
 @import url("./style-29-dev-inspect.css");
+/* 原生截图报错弹层（2026-11-26）：完整错误原文 + 复制按钮。 */
+@import url("./style-30-snapshot-error.css");

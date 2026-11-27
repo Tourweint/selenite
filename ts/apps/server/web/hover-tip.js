@@ -31,6 +31,22 @@ const TIP_SHOW_DELAY_MS = 450;
 const POINTER_FOCUS_GUARD_MS = 600;
 const hoverTipState = { timer: 0, anchor: null, x: null, y: null, pointerDownAt: 0, pressedAnchor: null, nativeShown: false };
 
+/* 主对话页整页退役悬停提示（2026-11-26 用户拍板）：对话页的工具灰块在流式期间每帧
+ * 重渲染，胶囊弹出后锚点节点被替换摘掉，浏览器不再从脱链节点发 mouseout，
+ * 「鼠标挪走了胶囊还钉在屏上」就是这个链路。用户口径是删掉，不是修：
+ * #view-chat（对话页 + 输入区 + 会话地图 #chat-map，地图在 main 里面）内的任何元素
+ * 一律不弹 data-tip 小胶囊；title 也不再收编，原生 title 留给浏览器自己处理
+ * （点开详情看完整目标这条信息路径不变）。其他页面（侧栏 / 设置 / 任务 / 群聊）照旧。
+ *
+ * 例外（2026-11-26 用户追加）：顶栏「会话地图」「对话快捷设置」两颗纯图标按钮——
+ * 没有文字标签，不挂提示就认不出是干什么的。它们是静态节点、不参与流式重渲染，
+ * 不会踩上面那个脱链卡死的坑，故单独放行。 */
+const CHAT_TIP_ALLOWLIST = "#chat-map-btn, #chat-settings-btn";
+function tipSuppressed(target) {
+  if (target?.closest?.(CHAT_TIP_ALLOWLIST)) return false;
+  return Boolean(target?.closest?.("#view-chat"));
+}
+
 /** 原生 title → data-tip（一次性收编）。
  *  - 手写的 data-tip 优先：title 只删不加，别覆盖更长的解释（分区头就是这种形状）。
  *  - 从 title 自动收编的提示打 `data-tip-auto` 标记：之后 JS 再改 `.title`
@@ -38,6 +54,8 @@ const hoverTipState = { timer: 0, anchor: null, x: null, y: null, pointerDownAt:
  *  - 空 title（如发送键在空闲时 `title=""`）只清不建，避免留下一个空签。 */
 function adoptTitleTip(node) {
   if (!node || typeof node.getAttribute !== "function" || !node.hasAttribute("title")) return false;
+  // 主对话页不收编：原生 title 原样留在元素上（hover-tip 系统整页退役，见 tipSuppressed）
+  if (tipSuppressed(node)) return false;
   const title = (node.getAttribute("title") || "").trim();
   const authored = node.hasAttribute("data-tip") && node.dataset.tipAuto !== "1";
   if (title && !authored) {
@@ -199,7 +217,8 @@ function showHoverTip(target) {
 
 document.addEventListener("mouseover", (event) => {
   // 先把这一支上最近的原生 title 收编：浏览器默认小框和浮签不能同时出现
-  adoptTitleTip(event.target.closest?.("[title]"));
+  // （主对话页不收编：title 原样留给浏览器默认小框，页内也不弹浮签）
+  if (!tipSuppressed(event.target)) adoptTitleTip(event.target.closest?.("[title]"));
   // 指针已经离开「刚点过」的元素：解除抑制，回到普通悬停
   const pressed = hoverTipState.pressedAnchor;
   if (pressed && (!pressed.isConnected || !pressed.contains(event.target))) {
@@ -207,6 +226,13 @@ document.addEventListener("mouseover", (event) => {
   }
   const target = event.target.closest?.("[data-tip]");
   if (!target) return;
+  // 主对话页整页退役：连计时器都不起，已经挂着的也顺手收掉
+  if (tipSuppressed(target)) {
+    clearTimeout(hoverTipState.timer);
+    hoverTipState.timer = 0;
+    hideHoverTip();
+    return;
+  }
   // 同一元素里从一段文字挪到另一段时也更新落点，提示才不会停在进入元素时的位置
   hoverTipState.x = event.clientX;
   hoverTipState.y = event.clientY;
@@ -246,9 +272,10 @@ document.addEventListener("contextmenu", hideHoverTip);
 // 键盘可达：Tab 聚焦立即出（不等延迟），移走即收。
 // 鼠标/触屏点出来的焦点不走这条，判据是刚发生过 pointerdown。
 document.addEventListener("focusin", (event) => {
-  adoptTitleTip(event.target.closest?.("[title]"));
+  if (!tipSuppressed(event.target)) adoptTitleTip(event.target.closest?.("[title]"));
   if (Date.now() - hoverTipState.pointerDownAt < POINTER_FOCUS_GUARD_MS) return;
   const target = event.target.closest?.("[data-tip]");
+  if (tipSuppressed(target)) return;
   if (target && target !== hoverTipState.anchor) {
     // 键盘聚焦没有鼠标落点，别沿用上一次悬停的位置
     hoverTipState.x = null;
@@ -332,18 +359,39 @@ function setModelPillLabel(text) {
 function updateModelPill(catalog = state.modelCatalog) {
   if (!el.modelPillLabel) return;
   setModelPillLabel(modelLabel(catalog));
-  if (el.modelPill) {
-    // 2026-11-14：全站悬停提示统一走 data-tip；这里仍写 title 会被收编器转过去，
-    // 但直接写 data-tip 更明确，也不再依赖收编时序。
-    if (catalog && catalog.current) {
-      el.modelPill.setAttribute(
-        "data-tip",
-        `当前：${modelFullLabel(catalog)} · 思考强度：${THINKING_LABELS[currentThinking()] || "关"}（点击切换，下一轮生效）`,
-      );
-    } else {
-      el.modelPill.setAttribute("data-tip", "还没有可用的模型");
-    }
+  updatePillThink(catalog);
+}
+
+/** pill 上的思考强度小字（2026-11-26）：当前会话的档 + 该模型支持域。
+ *  - 当前档优先读目录里的 `thinking`（服务端说的实际值），没有才退回 localStorage；
+ *  - 档位列表优先读目录级 `thinkingLevels`，没有才按当前模型行找；
+ *  - 支持域 < 2 档（含空）不显示：没什么可调的，不摆装饰。
+ *  改档路径 chooseCurrentThinking 会先把 state.modelCatalog.thinking 同步成落地值再调
+ *  updateModelPill，否则这里会读到目录里的旧档。 */
+function updatePillThink(catalog = state.modelCatalog) {
+  const node = el.modelPillThink;
+  const level = typeof catalog?.thinking === "string" ? catalog.thinking : currentThinking();
+  const model = findCatalogModel(catalog, catalog?.current);
+  const levels =
+    Array.isArray(catalog?.thinkingLevels) && catalog.thinkingLevels.length
+      ? catalog.thinkingLevels
+      : model && Array.isArray(model.thinkingLevels)
+        ? model.thinkingLevels
+        : [];
+  const show = levels.length >= 2;
+  if (node) {
+    // 分隔符进文本（· 低）：innerText 读得到，也省一层伪元素；不占 pill 的额外高度
+    node.textContent = show ? `· ${THINKING_LABELS[level] || level}` : "";
+    node.hidden = !show;
   }
+  // pill 的可读名带上模型名与思考档（主对话页的 data-tip 悬停提示已整体退役，
+  // 这里只写 aria-label，保留原来「切换模型」这个动作语义）
+  el.modelPill?.setAttribute(
+    "aria-label",
+    show
+      ? `切换模型（下一轮生效）：${modelLabel(catalog)} · ${THINKING_LABELS[level] || level}`
+      : `切换模型（下一轮生效）：${modelLabel(catalog)}`,
+  );
 }
 
 async function refreshModelPill(chatId = state.conversationId || "") {
@@ -563,10 +611,8 @@ function thinkingFoot(catalog, menu) {
   const label = document.createElement("span");
   label.className = "think-foot-label";
   label.textContent = "思考强度";
-  label.setAttribute(
-    "data-tip",
-    "只作用于当前会话：关 = 直接答；低 / 中 / 高 = 让模型多想几步。改完下一轮生效。",
-  );
+  // 不枚举档位（2026-11-26 补 max 后档数会变，写死「低 / 中 / 高」就是说谎）
+  label.setAttribute("data-tip", "只作用于当前会话：关 = 直接答；档位越高想得越多。改完下一轮生效。");
 
   const { slider } = createThinkingSlider({
     levels,
@@ -720,10 +766,16 @@ async function chooseModel(provider, modelId, levels, { keepOpen = false, menu =
   }
 }
 
-/** 当前模型换档：菜单不关，选中态就地刷新；pill 的悬停文案跟着改（别停在旧档位） */
+/** 当前模型换档：菜单不关，选中态就地刷新；pill 的模型名 / 思考档跟着改。
+ *  setThinkingLevel 先写 localStorage、/mode 回来若被 clamp 还会再改一次，所以这里
+ *  把目录里的 `thinking` 也同步成落地值——否则 updatePillThink 读到目录里的旧档，
+ *  pill 会停在换档前的档位（目录下一次现拉才会覆盖它）。 */
 async function chooseCurrentThinking(level) {
   if (level === currentThinking()) return;
   await setThinkingLevel(level);
+  if (state.modelCatalog) {
+    state.modelCatalog = { ...state.modelCatalog, thinking: currentThinking() };
+  }
   updateModelPill();
 }
 

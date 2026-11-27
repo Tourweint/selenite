@@ -219,8 +219,8 @@ export function createChip(spec, hooks = {}) {
   chip.setAttribute("aria-expanded", "false");
   // 块上只写"干了哪类事"（读取 / 执行 / 思考…），具体命令和路径不进正文：
   // 一条命令一个长目标会把块撑到 200px，十几个就铺满屏（2026-11-19 用户口径）。
-  // 完整目标留在这里的 title 和点开后的详情里，两处都不占版面。
-  chip.title = `${spec.verb || ""}${spec.target ? ` · ${spec.target}` : ""}`;
+  // 2026-11-26 主对话页悬停提示整页退役：不再写 title（原生浮框也不许漏回来），
+  // 完整目标只在点开后的详情里。
 
   const icon = el("span", "tchip-icon");
   icon.innerHTML = spec.iconSvg || "";
@@ -449,7 +449,6 @@ export function createToolChips(host, options = {}) {
   tail.setAttribute("aria-label", "工作步骤操作");
   const collapse = el("button", "tchip-tail-collapse");
   collapse.type = "button";
-  collapse.title = "收起这一轮";
   collapse.setAttribute("aria-label", "收起这一轮");
   collapse.innerHTML = chevSvg("chev");
   const pager = el("button", "tchip-tail-more");
@@ -491,7 +490,6 @@ export function createToolChips(host, options = {}) {
     if (more) more.textContent = pager.textContent;
     const collapseGhost = pagerGhost.querySelector(".tchip-tail-collapse");
     if (collapseGhost) collapseGhost.hidden = collapse.hidden;
-    pagerGhost.title = pager.title;
   };
   /**
    * 行尾左格「+N」的数字与显隐。数字一变就弹一下（180ms 小弹跳）——
@@ -509,7 +507,6 @@ export function createToolChips(host, options = {}) {
     pager.dataset.mode = "more";
     const changed = next !== pagerCount;
     pager.textContent = `+${next}`;
-    pager.title = `还有 ${next} 步，点开下一批（每次 ${CHIP_PAGE} 步）`;
     pager.setAttribute("aria-label", `还有 ${next} 步，展开下一批`);
     pagerCount = next;
     syncGhostPager();
@@ -530,7 +527,6 @@ export function createToolChips(host, options = {}) {
     pager.hidden = false;
     pager.dataset.mode = "collapse";
     pager.textContent = "收起";
-    pager.title = "收起这一轮";
     pager.setAttribute("aria-label", "收起这一轮");
     pagerCount = 0;
     syncGhostPager();
@@ -1077,13 +1073,11 @@ export function createToolChips(host, options = {}) {
         collapse.hidden = false;
         pager.dataset.mode = "more";
         pager.textContent = `+${chips.length}`;
-        pager.title = `还有 ${chips.length} 步，点开下一批（每次 ${CHIP_PAGE} 步）`;
         pager.setAttribute("aria-label", `还有 ${chips.length} 步，展开下一批`);
         const wide = tail.getBoundingClientRect().width + gap;
         // 不收起的形态：左格写「收起」、右格箭头退场（整块一个入口）。
         collapse.hidden = true;
         pager.textContent = "收起";
-        pager.title = "收起这一轮";
         pager.setAttribute("aria-label", "收起这一轮");
         const narrow = tail.getBoundingClientRect().width + gap;
         return { wide, narrow };
@@ -1268,8 +1262,6 @@ export function createToolChips(host, options = {}) {
       // 派活行要随进度帧改标签/状态：块自己带三个小口子，不把整个 spec 暴露给调用方。
       chip.__setTarget = (text) => {
         record.target = text;
-        // 目标不再画在块上，只更新悬停提示（宽度不变，不必重排）。
-        chip.title = `${record.verb || ""}${text ? ` · ${text}` : ""}`;
       };
       chip.__setState = (state) => {
         record.state = state;

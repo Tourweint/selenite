@@ -164,7 +164,6 @@ function mountFileSummary(root, files) {
     const path = document.createElement("span");
     path.className = "fsum-path";
     path.textContent = file.path;
-    path.title = file.path;
     row.append(path);
     if (file.add > 0) {
       const add = document.createElement("i");
@@ -257,12 +256,11 @@ function showChatError({ message, detail = "", retryable = false, retryPayload =
 
   const actions = document.createElement("div");
   actions.className = "chat-error-actions";
-  const button = (label, title, onClick) => {
+  const button = (label, onClick) => {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "ghost chat-error-btn";
     b.textContent = label;
-    b.title = title;
     b.addEventListener("click", onClick);
     actions.append(b);
     return b;
@@ -270,7 +268,7 @@ function showChatError({ message, detail = "", retryable = false, retryPayload =
 
   // 详情才进小窗（ZCode 的理由：内嵌展开会把消息区撑高、滚动跳动）
   if (detail) {
-    button("详情", "查看脱敏后的错误细节", () => {
+    button("详情", () => {
       openModal("错误详情", (body) => {
         const pre = document.createElement("pre");
         pre.className = "chat-error-detail";
@@ -280,7 +278,7 @@ function showChatError({ message, detail = "", retryable = false, retryPayload =
     });
   }
   if (detail || message) {
-    button("复制", "复制这条报错（已脱敏），方便贴给别人看", async () => {
+    button("复制", async () => {
       const full = detail ? `${message}\n\n${detail}` : message;
       try {
         await navigator.clipboard.writeText(full);
@@ -291,7 +289,7 @@ function showChatError({ message, detail = "", retryable = false, retryPayload =
     });
   }
   if (retryable) {
-    button("重试", "重新发送上一条消息", () => {
+    button("重试", () => {
       hideChatError();
       void send(retryPayload ?? state.lastUserText);
     });
@@ -430,8 +428,12 @@ let ctxVisible = false;
  * 同一份 payload 不重画 DOM。旧的写法每次指针进来都 rebuild 一遍进度条和 legend，
  * 卡本身就抖；这也是用户说的「第二次不出现 / 卡」的温床。 */
 let ctxRenderedPayload = null;
-/* 悬停判定区（2026-11-26）：显示时量一次「环 + 卡」的并集外框，
- * 之后 pointermove 只做纯算术，不再靠 enter/leave 计时器接力。 */
+/* 悬停判定区（2026-11-26）：显示时量三个盒子（环盒 / 卡盒 / 缝隙盒），
+ * 之后 pointermove 只做纯算术，不再靠 enter/leave 计时器接力。
+ * 不能用一个并集外框：卡宽 320、以环为中心水平居中，环右侧的模型 pill 落在卡的
+ * 横向范围里，指针右移时在环的纵向带上仍被判成「在区内」，卡就不收。
+ * 三个盒子各管一块：环盒只外扩一点；卡盒就是卡本身；缝隙盒只补卡与环之间那条
+ * 10px 竖缝，绝不向下延伸到环的纵向带，所以 pill 不在任何盒子里。 */
 let ctxRegion = null;
 const CTX_HIT_PAD_X = 5;
 const CTX_HIT_PAD_Y = 6;
@@ -535,22 +537,46 @@ function ensureCtxCard() {
   return ctxCard;
 }
 
-/** 悬停判定区：环与卡的并集外框（2026-11-26）。卡在环上方时就是「卡 + 那 10px 缝 + 环」，
- *  指针从环往上走进卡、在卡里挪、再回环，全程都在这一个框里，没有 enter/leave 接力。 */
+/** 悬停判定区：三个盒子，命中任一即「在区内」（2026-11-26）。
+ *  1) 环盒：#ctx-ring 的 rect 左右各外扩 CTX_HIT_PAD_X、上下各外扩 CTX_HIT_PAD_Y
+ *     （与 .ctx-ring::before 的命中区同尺寸）；
+ *  2) 卡盒：.ctx-card 的 border box，不外扩；
+ *  3) 缝隙盒：只覆盖卡与环之间那 10px 视觉缝。卡在环上方时是 [卡.bottom, 环盒.top]，
+ *     卡翻到下方时反过来是 [环盒.bottom, 卡.top]；横向取卡盒与环盒的并集。
+ *     卡与环贴住/重叠时 top >= bottom，退化成空缝，直接不收录。
+ *  缝隙盒刻意不覆盖环的纵向带：模型 pill 就在环右侧，一旦把那段补进来，指针右移到
+ *  pill 上又会被判成「在区内」。 */
 function measureCtxRegion() {
-  const ring = el.ctxRing.getBoundingClientRect();
-  const card = ctxCard.getBoundingClientRect();
-  return {
-    left: Math.min(ring.left, card.left) - CTX_HIT_PAD_X,
-    right: Math.max(ring.right, card.right) + CTX_HIT_PAD_X,
-    top: Math.min(ring.top, card.top) - CTX_HIT_PAD_Y,
-    bottom: Math.max(ring.bottom, card.bottom) + CTX_HIT_PAD_Y,
+  const ringRect = el.ctxRing.getBoundingClientRect();
+  const cardRect = ctxCard.getBoundingClientRect();
+  const ring = {
+    left: ringRect.left - CTX_HIT_PAD_X,
+    right: ringRect.right + CTX_HIT_PAD_X,
+    top: ringRect.top - CTX_HIT_PAD_Y,
+    bottom: ringRect.bottom + CTX_HIT_PAD_Y,
   };
+  const card = {
+    left: cardRect.left,
+    right: cardRect.right,
+    top: cardRect.top,
+    bottom: cardRect.bottom,
+  };
+  const boxes = [ring, card];
+  const cardAbove = card.bottom <= ringRect.top;
+  const gap = {
+    left: Math.min(card.left, ring.left),
+    right: Math.max(card.right, ring.right),
+    top: cardAbove ? card.bottom : ring.bottom,
+    bottom: cardAbove ? ring.top : card.top,
+  };
+  if (gap.top < gap.bottom) boxes.push(gap);
+  return boxes;
 }
 
 function ctxPointInside(x, y) {
-  const box = ctxRegion;
-  return Boolean(box) && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+  const boxes = ctxRegion;
+  if (!Array.isArray(boxes)) return false;
+  return boxes.some((box) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom);
 }
 
 /** 卡的真身只受三件事驱动：钉住 / 键盘焦点 / 指针在判定区内。

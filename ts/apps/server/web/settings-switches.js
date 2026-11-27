@@ -819,13 +819,7 @@ function renderFlagRows(card, flags, groups) {
     ...ALWAYS_ON_PLUGINS.map((flag) => [flag.key, flag]),
   ]);
   for (const flag of visible) rememberOnChoice(flag.key, flag.effectiveValue ?? flag.value, flag);
-  // 数字型（如目标续跑轮数）没有开 / 关：不进「N 个开关」和两处开 / 关计数，单列一句（2026-11-25 返工）。
-  const numeric = visible.filter((flag) => isNumberFlag(flag));
-  const counted = visible.filter((flag) => !isNumberFlag(flag));
-  const defaultOff = counted.filter((flag) => flag.defaultValue === "false").length;
-  const currentOff = counted.filter((flag) => (flag.effectiveValue ?? flag.value) === "false").length;
-  const lockedCount = visible.filter((flag) => flag.lockedBy).length;
-  // 页首：搜索框 + 一行计数（2026-11-24）。搜索只过滤开关卡、输入即筛选，
+  // 页首只留搜索框（2026-11-26 去掉统计行）。搜索只过滤开关卡、输入即筛选，
   // 查询串不持久化；「工具与命令」由独立模块异步画，插好后会再跑一次同一套过滤。
   card.insertAdjacentHTML(
     "beforeend",
@@ -833,12 +827,9 @@ function renderFlagRows(card, flags, groups) {
       <label class="mem-a-search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         <input id="flags-search" type="search" spellcheck="false"
-          placeholder="搜索插件 / 开关（名字、说明、key、分组、前置与子插件）" aria-label="搜索插件与开关"
+          placeholder="搜索插件 / 开关" aria-label="搜索插件与开关"
           value="${attr(flagQuery)}" />
       </label>
-    </div>
-    <div class="flag-intro">
-      <span class="flag-intro-count">${counted.length} 个开关${numeric.length ? ` · 另有 ${numeric.length} 项是数字` : ""} · ${counted.length - defaultOff} 默认开 / ${defaultOff} 默认关 · 当前 ${counted.length - currentOff} 开 / ${currentOff} 关${lockedCount ? ` · ${lockedCount} 个随总闸关闭` : ""}</span>
     </div>
     <div class="set-hint flag-search-empty" data-flags-empty hidden>没有匹配的插件</div>`,
   );
@@ -885,10 +876,6 @@ function renderFlagRows(card, flags, groups) {
     if (rest.length) paintGroup("其他", "还没归组的开关；先按原样列出来，等下次整理。", rest);
   }
   paintGroup("始终开启", "这些不是开关，是固定行为；卡片只解释它是什么、为什么不给关。", ALWAYS_ON_PLUGINS);
-  card.insertAdjacentHTML(
-    "beforeend",
-    `<div class="flag-foot">带「系统核心」的开关由服务端环境配置兜底，其余是普通功能插件；密钥 / 路径 / 令牌类 env 刻意不上面板——那些是部署配置，不是日常开关，要改请走 .env。</div>`,
-  );
   wireFlagControls(card);
   // 卡内设置（2026-11-25）：事件委托挂在容器上，只挂一次；展开 / 收起都在 plugin-settings.js。
   wirePluginSettings(card);

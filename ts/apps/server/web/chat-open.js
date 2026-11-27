@@ -40,13 +40,11 @@ function renderBranchOrigin(origin) {
   if (!formatted) {
     originBar.hidden = true;
     originBar.replaceChildren();
-    originBar.removeAttribute("title");
     originBar.onclick = null;
     return;
   }
   // textContent：来源标题来自用户命名，绝不拼 HTML
   originBar.textContent = formatted.text;
-  originBar.title = "回到原会话";
   originBar.hidden = false;
   originBar.onclick = () => {
     if (formatted.source && formatted.source !== state.conversationId) {

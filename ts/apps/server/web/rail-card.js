@@ -17,6 +17,7 @@ import { toggleModelMenu } from "./hover-tip.js";
 import { renderRoster } from "./partner-roster.js";
 import { openChiefChat, rosterDomain } from "./partners-status.js";
 import { closeProjectMenu, ensureProjectMenuOpen, placeRailMenu } from "./project-modal.js";
+import { paintCurrentPill } from "./roster-pill.js";
 import { go } from "./route.js";
 import { closeChatSettings, toggleChatSettings } from "./settings-drawer.js";
 import { state } from "./state.js";
@@ -53,12 +54,37 @@ function closeRailCards() {
   if (menu) closePopover(menu, trigger);
 }
 
+/** 路由切换时收卡（route.js 专用）：指针/焦点还在执事或群组卡上就先不收——
+ *  用户点了卡里的另一位，卡要留在原地让绿色选中块滑过去，指针离开时 pointerleave
+ *  自己会收。以前一律 closeRailCards()：点另一位时卡有时立刻消失（路由落定）、
+ *  有时不消失（打开失败/同一目标），留下的卡还挂着旧选中（2026-11-26 用户报）。 */
+function closeRailCardsForRoute() {
+  const menu = railHover.menu;
+  const held =
+    (menu === el.railPartnersMenu || menu === el.railGroupsMenu) &&
+    popoverOpen(menu) &&
+    (menu.matches(":hover") || menu.contains(document.activeElement));
+  if (held) return;
+  closeRailCards();
+}
+
+/** 执事/群组悬停卡的选中块重画：传 menu 只画这一张（刚打开）；不传画所有开着的卡
+    （路由同步后）。隐藏的卡不画——offsetTop 量出来是 0，等打开时会重画。 */
+function paintRailCurrentPills(menu = null) {
+  for (const target of menu ? [menu] : [el.railPartnersMenu, el.railGroupsMenu]) {
+    if (!target || !popoverOpen(target)) continue;
+    for (const list of target.querySelectorAll(".roster")) paintCurrentPill(list);
+  }
+}
+
 function railCardShow(btn, menu, build) {
   // 已开着（比如点击刚打开、悬停定时又到点）就不再重放动画
   if (popoverOpen(menu)) return;
   build();
   openPopover(menu, btn);
   placeRailMenu(menu, btn);
+  // 行布局要等卡片可见才量得到；开完后补一次选中块（新列表第一帧直接落位）
+  paintRailCurrentPills(menu);
 }
 
 function scheduleRailCard(btn, menu, build, show) {
@@ -360,4 +386,4 @@ el.chatSettingsBtn?.addEventListener("click", () => void toggleChatSettings());
 el.chatSettingsOverlay?.addEventListener("click", () => closeChatSettings());
 el.groupSettingsOverlay?.addEventListener("click", () => closeGroupSettingsDrawer());
 
-export { RAIL_HOVER_CLOSE_MS, RAIL_HOVER_OPEN_MS, attachRailCard, closeRailCards, railCardFoot, railCardShow, railChatsShow, railGroupsShow, railHover, railHoverArmed, railPartnersShow, railProjectShow, renderRailChatsCard, renderRailChiefCard, renderRailGroupsCard, renderRailPartnersCard, scheduleRailCard, scheduleRailCardClose, toggleRailCard };
+export { RAIL_HOVER_CLOSE_MS, RAIL_HOVER_OPEN_MS, attachRailCard, closeRailCards, closeRailCardsForRoute, paintRailCurrentPills, railCardFoot, railCardShow, railChatsShow, railGroupsShow, railHover, railHoverArmed, railPartnersShow, railProjectShow, renderRailChatsCard, renderRailChiefCard, renderRailGroupsCard, renderRailPartnersCard, scheduleRailCard, scheduleRailCardClose, toggleRailCard };

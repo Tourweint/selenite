@@ -23,21 +23,23 @@
 }
 
 /* 主工作区（2026-11-16）：不是项目，单独一块放在列表最上面。
-   之前用户「看不到它在哪里」——这里给名字 + 路径，点它去更换目录。 */
+   2026-11-26 收小：原来是带描边/底色的三行小卡，套在弹层卡里就是「卡里套卡」；
+   改成单行（标签 + 名字 + 路径），高度 92 → 30，路径占剩余宽度、超长省略。 */
 .proj-ws {
-  display: flex; flex-direction: column; gap: 2px;
-  width: 100%; margin: 0 0 6px;
-  padding: 8px 10px;
-  border: 1px solid var(--card-border); border-radius: var(--r-sm);
-  background: var(--surface-low);
+  display: flex; align-items: center; gap: 8px;
+  width: 100%; height: 30px; margin: 0 0 6px;
+  padding: 0 10px;
+  border: 0; border-radius: var(--r-sm);
+  background: transparent;
   color: var(--text); text-align: left; cursor: pointer;
 }
 .proj-ws:hover { background: var(--card-high); }
 .proj-ws:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
-.proj-ws-label { font-size: 10.5px; color: var(--text-3); }
-.proj-ws-name { font-size: 13px; font-weight: 600; }
-.proj-ws-path {
-  min-width: 0; font-size: 11px; color: var(--text-3);
+.proj-ws-tag { flex: none; font-size: 10.5px; color: var(--text-3); }
+.proj-ws-title { flex: none; font-size: 13px; font-weight: 600; }
+.proj-ws[aria-current="true"] .proj-ws-title { color: var(--accent); }
+.proj-ws-dir {
+  flex: 1; min-width: 0; font-size: 11px; color: var(--text-3);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
@@ -48,9 +50,17 @@
   background: transparent; color: var(--text);
   font-size: 13px; text-align: left;
 }
-/* 2026-11-06 总览化：行是只读信息（.is-static），只有底部入口行还保留 hover 反馈 */
+/* 2026-11-06 总览化；2026-11-26 起行可点 = 切换当前项目，行尾文件钮仍是独立动作。
+   hover 用 --card-high：弹层底就是 --card，原来的 --surface-low 和它同色（浅色主题），
+   行悬停看不出任何反馈。 */
 .proj-item.is-static { cursor: default; }
-.proj-item:not(.is-static):hover { background: var(--surface-low); }
+.proj-item:not(.is-static) { cursor: pointer; }
+.proj-item:not(.is-static):hover:not([aria-current="true"]) { background: var(--card-high); }
+.proj-item:not(.is-static):focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+.proj-item[aria-current="true"] {
+  background: var(--accent-soft); color: var(--accent);
+}
+.proj-item[aria-current="true"] .proj-tag { border-color: var(--accent-line); color: var(--accent); }
 .proj-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 项目弹层图标：工作区与项目同一种文件夹，槽位定宽让文字轴线整齐 */
 .proj-ico {
@@ -166,6 +176,68 @@
 /* 悬停卡里的清单让卡片整体滚动（2026-11-13）：.roster 自带的 220px 限高
    是给展开态侧栏的分区体用的，卡内不限——外层 .proj-pop 管滚动。 */
 .proj-pop .roster { max-height: none; overflow: visible; }
+
+/* 执事/项目列表的绿色选中块（2026-11-26）：收起轨道的执事卡、展开侧栏的
+   #partner-roster 与 #proj-list 共用一块可在行间滑动的高亮（位置由
+   roster-pill.js 写 --sel-y/h）；行的 hover 仍是普通浅底，不做跟鼠标的灰块。 */
+.proj-pop .roster,
+#partner-roster,
+#proj-list { position: relative; }
+.proj-pop .roster::before,
+#partner-roster::before,
+#proj-list::before {
+  content: "";
+  position: absolute; left: 0; right: 0; top: 0;
+  height: var(--sel-h, 38px);
+  border-radius: var(--r-full);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+  transform: translateY(var(--sel-y, 0));
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    /* 默认不过冲（2026-11-27）：列表是 overflow-y:auto 的滚动容器（#partner-roster /
+       #proj-list 都限高 220），贴边时过冲会被裁掉。目标行在移动方向上还有余量时，
+       JS 会加 .is-current-spring 换成下面的弹簧曲线；没有余量就用这条快速减速、刚好停住。 */
+    transform 300ms cubic-bezier(.22, 1, .36, 1),
+    height 200ms var(--ease-standard),
+    opacity 120ms var(--ease-standard);
+}
+/* 有余量才弹：旧弹簧曲线，峰值约 9.8% 过冲；roster-pill.js 先算目标行在移动方向
+   上的可见余量，够盖住这次过冲才加这个类，贴顶/贴底/卡底入口上方一律不弹。 */
+.proj-pop .roster.is-current-spring::before,
+#partner-roster.is-current-spring::before,
+#proj-list.is-current-spring::before {
+  transition:
+    transform 320ms cubic-bezier(.34, 1.56, .64, 1),
+    height 200ms var(--ease-standard),
+    opacity 120ms var(--ease-standard);
+}
+.proj-pop .roster.is-current-visible::before,
+#partner-roster.is-current-visible::before,
+#proj-list.is-current-visible::before { opacity: 1; }
+.proj-pop .roster.is-current-instant::before,
+#partner-roster.is-current-instant::before,
+#proj-list.is-current-instant::before { transition: opacity 120ms var(--ease-standard); }
+.proj-pop .roster > .side-item,
+#partner-roster > .side-item,
+#proj-list > .side-item { position: relative; z-index: 1; }
+/* 当前行的强调底交给选中块画（行自己不再铺第二层）；文字/字重仍按 aria-current。 */
+.proj-pop .roster > .side-item[aria-current="true"],
+#partner-roster > .side-item[aria-current="true"],
+#proj-list > .side-item[aria-current="true"] { background: transparent; box-shadow: none; }
+.proj-pop .roster > .side-item:hover:not([aria-current="true"]) { background: var(--card-high); }
+@media (prefers-reduced-motion: reduce) {
+  .proj-pop .roster::before,
+  .proj-pop .roster.is-current-spring::before,
+  .proj-pop .roster.is-current-instant::before,
+  #partner-roster::before,
+  #partner-roster.is-current-spring::before,
+  #partner-roster.is-current-instant::before,
+  #proj-list::before,
+  #proj-list.is-current-spring::before,
+  #proj-list.is-current-instant::before { transition: opacity 80ms linear; }
+}
 
 /* ── 通用模态弹窗（2026-11-05 F1，ZCode 规格）────────────
    遮罩 .6 / 暗色 .7 + 2px 背景模糊；面板 420 上限、16 圆角、1px 卡边框、

@@ -178,6 +178,9 @@ mark {
 .row-control { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; }
 
 .divider { height: 1px; margin: 0 16px; background: var(--divider); }
+/* 本机页「开机自启 / APP 名称」之间那条线：11-25 主题收口后 --divider 变深，这里单独调浅，
+   用 opacity 而非写死色值，深浅主题都跟着变（2026-11-26）。 */
+.divider-soft { opacity: 0.45; }
 
 /* 分段控件 */
 .segmented {

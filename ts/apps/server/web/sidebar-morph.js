@@ -148,6 +148,25 @@ function settle() {
 }
 
 /**
+ * 图标的「固有」颜色 / 有效透明度：暂时摘掉飞行写进去的内联样式再读，读完原样放回。
+ * 收起方向要用它当终点；反向切换时内外两侧都可能挂着上一轮的内联值。
+ * 调用点已经先把该图标的过渡压成 none，摘/放不会画出中间态。
+ */
+function naturalRailStyle(rail, button) {
+  const color = rail.style.color;
+  const opacity = rail.style.opacity;
+  const buttonOpacity = button ? button.style.opacity : "";
+  rail.style.color = "";
+  rail.style.opacity = "";
+  if (button) button.style.opacity = "";
+  const out = { color: getComputedStyle(rail).color, opacity: effectiveOpacity(rail) };
+  rail.style.color = color;
+  rail.style.opacity = opacity;
+  if (button) button.style.opacity = buttonOpacity;
+  return out;
+}
+
+/**
  * 由 shell.js 的 toggleSidebar 在写完 data-sidebar 后调用。
  * @param {boolean} expanding 目标态是否为展开（true = 收起 → 展开）
  */
@@ -163,9 +182,16 @@ export function animateSidebarIcons(expanding) {
   }
 
   const sidebar = el.sideRail.parentElement;
-  /* 反向切换（动画没完又点）：先记下当前帧，接着飞回去，图标不跳。 */
+  /* 反向切换（动画没完又点）：先记下当前帧，接着飞回去，图标不跳。
+     颜色/透明度也要在压掉过渡之前量，否则读到的是上一轮的内联终点而不是当前帧。 */
   const midRects = flight
     ? new Map(flight.items.map(({ rail }) => [rail, boxOf(rail)]))
+    : null;
+  const midStyles = flight
+    ? new Map(flight.items.map(({ rail }) => [
+        rail,
+        { color: getComputedStyle(rail).color, opacity: effectiveOpacity(rail) },
+      ]))
     : null;
 
   const all = layoutPairs();
@@ -215,15 +241,24 @@ export function animateSidebarIcons(expanding) {
   const entries = items.map(({ rail, inner }) => {
     const base = boxOf(rail);
     const innerRect = innerRects.get(inner);
+    const mid = midRects?.has(rail) ?? false;
     const from = midRects?.get(rail) ?? (expanding ? base : innerRect);
     const to = expanding ? innerRect : base;
-    /* 颜色与有效透明度也一起过：分区图标轨道是 text-2、展开是 text-3；
-       群组是禁用占位，两边 .38 / .5 不一样。只飞位置会在换手那一帧跳色。 */
-    const fromColor = getComputedStyle(rail).color;
-    const toColor = targetStyles.get(inner).color;
-    const fromOpacity = effectiveOpacity(rail);
-    const toOpacity = targetStyles.get(inner).opacity;
+    /* 颜色与有效透明度按方向取两端（2026-11-26 二修）：展开是轨道 → 展开槽位，
+       收起是展开槽位 → 轨道。原来两端写死「轨道 → 内层」，收起时图标会在展开槽位
+       先跳成轨道上的强调色、飞回途中再褪成灰色、落定后又跳回来——就是收起时那一闪。
+       反向切换的起点取当前帧（见 midStyles），终点取目标层的固有值。 */
     const button = rail.closest(".rail-btn");
+    const current = midStyles?.get(rail) ?? {
+      color: getComputedStyle(rail).color,
+      opacity: effectiveOpacity(rail),
+    };
+    const natural = naturalRailStyle(rail, button);
+    const innerStyle = targetStyles.get(inner);
+    const fromColor = !expanding && !mid ? innerStyle.color : current.color;
+    const toColor = expanding ? innerStyle.color : natural.color;
+    const fromOpacity = !expanding && !mid ? innerStyle.opacity : current.opacity;
+    const toOpacity = expanding ? innerStyle.opacity : natural.opacity;
     // 轨道按钮自己的 opacity 先摘掉，改由图标本体承载，才能从 .38 过渡到 .5
     if (button) button.style.opacity = "1";
     rail.style.color = fromColor;

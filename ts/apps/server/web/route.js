@@ -15,7 +15,8 @@ import { hideHoverTip } from "./hover-tip.js";
 import { partnerIdOfConversation } from "./partner-sessions.js";
 import { stopMemoryPolling } from "./memory-page.js";
 import { closeProjectMenu } from "./project-modal.js";
-import { closeRailCards } from "./rail-card.js";
+import { closeRailCardsForRoute, paintRailCurrentPills } from "./rail-card.js";
+import { paintCurrentPill } from "./roster-pill.js";
 import { INJECT_TABS, SETTINGS_ALIASES, SETTINGS_SECTIONS } from "./settings-base.js";
 import { renderSettings } from "./settings-router.js";
 import { closeMenu } from "./shell.js";
@@ -92,18 +93,25 @@ function currentPartnerLineId() {
   return partnerIdOfConversation(route === "map" ? mapRouteId() : state.conversationId);
 }
 
-/** 展开侧栏的行选中：执事那一行 / 群那一行；会话行由 renderChats 自己管。 */
+/** 展开侧栏的行选中：执事那一行 / 群那一行；会话行由 renderChats 自己管。
+ *  收起轨道的执事/群组悬停卡共用同一份行渲染，卡开着时当前标记也要跟着走
+ *  （2026-11-26）；绿色选中块由 paintRailCurrentPills 按 aria-current 重新落位。 */
 function syncSideRowsCurrent() {
   const partnerId = currentPartnerLineId();
-  for (const row of el.partnerRoster?.querySelectorAll(".roster-row[data-partner-id]") || []) {
-    if (partnerId && row.dataset.partnerId === partnerId) row.setAttribute("aria-current", "true");
-    else row.removeAttribute("aria-current");
-  }
   const groupId = currentRoute() === "group" ? groupRouteId() : "";
-  for (const row of el.groupList?.querySelectorAll(".group-row[data-group-id]") || []) {
-    if (groupId && row.dataset.groupId === groupId) row.setAttribute("aria-current", "true");
-    else row.removeAttribute("aria-current");
-  }
+  const mark = (scope, selector, dataKey, id) => {
+    for (const row of scope?.querySelectorAll(selector) || []) {
+      if (id && row.dataset[dataKey] === id) row.setAttribute("aria-current", "true");
+      else row.removeAttribute("aria-current");
+    }
+  };
+  mark(el.partnerRoster, ".roster-row[data-partner-id]", "partnerId", partnerId);
+  mark(el.railPartnersMenu, ".roster-row[data-partner-id]", "partnerId", partnerId);
+  mark(el.groupList, ".group-row[data-group-id]", "groupId", groupId);
+  mark(el.railGroupsMenu, ".group-row[data-group-id]", "groupId", groupId);
+  // 展开侧栏与收到的悬停卡：强调底是一块可滑动的选中块，按新 aria-current 落位
+  paintCurrentPill(el.partnerRoster);
+  paintRailCurrentPills();
 }
 
 /** 任务页的查询参数（ticket），路由共用一份。筛选与排序 2026-11-21 随旧看板退役。 */
@@ -211,7 +219,7 @@ function applyRoute() {
   routeGuard = null;
   closeMenu();
   closeProjectMenu();
-  closeRailCards();
+  closeRailCardsForRoute();
   hideHoverTip();
   const route = currentRoute();
   // 设置页是独立整页：侧栏不占位，侧栏开关只在设置页之外出现；

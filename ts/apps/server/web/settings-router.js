@@ -19,6 +19,7 @@ import { loadPartners, openCreatePartnerModal } from "./partner-modals.js";
 import { renderPartnerProfilePage } from "./partner-profile.js";
 import { renderPoolWorkerPage } from "./pool-worker.js";
 import { openChiefChat } from "./partners-status.js";
+import { personSelectMarkup } from "./person-select.js";
 import { resize } from "./plus-menu.js";
 import { openAddProjectModal } from "./project-modal.js";
 import { showProviderTemplates } from "./providers.js";
@@ -86,10 +87,11 @@ function skillsSectionMarkup() {
   // 2026-11-23：标题行收成一行（标题在左、「让 Agent 评估 / 新建技能」在右），
   // 不再「技能」一级 + 「技能库」二级两个标题上下叠着；计数与说明句同日退役（上下两区自己数得出来）。
   return sectionMarkup(
-    `<span data-tip="技能 = 给 AI 的操作手册（第 1 行是索引摘要，其余是正文）。默认全关：开了才进 agent 的技能索引；对话里输入 /技能名 直接调用。开关对已在跑的会话不生效，下一个会话开始。">技能库</span><span class="sk-count" id="skill-count" hidden></span>`,
+    `<span data-tip="技能 = 给 AI 的操作手册（第 1 行是索引摘要，其余是正文）。默认全关（首次创建总管 / 招聘模板会按角色开几本）：开了才进技能索引；对话里输入 /技能名 直接调用。左上选「所有人」改全局开关，选某个人只改他这个人的可见性（全局已开的锁死）。开关对已在跑的会话不生效，下一个会话开始。">技能库</span><span class="sk-count" id="skill-count" hidden></span>`,
     `<div class="sk-loc-card" id="skill-locations" hidden></div>
     <div class="sk-advice-banner" id="skill-advice-banner" hidden></div>
     <div class="sk-toolbar" id="skill-toolbar">
+      ${personSelectMarkup("skill-person", { allLabel: "所有人（全局）", ariaLabel: "按人查看技能开关" })}
       <div class="sk-select" id="skill-filter" hidden></div>
       <div class="sk-select" id="skill-sort"></div>
       <span class="sk-toolbar-spacer"></span>
@@ -680,7 +682,7 @@ async function renderSettings() {
             ${switchMarkup(false, { label: "开机自启", attrs: "data-autostart-switch" })}
           </div>
         </div>
-        <div class="divider"></div>
+        <div class="divider divider-soft"></div>
         ${rowMarkup("Selenite", "一个跑在自己机器上的通用 Agent：记日记、读文件、跑命令、派活。数据、记忆和密钥都留在本机；除了你自己配的模型接口，没有云端。MIT 许可，用法与架构见项目 README 和 docs/ 下的文档。", `<span class="kv">0.1.0</span>`)}
       </div>`,
     )}`;
@@ -836,7 +838,7 @@ async function renderSettings() {
         <div class="src-foot set-hint" id="search-source-hint" hidden></div>
       </div>`,
     )}`;
-    // 供应商双栏每次进页重置到"当前默认供应商"；模板/表单状态由 renderProviderDetail 接手
+    // 供应商双栏每次进页重置到第一家（2026-11-26 起没有「默认供应商」）；模板/表单状态由 renderProviderDetail 接手
     state.providerView = { mode: "empty", providerId: "" };
     document.getElementById("provider-add")?.addEventListener("click", () => showProviderTemplates());
     document.getElementById("search-source-add")?.addEventListener("click", () => openAddSearchSourceModal());

@@ -363,7 +363,7 @@
       <div class="top-wrap">
         <!-- 会话地图（2026-11-17 画板批）：这条会话的回合卡与分支。能力投影说没有时由
              chat-map.js 收起（CHAT_MAP_ENABLED=false）。 -->
-        <button class="top-gear" id="chat-map-btn" type="button" aria-label="会话地图"
+        <button class="top-gear" id="chat-map-btn" type="button" aria-label="会话地图：回合与分支"
                 data-tip="会话地图：回合与分支">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="6" cy="6" r="2.4"/>
@@ -375,7 +375,7 @@
           </svg>
         </button>
         <button class="top-gear" id="chat-settings-btn" type="button" aria-expanded="false"
-                aria-label="对话设置">
+                aria-label="对话设置" data-tip="对话快捷设置：模型、权限、全部设置">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M20 7h-9"/>
             <path d="M14 17H5"/>
@@ -389,7 +389,7 @@
     <!-- 回到底部（2026-11-16）：往上翻超过一屏时浮在输入卡上方，一步回到最新消息。
          显隐由 chat-notice.js 的滚动监听控制（离底部 > 300px 显示）。 -->
     <button class="chat-backbottom" type="button" id="chat-backbottom" hidden
-      aria-label="回到底部" data-tip="回到底部">
+      aria-label="回到底部">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/><path d="M12 5v10"/></svg>
     </button>
 
@@ -432,8 +432,7 @@
                添加图片或文件 / 截图 / 新建目标。菜单向上弹，和模型菜单同一套 composer-pop。 -->
           <div class="composer-wrap">
             <button class="composer-add" id="composer-add" type="button"
-                    aria-label="添加" aria-haspopup="menu" aria-expanded="false"
-                    data-tip="添加：图片、文件、截图、目标">
+                    aria-label="添加：图片、文件、截图、目标" aria-haspopup="menu" aria-expanded="false">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
             </button>
             <div class="composer-pop plus-menu" id="composer-plus-menu" role="menu" hidden></div>
@@ -464,11 +463,16 @@
           <!-- 模型快捷切换（2026-11-04 批次五）：每次打开现拉，一次只看一家供应商。
                2026-11-04 界面 v2：思考强度并入每行（原来独立的思考档 pill 已删）。
                2026-11-13 用户口径：pill 只显示模型名，供应商与思考档都收进 title / 菜单。
+               2026-11-26 改回：思考档以一小段灰字回到 pill（支持两档以上的模型才显示），
+               供应商仍只在菜单里看。
                D2：pill 挪进右组，菜单仍由包裹层定位（贴着 pill 右上角往上弹）。 -->
           <div class="composer-wrap">
             <button class="composer-pill model-pill" id="model-pill" type="button" aria-haspopup="menu" aria-expanded="false"
-                    data-tip="切换模型（下一轮生效）">
+                    aria-label="切换模型（下一轮生效）">
               <span id="model-pill-label">模型</span>
+              <!-- 2026-11-26：当前思考强度挂在这里（如「· 低」「· 最多」）。只有该模型支持
+                   两档以上才显示（updatePillThink 判），一档/没档时 hidden，不摆装饰。 -->
+              <span class="pill-think" id="model-pill-think" hidden></span>
               <!-- 2026-11-21（箭头统一批）：下拉族箭头挂 chev-ud，展开翻 180°（行为在 style-27） -->
               <svg class="chev-ud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </button>
@@ -491,26 +495,24 @@
     <section class="map-shell" id="chat-map" aria-label="会话地图">
       <header class="map-top">
         <div class="map-top-left">
-          <button class="map-back" id="map-back" type="button" aria-label="回到对话"
-                  data-tip="回到对话">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
+          <button class="map-back" id="map-back" type="button" aria-label="回到对话">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
           </button>
           <div class="map-heading">
             <h1 class="map-title" id="map-title">会话地图</h1>
           </div>
         </div>
         <div class="map-actions">
-          <select class="map-window" id="map-window" aria-label="默认显示的最近轮数"
-                  data-tip="只画最近多少轮；更早的在车道左端折叠，点一次往前放一段">
+          <select class="map-window" id="map-window" aria-label="默认显示的最近轮数">
             <option value="5">最近 5 轮</option>
             <option value="10" selected>最近 10 轮</option>
             <option value="15">最近 15 轮</option>
             <option value="20">最近 20 轮</option>
             <option value="30">最近 30 轮</option>
           </select>
-          <button class="map-btn" id="map-switch" type="button" data-tip="切换另一条会话的地图">切换</button>
-          <button class="map-btn" id="map-refresh" type="button" data-tip="重新拉取并清掉手动位置">整理</button>
-          <button class="map-btn" id="map-focus" type="button" data-tip="把当前会话最后一轮居中">定位</button>
+          <button class="map-btn" id="map-switch" type="button">切换</button>
+          <button class="map-btn" id="map-refresh" type="button">整理</button>
+          <button class="map-btn" id="map-focus" type="button">定位</button>
           <span class="map-zoom" id="map-zoom">100%</span>
         </div>
       </header>

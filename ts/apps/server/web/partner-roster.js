@@ -16,6 +16,7 @@ import { request } from "./net.js";
 import { openCreatePartnerModal } from "./partner-modals.js";
 import { openPartnerSessions } from "./partner-sessions-ui.js";
 import { loadRoster, paintBusyChip, partnerBusyOf, partnerDisplayName, rosterDomain, syncRosterBusy } from "./partners-status.js";
+import { paintCurrentPill } from "./roster-pill.js";
 import { currentPartnerLineId, currentRoute, go } from "./route.js";
 import { openSecMenu, openMenuAt } from "./sec-menu.js";
 import { cs, drawerOpen, openDrawerAt, refreshCsDetail, renderCsPage } from "./settings-drawer.js";
@@ -68,6 +69,7 @@ function renderRoster(partners, domainRows, box = el.partnerRoster) {
     hint.className = "roster-empty";
     hint.textContent = "还没有执事。让总管建一个，或在设置→执事里新建。";
     box.append(hint);
+    if (box === el.partnerRoster) paintCurrentPill(box);
     return;
   }
 
@@ -186,6 +188,9 @@ function renderRoster(partners, domainRows, box = el.partnerRoster) {
     });
     box.append(row);
   }
+  // 展开侧栏的当前执事也用一块可滑动的强调底（收起轨道的卡同款，2026-11-26）；
+  // 卡里的 list 等打开后由 rail-card 的 railCardShow 再画（隐藏时量不到行位置）。
+  if (box === el.partnerRoster) paintCurrentPill(box);
 }
 
 /** 待派数字就地改：行不重建，头像 img 不动（不再重新解码） */

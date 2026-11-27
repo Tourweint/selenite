@@ -56,7 +56,6 @@ function setSending(value) {
   state.sending = value;
   el.send.classList.toggle("streaming", value);
   el.send.setAttribute("aria-label", value ? "停止" : "发送");
-  el.send.setAttribute("data-tip", value ? "停止（再点一次或按 Esc）" : "发送（Enter）");
   syncSendEnabled();
   // 归档防误触（2026-11-13 立；2026-11-21 行尾三图标退役、入口收进 ⋯ 菜单）：
   // 没有归档图标可同步了，忙态在打开 ⋯ 菜单时现算；这里只剩一件事——

@@ -50,14 +50,6 @@ function hide() {
 	el.chatProjectPill.removeAttribute("data-kind");
 }
 
-function titleOf(info, fixed) {
-	const place =
-		info.kind === "project" ? `项目：${info.name}` : info.kind === "workspace" ? "主工作区" : "目录";
-	const path = info.path ? `\n${info.path}` : "";
-	const tail = fixed ? "\n创建时固定，不可改" : "\n新建对话会落在这里（左侧选项目可改落点）";
-	return `${place}${path}${tail}`;
-}
-
 function paint() {
 	if (!el.chatProjectPill) return;
 	if (
@@ -74,7 +66,6 @@ function paint() {
 	el.chatProjectPill.hidden = false;
 	el.chatProjectPill.dataset.kind = info.kind;
 	el.chatProjectPillLabel.textContent = info.name;
-	el.chatProjectPill.title = titleOf(info, fixed);
 }
 
 /** 新建 / 切换会话：先清掉上一条的回读值，别把旧归属挂到新会话上。 */

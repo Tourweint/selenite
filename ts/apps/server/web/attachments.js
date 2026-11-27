@@ -13,7 +13,7 @@ import { el } from "./dom.js";
 import { request } from "./net.js";
 import { shellCall } from "./settings-connection.js";
 import { state } from "./state.js";
-import { nativeScreenshotReady, toast } from "./ui-atoms.js";
+import { ensureNativeScreenshot, showErrorWithCopy, toast } from "./ui-atoms.js";
 
 /* ── 附件（2026-11-08 扫尾批 4a 图片；2026-11-13 附件走路径）────────
    规则只有一条：**只有粘贴的截图内联，其余附件全部只带路径**。
@@ -41,7 +41,6 @@ function renderPendingAttachments() {
     const remove = document.createElement("button");
     remove.type = "button";
     remove.setAttribute("aria-label", "移除这张图片");
-    remove.setAttribute("data-tip", "移除这张图片");
     remove.textContent = "×";
     remove.addEventListener("click", () => {
       state.pendingImages.splice(index, 1);
@@ -55,7 +54,6 @@ function renderPendingAttachments() {
   state.pendingFiles.forEach((file, index) => {
     const item = document.createElement("div");
     item.className = "composer-att is-file";
-    item.setAttribute("data-tip", file.path || file.name);
     const icon = document.createElement("span");
     icon.innerHTML = ATT_FILE_ICON;
     icon.firstChild?.setAttribute?.("aria-hidden", "true");
@@ -71,7 +69,6 @@ function renderPendingAttachments() {
     const remove = document.createElement("button");
     remove.type = "button";
     remove.setAttribute("aria-label", "移除这个文件");
-    remove.setAttribute("data-tip", "移除这个文件");
     remove.textContent = "×";
     remove.addEventListener("click", () => {
       state.pendingFiles.splice(index, 1);
@@ -246,7 +243,9 @@ async function pickFiles() {
  * 用户在遮罩里按 Esc / 右键 = 取消：到此为止，什么都不产出，也不再去弹系统共享选择器；
  * 只有壳调用出错（或没返回图片）才 toast 后回退。 */
 async function captureScreenshot() {
-  if (nativeScreenshotReady()) {
+  // 每次点都 await 一次探测（命中缓存极快）：页面加载时 mygo.Bind 没就绪导致的
+  // 首次探测失败可以自愈，不再永久卡在浏览器共享选择器上（2026-11-26 修）。
+  if (await ensureNativeScreenshot()) {
     try {
       const shot = await shellCall("CaptureSnapshot");
       if (shot?.canceled) return;
@@ -262,7 +261,8 @@ async function captureScreenshot() {
       }
       toast("原生截图没有返回图片，改用系统共享选择器");
     } catch (error) {
-      toast(`原生截图出错：${error?.message || error}，改用系统共享选择器`);
+      // 带「复制」的弹层：错误信息含显示器/帧/切片的具体数值，方便整段贴给我诊断。
+      showErrorWithCopy("原生截图出错", `原生截图出错：${error?.message || error}\n\n将改用系统共享选择器。`);
     }
   }
   await captureScreenShare();

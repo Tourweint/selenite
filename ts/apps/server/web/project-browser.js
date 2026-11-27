@@ -149,7 +149,8 @@ function openFileBrowser(projectName, startRel, rootLabel, projectId = "", rootI
 }
 
 /** 弹层内容：工作区根（默认目录）+ 项目总览 + 底部「添加项目 · 设置工作区根目录 · 管理项目」。
- *  行本身仍只读总览；行尾两颗小钮是文件入口（2026-11-06 文件浏览入口）。
+ *  行现在**点了就切换当前项目**（2026-11-26，和展开态侧栏同一语义）；行尾两颗小钮仍是文件入口
+ *  （2026-11-06 文件浏览入口）。
  *
  *  2026-11-12 多根语义：工作区根与项目是**平级目录**，项目可以在任意位置；
  *  所有已登记目录都在助手可读写范围内（回滚开关见 PROJECT_OUTSIDE_WORKSPACE）。 */
@@ -159,6 +160,7 @@ function renderProjectMenu(items) {
   menu.replaceChildren();
   const workspace = state.switcher.workspace;
   const hasWorkspace = Boolean(workspace?.rootPath);
+  const currentId = String(state.switcher.currentProjectId || "");
 
   // 2026-11-16 用户拍板：工作区要在弹层里看得见（<主工作区> 这类默认目录）——
   // 它不是项目；点它 = 回工作区（取消当前项目），和展开态侧栏那一行同一语义。
@@ -166,15 +168,16 @@ function renderProjectMenu(items) {
     const ws = document.createElement("button");
     ws.type = "button";
     ws.className = "proj-ws";
-    ws.title = `${workspace.rootPath}（普通对话的默认落点）`;
+    ws.title = "普通对话默认落在这里";
+    ws.setAttribute("aria-current", currentId ? "false" : "true");
     const label = document.createElement("span");
-    label.className = "proj-ws-label";
-    label.textContent = "主工作区 · 默认对话";
+    label.className = "proj-ws-tag";
+    label.textContent = "主工作区";
     const name = document.createElement("span");
-    name.className = "proj-ws-name";
+    name.className = "proj-ws-title";
     name.textContent = baseNameOf(workspace.rootPath) || "工作区";
     const path = document.createElement("span");
-    path.className = "proj-ws-path is-mono";
+    path.className = "proj-ws-dir is-mono";
     path.textContent = workspace.rootPath;
     path.title = workspace.rootPath;
     ws.append(label, name, path);
@@ -204,8 +207,9 @@ function renderProjectMenu(items) {
   for (const project of items) {
     if (!hasWorkspace) break;
     const row = document.createElement("div");
-    row.className = "proj-item is-static is-sub";
+    row.className = "proj-item is-sub";
     row.title = project.rootPath || project.name;
+    if (project.id === currentId) row.setAttribute("aria-current", "true");
     const name = document.createElement("span");
     name.className = "proj-item-name";
     name.textContent = project.name;
@@ -224,14 +228,32 @@ function renderProjectMenu(items) {
       row.append(tag);
     } else {
       row.append(
-        projActionButton("browse", "浏览文件", `在界面里看「${project.name}」的文件夹`, () =>
+        // 提示收短（2026-11-26）：原句顶到浮签 320px 上限，壳的原生浮签会被切尾。
+        projActionButton("browse", "浏览文件", `浏览「${project.name}」的文件`, () =>
           openFileBrowser(project.name, "", project.name, project.id),
         ),
-        projActionButton("explorer", "在资源管理器中打开", `在系统的文件资源管理器里打开「${project.name}」的主文件夹`, () =>
+        projActionButton("explorer", "在资源管理器中打开", `在资源管理器打开「${project.name}」`, () =>
           openExplorerInOs(project.id),
         ),
       );
     }
+    // 点行 = 切换当前项目（行尾文件钮不参与，见下面的 closest 判断）
+    row.setAttribute("role", "button");
+    row.tabIndex = 0;
+    const select = () => {
+      closeProjectMenu();
+      void selectProject(project.id);
+    };
+    row.addEventListener("click", (event) => {
+      if (event.target.closest(".proj-act")) return;
+      select();
+    });
+    row.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      if (event.target !== row) return;
+      event.preventDefault();
+      select();
+    });
     menu.append(row);
   }
 

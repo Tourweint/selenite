@@ -14,6 +14,7 @@ import { openChiefChat } from "./partners-status.js";
 import { resize } from "./plus-menu.js";
 import { closeProjectMenu } from "./project-modal.js";
 import { closeRailCards } from "./rail-card.js";
+import { paintCurrentPill } from "./roster-pill.js";
 import { go } from "./route.js";
 import { closeSecMenu, openSecMenu } from "./sec-menu.js";
 import { animateSidebarIcons } from "./sidebar-morph.js";
@@ -39,6 +40,9 @@ function toggleSidebar() {
   applySidebarA11y();
   // 收起/展开时图标不换元素（2026-11-25，见 sidebar-morph.js）
   animateSidebarIcons(next === "open");
+  // 窄屏收起态 .sidebar-inner 是 display:none，选中块量不到行位置；展开后补画一次
+  paintCurrentPill(el.partnerRoster);
+  paintCurrentPill(el.projList);
 }
 
 /* 隐藏的那一层不能是 Tab 焦点（2026-11-06 C 批）：
@@ -320,8 +324,11 @@ const KEY_MODEL_PROVIDER = "lifediary.modelProvider";
 // 旧键迁移（2026-11-04 界面 v2）：fast→off、deep→high；迁完就删旧键。
 // 旧档是用户显式选过的：迁移时同样记"碰过"，别把老用户的档丢给全局默认。
 const LEGACY_KEY_MODE = "lifediary.mode";
-const THINKING_LEVELS = ["off", "low", "medium", "high"];
-const THINKING_LABELS = { off: "关", low: "低", medium: "中", high: "高" };
+// 等级序即数组序（off 最低，max 最高）：clampThinking 的「≤ 目标档」按这个序算。
+// 2026-11-26 补 max：上游真实档位 deepseek = low/high/max、glm = low/high（可以没有 off），
+// 契约侧 ThinkingLevel 同步加了 max，这边的枚举与标签必须同口径。
+const THINKING_LEVELS = ["off", "low", "medium", "high", "max"];
+const THINKING_LABELS = { off: "关", low: "低", medium: "中", high: "高", max: "最多" };
 
 (function migrateLegacyMode() {
   const legacy = localStorage.getItem(LEGACY_KEY_MODE);
@@ -355,15 +362,26 @@ function syncThinkingSegments() {
   }
 }
 
+/** 换模型时把档位收进该模型的支持域（后端 POST /mode、/model 同口径）：
+ *  命中就原样返回；否则取支持域内 ≤ 目标档的最高档。
+ *  2026-11-26 补 max 时一并改掉「兜底写死 off」：模型可以不支持 off（deepseek 就是
+ *  low/high/max），再返回 off 等于给出一个它根本不接受的档。没有可下降的档时
+ *  改为返回支持域里的最低档；支持域里全是未知档名才退回 off，交给服务端再 clamp。 */
 function clampThinking(level, levels) {
   if (!Array.isArray(levels) || !levels.length) return "off";
   if (levels.includes(level)) return level;
-  // 换模型时服务端口径：落回支持域内 ≤ 当前档的最高档，off 兜底
   const index = THINKING_LEVELS.indexOf(level);
   for (let i = index; i >= 0; i -= 1) {
     if (levels.includes(THINKING_LEVELS[i])) return THINKING_LEVELS[i];
   }
-  return "off";
+  // 没有 ≤ 目标档的：取等级序最低的那一档（按等级序排，不按 levels 里的书写顺序）
+  let lowest = null;
+  for (const candidate of levels) {
+    const rank = THINKING_LEVELS.indexOf(candidate);
+    if (rank < 0) continue;
+    if (lowest === null || rank < THINKING_LEVELS.indexOf(lowest)) lowest = candidate;
+  }
+  return lowest ?? "off";
 }
 
 async function setThinkingLevel(level) {

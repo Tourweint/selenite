@@ -195,6 +195,13 @@
    2026-11-13 起 pill 只有模型名：供应商与思考档移进 title / 菜单，不再有 .model-think。 */
 .model-pill > span { max-width: min(320px, 42vw); }
 
+/* 当前思考强度（2026-11-26 补回 pill）：跟在模型名后面的一小段灰字「· 低」「· 最多」。
+   比模型名更淡更小，不抢主体；flex: none 不被省略号那套收缩，模型名仍由
+   #model-pill-label 负责截断。字高约 16px，塞在 30px 的 pill 里不增高；
+   一档/没档时 JS 挂 hidden，这里兜底不让它占位。 */
+.pill-think { flex: none; font-size: 11.5px; color: var(--text-3); }
+.pill-think[hidden] { display: none; }
+
 /* pill 文字滚动（2026-11-05，ZCode RollingToolbarLabel 同拍）：换模型时
    旧字向上滚出淡去、新字从下方滚入，200ms。外层 #model-pill-label 是裁切罩
    （overflow 来自 .composer-pill > span），动的是内层；absolute 的 exit 盖在

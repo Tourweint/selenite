@@ -231,6 +231,9 @@
 }
 .pf-mod-card.is-clickable { cursor: pointer; }
 .pf-mod-card.is-clickable:hover { border-color: var(--outline); }
+/* 超链接卡（2026-11-26 技能入口）：anchor 当卡用，去掉链接默认样式 */
+a.pf-mod-card { color: inherit; text-decoration: none; }
+a.pf-mod-card .pf-mod-sum { color: var(--accent); }
 .pf-mod-card .pf-mod-label { flex: 1; min-width: 0; flex-wrap: nowrap; }
 .pf-mod-sum {
   flex: 1; min-width: 0;
@@ -492,3 +495,97 @@
 .pf-impact-row.is-prefix > span { color: var(--accent); }
 .pf-impact-row > b { font-weight: 400; }
 .pf-impact-note { margin: 2px 0 0; font-size: 11px; line-height: 1.5; color: var(--text-3); }
+
+/* ── B 版骨架（2026-11-27 用户拍板）：左清单 + 右详情 ─────────────
+   左栏是这个人的全部条目（带小开关），右栏只放选中项。
+   卡片 builder 不变，先落在 .pf-stores 里，syncPane 把选中的那件搬进右栏。 */
+.pf-b-grid { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 30px; align-items: start; margin-top: 20px; }
+/* 左栏 25 行、比视口高，不再 sticky：跟着页面滚，选中项由 JS 把右栏标题拉回视野。 */
+.pf-nav { min-width: 0; }
+.pf-nav-grp {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  margin: 14px 0 4px; padding: 4px 4px;
+  border: 0; background: none; text-align: left; cursor: pointer;
+  font-size: 10px; letter-spacing: .1em; color: var(--text-3);
+}
+.pf-nav-grp:first-child { margin-top: 0; }
+.pf-nav-grp:hover { color: var(--text-2); }
+.pf-nav-grp.is-static, .pf-nav-grp.is-static:hover { color: var(--text-3); cursor: default; }
+.pf-nav-chev { width: 11px; height: 11px; flex: none; }
+.pf-nav-list { display: flex; flex-direction: column; }
+.pf-nav-row {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  height: 30px; padding: 0 8px; border-radius: 6px; cursor: pointer;
+}
+.pf-nav-row:hover { background: var(--card); }
+.pf-nav-row.is-cur { background: var(--card-high); }
+.pf-nav-row.is-static { cursor: default; }
+.pf-nav-row.is-static:hover { background: none; }
+.pf-nav-name {
+  font-size: 12.5px; color: var(--text-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pf-nav-row.is-cur .pf-nav-name { color: var(--text); font-weight: 500; }
+.pf-nav-row.is-off .pf-nav-name { color: var(--text-3); }
+.pf-nav-row .switch { flex: none; margin-right: -3px; transform: scale(.78); transform-origin: right center; }
+.pf-presets-nav { margin: 0 0 8px 4px; gap: 4px; }
+.pf-presets-nav .pf-preset { height: 24px; padding: 0 9px; font-size: 11.5px; }
+
+.pf-pane { min-width: 0; padding-top: 2px; }
+.pf-pane-head { display: flex; align-items: baseline; gap: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--divider); }
+.pf-pane-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.3; color: var(--text); }
+.pf-pane-body { margin-top: 14px; }
+.pf-pane-actions { display: flex; gap: 8px; margin-top: 14px; }
+.pf-pane-actions .ghost { display: inline-flex; align-items: center; height: 28px; padding: 0 13px; text-decoration: none; }
+.pf-pane-item .pf-id-row { margin-bottom: 14px; }
+.pf-pane-item .pf-soul { height: 300px; }
+.pf-stores { display: none; }
+
+@media (max-width: 900px) {
+  .pf-b-grid { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .pf-nav { position: static; }
+}
+
+/* 右栏只读正文（2026-11-27）：本页手里就有的内容（口吻 / 里子 / 处境 / 契约 / 目标）。 */
+.pf-pane-read {
+  margin-top: 12px; padding: 12px 14px;
+  border: 1px solid var(--divider); border-radius: var(--r-md);
+  background: var(--surface);
+}
+.pf-read-row { display: flex; gap: 12px; padding: 4px 0; font-size: 12.5px; line-height: 1.7; }
+.pf-read-row + .pf-read-row { border-top: 1px solid var(--divider); }
+.pf-read-row > span { flex: none; width: 72px; font-size: 11.5px; color: var(--text-3); }
+.pf-read-row > b { min-width: 0; font-weight: 400; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
+.pf-read-text { margin: 0; font-size: 12.5px; line-height: 1.8; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
+.pf-read-meta { margin-left: 6px; font-size: 11px; color: var(--text-3); }
+
+/* ── 右栏正文（2026-11-27 三稿）：解释 + 就地渲染的内容 + 动作 ───── */
+.pf-nav-name { flex: 1; }
+.pf-pane-about { margin: 0 0 14px; font-size: 12.5px; line-height: 1.85; color: var(--text-2); }
+.pf-pane-empty { margin: 0; font-size: 12.5px; line-height: 1.8; color: var(--text-3); }
+.pf-pane-kv { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; font-size: 12.5px; color: var(--text-3); }
+.pf-pane-kv b { font-size: 16px; font-weight: 500; color: var(--text); }
+.pf-pane-sub { margin: 0 0 8px; font-size: 12px; line-height: 1.8; color: var(--text-3); }
+.pf-pane-text { margin: 0; font-size: 12.5px; line-height: 1.8; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
+.pf-pane-block { padding: 12px 14px; border: 1px solid var(--divider); border-radius: var(--r-md); background: var(--surface); }
+.pf-pane-quote {
+  margin: 0 0 10px; padding: 10px 12px;
+  border-left: 2px solid var(--outline); border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  font-size: 12.5px; line-height: 1.8; color: var(--text-2);
+}
+.pf-pane-list { margin: 6px 0 0; padding-left: 16px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; line-height: 1.75; color: var(--text-2); }
+.pf-pane-list li b { margin-right: 6px; font-weight: 500; color: var(--text); }
+.pf-pane-list .pf-read-meta { margin-left: 6px; }
+.pf-pane-pre {
+  margin: 0; padding: 12px 14px;
+  border: 1px solid var(--divider); border-radius: var(--r-md); background: var(--surface);
+  font-family: var(--mono); font-size: 11.5px; line-height: 1.85; color: var(--text-2);
+  white-space: pre-wrap; word-break: break-word;
+}
+.pf-md { font-size: 12.5px; line-height: 1.85; color: var(--text-2); }
+.pf-md > *:first-child { margin-top: 0; }
+.pf-md h1, .pf-md h2, .pf-md h3, .pf-md h4 { margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: var(--text); }
+.pf-md p { margin: 0 0 8px; }
+.pf-md ul, .pf-md ol { margin: 0 0 8px; padding-left: 18px; }
+.pf-md li { margin: 2px 0; }
+.pf-md code { font-family: var(--mono); font-size: 11.5px; }

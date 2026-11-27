@@ -46,12 +46,11 @@ const PLUS_ICONS = {
     '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
 };
 
-function plusMenuItem(icon, label, onClick, tip = "") {
+function plusMenuItem(icon, label, onClick) {
   const item = document.createElement("button");
   item.type = "button";
   item.className = "plus-item";
   item.setAttribute("role", "menuitem");
-  if (tip) item.setAttribute("data-tip", tip);
   item.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg><span></span>`;
   item.querySelector("span").textContent = label;
   item.addEventListener("click", onClick);
@@ -66,7 +65,7 @@ function renderPlusMenu() {
     plusMenuItem(PLUS_ICONS.file, "添加图片或文件", () => {
       closePlusMenu();
       void pickFiles();
-    }, "支持图片和常见文档；也可以把文件直接拖进输入框"),
+    }),
   );
   // 截图（2026-11-25）：壳的原生截图工具可用、或浏览器有 getDisplayMedia，二者之一就显示
   const nativeShot = nativeScreenshotReady();
@@ -75,9 +74,7 @@ function renderPlusMenu() {
       plusMenuItem(PLUS_ICONS.monitor, "截图", () => {
         closePlusMenu();
         void captureScreenshot();
-      }, nativeShot
-        ? "拖动框选，或单击选中整个窗口；Esc 取消；截完自动附到这条消息"
-        : "选一块屏幕区域截图；截完自动附到这条消息"),
+      }),
     );
   }
   if (csResolveTarget()) {
@@ -88,7 +85,7 @@ function renderPlusMenu() {
       plusMenuItem(PLUS_ICONS.target, "新建目标", () => {
         closePlusMenu();
         void openGoalDialog();
-      }, "给这位总管 / 执事设一个这一阵要奔的目标；之后每轮对话都会带上"),
+      }),
     );
   }
 }

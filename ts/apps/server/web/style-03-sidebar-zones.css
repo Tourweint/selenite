@@ -229,14 +229,8 @@
 
 /* 项目行（2026-11-13 项目容器）：点行 = 选中（决定下一个新对话），▾ 展开文件夹清单。 */
 .proj-row.is-project { position: relative; cursor: pointer; }
-.proj-row.is-project .proj-count {
-  flex: none; min-width: 16px; height: 16px; padding: 0 5px;
-  display: grid; place-content: center;
-  border-radius: 999px;
-  background: var(--surface-low); color: var(--text-3);
-  font-size: 10.5px; line-height: 1; font-variant-numeric: tabular-nums;
-}
-.proj-row.is-current .proj-count { background: var(--accent-soft); color: var(--accent); }
+/* 项目行右侧的文件夹数量徽标已退役（2026-11-27）：数字没有信息量，还会挤动选中框动画。 */
+
 /* 文件夹浮卡挂在 body 上（侧栏 .side-sec-clip 的 overflow:hidden 会把它裁掉），
    坐标由 toggleProjectFlyout 按行实测写入，所以这里只要 fixed + 视觉。 */
 .proj-flyout {

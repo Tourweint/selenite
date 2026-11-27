@@ -16,6 +16,7 @@ import { openFileBrowser } from "./project-browser.js";
 import { baseNameOf, closeProjectMenu, openAddWorkspaceModal, refreshProjectPill } from "./project-modal.js";
 import { isResearchProject, researchTagNode, toggleResearchProject } from "./research-tag.js";
 import { go } from "./route.js";
+import { paintCurrentPill } from "./roster-pill.js";
 import { openMenuAt } from "./sec-menu.js";
 import { projectErrorText } from "./settings-projects.js";
 import { state } from "./state.js";
@@ -103,6 +104,7 @@ function syncProjectRows(items) {
     row.textContent = "读不到项目，点一下重试";
     row.addEventListener("click", () => void refreshProjectPill());
     box.append(row);
+    paintCurrentPill(box);
     return;
   }
 
@@ -114,6 +116,7 @@ function syncProjectRows(items) {
     row.title = "设定默认工作区目录";
     row.addEventListener("click", () => openAddWorkspaceModal());
     box.append(row);
+    paintCurrentPill(box);
     return;
   }
 
@@ -154,6 +157,9 @@ function syncProjectRows(items) {
     box.append(empty);
   }
 
+  // 切换项目时列表整块重建：选中块按新 aria-current 落位，位置变化由 CSS 弹簧过渡
+  paintCurrentPill(box);
+
   // 层级说明（2026-11-08 起不再常驻）：解释挪到「项目」分区头的 data-tip，
   // 侧栏不再有常驻小字（2026-11-06 曾压成一行小字，仍天天占位）。
 }
@@ -183,11 +189,6 @@ function projectRowNode(project, current) {
     tag.className = "proj-tag is-warn";
     tag.textContent = "丢失";
     row.append(tag);
-  } else {
-    const count = document.createElement("span");
-    count.className = "proj-count";
-    count.textContent = String(project.roots.length || 1);
-    row.append(count);
   }
 
   // 文件夹清单先备好（挂 body，见 toggleProjectFlyout 的说明）

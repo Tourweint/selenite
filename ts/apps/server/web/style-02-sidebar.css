@@ -85,7 +85,16 @@ html[data-sidebar="closed"] .side-rail {
   transition: none;
 }
 .sidebar.is-icon-flight .side-rail .rail-sep { opacity: 0; }
-.sidebar.is-icon-flight .rail-btn { background: transparent !important; }
+/* 同时掐掉选中圈（2026-11-26）：圈是「收起轨道的当前位置」，展开侧由分区行选中表达，
+   不跟着图标飞。填充与描边同一拍淡出（见 .rail-btn 的 box-shadow 过渡），
+   收起方向落定后再一起淡入。 */
+.sidebar.is-icon-flight .rail-btn { background: transparent !important; box-shadow: none !important; }
+/* 收起方向的同一批压平必须无过渡（2026-11-26 用户报「从张开变收起还会闪一下」）：
+   收起时轨道层是从 opacity:0 直接变可见，带过渡的话第一帧会从「满值」开始淡——
+   空的轨道槽位上先闪一圈高亮 + 两条分隔线，图标此时还在飞。收起态 = 无过渡压平，
+   落定后再按各自的过渡淡入。展开方向（data-sidebar 不在 closed）保持上面的淡出。 */
+html[data-sidebar="closed"] .sidebar.is-icon-flight .rail-btn,
+html[data-sidebar="closed"] .sidebar.is-icon-flight .rail-sep { transition: none !important; }
 .sidebar.is-icon-flight .sidebar-inner .is-flight-hidden { opacity: 0 !important; }
 /* 展开落定：轨道层钉死在不可见，避免恢复普通过渡时在轨道槽位留下一批淡出的重影。 */
 .sidebar.is-icon-flight-end .side-rail {
@@ -103,7 +112,10 @@ html[data-sidebar="closed"] .side-rail {
   display: grid; place-content: center;
   border: 0; border-radius: var(--r-full);
   background: transparent; color: var(--text-2);
-  transition: background .15s ease, color .15s ease;
+  /* box-shadow 也要过渡：选中圈是「填充 + 1px 描边」，只过渡 background 的话
+     展开时填充 150ms 褪完、描边却一直挂到侧栏展开结束，中间那 200 多毫秒
+     就是个空心圈（2026-11-26 用户报「圈很奇怪，先展开然后才消失」）。 */
+  transition: background .15s ease, color .15s ease, box-shadow .15s ease;
 }
 .rail-btn svg { width: 22px; height: 22px; }
 
@@ -141,6 +153,9 @@ html[data-sidebar="closed"] .side-rail {
   color: #f7f7f5;
   font-size: 12px; line-height: 1.45;
   white-space: pre-line;
+  /* 长路径没有空格可断行：允许在任意字符处折行，别让提示横着溢出卡片/窗口
+     （2026-11-26 用户报项目提示「不全」；壳内原生浮签另见 project-browser 的短文案）。 */
+  overflow-wrap: anywhere;
   pointer-events: none;
   box-shadow: 0 6px 22px rgba(0, 0, 0, .22);
   animation: hoverTipIn .12s ease-out;

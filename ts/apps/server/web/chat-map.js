@@ -590,7 +590,7 @@ function createFoldCardEl(card) {
       </span>
       <span class="map-card-tools">
         <button class="map-tool is-toggle" type="button" data-act="expand"
-                data-tip="${label}" aria-label="${label}">${chevSvg("map-tool-chev")}</button>
+                aria-label="${label}">${chevSvg("map-tool-chev")}</button>
       </span>
     </div>
     <p class="map-card-text${loading ? " is-empty" : ""}">${body}</p>`;
@@ -627,10 +627,10 @@ function createCardEl(card) {
   const branchable = !isQuestion && Boolean(turn.answer?.id) && card.node.branchable;
   const headTools = [
     branchable
-      ? `<button class="map-tool" type="button" data-act="branch" data-tip="从这里另开一支" aria-label="从这里另开一支">${BRANCH_ICON}</button>`
+      ? `<button class="map-tool" type="button" data-act="branch" aria-label="从这里另开一支">${BRANCH_ICON}</button>`
       : "",
     card.collapsible
-      ? `<button class="map-tool is-toggle" type="button" data-act="toggle" aria-expanded="${card.collapsed ? "false" : "true"}" data-tip="${card.collapsed ? "展开这支" : "收起这支"}" aria-label="${card.collapsed ? "展开这支" : "收起这支"}">${chevSvg("map-tool-chev chev")}</button>`
+      ? `<button class="map-tool is-toggle" type="button" data-act="toggle" aria-expanded="${card.collapsed ? "false" : "true"}" aria-label="${card.collapsed ? "展开这支" : "收起这支"}">${chevSvg("map-tool-chev chev")}</button>`
       : "",
   ]
     .filter(Boolean)
@@ -1214,38 +1214,14 @@ function syncMapSwitchButton() {
   if (!switchBtn) return;
   const partnerId = mapSwitchPartnerId();
   switchBtn.hidden = !partnerId;
-  if (!partnerId) return;
-  const node = mapState.nodeById.get(mapState.activeNodeId || mapState.routeId);
-  switchBtn.setAttribute(
-    "data-tip",
-    `切换另一条会话的地图${node?.title ? `（当前：${node.title}）` : ""}`,
-  );
 }
 
 function updateHeader() {
   const data = mapState.data;
   if (!data) return;
   const root = mapState.nodeById.get(data.rootId);
-  const totalTurns = Number(root?.totalTurns);
-  // 窗口化后画布上只有最近 N 轮；悬停提示报整条主线的总轮次。
-  const turns = Number.isFinite(totalTurns)
-    ? totalTurns
-    : mapState.cards.filter((card) => card.role === "question").length;
-  const branches = Math.max(0, (mapState.visibleNodes?.length ?? mapState.nodes.length) - 1);
   if (titleEl) titleEl.textContent = "会话地图";
-  // 会话标题 + 轮数/分支数不再常驻顶栏：鼠标停到画布上时，由全局黑底小签显示
-  // （2026-11-18 用户口径：解释性文字收进悬停）。
-  if (viewport) {
-    const tip = [
-      root?.title || "一条会话",
-      `${Math.round(turns)} 轮`,
-      `${branches} 条分支`,
-      data.truncated ? "已截断" : "",
-    ]
-      .filter(Boolean)
-      .join(" · ");
-    viewport.setAttribute("data-tip", tip);
-  }
+  // 画布悬停统计签已随主对话页悬停提示整页退役（2026-11-26）；轮数/分支只在状态行里出现。
   syncMapSwitchButton();
 }
 

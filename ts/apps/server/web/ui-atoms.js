@@ -296,6 +296,34 @@ function showAlert(title, message) {
   });
 }
 
+/** 带「复制」按钮的错误弹层：原生调用报错时用，方便把完整错误贴给我诊断。
+ * 错误信息保持原文（不截断），右侧一颗「复制」把标题+正文整段写进剪贴板。 */
+function showErrorWithCopy(title, message) {
+  const fullText = `${title}\n${message}`;
+  openModal(title, (body) => {
+    body.innerHTML = `
+      <div class="modal-confirm has-error">
+        <div class="modal-confirm-icon is-danger" aria-hidden="true">!</div>
+        <pre class="modal-error-text" data-error-text>${esc(message)}</pre>
+      </div>
+      <div class="modal-actions">
+        <button class="ghost" type="button" data-error-copy>复制</button>
+        <button class="modal-primary" type="button" data-modal-ok>知道了</button>
+      </div>`;
+    body.querySelector("[data-modal-ok]")?.addEventListener("click", closeModal);
+    body.querySelector("[data-error-copy]")?.addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      try {
+        await navigator.clipboard.writeText(fullText);
+        btn.textContent = "已复制";
+      } catch {
+        btn.textContent = "复制失败";
+      }
+      setTimeout(() => { btn.textContent = "复制"; }, 1500);
+    });
+  });
+}
+
 /** 是否在 MyGo 桌面壳里：壳内才有原生目录选择器 */
 function inShell() {
   try {
@@ -314,22 +342,41 @@ function inShell() {
 let nativePopupsReadyFlag = false;
 let nativePopupsBroken = false;
 let nativePopupsCache = null;
-// 原生截图（2026-11-25）：同一次探测顺带读 nativeScreenshot；失败不粘性关，
-// 页面每次调用出错自己回退 getDisplayMedia。
+// 原生截图（2026-11-25）：独立探测，失败**不粘性缓存**——页面加载时 mygo.Bind
+// 可能还没就绪，第一次探测失败得让后续点击能重试（2026-11-26 修：之前跟
+// nativePopups 共用一次性缓存，失败一次就永久回退 getDisplayMedia）。
 let nativeScreenshotReadyFlag = false;
+let nativeScreenshotProbe = null;
 
 function shellNativePopups() {
   if (!inShell() || typeof window.mygo?.call !== "function") return Promise.resolve(false);
   if (!nativePopupsCache) {
     nativePopupsCache = window.mygo.call
       .call(window.mygo, "Shell.Capabilities")
-      .then((caps) => {
-        nativeScreenshotReadyFlag = Boolean(caps && caps.nativeScreenshot);
-        return Boolean(caps && caps.nativePopups);
-      })
+      .then((caps) => Boolean(caps && caps.nativePopups))
       .catch(() => false);
   }
   return nativePopupsCache;
+}
+
+/** 探测壳的原生截图能力：成功结果缓存；失败清空缓存，下次点截图再试一次。 */
+function probeNativeScreenshot() {
+  if (!inShell() || typeof window.mygo?.call !== "function") return Promise.resolve(false);
+  if (!nativeScreenshotProbe) {
+    nativeScreenshotProbe = window.mygo.call
+      .call(window.mygo, "Shell.Capabilities")
+      .then((caps) => {
+        const ok = Boolean(caps && caps.nativeScreenshot);
+        nativeScreenshotReadyFlag = ok;
+        if (!ok) nativeScreenshotProbe = null; // 能力确实没有，但允许下次重试（壳可能刚升级）
+        return ok;
+      })
+      .catch(() => {
+        nativeScreenshotProbe = null; // 调用失败（绑定未就绪等）：不粘性，下次再探
+        return false;
+      });
+  }
+  return nativeScreenshotProbe;
 }
 
 /** 同步读当前探测结果：模块加载即预热，探测回来之前是 false（先走 DOM，几毫秒的事）。 */
@@ -346,9 +393,17 @@ shellNativePopups().then((ok) => {
   nativePopupsReadyFlag = ok;
 });
 
-/** 壳的原生截图工具（Shell.CaptureSnapshot）可用：浏览器 / 老壳 / 开关关都是 false。 */
+/** 壳的原生截图工具（Shell.CaptureSnapshot）可用：未探到就异步重探一次，探测回来
+ * 之前先返回 false（点截图会在 captureScreenshot 里 await 重探结果）。浏览器 / 老壳 /
+ * 开关关恒 false。 */
 function nativeScreenshotReady() {
   return nativeScreenshotReadyFlag;
+}
+
+/** 点截图时调：等能力探测（含重试）出结果，页面加载时探测失败也能救回来。 */
+async function ensureNativeScreenshot() {
+  if (nativeScreenshotReadyFlag) return true;
+  return await probeNativeScreenshot();
 }
 
 /** Shell.SelectDirectory 的返回值兼容：字符串 / {path} / JSON 字符串都能吃下 */
@@ -389,4 +444,4 @@ async function selectDirectory() {
   }
 }
 
-export { MODAL_MS, POP_MS, closeModal, closePopover, inShell, markNativePopupsBroken, modalOnClose, modalOpen, modalReturnFocus, modalTimer, nativePopupsReady, nativeScreenshotReady, noMotion, openConfirm, openModal, openPopover, popTimers, popoverOpen, selectDirectory, shellPathValue, showAlert, toast, toastTimer };
+export { MODAL_MS, POP_MS, closeModal, closePopover, ensureNativeScreenshot, inShell, markNativePopupsBroken, modalOnClose, modalOpen, modalReturnFocus, modalTimer, nativePopupsReady, nativeScreenshotReady, noMotion, openConfirm, openModal, openPopover, popTimers, popoverOpen, selectDirectory, shellPathValue, showAlert, showErrorWithCopy, toast, toastTimer };

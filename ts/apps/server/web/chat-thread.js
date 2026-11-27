@@ -186,7 +186,6 @@ function addMessage(role, text, at, images = [], options = {}) {
       branch.type = "button";
       branch.className = "branch-btn";
       branch.setAttribute("aria-label", "从这里分支");
-      branch.title = "从这里分支";
       branch.innerHTML = ICON_BRANCH;
       branch.addEventListener("click", async () => {
         if (branch.disabled) return;
@@ -418,7 +417,6 @@ function mountMessageAttachments(root, images, files) {
       if (!file || !file.name) continue;
       const card = document.createElement("div");
       card.className = "msg-file";
-      if (file.path) card.title = file.path;
       const icon = document.createElement("span");
       icon.innerHTML = ATT_FILE_ICON;
       const main = document.createElement("span");
@@ -464,7 +462,6 @@ function syncEditEntry() {
   button.type = "button";
   button.className = "msg-edit";
   button.textContent = "编辑";
-  button.title = "改这句话并重发（会产生一条新会话）";
   button.addEventListener("click", () => void startEditing(last));
   actions.append(button);
 }

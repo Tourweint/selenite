@@ -3,17 +3,33 @@
  *
  * 形态：一张卡 = 总量 + 上一轮真实用量 + 32×12 的“棋盘”（每格 ≈0.26% 的请求，按组上色）
  *      + 可点的组标签；点格子或标签浮起一张卡片，里面逐条读原文。
- * 配色：不再用单色阶的 6 段（分块看不清），改成设计系统里已经有的
- *      primary / tertiary / secondary + 三种混色，深浅与色相都拉开。
+ * 配色：6 个不同色相（2026-11-26 定稿，见下面 :root 上方的说明）；
+ *      单色阶的 6 段与「3 色相 × 深浅两档」两版都因为分块分不清而退役。
  */
 
+/* 配色（2026-11-26 重排）：原来只有 3 个色相、每个色相深浅两档（原色 + 50% 混底色）。
+   悬停某组时其余组压到 opacity .5，压暗后的原色正好等于同色相的浅档——
+   鼠标放在「对话与工具」上，它的浅琥珀和压暗的「工具定义」变成同一个颜色。
+   现在换成 6 个**不同色相**的墨（靛蓝 / 松绿 / 赭石 / 石青 / 玫瑰 / 琥珀），
+   值取自强调色板里已有的成对色，不新造颜色；浅底上再兑 15% 卡面降一档饱和度，
+   深浅两档只在亮 / 暗主题之间切换。
+   同色相不再有第二档，压暗只降存在感，不会和另一组撞成一色。 */
 :root {
-  --ctx-g1: var(--c-primary);
-  --ctx-g2: var(--c-tertiary);
-  --ctx-g3: var(--c-secondary);
-  --ctx-g4: color-mix(in srgb, var(--c-primary) 52%, var(--surface));
-  --ctx-g5: color-mix(in srgb, var(--c-tertiary) 50%, var(--surface));
-  --ctx-g6: color-mix(in srgb, var(--c-secondary) 50%, var(--surface));
+  --ctx-g1: color-mix(in srgb, #3e4a8c 85%, var(--card));
+  --ctx-g2: color-mix(in srgb, #3f6f5a 85%, var(--card));
+  --ctx-g3: color-mix(in srgb, #9c5a3c 85%, var(--card));
+  --ctx-g4: color-mix(in srgb, #2f6b8f 85%, var(--card));
+  --ctx-g5: color-mix(in srgb, #b4556a 85%, var(--card));
+  --ctx-g6: color-mix(in srgb, #e0a84a 85%, var(--card));
+}
+html[data-theme="indigo"],
+html[data-theme="black"] {
+  --ctx-g1: #8b97ea;
+  --ctx-g2: #86b8a0;
+  --ctx-g3: #d59a7d;
+  --ctx-g4: #8bb6cd;
+  --ctx-g5: #e0969f;
+  --ctx-g6: #e8c06a;
 }
 
 /* ── 标题行：两个开关并排 + 会话/角色选择 + 刷新（2026-11-23 收口）──
