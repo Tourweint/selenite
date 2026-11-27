@@ -16,14 +16,15 @@
  *   ① 默认派给谁（下拉；phone/mcp 锁定只读）
  *   ② 每个可选 CLI 一张卡：模型输入 + 清单下拉 + 权限档（按该 CLI 实际支持的档位画；
  *     2026-11-23 起用服务端 `permissionOptions`，没有该字段回落旧的 `permissions`）
- *   ③ 一个保存按钮：改完一次提交；下一次派活生效（续跑沿用原单快照）
+ *   ③ 没有保存按钮（2026-11-26 用户口径）：改了就自动存——权限 / 默认派给谁立即提交，
+ *     模型输入停手 450ms 提交；标题右侧的空位只回「已保存」/ 错误，下一次派活生效
+ *     （续跑沿用原单快照）。
  */
 
-import { chevDownSvg } from "./icons.js";
+import { chevDownSvg, chevSvg } from "./icons.js";
 import { esc, attr } from "./markdown.js";
 import { request } from "./net.js";
 import { mountSegmented, sectionMarkup, syncSegmented } from "./settings-atoms.js";
-import { toast } from "./ui-atoms.js";
 
 const PERMISSION_LABEL = {
   read: "只读",
@@ -36,7 +37,6 @@ const PERMISSION_LABEL = {
 const ARROW_SVG = chevDownSvg("chev-ud");
 
 let current = null;
-let dirty = false;
 /** 每个 CLI 拉到的清单：kind → { models, message }；没拉过就不在 Map 里。 */
 const modelLists = new Map();
 /** 清单请求去重（同一 kind 并发只发一次）。 */
@@ -76,9 +76,25 @@ export function executorSectionMarkup() {
         </div>
       </div>
     </div>
+    <div class="card executor-doctor">
+      <div class="row">
+        <div class="row-main">
+          <div class="row-label" data-tip="逐个跑一次 --version，看派活能不能找到并起这些 CLI。解析口径与派活完全相同（含 npm shim 解开），显示的是实际会 spawn 的文件。只证明能起、能报版本，不代表已登录或模型可用——那要点下面每张卡的「检测」真调一次。不写任何配置。">本机 CLI 体检</div>
+          <button class="executor-doctor-toggle" id="executor-doctor-toggle" type="button" aria-expanded="false" hidden>
+            <span id="executor-doctor-summary"></span>${chevSvg("chev")}
+          </button>
+          <div class="row-hint" id="executor-doctor-hint" hidden></div>
+        </div>
+        <div class="row-control">
+          <button class="ghost executor-doctor-run" id="executor-doctor-run" type="button">检测本机</button>
+        </div>
+      </div>
+      <div class="executor-doctor-list" id="executor-doctor-list" hidden></div>
+    </div>
     <div class="executor-profiles" id="executor-profiles"></div>`,
     "",
-    `<button class="ghost" id="executor-save" type="button" disabled>保存</button>`,
+    // 2026-11-26：原来的「保存」按钮退役，这个位置只回自动保存的状态。
+    `<span class="executor-save-status" id="executor-save-status" hidden></span>`,
   );
 }
 
@@ -87,8 +103,9 @@ export async function wireExecutorSettings() {
   const kindLabel = document.getElementById("executor-kind-label");
   const profiles = document.getElementById("executor-profiles");
   const hint = document.getElementById("executor-hint");
-  const save = document.getElementById("executor-save");
-  if (!select || !kindLabel || !profiles || !hint || !save) return;
+  // 本机 CLI 体检是独立卡，不依赖「默认派给谁」是否读成功，先接上（2026-11-27）。
+  wireDoctor();
+  if (!select || !kindLabel || !profiles || !hint) return;
   // 上一次进页可能把默认派给谁的面板关在 body 下（closeModelMenu 只藏不回盒）：
   // section 静态标记每次进页都重建一份新的，旧孤儿不清会顶着重名的 id 躺着
   for (const orphan of document.querySelectorAll("body > #executor-kind-menu")) {
@@ -104,10 +121,69 @@ export async function wireExecutorSettings() {
     hint.textContent = text;
   };
 
+  /**
+   * 本机 CLI 体检（2026-11-27）：只读、手动触发。
+   * 上次结果存 localStorage：进页把摘要亮出来、列表默认收起；点摘要行展开。
+   * 点完检测的结果直接展开一次（用户刚主动要的），刷新后回到收起态。
+   */
+  function wireDoctor() {
+    const run = document.getElementById("executor-doctor-run");
+    const status = document.getElementById("executor-doctor-hint");
+    const list = document.getElementById("executor-doctor-list");
+    const toggle = document.getElementById("executor-doctor-toggle");
+    const summary = document.getElementById("executor-doctor-summary");
+    if (!(run instanceof HTMLButtonElement) || !status || !list) return;
+    if (!(toggle instanceof HTMLButtonElement) || !summary) return;
+
+    const setExpanded = (open) => {
+      list.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
+    };
+
+    const showReport = (report, expand) => {
+      renderDoctor(list, report.results);
+      summary.textContent = doctorSummary(report.results, report.checkedAt);
+      toggle.hidden = false;
+      setExpanded(expand);
+    };
+
+    toggle.addEventListener("click", () => setExpanded(list.hidden));
+
+    const cached = readDoctorCache();
+    if (cached) showReport(cached, false);
+
+    run.addEventListener("click", async () => {
+      run.disabled = true;
+      status.hidden = false;
+      status.textContent = "检测中…（逐档跑一次 --version，几秒内完成）";
+      try {
+        const response = await request("/api/v1/agent/executor/doctor", {
+          method: "POST",
+          body: "{}",
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          status.textContent = body.message || `体检失败：HTTP ${response.status}`;
+          return;
+        }
+        const report = {
+          checkedAt: Number(body.checkedAt) || Date.now(),
+          results: Array.isArray(body.results) ? body.results : [],
+        };
+        writeDoctorCache(report);
+        showReport(report, true);
+        status.hidden = true;
+        status.textContent = "";
+      } catch (error) {
+        if (error.message !== "forbidden") status.textContent = "体检失败，稍后再试";
+      } finally {
+        run.disabled = false;
+      }
+    });
+  }
+
   const paint = (data) => {
     current = data;
-    dirty = false;
-    save.disabled = true;
     closeModelMenu();
     // 上一次 paint 的面板可能还挂在 body 下（卡片被整体重画，孤儿要摘掉）。
     // 默认派给谁的面板是常驻节点（在 section 静态标记里），收回去而不是删掉。
@@ -130,7 +206,6 @@ export async function wireExecutorSettings() {
     select.dataset.value = data.employee;
     kindLabel.textContent = employeeKind?.label || data.employee;
     select.disabled = data.locked === true || data.enabled === false;
-    save.disabled = true;
     setHint("");
 
     if (data.locked) {
@@ -158,7 +233,7 @@ export async function wireExecutorSettings() {
             other.setAttribute("aria-checked", String(other === button));
           }
           syncSegmented(seg);
-          markDirty();
+          scheduleSave({ immediate: true });
         });
       }
     }
@@ -166,9 +241,13 @@ export async function wireExecutorSettings() {
       input.addEventListener("input", () => {
         // 手打模型名 = 供应商不再确定；从清单点选时会在 dispatch 之后补回 providerId。
         if (input.dataset.model === "pool") delete input.dataset.providerId;
-        markDirty();
-        // 面板开着时把输入当筛选词用
-        if (openMenu?.kind === input.dataset.model) renderModelMenu(input.dataset.model);
+        // 打字期间按「停手」提交；离开输入框 / 回车则立即落盘，避免改完就走被 450ms 吞掉。
+        scheduleSave();
+      });
+      input.addEventListener("change", () => scheduleSave({ immediate: true }));
+      input.addEventListener("blur", () => scheduleSave({ immediate: true }));
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") scheduleSave({ immediate: true });
       });
     }
     for (const button of profiles.querySelectorAll("[data-model-toggle]")) {
@@ -192,11 +271,6 @@ export async function wireExecutorSettings() {
       for (const button of profiles.querySelectorAll("[data-model-toggle]")) button.disabled = true;
       select.disabled = true;
     }
-  };
-
-  const markDirty = () => {
-    dirty = true;
-    save.disabled = false;
   };
 
   /**
@@ -278,7 +352,7 @@ export async function wireExecutorSettings() {
           for (const other of menu.querySelectorAll(".model-item")) {
             other.setAttribute("aria-checked", String(other === item));
           }
-          markDirty();
+          scheduleSave({ immediate: true });
           closeModelMenu();
         });
       } else {
@@ -310,47 +384,6 @@ export async function wireExecutorSettings() {
     openKindMenu();
   });
 
-  save.addEventListener("click", async () => {
-    if (!current || dirty === false) return;
-    const payload = { employee: select.dataset.value || "", profiles: {} };
-    for (const kind of current.kinds.filter((item) => item.selectable)) {
-      // 本机池也存 model（2026-11-16 批1）；2026-11-19 起留空 = 跟随默认模型，
-      // 选中清单里的模型时再带供应商 id（只给服务端解析 baseUrl/keyEnv 用）。
-      const input = document.querySelector(`[data-model="${cssEscape(kind.id)}"]`);
-      const seg = document.querySelector(`[data-perm="${cssEscape(kind.id)}"]`);
-      const profile = { model: input?.value ?? "" };
-      if (kind.id === "pool") profile.providerId = input?.dataset.providerId || "";
-      const checked = seg?.querySelector('button[aria-checked="true"]');
-      if (checked?.dataset.value) {
-        profile.permission = checked.dataset.value;
-      } else {
-        // 老配置的值不在当前档位里（如豆包 read / OpenCode edit）：界面不画它，
-        // 保存时原样带回，避免「只改了模型」却把权限静默改成 env 缺省（2026-11-23）。
-        const previous = current.profiles?.[kind.id]?.permission;
-        if (previous) profile.permission = previous;
-      }
-      payload.profiles[kind.id] = profile;
-    }
-    save.disabled = true;
-    try {
-      const response = await request("/api/v1/agent/executor", {
-        method: "PUT",
-        body: JSON.stringify(payload),
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        toast(body.message || `没存成：HTTP ${response.status}`);
-        save.disabled = false;
-        return;
-      }
-      paint(body);
-      toast("已保存，下一次派活生效");
-    } catch (error) {
-      if (error.message !== "forbidden") toast("没存成，稍后再试");
-      save.disabled = false;
-    }
-  });
-
   try {
     const response = await request("/api/v1/agent/executor", { cache: "no-store" });
     if (!response.ok) throw new Error(String(response.status));
@@ -359,6 +392,116 @@ export async function wireExecutorSettings() {
     if (error.message === "forbidden") return;
     setHint("读不到派活设置，稍后再试。");
     hint.classList.add("is-error");
+  }
+}
+
+/* ---- 自动保存（2026-11-26 用户口径：保存按钮退役，改完就存） ----
+   立即提交：默认派给谁、权限档、清单里点选、模型框回车 / 失焦；
+   模型框打字走「停手 450ms」。载荷在安排保存时就冻结——定时器可能在离开设置页之后
+   才响，那时卡片 DOM 已经没了。连续改动只发一轮：在飞时把最新载荷挂 pending，落地再补发。 */
+
+const SAVE_DEBOUNCE_MS = 450;
+let saveTimer = null;
+let saving = false;
+let pendingPayload = null;
+let saveStatusTimer = null;
+
+/** 标题右侧的状态字：成功只亮 1.6 秒，错误留在原地直到下一次保存。 */
+function setSaveStatus(text, isError = false) {
+  const status = document.getElementById("executor-save-status");
+  if (!status) return;
+  if (saveStatusTimer) {
+    clearTimeout(saveStatusTimer);
+    saveStatusTimer = null;
+  }
+  status.hidden = text === "";
+  status.textContent = text;
+  status.classList.toggle("is-error", isError);
+  if (text && !isError) {
+    saveStatusTimer = setTimeout(() => {
+      status.hidden = true;
+      saveStatusTimer = null;
+    }, 1600);
+  }
+}
+
+/** 当前界面 → PUT 载荷；字段口径见 executor-config.parseExecutorInput。 */
+function executorPayload() {
+  if (!current) return null;
+  const select = document.getElementById("executor-kind");
+  const employee = select?.dataset.value || current.employee || "";
+  if (!employee) return null;
+  const payload = { employee, profiles: {} };
+  for (const kind of current.kinds.filter((item) => item.selectable)) {
+    // 本机池也存 model（2026-11-16 批1）；2026-11-19 起留空 = 跟随默认模型，
+    // 选中清单里的模型时再带供应商 id（只给服务端解析 baseUrl/keyEnv 用）。
+    const input = document.querySelector(`[data-model="${cssEscape(kind.id)}"]`);
+    const seg = document.querySelector(`[data-perm="${cssEscape(kind.id)}"]`);
+    const profile = { model: input?.value ?? "" };
+    if (kind.id === "pool") profile.providerId = input?.dataset.providerId || "";
+    const checked = seg?.querySelector('button[aria-checked="true"]');
+    if (checked?.dataset.value) {
+      profile.permission = checked.dataset.value;
+    } else {
+      // 老配置的值不在当前档位里（如豆包 read / OpenCode edit）：界面不画它，
+      // 保存时原样带回，避免「只改了模型」却把权限静默改成 env 缺省（2026-11-23）。
+      const previous = current.profiles?.[kind.id]?.permission;
+      if (previous) profile.permission = previous;
+    }
+    payload.profiles[kind.id] = profile;
+  }
+  return payload;
+}
+
+function scheduleSave({ immediate = false } = {}) {
+  if (!current || current.enabled === false || current.locked) return;
+  const payload = executorPayload();
+  if (!payload) return;
+  pendingPayload = payload;
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  if (immediate) {
+    void flushSave();
+    return;
+  }
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    void flushSave();
+  }, SAVE_DEBOUNCE_MS);
+}
+
+async function flushSave() {
+  if (saving) return; // 在飞：pendingPayload 留给落地后的补发
+  const payload = pendingPayload;
+  if (!payload) return;
+  pendingPayload = null;
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  saving = true;
+  setSaveStatus("保存中…");
+  try {
+    const response = await request("/api/v1/agent/executor", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      setSaveStatus(body.message || `没存成：HTTP ${response.status}`, true);
+      return;
+    }
+    // 服务端规范化后的视图：不重画卡片（会掀掉正在输入的焦点和打开的面板），
+    // 只更新内存里的基准值；后续载荷照旧从 DOM 读。
+    current = body;
+    setSaveStatus("已保存");
+  } catch (error) {
+    if (error.message !== "forbidden") setSaveStatus("没存成，稍后再试", true);
+  } finally {
+    saving = false;
+    if (pendingPayload) void flushSave();
   }
 }
 
@@ -480,163 +623,155 @@ function closeModelMenu() {
 function renderModelMenu(kind) {
   const menu = document.querySelector(`[data-model-menu="${cssEscape(kind)}"]`);
   if (!menu || menu.hidden) return;
-  if (kind === "pool") {
-    renderPoolModelMenu(menu);
-    return;
-  }
   const input = document.querySelector(`[data-model="${cssEscape(kind)}"]`);
+  if (kind === "pool") renderPoolModelMenu(menu, input);
+  else renderCliModelMenu(menu, kind, input);
+}
+
+/**
+ * 清单面板只列「检测到的全部模型」，不拿输入框的值当筛选词（2026-11-26 用户口径：
+ * 能填模型名就够，变搜索没用）。输入框始终只是「当前值」，所以填了模型也照样翻全表。
+ *
+ * 行按 MENU_CHUNK 分批追加、滚到底再续：OpenCode 这类清单可能上千条，
+ * 一次性塞 DOM 会把打开动作拖慢。清单本身由服务端 24h 缓存兜着（空 model 只读文件）。
+ */
+const MENU_CHUNK = 80;
+
+function renderCliModelMenu(menu, kind, input) {
   const entry = modelLists.get(kind);
-  menu.replaceChildren();
-  const note = document.createElement("div");
-  note.className = "executor-model-note";
   if (!entry) {
-    note.textContent = "取清单中…";
-    menu.append(note);
+    paintMenuNote(menu, "取清单中…");
     return;
   }
-  const filter = (input?.value ?? "").trim().toLowerCase();
-  const filtered = filter
-    ? entry.models.filter((model) => model.toLowerCase().includes(filter))
-    : entry.models;
-  const shown = filtered.slice(0, 800);
-  if (filter) {
-    note.textContent = `匹配 ${filtered.length} / ${entry.models.length} 个`;
-  } else if (entry.message) {
-    note.textContent = entry.message;
-  } else {
-    note.textContent = `共 ${entry.models.length} 个模型`;
-  }
-  menu.append(note);
-  if (entry.models.length > 0 && filtered.length === 0) {
-    menu.append(menuNote("没有匹配的模型名"));
-    return;
-  }
-  const current = (input?.value ?? "").trim();
-  for (const model of shown) {
-    const row = document.createElement("div");
-    row.className = "model-row";
-    const item = document.createElement("button");
-    item.type = "button";
-    item.className = "model-item";
-    item.setAttribute("role", "option");
-    if (model === current) item.setAttribute("aria-checked", "true");
-    const name = document.createElement("span");
-    name.className = "model-name";
-    name.textContent = model;
-    item.append(name);
-    item.addEventListener("click", () => {
-      if (input) input.value = model;
-      // dirty 立起来：save 闭包在 wireExecutorSettings 里，借 input 事件冒出去
-      input?.dispatchEvent(new Event("input", { bubbles: true }));
-      closeModelMenu();
-    });
-    row.append(item);
-    menu.append(row);
-  }
-  if (filtered.length > shown.length) {
-    menu.append(menuNote(`只显示前 ${shown.length} 个；在上面的输入框打字筛选`));
-  }
+  const currentValue = (input?.value ?? "").trim();
+  const specs = entry.models.map((model) => ({
+    label: model,
+    checked: model === currentValue,
+    pick: () => {
+      if (input) {
+        input.value = model;
+        // 先走一遍 input 监听（清 providerId 等），点选是离散动作，直接落盘不等停手。
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        scheduleSave({ immediate: true });
+      }
+    },
+  }));
+  paintMenuRows(
+    menu,
+    entry.message || `共 ${entry.models.length} 个模型`,
+    specs,
+  );
 }
 
 /**
  * 本机池的模型清单（2026-11-19 模型分工）：
  * 第一行「跟随默认模型」= 留空；其余行来自已连接供应商，点选后把 providerId 记到 input 上。
  */
-function renderPoolModelMenu(menu) {
-  const input = document.querySelector('[data-model="pool"]');
-  menu.replaceChildren();
-  const note = document.createElement("div");
-  note.className = "executor-model-note";
+function renderPoolModelMenu(menu, input) {
   if (!poolCatalog) {
-    note.textContent = "取清单中…";
-    menu.append(note);
+    paintMenuNote(menu, "取清单中…");
     return;
   }
-  const filter = (input?.value ?? "").trim().toLowerCase();
-  const entries = poolCatalog.entries.filter((entry) => {
-    if (!filter) return true;
-    return (
-      entry.modelId.toLowerCase().includes(filter) ||
-      entry.providerName.toLowerCase().includes(filter)
-    );
-  });
-  const shown = entries.slice(0, 800);
-  note.textContent = filter
-    ? `匹配 ${entries.length} / ${poolCatalog.entries.length} 个`
-    : poolCatalog.entries.length
-      ? `共 ${poolCatalog.entries.length} 个已连接模型`
-      : poolCatalog.message || "还没有已连接的模型";
-  menu.append(note);
-
-  if (!filter) {
-    const follow = document.createElement("div");
-    follow.className = "model-row";
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "model-item";
-    button.setAttribute("role", "option");
-    const selected = (input?.value ?? "").trim() === "";
-    button.setAttribute("aria-checked", String(selected));
-    const name = document.createElement("span");
-    name.className = "model-name";
-    name.textContent = "跟随默认模型";
-    const meta = document.createElement("span");
-    meta.className = "model-meta";
-    meta.textContent = poolCatalog.current?.modelId || "设置 → 模型";
-    button.append(name, meta);
-    button.addEventListener("click", () => {
-      if (input) {
-        input.value = "";
-        delete input.dataset.providerId;
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-      }
-      closeModelMenu();
-    });
-    follow.append(button);
-    menu.append(follow);
-  }
-
-  if (poolCatalog.entries.length > 0 && entries.length === 0) {
-    menu.append(menuNote("没有匹配的模型名"));
-    return;
-  }
-  const pickedModel = (input?.value ?? "").trim();
+  const currentValue = (input?.value ?? "").trim();
   const pickedProvider = input?.dataset.providerId || "";
-  for (const entry of shown) {
-    const row = document.createElement("div");
-    row.className = "model-row";
-    const item = document.createElement("button");
-    item.type = "button";
-    item.className = "model-item";
-    item.setAttribute("role", "option");
-    const selected =
-      entry.modelId === pickedModel &&
-      (!pickedProvider || entry.providerId === pickedProvider);
-    item.setAttribute("aria-checked", String(selected));
-    const name = document.createElement("span");
-    name.className = "model-name";
-    name.textContent = entry.modelId;
+  const specs = [
+    {
+      label: "跟随默认模型",
+      meta: poolCatalog.current?.modelId || "设置 → 模型",
+      checked: currentValue === "",
+      pick: () => {
+        if (input) {
+          input.value = "";
+          delete input.dataset.providerId;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          scheduleSave({ immediate: true });
+        }
+      },
+    },
+  ];
+  for (const entry of poolCatalog.entries) {
+    specs.push({
+      label: entry.modelId,
+      meta: entry.hasKey ? entry.providerName : `${entry.providerName} · 无 key`,
+      checked:
+        entry.modelId === currentValue &&
+        (!pickedProvider || entry.providerId === pickedProvider),
+      pick: () => {
+        if (input) {
+          input.value = entry.modelId;
+          // dispatch 的 input 监听会清掉 providerId（手打语义）；点选之后再补回来。
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.dataset.providerId = entry.providerId;
+          scheduleSave({ immediate: true });
+        }
+      },
+    });
+  }
+  paintMenuRows(
+    menu,
+    poolCatalog.entries.length
+      ? `共 ${poolCatalog.entries.length} 个已连接模型`
+      : poolCatalog.message || "还没有已连接的模型",
+    specs,
+  );
+}
+
+/** 只有一行说明（清单没到 / 空）：面板不挂滚动续接。 */
+function paintMenuNote(menu, text) {
+  menu.onscroll = null;
+  menu.replaceChildren();
+  menu.append(menuNote(text));
+}
+
+/** 说明行 + 分批追加的模型行；滚到接近底部再补下一批。 */
+function paintMenuRows(menu, noteText, specs) {
+  menu.onscroll = null;
+  menu.replaceChildren();
+  menu.append(menuNote(noteText));
+  menu.scrollTop = 0;
+  let shown = 0;
+  const appendChunk = () => {
+    const end = Math.min(specs.length, shown + MENU_CHUNK);
+    const fragment = document.createDocumentFragment();
+    for (let index = shown; index < end; index += 1) {
+      fragment.append(modelRow(specs[index]));
+    }
+    menu.append(fragment);
+    shown = end;
+  };
+  appendChunk();
+  if (shown >= specs.length) return;
+  menu.onscroll = () => {
+    if (menu.scrollTop + menu.clientHeight < menu.scrollHeight - 160) return;
+    appendChunk();
+  };
+}
+
+/** 一行的 DOM：名字（左，可点）+ 可选右侧注脚。 */
+function modelRow(spec) {
+  const row = document.createElement("div");
+  row.className = "model-row";
+  const item = document.createElement("button");
+  item.type = "button";
+  item.className = "model-item";
+  item.setAttribute("role", "option");
+  item.setAttribute("aria-checked", String(spec.checked === true));
+  const name = document.createElement("span");
+  name.className = "model-name";
+  name.textContent = spec.label;
+  item.append(name);
+  if (spec.meta) {
     const meta = document.createElement("span");
     meta.className = "model-meta";
-    meta.textContent = entry.hasKey
-      ? entry.providerName
-      : `${entry.providerName} · 无 key`;
-    item.append(name, meta);
-    item.addEventListener("click", () => {
-      if (input) {
-        input.value = entry.modelId;
-        // dispatch 的 input 监听会清掉 providerId（手打语义）；点选之后再补回来。
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        input.dataset.providerId = entry.providerId;
-      }
-      closeModelMenu();
-    });
-    row.append(item);
-    menu.append(row);
+    meta.textContent = spec.meta;
+    item.append(meta);
   }
-  if (entries.length > shown.length) {
-    menu.append(menuNote(`只显示前 ${shown.length} 个；在上面的输入框打字筛选`));
-  }
+  item.addEventListener("click", () => {
+    spec.pick();
+    closeModelMenu();
+  });
+  row.append(item);
+  return row;
 }
 
 function menuNote(text) {
@@ -653,8 +788,8 @@ document.addEventListener("pointerdown", (event) => {
   const target = event.target instanceof Element ? event.target : null;
   if (!target) return;
   if (openMenu.menu.contains(target)) return;
-  // 触发区（模型输入框整块 / 默认派给谁的按钮）里按下不算外点：模型菜单在输入框
-  // 打字要当筛选词用，不能把手按下去就关；触发钮自己再点一下走各自 click 的开合
+  // 触发区（模型输入框整块 / 默认派给谁的按钮）里按下不算外点：输入框是面板的锚点，
+  // 在里面改值不该把面板关掉；触发钮自己再点一下走各自 click 的开合
   if (openMenu.box?.contains(target)) return;
   if (openMenu.trigger?.contains(target)) return;
   closeModelMenu();
@@ -746,7 +881,7 @@ function profileCard(kind, profile, isCurrent) {
                           autocomplete="off" spellcheck="false" />
                    <button class="executor-model-toggle" type="button" data-model-toggle="${attr(kind.id)}"
                            aria-label="展开本机执行器池的模型清单"
-                           data-tip="从已连接的供应商里选干活模型；第一行「跟随默认模型」= 跟设置 → 模型的默认。在输入框打字可筛选">${ARROW_SVG}</button>
+                           data-tip="从已连接的供应商里选干活模型；第一行「跟随默认模型」= 跟设置 → 模型的默认。清单永远列全部">${ARROW_SVG}</button>
                    <div class="executor-model-menu" data-model-menu="${attr(kind.id)}" hidden></div>
                  </div>
                </div>`
@@ -759,7 +894,7 @@ function profileCard(kind, profile, isCurrent) {
                           autocomplete="off" spellcheck="false" />
                    <button class="executor-model-toggle" type="button" data-model-toggle="${attr(kind.id)}"
                            aria-label="展开${attr(kind.label)}的模型清单"
-                           data-tip="拉取该 CLI 的完整模型清单（清单命令不耗模型额度）；在输入框打字可筛选">${ARROW_SVG}</button>
+                           data-tip="拉取该 CLI 的完整模型清单（清单命令不耗模型额度）；清单永远列全部">${ARROW_SVG}</button>
                    <div class="executor-model-menu" data-model-menu="${attr(kind.id)}" hidden></div>
                  </div>
                  <button class="ghost executor-probe executor-probe-btn" type="button" data-probe="${attr(kind.id)}"
@@ -779,4 +914,82 @@ function profileCard(kind, profile, isCurrent) {
 
 function cssEscape(value) {
   return String(value).replace(/["\\]/g, "\\$&");
+}
+
+/* ── 本机 CLI 体检（2026-11-27）────────────────────────────
+ * 只覆盖外部 CLI（执行器池是常驻进程，不在体检里）。
+ * 状态三类：能起 / 找不到 / 找到了但异常。
+ * 路径与失败说明都可能很长，整行省略号 + title 全文；不拆摘要、不常驻解释。 */
+
+const DOCTOR_STATUS = {
+  ok: { text: "可用", cls: "is-ok" },
+  missing: { text: "未找到", cls: "is-bad" },
+  error: { text: "异常", cls: "is-warn" },
+};
+
+/** 上次体检结果（localStorage，按浏览器存；换机器/清站点数据就没了）。
+ *  v2（2026-11-27）：结果结构去掉执行器池，旧的含 pool 缓存不再读取。 */
+const DOCTOR_CACHE_KEY = "lifediary.executor-doctor.v2";
+
+function readDoctorCache() {
+  try {
+    const raw = localStorage.getItem(DOCTOR_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.results) || parsed.results.length === 0) {
+      return null;
+    }
+    return {
+      checkedAt: Number(parsed.checkedAt) || 0,
+      results: parsed.results,
+    };
+  } catch {
+    // 坏值 / 隐私模式禁用存储：当作没有上次结果，不影响本次检测。
+    return null;
+  }
+}
+
+function writeDoctorCache(report) {
+  try {
+    localStorage.setItem(DOCTOR_CACHE_KEY, JSON.stringify(report));
+  } catch {
+    // 存不下不影响本次展示。
+  }
+}
+
+function doctorSummary(results, checkedAt) {
+  const list = Array.isArray(results) ? results : [];
+  const ok = list.filter((entry) => entry.status === "ok").length;
+  const missing = list.filter((entry) => entry.status === "missing").length;
+  const broken = list.filter((entry) => entry.status === "error").length;
+  const time = checkedAt ? formatDoctorTime(checkedAt) : "";
+  const parts = [`${ok}/${list.length} 档可用`];
+  if (missing > 0) parts.push(`${missing} 档未找到`);
+  if (broken > 0) parts.push(`${broken} 档异常`);
+  return `${time ? `${time} · ` : ""}${parts.join("，")}`;
+}
+
+function formatDoctorTime(ms) {
+  const date = new Date(ms);
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function renderDoctor(list, results) {
+  list.innerHTML = results
+    .map((entry) => {
+      const meta = DOCTOR_STATUS[entry.status] || DOCTOR_STATUS.error;
+      const id = String(entry.id ?? "");
+      const label = String(entry.label ?? id);
+      const detail =
+        entry.status === "ok" ? String(entry.path ?? "") : String(entry.detail ?? "");
+      const version = entry.version ? String(entry.version) : "";
+      return `<div class="executor-doctor-row" data-doctor-id="${attr(id)}" data-status="${attr(String(entry.status ?? ""))}">
+        <span class="executor-doctor-name" title="${attr(label)}">${esc(label)}</span>
+        <span class="executor-doctor-badge ${meta.cls}">${esc(meta.text)}</span>
+        <span class="executor-doctor-version" title="${attr(version)}">${esc(version)}</span>
+        <span class="executor-doctor-detail" title="${attr(detail)}">${esc(detail)}</span>
+      </div>`;
+    })
+    .join("");
 }

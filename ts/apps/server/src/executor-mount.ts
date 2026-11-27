@@ -4,6 +4,7 @@
  * GET  /api/v1/agent/executor        当前执行器 + 各 CLI 的模型/权限 + 控件元数据
  * PUT  /api/v1/agent/executor        写 `.data/executor.json`（原子替换）；`EXECUTOR_CONFIG=false` 时 400
  * POST /api/v1/agent/executor/probe  模型清单 / 一次极小真调（显式人工点击，可能耗少量额度）
+ * POST /api/v1/agent/executor/doctor 本机 CLI 体检：逐档跑一次 --version（只读，不写配置）
  *
  * 权限：挂在 `/api/v1/*` 鉴权后面，与其它设置同权（不做更细的分级）。
  * 校验：执行器白名单、权限三值、模型串长度；非法值 400 带说明，不静默改。
@@ -18,15 +19,23 @@ import {
   readExecutorConfig,
   writeExecutorConfig,
 } from "./executor-config.ts";
+import { inspectLocalClis } from "./executor-doctor.ts";
 import { probeExecutor, probeNeedsThrottle } from "./executor-probe.ts";
 import { flagEnabled } from "./flags.ts";
 
 /** 检测按钮的简单节流：同一个进程 3 秒内只跑一次，避免连点起一堆 CLI。 */
 let lastProbeAt = 0;
+/** 体检一次会并发起 8 个短进程，同样按 3 秒节流。 */
+let lastDoctorAt = 0;
 
 /** 回滚开关：`EXECUTOR_PROBE=false/0/off` 时检测端点返回 400，不 spawn 任何 CLI。 */
 function probeEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return flagEnabled("EXECUTOR_PROBE", env);
+}
+
+/** 回滚开关：`EXECUTOR_DOCTOR=false/0/off` 时体检端点返回 400。 */
+function doctorEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return flagEnabled("EXECUTOR_DOCTOR", env);
 }
 
 export function mountExecutorApi(app: Hono): void {
@@ -93,6 +102,27 @@ export function mountExecutorApi(app: Hono): void {
         }`,
       );
       return c.json({ message: "检测失败（详见服务端日志）" }, 500);
+    }
+  });
+
+  app.post("/api/v1/agent/executor/doctor", async (c) => {
+    if (!doctorEnabled()) {
+      return c.json({ message: "本机 CLI 体检已关闭（EXECUTOR_DOCTOR=false）" }, 400);
+    }
+    if (Date.now() - lastDoctorAt < 3000) {
+      return c.json({ message: "检测太频繁，3 秒后再试" }, 429);
+    }
+    lastDoctorAt = Date.now();
+    try {
+      return c.json(await inspectLocalClis());
+    } catch (error) {
+      // 原始错误只进服务端日志（可能含本机路径）。
+      console.warn(
+        `[executor] doctor 异常：${
+          error instanceof Error ? error.message.slice(0, 200) : "unknown"
+        }`,
+      );
+      return c.json({ message: "体检失败（详见服务端日志）" }, 500);
     }
   });
 }

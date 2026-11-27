@@ -319,7 +319,7 @@ test("端点：GET 读当前值，PUT 写文件并返回新视图；非法值 40
 test("executorSummary / executorLine：派活的人和用户都能看到执行器/模型/权限", () => {
 	assert.equal(
 		executorSummary("pool", { model: "cheap" }),
-		"底层 worker 运行时（模型 cheap）",
+		"执行器池（模型 cheap）",
 	);
 	assert.equal(
 		executorSummary("claude-code", { model: "opus", permission: "full" }),

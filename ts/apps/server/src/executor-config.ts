@@ -90,7 +90,9 @@ export interface ExecutorKindInfo {
 export const EXECUTOR_KIND_INFO: ExecutorKindInfo[] = [
   {
     id: "pool",
-    label: "底层 worker 运行时（独立进程）",
+    // 2026-11-27：统一叫「执行器池」（与系统提示 / 回执 / 架构文档一致）。
+    // 它不是外部 CLI，体检等只针对 CLI 的功能都不把它算进来。
+    label: "执行器池",
     selectable: true,
     permissions: null,
     modelHint: "留空跟随默认模型；例如 deepseek-v4.1-flash",
@@ -359,7 +361,7 @@ function currentRuntimeModel(): { provider: string; modelId: string } | null {
 
 /**
  * 已连接供应商里找模型路由（2026-11-19）：返回 baseUrl + keyEnv。
- * 选择顺序：显式 providerId > 当前默认供应商 > 第一家含该模型的供应商。
+ * 选择顺序：显式 providerId > 当前运行时模型所在供应商 > 第一家含该模型的供应商。
  * key 只认宿主 env 有没有值；没有就不要把子进程指向一个没钥匙的供应商。
  */
 function providerRouteFor(
@@ -542,7 +544,7 @@ export function executorSummary(
   const label = executorLabel(employee);
   if (employee === "pool") {
     const model = profile.model?.trim();
-    return model ? `底层 worker 运行时（模型 ${model}）` : label;
+    return model ? `执行器池（模型 ${model}）` : label;
   }
   if (employee === "phone" || employee === "mcp") return label;
   const model = profile.model?.trim();

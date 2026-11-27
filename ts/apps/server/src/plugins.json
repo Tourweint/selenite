@@ -82,6 +82,7 @@
 				"AGENT_TOOL_POLICY",
 				"TOOL_TIMEOUT_POLICY",
 				"EXECUTOR_PROBE",
+				"EXECUTOR_DOCTOR",
 				"AGENT_PROGRESS_REPORT"
 			]
 		},
@@ -1495,6 +1496,19 @@
 			],
 			"requires": [
 				"CHANCELLOR_ENABLED"
+			],
+			"defaultValue": "true",
+			"hot": true
+		},
+		{
+			"key": "EXECUTOR_DOCTOR",
+			"label": "本机 CLI 体检",
+			"summary": "设置 → Agent → 派活 的「检测本机」按钮：逐个执行器跑一次 --version，回状态 / 版本 / 解析到的真实路径（只读，不写配置、不调模型）。关 = 体检端点 400。默认开，即时生效。",
+			"group": "autonomy",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
 			],
 			"defaultValue": "true",
 			"hot": true

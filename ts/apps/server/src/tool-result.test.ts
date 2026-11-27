@@ -308,7 +308,7 @@ function delegateDeps(run: unknown, projects: unknown = null) {
 }
 
 const DELEGATE_TEXT =
-	"派活成功：已派发到 底层 worker 运行时（独立进程）；任务单 T-9。它在后台执行，完成后我会汇报；不要等，也不要重复派。";
+	"派活成功：已派发到 执行器池；任务单 T-9。它在后台执行，完成后我会汇报；不要等，也不要重复派。";
 
 test("delegate：成功外层是 ok，message 带执行器，ticketId 在 data", async () => {
 	const previous = process.env.DELEGATION_PROJECT_REQUIRED;

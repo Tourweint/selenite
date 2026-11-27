@@ -495,12 +495,7 @@
    2026-11-25 晚卡片 v2.1：卡面只留名字 + 状态徽标（靠右）+ 说明全文 + 卡尾控件；
    KEY / 分组 / 类型·当前·默认·生效·存储 / 前置与被依赖明细全部收进详情弹层（点卡就开）。
    页面不再套一层大卡，卡片直接铺在设置页背景上——嵌套卡片会糊成一片。
-   搜索、计数、组标题、卡片、页脚统一贴同一条左缘（2026-11-25 晚去掉各自的 2px 内缩）。 */
-.flag-intro { padding: 0 0 14px; }
-.flag-intro-count {
-  font-size: 11.5px; font-weight: 400; color: var(--text-3);
-  font-variant-numeric: tabular-nums;
-}
+   搜索、组标题、卡片统一贴同一条左缘（2026-11-25 晚去掉各自的 2px 内缩；2026-11-26 去掉统计行与页脚说明）。 */
 /* 插件页搜索（2026-11-24）：复用记忆页的 .mem-a-search 胶囊，只加一条摆放宽度 */
 .flag-search { max-width: 420px; margin: 0 0 14px; }
 .flag-search-empty { padding: 0 0 14px; }
@@ -617,7 +612,6 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
   text-align: right; font-size: 12.5px; font-variant-numeric: tabular-nums;
 }
 .flag-number-default { flex: none; font-size: 11px; color: var(--text-3); }
-.flag-foot { margin-top: 18px; padding: 0; font-size: 11.5px; line-height: 1.55; color: var(--text-3); }
 .flag-empty { padding: 14px 16px; }
 
 /* 插件卡内设置（2026-11-25）：卡尾左侧一个「设置」，点开在卡内长出小面板，不新开模态。
@@ -841,10 +835,67 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
 }
 .executor-probe { flex: none; height: 34px; padding: 0 12px; }
 .executor-probe-status { padding: 0 16px 10px; }
+/* 本机 CLI 体检（2026-11-27）：四列 = 名称 / 状态 / 版本 / 路径或失败说明。
+   路径可能很长：整行省略号 + title 全文，不换行撑高卡片。 */
+.executor-doctor-run { flex: none; height: 34px; padding: 0 12px; }
+/* 上次结果摘要 = 展开/收起开关（2026-11-27）：默认收起，点这一行看明细 */
+.executor-doctor-toggle {
+  display: inline-flex; align-items: center; gap: 4px;
+  margin-top: 3px; padding: 0;
+  border: 0; background: transparent; cursor: pointer;
+  font-size: 12px; line-height: 1.45; color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.executor-doctor-toggle:hover { color: var(--text); }
+.executor-doctor-toggle[hidden] { display: none; }
+.executor-doctor-toggle .chev { flex: none; width: 12px; height: 12px; }
+.executor-doctor-list { padding: 2px 0 6px; border-top: 1px solid var(--composer-border); }
+.executor-doctor-list[hidden] { display: none; }
+.executor-doctor-row {
+  display: grid;
+  grid-template-columns: minmax(88px, 132px) 62px minmax(0, 190px) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 6px 16px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.executor-doctor-row + .executor-doctor-row { border-top: 1px solid var(--divider); }
+.executor-doctor-name { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.executor-doctor-badge {
+  justify-self: start;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.executor-doctor-badge.is-ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.executor-doctor-badge.is-bad { color: var(--c-error); background: color-mix(in srgb, var(--c-error) 12%, transparent); }
+.executor-doctor-badge.is-warn { color: var(--text-2); background: var(--surface-low); }
+.executor-doctor-version,
+.executor-doctor-detail {
+  min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.executor-doctor-version { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.executor-doctor-detail { color: var(--text-3); font-family: var(--mono); font-size: 11.5px; }
+.executor-doctor-row[data-status="ok"] .executor-doctor-detail { color: var(--text-2); }
+.executor-doctor-row[data-status="missing"] .executor-doctor-detail,
+.executor-doctor-row[data-status="error"] .executor-doctor-detail { color: var(--c-error); }
+/* 自动保存状态（2026-11-26）：保存按钮退役后，标题右侧只回「保存中… / 已保存 / 错误」 */
+.executor-save-status {
+  font-size: 12px; line-height: 1.4; color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.executor-save-status[hidden] { display: none; }
+.executor-save-status.is-error { color: var(--c-error); }
 @media (max-width: 760px) {
   .executor-card .row { flex-wrap: wrap; }
   .executor-model-row { flex-wrap: wrap; }
   .executor-model-box { flex: 1 1 100%; max-width: none; }
+  .executor-doctor-row { grid-template-columns: minmax(88px, 1fr) 62px; row-gap: 2px; }
+  .executor-doctor-version,
+  .executor-doctor-detail { grid-column: 1 / -1; }
 }
 
 /* ── Agent 合并分区（2026-11-17；2026-11-18 改版）────────

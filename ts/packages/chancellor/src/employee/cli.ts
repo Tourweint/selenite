@@ -509,8 +509,9 @@ export function resolveCliLauncher(
   return launcherFor(resolved, label);
 }
 
-/** 解析 PATH：Windows 按 PATHEXT 找 .exe/.cmd；POSIX 找无扩展名的可执行文件。 */
-function resolveExecutable(bin: string, env: NodeJS.ProcessEnv): string | null {
+/** 解析 PATH：Windows 按 PATHEXT 找 .exe/.cmd；POSIX 找无扩展名的可执行文件。
+ *  导出给「本机 CLI 体检」用：体检显示的真实路径必须与派活解析结果同源。 */
+export function resolveExecutable(bin: string, env: NodeJS.ProcessEnv): string | null {
   const hasSeparator = bin.includes("/") || bin.includes("\\");
   if (hasSeparator || path.isAbsolute(bin)) {
     return fs.existsSync(bin) ? path.resolve(bin) : null;
