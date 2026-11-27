@@ -73,6 +73,15 @@ func TestRectToPx(t *testing.T) {
 	}
 }
 
+// 全局物理矩形 → 本窗内 DIP（rectToDip 带偏移口径）：悬停窗 / 选框画到窗里用的就是它。
+func TestRectToDipOffset(t *testing.T) {
+	// 窗在屏幕 (100, 50)，scale 2：窗内原点 = 屏幕 (100,50)。
+	got := rectToDip(pxRect{X: 140, Y: 70, W: 300, H: 120}, 100, 50, 2)
+	if want := (dipRect{X: 20, Y: 10, W: 150, H: 60}); got != want {
+		t.Fatalf("rectToDip 带偏移得到 %+v，想要 %+v", got, want)
+	}
+}
+
 func TestClipRect(t *testing.T) {
 	cases := []struct {
 		in, want pxRect
@@ -90,6 +99,14 @@ func TestClipRect(t *testing.T) {
 		if got := clipDipRect(dipRect{float32(c.in.X), float32(c.in.Y), float32(c.in.W), float32(c.in.H)}, 100, 100); got != (dipRect{float32(c.want.X), float32(c.want.Y), float32(c.want.W), float32(c.want.H)}) {
 			t.Errorf("clipDipRect(%+v) 与 clipRect 口径不一致：%+v", c.in, got)
 		}
+	}
+}
+
+// 负坐标：虚拟桌面原点常为负（副屏在主屏左边），clipRect 的帧内裁剪兜得住。
+func TestClipNegative(t *testing.T) {
+	// 帧内坐标才裁剪；负坐标在进帧前就换算掉了，这里验证的是「帧内越界裁到边」。
+	if got := clipRect(pxRect{-10, -10, 30, 30}, 100, 100); got != (pxRect{0, 0, 20, 20}) {
+		t.Fatalf("负起点矩形应裁到原点，得到 %+v", got)
 	}
 }
 
@@ -131,6 +148,24 @@ func TestDimStrips(t *testing.T) {
 	}
 }
 
+// 跨屏选区：选区出本窗（DIP 负 / 超界）时压暗条带按裁剪后的矩形算，不出负面积。
+func TestDimStripsClamped(t *testing.T) {
+	full := dipRect{0, 0, 100, 50}
+	// 选区起点在本屏左边 20 DIP（另一块屏上）：裁剪后只盖本屏 [0,80)
+	sel := dipRect{-20, 10, 100, 20}
+	strips := dimStrips(full, &sel)
+	area := float32(0)
+	for _, s := range strips {
+		area += s.W * s.H
+		if s.X < 0 || s.Y < 0 || s.X+s.W > full.W || s.Y+s.H > full.H {
+			t.Fatalf("条带 %+v 出了本屏 %+v", s, full)
+		}
+	}
+	if want := float32(100*50 - 80*20); area != want {
+		t.Fatalf("条带总面积应为 %v（本屏减选区屏内部分），得到 %v", want, area)
+	}
+}
+
 func TestLabelPos(t *testing.T) {
 	if x, y := labelPos(dipRect{10, 10, 30, 20}, 80, 200, 120); x != 44 || y != 34 {
 		t.Fatalf("选区右下外侧应为 (44, 34)，得到 (%v, %v)", x, y)
@@ -141,55 +176,67 @@ func TestLabelPos(t *testing.T) {
 	}
 }
 
-// 拖动状态机：单击（< 6 DIP）走窗口吸附，拖动出框，右键取消。
+// 拖动状态机（2026-11-26 起全局物理像素）：单击（< 6 物理像素）走窗口吸附，拖动出框，右键取消。
 func TestSnapStep(t *testing.T) {
+	const vx, vy, vw, vh = -1920, 0, 3840, 1440 // 双屏虚拟桌面：主屏 [-1920,1920)，副屏 [0,1920)
 	var d snapDrag
-	if got := snapStep(&d, snapPointer{X: 10, Y: 10, Button: 0, Down: true}, 100, 100); got != settleNone {
+	if got := snapStep(&d, snapPointer{X: 10, Y: 10, Button: 0, Down: true}, vx, vy, vw, vh); got != settleNone {
 		t.Fatalf("刚按下不应有结论，得到 %v", got)
 	}
 	if !d.Active {
 		t.Fatal("按下后应进入拖动态")
 	}
-	if got := snapStep(&d, snapPointer{X: 12, Y: 11, Button: 0}, 100, 100); got != settleClick {
-		t.Fatalf("位移 2 DIP 松开应算单击，得到 %v", got)
+	if got := snapStep(&d, snapPointer{X: 12, Y: 11, Button: 0}, vx, vy, vw, vh); got != settleClick {
+		t.Fatalf("位移 2px 松开应算单击，得到 %v", got)
 	}
 	if d.Active {
 		t.Fatal("松开后应退出拖动态")
 	}
 
 	d = snapDrag{}
-	snapStep(&d, snapPointer{X: 30, Y: 5, Button: 0, Down: true}, 100, 100)
-	snapStep(&d, snapPointer{X: 10, Y: 10, Button: 0, Down: true}, 100, 100)
-	if got := snapStep(&d, snapPointer{X: 10, Y: 10, Button: 0}, 100, 100); got != settleDrag {
-		t.Fatalf("位移 25 DIP 松开应算框选，得到 %v", got)
+	snapStep(&d, snapPointer{X: 30, Y: 5, Button: 0, Down: true}, vx, vy, vw, vh)
+	snapStep(&d, snapPointer{X: 10, Y: 10, Button: 0, Down: true}, vx, vy, vw, vh)
+	if got := snapStep(&d, snapPointer{X: 10, Y: 10, Button: 0}, vx, vy, vw, vh); got != settleDrag {
+		t.Fatalf("位移 25px 松开应算框选，得到 %v", got)
 	}
-	if got := d.rect(); got != (dipRect{10, 5, 20, 5}) {
+	if got := d.rect(); got != (pxRect{10, 5, 20, 5}) {
 		t.Fatalf("反向拖动的选框应归一成左上角 + 正尺寸，得到 %+v", got)
 	}
 
-	// 刚好 6 DIP：不算单击
+	// 刚好 6 物理像素：不算单击
 	d = snapDrag{}
-	snapStep(&d, snapPointer{X: 0, Y: 0, Button: 0, Down: true}, 100, 100)
-	if got := snapStep(&d, snapPointer{X: 6, Y: 0, Button: 0}, 100, 100); got != settleDrag {
-		t.Fatalf("位移正好 6 DIP 应算框选，得到 %v", got)
+	snapStep(&d, snapPointer{X: 0, Y: 0, Button: 0, Down: true}, vx, vy, vw, vh)
+	if got := snapStep(&d, snapPointer{X: 6, Y: 0, Button: 0}, vx, vy, vw, vh); got != settleDrag {
+		t.Fatalf("位移正好 6px 应算框选，得到 %v", got)
 	}
 
-	// 拖出遮罩边再松开：位置先夹回屏内，不会算出负尺寸
+	// 拖出虚拟桌面（跨屏出界）再松开：位置先夹回桌面内。按下点 (-1000, 100) 在
+	// 桌面内；松开点拖到桌面左外（X 夹到 -1920）与上外（Y 夹到 0）。
 	d = snapDrag{}
-	snapStep(&d, snapPointer{X: 10, Y: 10, Button: 0, Down: true}, 100, 100)
-	if got := snapStep(&d, snapPointer{X: -50, Y: -50, Button: 0}, 100, 100); got != settleDrag {
-		t.Fatalf("拖出边界松开应算框选，得到 %v", got)
+	snapStep(&d, snapPointer{X: -1000, Y: 100, Button: 0, Down: true}, vx, vy, vw, vh)
+	if got := snapStep(&d, snapPointer{X: vx - 500, Y: vy - 500, Button: 0}, vx, vy, vw, vh); got != settleDrag {
+		t.Fatalf("拖出桌面边界松开应算框选，得到 %v", got)
 	}
-	if got := d.rect(); got != (dipRect{0, 0, 10, 10}) {
-		t.Fatalf("越界选框应被夹到 [0,100] 内，得到 %+v", got)
+	if got := d.rect(); got != (pxRect{vx, 0, 920, 100}) {
+		t.Fatalf("越界选框应被夹到桌面内，得到 %+v", got)
+	}
+
+	// 跨屏拖动：从主屏拖进副屏，选框横跨两块
+	d = snapDrag{}
+	snapStep(&d, snapPointer{X: -100, Y: 700, Button: 0, Down: true}, vx, vy, vw, vh)
+	if got := snapStep(&d, snapPointer{X: 500, Y: 800, Button: 0}, vx, vy, vw, vh); got != settleDrag {
+		t.Fatalf("跨屏拖动应算框选，得到 %v", got)
+	}
+	if got := d.rect(); got != (pxRect{-100, 700, 600, 100}) {
+		t.Fatalf("跨屏选框应横跨两块屏，得到 %+v", got)
 	}
 
 	d = snapDrag{}
-	if got := snapStep(&d, snapPointer{X: 10, Y: 10, Button: 1, Down: true}, 100, 100); got != settleCancel {
+	if got := snapStep(&d, snapPointer{X: 10, Y: 10, Button: 1, Down: true}, vx, vy, vw, vh); got != settleCancel {
 		t.Fatalf("右键按下应取消，得到 %v", got)
 	}
 	d = snapDrag{}
-	if got := snapStep(&d, snapPointer{X: 10, Y: 10, Button: 0, Down: false}, 100, 100); got != settleNone {
+	if got := snapStep(&d, snapPointer{X: 10, Y: 10, Button: 0, Down: false}, vx, vy, vw, vh); got != settleNone {
 		t.Fatalf("没按下就松开不应有结论，得到 %v", got)
 	}
 }
@@ -238,6 +285,64 @@ func TestCropRGBA(t *testing.T) {
 	}
 	if cropRGBA(src, pxRect{}) != nil {
 		t.Fatal("空矩形应抠不出东西")
+	}
+}
+
+// 圆角：四角出圆、圆外的像素 alpha=0、圆内不动、冻结帧不被改到。
+func TestRoundCorners(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 40, 30))
+	for i := range src.Pix {
+		src.Pix[i] = 255
+	}
+	img := cropRGBA(src, pxRect{X: 0, Y: 0, W: 40, H: 30})
+	rounded := roundCorners(img, 8)
+	if rounded != img {
+		t.Fatal("roundCorners 应就地改并返回同一张图")
+	}
+	// 四个最角上的像素在圆角外：全透明
+	for _, p := range [][2]int{{0, 0}, {39, 0}, {0, 29}, {39, 29}} {
+		if a := rounded.Pix[rounded.PixOffset(p[0], p[1])+3]; a != 0 {
+			t.Fatalf("(%d,%d) 应被圆角抹成透明，alpha=%d", p[0], p[1], a)
+		}
+	}
+	// 中心不受影响
+	if a := rounded.Pix[rounded.PixOffset(20, 15)+3]; a != 255 {
+		t.Fatalf("中心像素 alpha 应保持 255，得到 %d", a)
+	}
+	// 冻结帧（源）不被改到
+	if src.Pix[src.PixOffset(0, 0)+3] != 255 {
+		t.Fatal("roundCorners 不应改到冻结帧")
+	}
+	// 半径 0 / nil：原样返回
+	flat := cropRGBA(src, pxRect{X: 0, Y: 0, W: 40, H: 30})
+	if roundCorners(flat, 0) != flat {
+		t.Fatal("半径 0 应原样返回")
+	}
+	if roundCorners(nil, 8) != nil {
+		t.Fatal("nil 应原样返回")
+	}
+	// 图比圆角还小：圆不下就原样返回
+	tiny := cropRGBA(src, pxRect{X: 0, Y: 0, W: 4, H: 4})
+	if roundCorners(tiny, 8) != tiny {
+		t.Fatal("太小的图圆不下 8px 应原样返回")
+	}
+}
+
+// 圆角半径按选区所在屏的 scale 换算：1.5 倍屏上 8 DIP = 12px。
+func TestCornerRadiusPxOf(t *testing.T) {
+	displays := []displayInfo{
+		{Px: pxRect{X: -1920, Y: 0, W: 2560, H: 1440}, ScaleFactor: 1.5},
+		{Px: pxRect{X: 640, Y: 0, W: 1920, H: 1080}, ScaleFactor: 1},
+	}
+	if got := snapshotCornerRadiusPxOf(pxRect{X: -1000, Y: 100, W: 50, H: 50}, displays); got != 12 {
+		t.Fatalf("1.5 倍屏上的选区圆角应为 12px，得到 %d", got)
+	}
+	if got := snapshotCornerRadiusPxOf(pxRect{X: 700, Y: 100, W: 50, H: 50}, displays); got != 8 {
+		t.Fatalf("1 倍屏上的选区圆角应为 8px，得到 %d", got)
+	}
+	// 选区起点不在任何屏（桌面缝隙）按 1 算
+	if got := snapshotCornerRadiusPxOf(pxRect{X: 500, Y: 5000, W: 50, H: 50}, displays); got != 8 {
+		t.Fatalf("不在任何屏上按 1 算，得到 %d", got)
 	}
 }
 
@@ -348,59 +453,43 @@ func encodeLens(t *testing.T, img image.Image) (int, int) {
 	return len(pngData), len(jpgData)
 }
 
-// 按物理尺寸在 mygo 的显示器列表里找那一块，带回缩放。
-func TestDisplayForMonitor(t *testing.T) {
-	displays := []displayInfo{
-		{X: 0, Y: 0, W: 1707, H: 960, ScaleFactor: 1.5},   // 2560×1440 @150%
-		{X: 1707, Y: 0, W: 1920, H: 1080, ScaleFactor: 1}, // 1920×1080 @100%
+// newTestSession 一场最小遮罩会话：一块 200×120 的窗（单屏），冻结帧 64×48（故意
+// 与窗不同尺寸——测试里切片不越界就行）。
+func newTestSession() (*snapshotSession, *snapshotWin) {
+	frame := image.NewRGBA(image.Rect(0, 0, 64, 48))
+	sess := &snapshotSession{
+		frame: frame,
+		vs:    pxRect{X: 0, Y: 0, W: 200, H: 120},
+		done:  make(chan snapshotOutcome, 1),
 	}
-	if d, ok := displayForMonitor(2560, 1440, displays); !ok || d.ScaleFactor != 1.5 {
-		t.Fatalf("2560×1440 应匹配到 1.5 倍缩放那块，得到 %+v ok=%v", d, ok)
+	w := &snapshotWin{
+		sess:    sess,
+		display: displayInfo{Px: pxRect{X: 0, Y: 0, W: 200, H: 120}, X: 0, Y: 0, W: 200, H: 120, ScaleFactor: 1},
+		bitmap:  ui.NewBitmap(frame),
+		scale:   1,
+		width:   200,
+		height:  120,
 	}
-	if d, ok := displayForMonitor(1920, 1080, displays); !ok || d.X != 1707 {
-		t.Fatalf("1920×1080 应匹配到第二块，得到 %+v ok=%v", d, ok)
-	}
-	if _, ok := displayForMonitor(3840, 2160, displays); ok {
-		t.Fatal("列表里没有的尺寸不应匹配")
-	}
-	if _, ok := displayForMonitor(2560, 1440, nil); ok {
-		t.Fatal("空列表不应匹配")
-	}
-	broken := []displayInfo{{W: 2560, H: 1440, ScaleFactor: 0}}
-	if _, ok := displayForMonitor(2560, 1440, broken); ok {
-		t.Fatal("缩放为 0 的脏数据不应匹配")
-	}
+	sess.wins = []*snapshotWin{w}
+	return sess, w
 }
 
 // 遮罩视图无窗口真渲染（mygo 的 ui.NewTester）：冻结帧、提示条画得出来；Esc 把「取消」
 // 回给 CaptureSnapshot 的通道，之后的帧不再重复回执。
 func TestSnapshotViewWindowless(t *testing.T) {
-	frame := image.NewRGBA(image.Rect(0, 0, 64, 48))
-	o := &snapshotOverlay{
-		frame:  frame,
-		mw:     64,
-		mh:     48,
-		bitmap: ui.NewBitmap(frame),
-		scale:  1,
-		width:  200,
-		height: 120,
-		done:   make(chan snapshotOutcome, 1),
-	}
-	overlaySnap.Store(o)
-	defer func() { overlaySnap.Store(nil) }()
-
-	tt := ui.NewTester(snapshotView, 200, 120)
+	sess, w := newTestSession()
+	tt := ui.NewTester(w.view, 200, 120)
 	if !tt.HasText(snapshotHint) {
 		t.Fatalf("顶部提示条没画出来：%v", tt.Texts())
 	}
 	select {
-	case <-o.done:
+	case <-sess.done:
 		t.Fatal("还没操作就有结论")
 	default:
 	}
 	tt.Key(0, ui.KeyEscape)
 	select {
-	case out := <-o.done:
+	case out := <-sess.done:
 		if !out.canceled {
 			t.Fatalf("Esc 应回取消，得到 %+v", out)
 		}
@@ -409,7 +498,7 @@ func TestSnapshotViewWindowless(t *testing.T) {
 	}
 	tt.Frame()
 	select {
-	case out := <-o.done:
+	case out := <-sess.done:
 		t.Fatalf("收尾后不应再回执，得到 %+v", out)
 	default:
 	}
@@ -418,47 +507,35 @@ func TestSnapshotViewWindowless(t *testing.T) {
 // 光标下没有可截的窗口（桌面 / 任务栏 / 桌面壳）时，顶部提示条也必须每一帧都画：
 // 否则用户只看到全屏压暗，没有任何操作说明。这时不画选框和尺寸标签。
 func TestSnapshotViewHintWithoutHover(t *testing.T) {
-	frame := image.NewRGBA(image.Rect(0, 0, 64, 48))
-	const px, py = float32(100), float32(60)
-	o := &snapshotOverlay{
-		frame:  frame,
-		mw:     64,
-		mh:     48,
-		bitmap: ui.NewBitmap(frame),
-		scale:  1,
-		width:  200,
-		height: 120,
-		done:   make(chan snapshotOutcome, 1),
-	}
-	overlaySnap.Store(o)
-	defer func() { overlaySnap.Store(nil) }()
-
-	tt := ui.NewTester(snapshotView, 200, 120)
+	sess, w := newTestSession()
+	tt := ui.NewTester(w.view, 200, 120)
 
 	// 初始帧的指针在别处，视图会真的去查一次窗口并记下那个位置；所以等它画完再预置
-	// 「(px, py) 这个位置查过了，底下是这个窗」。同一位置不重复查，断言才不依赖测试机上碰巧开着什么窗。
-	// 矩形故意不从 0,0 起：真实窗口裁剪到显示器后左上角恒为 0,0，预置值不可能被碰巧查出来。
+	// 「(px, py) 这个位置查过了，底下是这个窗」。同一位置不重复查，断言才不依赖测试机上
+	// 碰巧开着什么窗。矩形故意不从 0,0 起：真实窗口裁剪到显示器后左上角恒为 0,0，
+	// 预置值不可能被碰巧查出来。
+	const px, py = int(100), int(60)
 	const rw, rh = 40, 24
 	preset := pxRect{X: 8, Y: 6, W: rw, H: rh}
-	o.hoverOK, o.hoverKeyX, o.hoverKeyY = true, px, py
-	o.hoverPx, o.hover = preset, dipRect{X: 8, Y: 6, W: rw, H: rh}
-	tt.Move(px, py)
+	w.hoverOK, w.hoverKeyX, w.hoverKeyY = true, px, py
+	w.hoverPx, w.hover = preset, dipRect{X: 8, Y: 6, W: rw, H: rh}
+	tt.Move(float32(px), float32(py))
 	tt.Frame()
 	// 画面里出现它的尺寸标签，才证明这一帧确实是按 (px, py) 画的、用的是预置结果
-	if !tt.HasText("40 × 24") || o.hoverPx != preset {
-		t.Fatalf("前置条件不成立：这一帧没有按预置的悬停窗画（%v px=%+v）", tt.Texts(), o.hoverPx)
+	if !tt.HasText("40 × 24") || w.hoverPx != preset {
+		t.Fatalf("前置条件不成立：这一帧没有按预置的悬停窗画（%v px=%+v）", tt.Texts(), w.hoverPx)
 	}
 	// 同一个位置，查过的结果改成「没有窗口」：不该再去查真实窗口，只该剩提示条
-	o.hoverPx, o.hover = pxRect{}, dipRect{}
+	w.hoverPx, w.hover = pxRect{}, dipRect{}
 	tt.Frame()
-	if o.hoverKeyX != px || o.hoverKeyY != py || o.hoverPx != (pxRect{}) {
-		t.Fatalf("没有悬停窗口的那一帧又去查了真实窗口（key=%v,%v px=%+v）", o.hoverKeyX, o.hoverKeyY, o.hoverPx)
+	if w.hoverKeyX != px || w.hoverKeyY != py || w.hoverPx != (pxRect{}) {
+		t.Fatalf("没有悬停窗口的那一帧又去查了真实窗口（key=%v,%v px=%+v）", w.hoverKeyX, w.hoverKeyY, w.hoverPx)
 	}
 	if texts := tt.Texts(); len(texts) != 1 || texts[0] != snapshotHint {
 		t.Fatalf("没有悬停窗口时画面里只该有顶部提示条，得到 %v", texts)
 	}
 	select {
-	case out := <-o.done:
+	case out := <-sess.done:
 		t.Fatalf("没有悬停窗口不该自己收尾，得到 %+v", out)
 	default:
 	}

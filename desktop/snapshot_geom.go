@@ -23,11 +23,30 @@ const (
 	snapshotMaxWidth = 2560
 	// snapshotJPEGQuality PNG 超限后先转 JPEG，质量 90。
 	snapshotJPEGQuality = 90
-	// snapshotClickSlop 按下到松开位移小于这个值（DIP）算单击，走窗口吸附。
-	snapshotClickSlop = 6.0
+	// snapshotClickSlopPx 按下到松开位移小于这个值（**物理像素**）算单击，走窗口吸附。
+	snapshotClickSlopPx = 6
 	// snapshotDimAlpha 选区之外压暗多少（黑，0.45）。
 	snapshotDimAlpha = 0.45
+	// snapshotCornerRadius 选框与成图的圆角（DIP；成图按所在屏 scale 换算成像素）。
+	snapshotCornerRadius = 8.0
 )
+
+// snapshotCornerRadiusPxOf 成图的圆角像素值：按选区所在屏的 scale 把 DIP 圆角换算成
+// 像素（findDisplayScale 找不到就用 DIP 值四舍五入）。跨屏选区取起点那块屏的 scale。
+func snapshotCornerRadiusPxOf(sel pxRect, displays []displayInfo) int {
+	scale := 1.0
+	for _, d := range displays {
+		if d.ScaleFactor <= 0 || d.Px.empty() {
+			continue
+		}
+		// 选区起点落在哪块屏，就用哪块的 scale。
+		if sel.X >= d.Px.X && sel.X < d.Px.X+d.Px.W && sel.Y >= d.Px.Y && sel.Y < d.Px.Y+d.Px.H {
+			scale = d.ScaleFactor
+			break
+		}
+	}
+	return dipToPx(snapshotCornerRadius, scale)
+}
 
 // pxRect 物理像素矩形（X,Y 是左上角）。
 type pxRect struct{ X, Y, W, H int }
@@ -97,31 +116,13 @@ func rectToDip(r pxRect, ox, oy int, scale float64) dipRect {
 	}
 }
 
-// displayForMonitor 在 mygo 的显示器列表里找物理尺寸对得上的那一块，带回它的缩放。
-// 只比尺寸不比原点：多屏不同缩放下 DIP 原点怎么摆是框架的事，这里不猜——只要
-// 「DIP 尺寸 × scale ≈ 物理尺寸」成立，遮罩窗铺满 Bounds 就等于铺满那块显示器。
-func displayForMonitor(mw, mh int, displays []displayInfo) (displayInfo, bool) {
-	best, bestDiff := displayInfo{}, -1
-	for _, d := range displays {
-		if d.ScaleFactor <= 0 || d.W <= 0 || d.H <= 0 {
-			continue
-		}
-		diff := absInt(dipToPx(float32(d.W), d.ScaleFactor)-mw) + absInt(dipToPx(float32(d.H), d.ScaleFactor)-mh)
-		if bestDiff < 0 || diff < bestDiff {
-			best, bestDiff = d, diff
-		}
-	}
-	// 容差 2px：DIP 取整带来的误差就这么多；差得更多说明根本不是同一块屏。
-	if bestDiff < 0 || bestDiff > 2 {
-		return displayInfo{}, false
-	}
-	return best, true
-}
-
-// displayInfo 是 displayForMonitor 需要的那几个字段（从 mygo.Display 抄出来，纯函数不必依赖框架）。
+// displayInfo 一块显示器：Px 是它的物理矩形（虚拟桌面坐标，GetMonitorInfo 来的，
+// 混合 DPI 下 DIP 推不出物理原点，必须单独存）；X/Y/W/H 是 mygo 的 DIP Bounds，
+// ScaleFactor 是它的缩放。DIP 三样建窗用，物理矩形抓帧 / 切片用。
 type displayInfo struct {
-	X, Y, W, H  int     // Bounds，DIP
-	ScaleFactor float64 // 物理像素 / DIP
+	Px          pxRect // 物理矩形（虚拟桌面坐标）
+	X, Y, W, H  int    // mygo Bounds，DIP
+	ScaleFactor float64
 }
 
 func absInt(v int) int {
@@ -190,17 +191,19 @@ func labelPos(sel dipRect, textW, w, h float32) (x, y float32) {
 // ── 拖动状态机 ─────────────────────────────────────────
 
 // snapPointer 一帧的指针快照。Button：0 主键、1 右键、2 中键；Down = 正按着。
+// X/Y 是**虚拟桌面物理像素**（2026-11-26 起跨屏拖动：按下后框架 SetCapture，
+// 移出本遮罩窗仍收移动事件，坐标可为负/超界）。
 type snapPointer struct {
-	X, Y   float32
+	X, Y   int
 	Button int
 	Down   bool
 }
 
-// snapDrag 一次按下—拖动—松开；只在主线程读写。
+// snapDrag 一次按下—拖动—松开；坐标全是虚拟桌面物理像素。只在主线程读写。
 type snapDrag struct {
 	Active bool
-	SX, SY float32 // 按下点（DIP）
-	CX, CY float32 // 当前点 / 松开点（DIP）
+	SX, SY int // 按下点
+	CX, CY int // 当前点 / 松开点
 }
 
 type snapSettle int
@@ -208,17 +211,17 @@ type snapSettle int
 const (
 	settleNone   snapSettle = iota // 还没结论
 	settleCancel                   // 右键：取消
-	settleClick                    // 位移 < 6 DIP：单击，走窗口吸附
+	settleClick                    // 位移过小：单击，走窗口吸附
 	settleDrag                     // 框选完成
 )
 
-// snapStep 推进一步状态机：返回这一帧的结论。指针位置先夹回遮罩内——拖出窗口边再松开，
-// 选框最多到边，不会算出负尺寸。
-func snapStep(d *snapDrag, p snapPointer, w, h float32) snapSettle {
+// snapStep 推进一步状态机：返回这一帧的结论。指针位置先夹回虚拟桌面内——拖出
+// 屏幕外再松开，选框最多到桌面边，不会算出负尺寸。
+func snapStep(d *snapDrag, p snapPointer, vx, vy, vw, vh int) snapSettle {
 	if p.Down && p.Button == 1 {
 		return settleCancel
 	}
-	x, y := min(max(p.X, 0), w), min(max(p.Y, 0), h)
+	x, y := min(max(p.X, vx), vx+vw), min(max(p.Y, vy), vy+vh)
 	if p.Down && p.Button == 0 {
 		if !d.Active {
 			d.Active, d.SX, d.SY = true, x, y
@@ -231,22 +234,20 @@ func snapStep(d *snapDrag, p snapPointer, w, h float32) snapSettle {
 	}
 	d.Active = false
 	d.CX, d.CY = x, y // 松开那一帧的位置也要算上：它可能比最后一个按住帧多走几像素
-	if math.Hypot(float64(d.CX-d.SX), float64(d.CY-d.SY)) < snapshotClickSlop {
+	// 单击判距用物理像素：各屏 scale 不同，DIP 阈值不好定；6 物理像素手一抖很难超。
+	if hypotInt(d.CX-d.SX, d.CY-d.SY) < snapshotClickSlopPx {
 		return settleClick
 	}
 	return settleDrag
 }
 
-// rect 当前选框（任意方向拖都归一成左上角 + 正宽高）。
-func (d snapDrag) rect() dipRect {
-	return dipRect{min(d.SX, d.CX), min(d.SY, d.CY), abs32(d.CX - d.SX), abs32(d.CY - d.SY)}
+// rect 当前选框（任意方向拖都归一成左上角 + 正宽高），虚拟桌面物理像素。
+func (d snapDrag) rect() pxRect {
+	return pxRect{min(d.SX, d.CX), min(d.SY, d.CY), absInt(d.CX - d.SX), absInt(d.CY - d.SY)}
 }
 
-func abs32(v float32) float32 {
-	if v < 0 {
-		return -v
-	}
-	return v
+func hypotInt(dx, dy int) float64 {
+	return math.Hypot(float64(dx), float64(dy))
 }
 
 // ── 像素 ───────────────────────────────────────────────
@@ -281,6 +282,43 @@ func cropRGBA(src *image.RGBA, r pxRect) *image.RGBA {
 		copy(dst.Pix[row*dst.Stride:row*dst.Stride+r.W*4], src.Pix[from:from+r.W*4])
 	}
 	return dst
+}
+
+// roundCorners 把成图的四个角抹成透明圆角（r 像素半径）：每角处理 r×r 的角块，
+// 圆心在距两条边各 r 的内切点（左上角 = (r, r)），到圆心距离 > r 的像素抹成透明。
+// 拿到的图已是独立拷贝（cropRGBA 的产物），就地改 alpha 不动冻结帧。
+func roundCorners(img *image.RGBA, r int) *image.RGBA {
+	if img == nil || r <= 0 {
+		return img
+	}
+	w, h := img.Rect.Dx(), img.Rect.Dy()
+	if 2*r > w || 2*r > h {
+		r = min(w, h)/2 - 1
+		if r <= 0 {
+			return img // 图太小，圆不下
+		}
+	}
+	r2 := r * r
+	for corner := 0; corner < 4; corner++ {
+		// 角块范围与圆心：左上 / 右上 / 左下 / 右下，右上 = 镜像左上。
+		x0, x1, cx := 0, r, r
+		if corner&1 != 0 {
+			x0, x1, cx = w-r, w, w-1-r
+		}
+		y0, y1, cy := 0, r, r
+		if corner&2 != 0 {
+			y0, y1, cy = h-r, h, h-1-r
+		}
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				dx, dy := x-cx, y-cy
+				if dx*dx+dy*dy > r2 {
+					img.Pix[img.PixOffset(x, y)+3] = 0
+				}
+			}
+		}
+	}
+	return img
 }
 
 // resizeRGBA 等比缩到目标宽度（双线性）。

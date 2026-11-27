@@ -1,0 +1,21 @@
+/* 原生截图报错弹层（2026-11-26）：完整错误原文 + 右侧「复制」按钮，
+   方便把 Shell.CaptureSnapshot 的错误整段贴出来诊断（多显示器切片换算用）。 */
+.modal-confirm.has-error {
+  flex-direction: column;
+  align-items: stretch;
+}
+.modal-error-text {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  max-height: 40vh;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--card);
+  font: 12px/1.6 ui-monospace, Consolas, "Cascadia Mono", monospace;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}

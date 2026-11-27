@@ -46,10 +46,30 @@ $env:GOPROXY='https://goproxy.cn,direct'
 # 先把服务起来
 cd ../ts; pnpm dev
 
-# 再开壳
+# 再开壳（第一次/升级 mygo 后先准备一次 .mygo，见下节）
 cd ../desktop
+powershell -ExecutionPolicy Bypass -File .\prepare-mygo.ps1
 go run .
 ```
+
+### mygo 补丁（关 WebView2 自动填充）
+
+`go.mod` 用 `replace github.com/egoist/mygo => ./.mygo`。`.mygo/` 不入库，由
+`prepare-mygo.ps1` 从 Go 模块缓存复制 mygo v0.10.0、再打
+`patches/mygo-0.10.0-webview-autofill.patch` 生成（已在 `desktop/.gitignore`）。
+
+补丁只做一件事：关掉 WebView2 的「通用自动填充」（`ICoreWebView2Settings4.
+put_IsGeneralAutofillEnabled`）。不关的话 WebView2 会把页面里输入过的值存进 profile
+（连聊天输入框都存），之后聚焦字段弹下拉；`autocomplete="off"` 拦不住，这是 2026-11-26
+实测结论。回滚：`$env:LIFEDIARY_SHELL_AUTOFILL='on'` 再启动，回到 WebView2 默认行为。
+
+没准备 `.mygo/` 时 `go build` 会直接报 replace 目录不存在（不会静默用回未打补丁的版本）。
+升级 mygo 版本要按新源码重做补丁；脚本会先报版本不匹配。
+
+`build.ps1` 会自动先跑这一步，手工构建/开发才需要自己跑。
+
+上游缺口：[egoist/mygo#2407](https://github.com/egoist/mygo/issues/2407)（建议加
+`PageOptions.Autofill`）；上游支持后按新版本升级 mygo、去掉补丁。
 
 ## 出 exe
 
@@ -61,6 +81,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 脚本等价于：
 
 ```powershell
+.\prepare-mygo.ps1
 go build -ldflags="-H windowsgui -X main.version=$(git describe --tags --always)" -o lifediary-shell.exe .
 ```
 
@@ -93,6 +114,7 @@ $env:LIFEDIARY_BASE_URL='http://127.0.0.1:9000'
 | `LIFEDIARY_QUIT_STOP_SERVICE` | `off` = 托盘退出只关壳、不停 Node 服务（回到 2026-11-20 前的形态） |
 | `LIFEDIARY_NATIVE_POPOVERS` | `off` = 原生弹出层回滚开关：Capabilities 报 `nativePopups=false`，页面全量回 DOM 旧路（回滚不等于改代码） |
 | `LIFEDIARY_NATIVE_SNAPSHOT` | `off` / `false` / `0` = 原生截图回滚开关（2026-11-25）：Capabilities 报 `nativeScreenshot=false`，页面退回 `getDisplayMedia` |
+| `LIFEDIARY_SHELL_AUTOFILL` | `on` = 恢复 WebView2 默认的表单自动填充（回滚开关，2026-11-26）；不设 = 关 |
 | `LIFEDIARY_THEME` | 显式指定壳记住的主题（white/celadon/devin/antigravity/indigo/black，六套同外观页；认不出的落 devin），调试取色用 |
 | `LIFEDIARY_THEME_FILE` | 主题记忆文件落点（测试用） |
 
@@ -101,6 +123,8 @@ $env:LIFEDIARY_BASE_URL='http://127.0.0.1:9000'
 - `go vet` / `go build` 通过，exe 约 13.5 MB
 - 启动后 WebView2 子进程正常派生，窗口标题变成服务的页面标题（说明页面真的加载了服务，不是兜底页）
 - 空闲内存约 79 MB（含 WebView2 进程组）
+- 自动填充关闭（2026-11-26）：同一输入在未打补丁的壳里写进 profile 的 `Web Data`，
+  打补丁后 `autofill` 与 `autofill_edge_field_values` 都是 0 条
 
 ## 下一步
 

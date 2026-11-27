@@ -8,6 +8,9 @@ $ErrorActionPreference = "Stop"
 
 Push-Location $PSScriptRoot
 try {
+    # go.mod 的 replace 指向 .mygo；先确保它存在（mygo + 自动填充补丁）。
+    & "$PSScriptRoot\prepare-mygo.ps1"
+
     $version = git describe --tags --always 2>$null
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($version)) {
         $version = "dev"

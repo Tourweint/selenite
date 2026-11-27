@@ -34,7 +34,7 @@ func TestSnapshotWin32Smoke(t *testing.T) {
 	// 对不上时 CaptureSnapshot 明确报「找不到匹配的显示器」，页面退回 getDisplayMedia。
 	t.Logf("鼠标所在显示器 %dx%d @(%d,%d)", mon.W, mon.H, mon.X, mon.Y)
 
-	frame, err := captureMonitorFrame(pxRect{X: mon.X, Y: mon.Y, W: 64, H: 64})
+	frame, err := captureScreenFrame(pxRect{X: mon.X, Y: mon.Y, W: 64, H: 64})
 	if err != nil {
 		t.Fatalf("captureMonitorFrame：%v", err)
 	}

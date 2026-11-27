@@ -33,6 +33,11 @@ const (
 	dwmwaExtendedFrameBounds = 9
 	dwmwaCloaked             = 14
 	monitorDefaultToNearest  = 1
+	// GetSystemMetrics 的多显示器下标（SM_XVIRTUALSCREEN 等）：整条虚拟桌面的边界。
+	smXVirtualScreen  = 76
+	smYVirtualScreen  = 77
+	smCXVirtualScreen = 78
+	smCYVirtualScreen = 79
 	// snapshotMaxSide 单块显示器边长的上限，防脏数据开出一块离谱的缓冲。
 	snapshotMaxSide = 16384
 )
@@ -58,6 +63,8 @@ var (
 	procGetShellWindow        = snapUser32.NewProc("GetShellWindow")
 	procGetTopWindow          = snapUser32.NewProc("GetTopWindow")
 	procGetWindow             = snapUser32.NewProc("GetWindow")
+	procGetSystemMetrics      = snapUser32.NewProc("GetSystemMetrics")
+	procEnumDisplayMonitors   = snapUser32.NewProc("EnumDisplayMonitors")
 	procDwmGetWindowAttribute = snapDwmapi.NewProc("DwmGetWindowAttribute")
 	procCreateCompatibleDC    = snapGdi32.NewProc("CreateCompatibleDC")
 	procCreateDIBSection      = snapGdi32.NewProc("CreateDIBSection")
@@ -114,21 +121,121 @@ func packPoint(x, y int32) uintptr {
 
 func nativeSnapshotSupported() bool { return true }
 
-// snapshotGrab 鼠标所在的显示器 → 整屏抓那一块。先于遮罩窗存在，所以遮罩不会进截图。
+// snapshotGrab 整条虚拟桌面抓一帧（含全部显示器，物理像素；负坐标是常态，见
+// snapshot.go 文头）。先于遮罩窗存在，所以遮罩不会进截图。
 func snapshotGrab() (snapshotTarget, *image.RGBA, error) {
-	var pt winPoint
-	if r, _, _ := syscall.SyscallN(procGetCursorPos.Addr(), uintptr(unsafe.Pointer(&pt))); r == 0 {
-		return snapshotTarget{}, nil, errors.New("取不到鼠标位置")
+	x, y, w, h := virtualScreenBounds()
+	if w <= 0 || h <= 0 || w > snapshotMaxSide || h > snapshotMaxSide {
+		return snapshotTarget{}, nil, fmt.Errorf("虚拟桌面尺寸不对：%dx%d", w, h)
 	}
-	monitor, err := monitorAt(pt.X, pt.Y)
+	frame, err := captureScreenFrame(pxRect{X: x, Y: y, W: w, H: h})
 	if err != nil {
 		return snapshotTarget{}, nil, err
 	}
-	frame, err := captureMonitorFrame(monitor)
-	if err != nil {
-		return snapshotTarget{}, nil, err
+	return snapshotTarget{vs: pxRect{X: x, Y: y, W: w, H: h}}, frame, nil
+}
+
+// virtualScreenBounds 整条虚拟桌面的边界（GetSystemMetrics SM_*VIRTUALSCREEN，
+// 物理像素；X/Y 常为负——副屏在主屏左边时原点往左偏）。
+func virtualScreenBounds() (x, y, w, h int) {
+	r1, _, _ := syscall.SyscallN(procGetSystemMetrics.Addr(), smXVirtualScreen)
+	r2, _, _ := syscall.SyscallN(procGetSystemMetrics.Addr(), smYVirtualScreen)
+	r3, _, _ := syscall.SyscallN(procGetSystemMetrics.Addr(), smCXVirtualScreen)
+	r4, _, _ := syscall.SyscallN(procGetSystemMetrics.Addr(), smCYVirtualScreen)
+	x, y = int(int32(r1)), int(int32(r2))
+	w, h = int(int32(r3)), int(int32(r4))
+	return x, y, w, h
+}
+
+// enumDisplayMonitors 枚举每块显示器；fn 收 HMONITOR。syscall.NewCallback 只能
+// 一个在飞（同 mygo system.go 的 monitorSink 写法），用完清掉。
+func enumDisplayMonitors(fn func(mon uintptr)) {
+	var sink uintptr
+	cb := syscall.NewCallback(func(mon, _, _, _ uintptr) uintptr {
+		if fn != nil {
+			fn(mon)
+		}
+		return 1
+	})
+	sink = cb
+	syscall.SyscallN(procEnumDisplayMonitors.Addr(), 0, 0, sink, 0)
+}
+
+// pointToDIP 一个物理屏幕点的 DIP 位置（按所在屏 scale 换算；点不在任何屏上时
+// 按最近屏）。与 mygo dips.go 的 pointToDIP 同规则：DIP = 屏 DIP 原点 +（物理差 × 96/dpi），
+// 屏 DIP 原点 = 物理原点 × 96/minDPI。minDPI 从全部屏的 DPI 里取最小。
+func pointToDIP(x, y int) (float32, float32) {
+	mons := monitorDPIs()
+	if len(mons) == 0 {
+		return float32(x), float32(y)
 	}
-	return snapshotTarget{monitor: monitor}, frame, nil
+	minDPI := 96
+	for _, m := range mons {
+		if m.dpi < minDPI {
+			minDPI = m.dpi
+		}
+	}
+	// 找这个点落在哪块屏（MonitorFromPoint 语义：不在任何屏上取最近——这里
+	// 简化取包含它的，取不到取中心最近的）。
+	best := -1
+	bestDist := int64(-1)
+	for i, m := range mons {
+		if x >= m.rect.X && x < m.rect.X+m.rect.W && y >= m.rect.Y && y < m.rect.Y+m.rect.H {
+			best = i
+			break
+		}
+		dx, dy := x-(m.rect.X+m.rect.W/2), y-(m.rect.Y+m.rect.H/2)
+		d := int64(dx)*int64(dx) + int64(dy)*int64(dy)
+		if bestDist < 0 || d < bestDist {
+			best, bestDist = i, d
+		}
+	}
+	if best < 0 {
+		return float32(x), float32(y)
+	}
+	m := mons[best]
+	dipOX, dipOY := scaledDip(m.rect.X, minDPI), scaledDip(m.rect.Y, minDPI)
+	sx := float64(96) / float64(m.dpi)
+	return float32(float64(dipOX) + float64(x-m.rect.X)*sx), float32(float64(dipOY) + float64(y-m.rect.Y)*sx)
+}
+
+// monitorDPIs 每块显示器的物理矩形与 DPI（MonitorFromPoint 拿不到 DPI，
+// 用 GetDpiForMonitor 的等价：这里是 MonitorFromPoint + GetMonitorInfo + 96×scale——
+// DPI 用 mygo 的 Displays 反查不可靠，改用 per-monitor DPI：按 monitor 句柄查）。
+func monitorDPIs() []monitorInfoPx {
+	mons := physicalMonitors()
+	out := make([]monitorInfoPx, 0, len(mons))
+	for _, m := range mons {
+		out = append(out, monitorInfoPx{rect: m, dpi: monitorDPIAt(m)})
+	}
+	return out
+}
+
+// monitorInfoPx 一块屏的物理矩形与 DPI。
+type monitorInfoPx struct {
+	rect pxRect
+	dpi  int
+}
+
+// monitorDPIAt 某物理矩形那块屏的 DPI（96 × mygo Display.ScaleFactor 反查：
+// 按 DIP 尺寸×scale ≈ 物理尺寸配对——同尺寸同缩放的屏 scale 相同，配错也不影响 DPI）。
+func monitorDPIAt(m pxRect) int {
+	for _, d := range mygo.Screen.Displays() {
+		if d.ScaleFactor <= 0 || d.Bounds.Width <= 0 {
+			continue
+		}
+		w := dipToPx(float32(d.Bounds.Width), d.ScaleFactor)
+		h := dipToPx(float32(d.Bounds.Height), d.ScaleFactor)
+		if absInt(w-m.W) <= 2 && absInt(h-m.H) <= 2 {
+			return int(96 * d.ScaleFactor)
+		}
+	}
+	return 96
+}
+
+// scaledDip v 物理像素在 minDPI 空间里的 DIP 值（mygo dips.go 的 origin 规则）。
+func scaledDip(v, minDPI int) int {
+	return (2*v*96 + minDPI) / (2 * minDPI) // 四舍五入，负数也对（同 mygo scaled）
 }
 
 // monitorAt 某个屏幕坐标所在的显示器（物理像素）。
@@ -149,13 +256,14 @@ func monitorAt(x, y int32) (pxRect, error) {
 	return m, nil
 }
 
-// captureMonitorFrame GDI 抓屏：GetDC(NULL) → CreateCompatibleDC → CreateCompatibleBitmap → BitBlt。
-// 实际用的是 CreateDIBSection（它本身就是一张兼容位图，而且直接给出像素指针，
-// 省掉 GetDIBits 那一次拷贝）。带 CAPTUREBLT：分层窗口（多数截图工具自己、悬浮球）也抓进来。
-func captureMonitorFrame(m pxRect) (frame *image.RGBA, err error) {
-	w, h := m.W, m.H
+// captureScreenFrame GDI 抓屏：GetDC(NULL) → CreateCompatibleDC → CreateDIBSection → BitBlt，
+// src 指屏幕上要抓的那一块（虚拟桌面坐标，物理像素）。实际用的是 CreateDIBSection
+// （它本身就是一张兼容位图，而且直接给出像素指针，省掉 GetDIBits 那一次拷贝）。
+// 带 CAPTUREBLT：分层窗口（多数截图工具自己、悬浮球）也抓进来。
+func captureScreenFrame(src pxRect) (frame *image.RGBA, err error) {
+	w, h := src.W, src.H
 	if w <= 0 || h <= 0 || w > snapshotMaxSide || h > snapshotMaxSide {
-		return nil, fmt.Errorf("显示器尺寸不对：%dx%d", w, h)
+		return nil, fmt.Errorf("抓屏区域尺寸不对：%dx%d", w, h)
 	}
 	screen, _, _ := syscall.SyscallN(procGetDC.Addr(), 0)
 	if screen == 0 {
@@ -186,7 +294,7 @@ func captureMonitorFrame(m pxRect) (frame *image.RGBA, err error) {
 	}
 	defer syscall.SyscallN(procDeleteDC.Addr(), dc)
 	syscall.SyscallN(procSelectObject.Addr(), dc, bmp)
-	ok, _, _ := syscall.SyscallN(procBitBlt.Addr(), dc, 0, 0, uintptr(w), uintptr(h), screen, uintptr(int32(m.X)), uintptr(int32(m.Y)), srcCopy|captureBlt)
+	ok, _, _ := syscall.SyscallN(procBitBlt.Addr(), dc, 0, 0, uintptr(w), uintptr(h), screen, uintptr(int32(src.X)), uintptr(int32(src.Y)), srcCopy|captureBlt)
 	if ok == 0 {
 		return nil, errors.New("BitBlt 抓屏失败")
 	}
@@ -194,20 +302,58 @@ func captureMonitorFrame(m pxRect) (frame *image.RGBA, err error) {
 		return nil, errors.New("抓屏缓冲是空的")
 	}
 	// 像素拷进 Go 堆：位图马上要删，缓冲不能留着引用。
-	src := unsafe.Slice((*byte)(bits), w*h*4)
-	pix := make([]byte, len(src))
-	copy(pix, src)
+	raw := unsafe.Slice((*byte)(bits), w*h*4)
+	pix := make([]byte, len(raw))
+	copy(pix, raw)
 	return frameRGBA(pix, w, h), nil
 }
 
-// shellDisplays 壳认识的显示器（DIP 尺寸 + 缩放），displayForMonitor 用。
+// shellDisplays 壳认识的显示器：Win32 枚举的**物理矩形**（虚拟桌面坐标，原点可负）
+// + mygo 的 DIP Bounds 与缩放。建窗用 DIP，抓帧 / 切片 / 落点全用物理——混合 DPI 下
+// DIP 推不出物理原点（mygo dips.go 的 DIP 原点 = 物理原点 × 96/minDPI，minDPI 不可见），
+// 所以物理矩形必须从 GetMonitorInfo 来，不靠换算。
 func shellDisplays() []displayInfo {
-	out := make([]displayInfo, 0, 4)
-	for _, d := range mygo.Screen.Displays() {
-		out = append(out, displayInfo{
-			X: d.Bounds.X, Y: d.Bounds.Y, W: d.Bounds.Width, H: d.Bounds.Height, ScaleFactor: d.ScaleFactor,
-		})
+	mons := physicalMonitors()
+	dips := mygo.Screen.Displays()
+	out := make([]displayInfo, 0, len(mons))
+	used := make([]bool, len(dips))
+	for _, m := range mons {
+		d := displayInfo{Px: m}
+		// 配 mygo 的 Display：拿物理屏中心点转成 DIP（pointToDIP 按所在屏 scale 换算），
+		// 落在哪个 mygo Display 的 Bounds 里就是哪块。同尺寸同缩放的几块屏 DIP Bounds
+		// 不同、不会混。
+		cx, cy := m.X+m.W/2, m.Y+m.H/2
+		dx, dy := pointToDIP(cx, cy)
+		for i, dd := range dips {
+			if used[i] || dd.ScaleFactor <= 0 || dd.Bounds.Width <= 0 {
+				continue
+			}
+			if int(dx) >= dd.Bounds.X && int(dx) < dd.Bounds.X+dd.Bounds.Width &&
+				int(dy) >= dd.Bounds.Y && int(dy) < dd.Bounds.Y+dd.Bounds.Height {
+				used[i] = true
+				d.X, d.Y = dd.Bounds.X, dd.Bounds.Y
+				d.W, d.H = dd.Bounds.Width, dd.Bounds.Height
+				d.ScaleFactor = dd.ScaleFactor
+				break
+			}
+		}
+		out = append(out, d)
 	}
+	return out
+}
+
+// physicalMonitors 枚举每块显示器的物理矩形（GetMonitorInfo，虚拟桌面坐标）。
+func physicalMonitors() []pxRect {
+	var out []pxRect
+	enumDisplayMonitors(func(mon uintptr) {
+		var mi winMonitorInfo
+		mi.Size = uint32(unsafe.Sizeof(mi))
+		if r, _, _ := syscall.SyscallN(procGetMonitorInfo.Addr(), mon, uintptr(unsafe.Pointer(&mi))); r != 0 {
+			if m := mi.Monitor.toPx(); !m.empty() {
+				out = append(out, m)
+			}
+		}
+	})
 	return out
 }
 
@@ -225,6 +371,29 @@ func newTopLevelWindows(before map[uintptr]bool) map[uintptr]bool {
 		}
 	}
 	return after
+}
+
+// newTopLevelWindowsExcluding 同 newTopLevelWindows，额外返回刚建的遮罩窗句柄
+// （落点校准要用）。**遮罩自己必须留在 exclude 名单里**：windowAtScreenPoint 靠它
+// 排除自己，摘走就会把铺满整屏的遮罩当成「光标下的窗口」，悬停永远选不出底下的
+// APP（2026-11-26 真机抓到的 bug）。
+func newTopLevelWindowsExcluding(before map[uintptr]bool) (map[uintptr]bool, uintptr) {
+	after := newTopLevelWindows(before)
+	self := uintptr(0)
+	for h := range after {
+		self = h
+		break
+	}
+	return after, self
+}
+
+// cursorScreenPos 光标的屏幕位置（物理像素，虚拟桌面坐标）。
+func cursorScreenPos() (int, int, bool) {
+	var pt winPoint
+	if r, _, _ := syscall.SyscallN(procGetCursorPos.Addr(), uintptr(unsafe.Pointer(&pt))); r == 0 {
+		return 0, 0, false
+	}
+	return int(pt.X), int(pt.Y), true
 }
 
 // topLevelWindows 枚举顶层窗；onlyOwn 时只留本进程的。

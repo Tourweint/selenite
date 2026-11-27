@@ -1,7 +1,7 @@
 package main
 
 /*
-原生截图工具（2026-11-25）：框选 + 窗口自动吸附，取代 WebView2 自带的共享选择器。
+原生截图工具（2026-11-25；2026-11-26 起多显示器）：框选 + 窗口自动吸附，取代 WebView2 自带的共享选择器。
 
 为什么换：加号 →「截图」原来走页面的 navigator.mediaDevices.getDisplayMedia，在桌面壳里
 弹的是 WebView2 的共享选择器（第三方观感）——不能拖拽框选，也不会吸附窗口。用户要求
@@ -9,17 +9,24 @@ package main
 
 文件分工：
   snapshot.go          绑定 Shell.CaptureSnapshot + 回滚开关 + 返回契约 + 编排
-  snapshot_geom.go     纯函数：矩形裁剪、DIP↔物理像素、压暗条带、拖动状态机、PNG/JPEG 编码回退
-  snapshot_view.go     遮罩窗（mygo 原生窗口 + package ui）与逐帧交互
+  snapshot_geom.go     纯函数：矩形裁剪、DIP↔物理像素、压暗条带、拖动状态机、圆角、PNG/JPEG 编码回退
+  snapshot_view.go     遮罩窗组（每块显示器一张 mygo 原生窗 + package ui 自绘）与逐帧交互
   snapshot_windows.go  Win32（GDI 抓屏、显示器、光标下窗口）；snapshot_other.go 是别的平台的空实现
 
 坐标口径（写死，别再猜）：
   - 壳进程是 Per-Monitor-Aware V2（mygo 启动时设），所以 Win32 的屏幕坐标、GetWindowRect、
-    GetCursorPos 一律是**物理像素**；mygo 的窗口与 Screen.Bounds 一律是 **DIP**。
+    GetCursorPos、SM_*VIRTUALSCREEN 一律是**物理像素**；mygo 的窗口与 Screen.Bounds 一律是 **DIP**。
   - 换算只有一处：snapshot_geom.go 的 dipToPx / pxToDip（px = round(dip × scale)）。
-    scale 取光标所在显示器的 mygo Display.ScaleFactor。
-  - 遮罩左上角的物理坐标（overlay.left/top）取自遮罩窗自己的 GetWindowRect，不靠推算——
-    万一框架把窗口挪了位置或裁了尺寸，选框和截图像素仍然对得上。
+    scale 按光标所在显示器的 mygo Display.ScaleFactor 取——DIP 只在「本遮罩窗内」出现
+    （绘制、指针），一进虚拟桌面坐标就是物理像素，不跨 scale 混算。
+  - 选区 / 悬停窗 / 拖动全程用**虚拟桌面物理像素**（X/Y 可负）；每个遮罩只存自己的
+    显示器原点，画图时换算回窗内。截图从整条虚拟桌面的一张冻结帧里抠，选框和像素永远对得上。
+
+多显示器（2026-11-26）：
+  - 抓帧一次抓整条虚拟桌面（GetSystemMetrics SM_X/Y/CX/CYVIRTUALSCREEN + BitBlt）。
+  - 每块显示器一张遮罩窗（mygo 窗不能跨屏铺混合 DPI），共享同一张冻结帧与同一份
+    拖动状态；指针按下时框架 SetCapture，移出窗（跨屏）仍收移动事件，坐标可为负。
+  - 结论只经 session.done（缓冲 1）交给 Bind goroutine，编码在遮罩全销毁之后做，不占主线程。
 
 线程模型（与 popovers.go 同一套规矩）：Bind 方法在独立 goroutine 里跑；视图函数在主线程
 绘制帧里跑。因此：
@@ -82,9 +89,10 @@ func nativeSnapshotAvailable() bool {
 	return nativeSnapshotEnabled() && nativeSnapshotSupported()
 }
 
-// snapshotTarget 一次截图的目标显示器（v1 只覆盖鼠标所在那一块）。
+// snapshotTarget 一次截图的虚拟桌面（2026-11-26 起覆盖全部显示器）：抓帧范围
+// GetSystemMetrics(SM_*VIRTUALSCREEN)，物理像素，X/Y 常为负。
 type snapshotTarget struct {
-	monitor pxRect // 物理像素，Win32 屏幕坐标
+	vs pxRect
 }
 
 // CaptureSnapshot 弹全屏遮罩，等用户框选 / 点窗口 / 取消，返回截图；期间一直阻塞
@@ -116,32 +124,27 @@ func (Shell) CaptureSnapshot(ctx context.Context) (SnapshotResult, error) {
 	if err != nil {
 		return SnapshotResult{}, err
 	}
-	o := &snapshotOverlay{
-		frame:  frame,
-		mw:     frame.Rect.Dx(),
-		mh:     frame.Rect.Dy(),
-		origin: target.monitor,
-		done:   make(chan snapshotOutcome, 1),
-	}
-	if err := o.open(); err != nil {
+	sess, err := openSnapshotSession(target, frame)
+	if err != nil {
 		return SnapshotResult{}, err
 	}
-	log.Printf("snapshot: 遮罩已显示 %s（显示器 %dx%d）", time.Since(started).Round(time.Millisecond), o.mw, o.mh)
+	log.Printf("snapshot: 遮罩已显示 %s（虚拟桌面 %dx%d，%d 块屏）", time.Since(started).Round(time.Millisecond), target.vs.W, target.vs.H, len(sess.wins))
 
 	var outcome snapshotOutcome
 	select {
-	case outcome = <-o.done:
+	case outcome = <-sess.done:
 	case <-ctx.Done():
 		outcome = snapshotOutcome{canceled: true}
 	}
-	o.close() // 销毁遮罩 + 主窗口拉回前台，然后才编码
+	sess.close() // 销毁遮罩 + 主窗口拉回前台，然后才编码
 
 	if outcome.canceled {
 		return SnapshotResult{Canceled: true}, nil
 	}
-	rect := clipRect(outcome.rect, o.mw, o.mh)
+	rect := clipRect(outcome.rect, frame.Rect.Dx(), frame.Rect.Dy())
 	if rect.empty() {
 		return SnapshotResult{}, errSnapshotEmpty
 	}
-	return encodeSnapshot(cropRGBA(frame, rect), snapshotMaxBytes, snapshotMaxWidth)
+	rounded := roundCorners(cropRGBA(frame, rect), snapshotCornerRadiusPxOf(rect, sess.displaysOf()))
+	return encodeSnapshot(rounded, snapshotMaxBytes, snapshotMaxWidth)
 }
