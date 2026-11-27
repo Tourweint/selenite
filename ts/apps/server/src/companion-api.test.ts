@@ -607,48 +607,6 @@ test("tagline：PATCH 设置 → 列表与详情都带；trim；省略不改；n
 	}
 });
 
-/**
- * 日记执事（2026-11-12 日记 v2）：全局至多一个。
- * PATCH 置 true 时服务端同事务清其他执事；false 取消；省略不改；非布尔 400 且整批不写。
- */
-test("diary：PATCH 置 true 全局唯一（其他执事自动清）；false 取消；省略不改；非布尔 400", async () => {
-	const a = store.create("日记执事甲").id;
-	const b = store.create("日记执事乙").id;
-
-	const setA = await patch(a, { diary: true });
-	assert.equal(setA.status, 200);
-	assert.equal(setA.body.diary, true, "PATCH 回显 diary");
-	assert.equal((setA.body.partner as Record<string, unknown>).diary, true, "partner 投影带 diary");
-	assert.equal(store.get(a)?.diary, true);
-
-	// 列表投影也带
-	const listA = (await (await app.request("/api/v1/partners")).json()) as {
-		partners?: Array<Record<string, unknown>>;
-	};
-	assert.equal(listA.partners?.find((row) => row.id === a)?.diary, true);
-
-	// 置 B = 甲自动清（不允许两个日记执事）
-	const setB = await patch(b, { diary: true });
-	assert.equal(setB.status, 200);
-	assert.equal(store.get(b)?.diary, true);
-	assert.equal(store.get(a)?.diary, false, "全局至多一个：甲自动清");
-
-	// 省略 = 不改
-	await patch(b, { name: "日记执事乙改名" });
-	assert.equal(store.get(b)?.diary, true, "省略 diary 不动");
-
-	// false = 取消
-	await patch(b, { diary: false });
-	assert.equal(store.get(b)?.diary, false);
-
-	// 非布尔 → 400 且整批不写（同批 name 也不能落地）
-	const beforeName = store.get(a)?.name;
-	const bad = await patch(a, { name: "不该写入", diary: "true" });
-	assert.equal(bad.status, 400);
-	assert.equal(store.get(a)?.diary, false, "400 后 diary 不变");
-	assert.equal(store.get(a)?.name, beforeName, "400 后同批 name 不写");
-});
-
 test("tagline：老库（partners 无 tagline 列）打开不炸、旧行读出 null、可写", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "lifediary-tagline-legacy-"));
 	const dbPath = join(dir, "partners.sqlite");

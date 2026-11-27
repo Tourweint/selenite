@@ -779,7 +779,6 @@ export function mountCompanions(app: Hono): void {
 				tool_projection?: unknown;
 					currentGoal?: unknown;
 					tagline?: unknown;
-					diary?: unknown;
 					projectIds?: unknown;
 			  }
 			| null;
@@ -914,11 +913,6 @@ export function mountCompanions(app: Hono): void {
 			return c.json({ error: "bad_request", message: taglineParsed.message }, 400);
 		}
 		const tagline = taglineParsed.value;
-		// 日记执事（2026-11-12 日记 v2）：省略 = 不改；true = 设为日记执事（服务端清掉其他执事）；
-		// false = 取消。只接受布尔，不认字符串/数字——避免「true」这种假真值把唯一性搞乱。
-		if (body?.diary !== undefined && typeof body.diary !== "boolean") {
-			return c.json({ error: "bad_request", message: "diary 必须是布尔值" }, 400);
-		}
 		// 项目记忆挂载（2026-11-15 跟人走立项、同日多挂载方案扩化）：省略 = 不改；
 		// 数组 = 整体替换（去重，每个都必须命中已登记项目（含归档——记忆还在，只是项目
 		// 不再活跃））；空数组 = 清空。不版本化（不是身份，同 currentGoal / tagline 口径）。
@@ -987,11 +981,6 @@ export function mountCompanions(app: Hono): void {
 			refreshed = store().setTagline(id, tagline) ?? refreshed;
 		}
 
-		// 日记执事（2026-11-12 日记 v2）：一条事务 UPDATE + 清其他执事。省略就完全不写。
-		if (body?.diary !== undefined) {
-			refreshed = store().setDiary(id, body.diary) ?? refreshed;
-		}
-
 		// 项目记忆挂载（2026-11-15 多挂载方案）：一条 UPDATE，不碰身份版本。省略就完全不写。
 		if (projectIds !== undefined) {
 			refreshed = store().setProjectIds(id, projectIds) ?? refreshed;
@@ -1006,8 +995,6 @@ export function mountCompanions(app: Hono): void {
 			...(goalModeEnabled() ? { goal: goalView(store().goals.get(id)) } : {}),
 			// tagline 已进 projection（列表与详情都带），这里回显一份，形状与 currentGoal 对齐。
 			tagline: refreshed.tagline,
-			// diary 同样已进 projection；单独回显一份，PATCH 后另一端不用再拉列表。
-			diary: refreshed.diary,
 			// projectIds 同上（PARTNER_PROJECT_MEMORY 回滚开关 2026-11-21 退役，恒投影）。
 			projectIds: refreshed.projectIds,
 			...(soulVersion !== null ? { soulVersion } : {}),
@@ -1639,7 +1626,7 @@ function personaView(partner: PartnerRow): PartnerPersonaView {
 }
 
 /** 对外投影：只给对外字段。canonical 会话的内部自增 id 不出网（对外 id 一律 uuid）。 */
-function projection(partner: { id: string; name: string; status: string; currentVersion: number | null; createdAt: string; updatedAt: string; domain?: string | null; avatar?: string | null; dispatchAuthority?: boolean; toolProjection?: 1 | 0 | null; tagline?: string | null; diary?: boolean; projectIds?: string[] }) {
+function projection(partner: { id: string; name: string; status: string; currentVersion: number | null; createdAt: string; updatedAt: string; domain?: string | null; avatar?: string | null; dispatchAuthority?: boolean; toolProjection?: 1 | 0 | null; tagline?: string | null; projectIds?: string[] }) {
 	return {
 		id: partner.id,
 		name: partner.name,
@@ -1660,8 +1647,6 @@ function projection(partner: { id: string; name: string; status: string; current
 		avatar: partner.avatar ?? null,
 		// 纯增量（2026-11-12 手机对话身份方案 §四）：列表与详情都带；未设置给 null。
 		tagline: partner.tagline ?? null,
-		// 纯增量（2026-11-12 日记 v2）：是否日记执事；旧客户端忽略即可。
-		diary: partner.diary ?? false,
 		// 项目记忆挂载（2026-11-15 跟人走立项、同日多挂载方案扩化，纯增量）。
 		//（PARTNER_PROJECT_MEMORY 回滚开关 2026-11-21 退役，字段恒投影。）
 		projectIds: partner.projectIds ?? [],

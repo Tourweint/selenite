@@ -533,7 +533,7 @@ export const LIFECYCLE_MESSAGE_PROVIDERS: readonly InjectionProvider[] = [
  *
  * `skipInternalMemory=true`（外部记忆库槽位）：跳过内置 `memoryRecallProvider`——
  * 个人记忆已由当前 bank 的轻召回（ask.py）承担，两套一起注就是双份。
- * `projectIndexProvider` / `taskMemoryProvider` 不属于个人记忆库，一律不动。
+ * `projectIndexProvider` 不属于个人记忆库，一律不动。
  */
 export function lifecycleMessageProviders(options: {
 	skipInternalMemory?: boolean;

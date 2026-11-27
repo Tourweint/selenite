@@ -59,9 +59,8 @@ export class PartnersStore {
 				dispatch_authority INTEGER NOT NULL DEFAULT 0,
 				-- 工具结果投影三态（2026-11-13 工具层结果契约化 §5.2）：NULL = 跟随默认；1 = 强制开；0 = 强制关。
 				tool_projection  INTEGER,
-			current_goal    TEXT,
+				current_goal    TEXT,
 				tagline         TEXT,
-				diary           INTEGER NOT NULL DEFAULT 0,
 				-- 项目记忆挂载（2026-11-15 多挂载方案）：JSON 数组。上线首日的单值列
 				-- project_id 只在旧库存在，migrate() 搬进本列后不再读写。
 				project_ids     TEXT,
@@ -188,10 +187,9 @@ export class PartnersStore {
 		if (!columns.some((column) => column.name === "tagline")) {
 			this.db.exec("ALTER TABLE partners ADD COLUMN tagline TEXT");
 		}
-		// 日记执事列（2026-11-12 日记 v2）：旧库补 INTEGER 默认 0；老记录读出来是 false。
-		if (!columns.some((column) => column.name === "diary")) {
-			this.db.exec("ALTER TABLE partners ADD COLUMN diary INTEGER NOT NULL DEFAULT 0");
-		}
+		// 日记执事列（2026-11-12 日记 v2）已随日记功能线退役（2026-11-26）：
+		// 旧库里的 diary 列保留不 DROP（同 project_id 的口径——SQLite DROP COLUMN 兼容面，没必要冒险），
+		// 代码不再读写。
 		// 项目记忆挂载列（2026-11-15 多挂载方案）：JSON 数组。上线首日的单值列
 		// project_id（跟人走方案，只活了半天、手机端未消费）搬进本列后不再读写；
 		// 搬家只在"本列刚补上"时做一次，幂等重跑不会拿旧单值覆盖新数组。
@@ -575,33 +573,6 @@ export class PartnersStore {
 				new Date().toISOString(),
 				id,
 			);
-		return this.get(id);
-	}
-
-	/**
-	 * 设置 / 清除日记执事（2026-11-12 日记 v2）：全局至多一个。
-	 * 置 true 时同事务把其他执事的 diary 清掉——不允许两个"日记执事"，也不靠调用方自己保证。
-	 * 不碰身份版本（不是身份）。
-	 */
-	setDiary(id: string, enabled: boolean): PartnerRow | null {
-		if (!this.get(id)) return null;
-		const now = new Date().toISOString();
-		// node:sqlite 的 DatabaseSync 没有 better-sqlite3 的 db.transaction()，显式事务。
-		this.db.exec("BEGIN");
-		try {
-			if (enabled) {
-				this.db
-					.prepare("UPDATE partners SET diary = 0, updated_at = ? WHERE id <> ? AND diary = 1")
-					.run(now, id);
-			}
-		this.db
-			.prepare("UPDATE partners SET diary = ?, updated_at = ? WHERE id = ?")
-			.run(enabled ? 1 : 0, now, id);
-		this.db.exec("COMMIT");
-		} catch (error) {
-			this.db.exec("ROLLBACK");
-			throw error;
-		}
 		return this.get(id);
 	}
 

@@ -37,13 +37,9 @@ export interface TaskSpec {
 	 */
 	input: string;
 	/**
-	 * 要不要注入「近况记忆」（2026-10-31，记忆方案 §4 注入例外）。
-	 *
-	 * `"diary"` = 从日记镜像读近 N 天已确认成稿，拼在 instructions 尾部注入。
-	 * 只给「需要知道最近记了什么」的任务：提问、日记回顾。
-	 * 成稿类（成章/周报/视角/分段）一律不注入——收敛曾把记忆当事实写进草稿（2026-11-13 收敛退役）。
+	 * 「近况记忆」注入已随日记功能线删除（2026-11-26）：原 `memory?: "diary"`
+	 * 字段与 openai-compat 的 `<memory>` 注入段一并退役，`question` 任务不再有近况注入。
 	 */
-	memory?: "diary";
 }
 
 const SPECS: readonly TaskSpec[] = [
@@ -68,7 +64,6 @@ const SPECS: readonly TaskSpec[] = [
 		asset: "question_generation_v1.md",
 		vars: ["tone", "question_length", "depth"],
 		input: "请按上面的语气与规范，生成今天的一个问题。",
-		memory: "diary",
 	},
 	// ── 2026-10-31 方案 §6 步骤 3 批次（App 补齐剩余任务）──────────────
 	// 变量名跟模板资产走（方案 §5 表里的 entry_text 等是示意，实际以资产占位符为准）。
@@ -96,15 +91,8 @@ const SPECS: readonly TaskSpec[] = [
 		vars: ["blocks_json", "new_facts", "word_limit"],
 		input: "请合并画像",
 	},
-	{
-		// 2026-10-31 方案 §10（v1.2）：日记回顾小模式。模板生在 harness（App 侧没有旧资产），
-		// 黄金用例走内容断言而非字节对照（probe 的 harnessOnly 分支）。
-		name: "diary_review",
-		asset: "diary_review_v1.md",
-		vars: ["recent_entries"],
-		input: "请做这次回顾",
-		memory: "diary",
-	},
+	// 2026-11-26：diary_review 任务随日记功能线整体删除（此前已并入 weekly_report_v3，
+	// 见基线文档 接口-端点1 的销账记录，本次代码销账）。
 ];
 
 /** 渲染失败（缺变量 / 资产缺失）：调用方据此回 500，且**不落半条会话** */

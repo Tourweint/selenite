@@ -7,7 +7,6 @@
 
 import type { ChatIndexEntry } from "./agent.ts";
 import { listChatsForExport, memoryEngine, openChat, readTranscript, usageSummary } from "./agent.ts";
-import { diaryStore } from "./diary.ts";
 import { listFlags } from "./flags.ts";
 import { COMPANIONS_ENABLED, partnersStore } from "./partners.ts";
 import { projectsStore } from "./projects.ts";
@@ -210,16 +209,6 @@ function collectLibrary(): BundlePart {
 	}
 
 	try {
-		const diary = diaryStore();
-		const total = diary.count();
-		const entries = diary.list(total + 1);
-		files.push(jsonlFile("library/diary.jsonl", entries));
-		counts.diary = entries.length;
-	} catch (error) {
-		notes.push(`日记读失败：${shortError(error)}`);
-	}
-
-	try {
 		const routines = partnersStore().listRoutines();
 		files.push(jsonFile("library/routines.json", { routines }));
 		counts.routines = routines.length;
@@ -227,7 +216,7 @@ function collectLibrary(): BundlePart {
 		notes.push(`例行读失败：${shortError(error)}`);
 	}
 
-	const hasAny = (counts.projects ?? 0) + (counts.diary ?? 0) + (counts.routines ?? 0) > 0;
+	const hasAny = (counts.projects ?? 0) + (counts.routines ?? 0) > 0;
 	return {
 		id: "library",
 		label: EXPORT_PART_LABELS.library,
@@ -275,7 +264,6 @@ function collectTeam(): BundlePart {
 			dispatchAuthority: partner.dispatchAuthority,
 			currentGoal: partner.currentGoal,
 			tagline: partner.tagline,
-			diary: partner.diary,
 			createdAt: partner.createdAt,
 			updatedAt: partner.updatedAt,
 			avatarPath,

@@ -6,12 +6,10 @@
  */
 
 import { stickyThinkingLevel } from "./agent.ts";
-import { taskMemoryProvider } from "./agent/assist.ts";
-import { collectInjections } from "./agent/injection.ts";
 import { readLlmConfig } from "./provider.ts";
 import { TaskRenderError, renderTask, resolveTask, taskLabel, taskNames } from "./tasks.ts";
 import { classifyTurn, jevMode } from "./typesafe.ts";
-import { ThinkingLevel } from "@lifediary/shared";
+import { ThinkingLevel, ThinkingLevelSchema } from "@lifediary/shared";
 import { Hono } from "hono";
 import { createHash, randomUUID } from "node:crypto";
 import { agentChat } from "./openai-compat-agent-chat.ts";
@@ -159,18 +157,9 @@ export function mountOpenAiCompat(app: Hono): void {
 					500,
 				);
 			}
-			// 近况记忆（2026-10-31，记忆方案 §4）：只有声明了 `memory` 的任务才注入，
-			// 且**拼在 instructions 尾部**——模板前缀不变，缓存照旧命中（方案 §2.3 实测）。
-			// 2026-11-10 批 27 §二.1：正文改由注入框架取（`taskMemoryProvider`），内容逐字节不变。
-			const memory =
-				task.memory === "diary"
-					? collectInjections([taskMemoryProvider], { conversationId: 0 }).system[0]?.text ?? ""
-					: "";
-			const promptWithMemory = memory ? `${prompt}\n\n${memory}` : prompt;
-			if (memory) {
-				console.log(`[compat task ${taskLabel(task)}] 注入近况记忆 ${memory.length} 字符`);
-			}
-			return agentChat(c, body, messages, { label: taskLabel(task), prompt: promptWithMemory });
+			// 近况记忆（2026-10-31，记忆方案 §4）已随日记功能线删除（2026-11-26）：
+			// 任务通道不再注入 `<memory>` 近况块。
+			return agentChat(c, body, messages, { label: taskLabel(task), prompt });
 		}
 
 	// 2026-10-31（方案 D10 步骤 5）：**直通分支已删除**。
@@ -235,7 +224,9 @@ async function decideMode(
 
 function levelFromHeader(header: string | undefined): ThinkingLevel | null {
 	const value = header?.trim().toLowerCase();
-	if (value === "off" || value === "low" || value === "medium" || value === "high") return value;
+	// 档位白名单跟 shared 契约同源（2026-11-26 增 max）
+	const parsed = ThinkingLevelSchema.safeParse(value);
+	if (parsed.success) return parsed.data;
 	if (value === "fast") return "off";
 	if (value === "deep") return "high";
 	return null;

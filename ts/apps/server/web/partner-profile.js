@@ -8,8 +8,9 @@
  * 三段与数据来源（全部已有端点，零新接口）：
  *   人设：GET /partners/:id（soul/soulVersion/avatar/name/domain）→ 一次 PATCH 打包存
  *   人格：GET/PUT /partners/:id/persona（2026-11-14 批1：预设 + 八个开关 + 静态内容）
- *   岗位：PUT /partners/:id/contract（版本化）+ PATCH currentGoal / tool_projection / diary
- *        （接派单卡 2026-11-15 退役：领域这套没用起来；机制与 env 总闸不动，想找回走 PATCH）
+ *   岗位：PUT /partners/:id/contract（版本化）+ PATCH currentGoal / tool_projection
+ *        （接派单卡 2026-11-15 退役：领域这套没用起来；机制与 env 总闸不动，想找回走 PATCH；
+ *        diary 字段随日记功能线退役 2026-11-26）
  *   能力：mountChainEditor（备选链）+ routines 列表/新建 + skills 只读
  *   偏好读取（2026-11-23 从「注入 → 偏好」搬来）：GET /agent/user-profile 取总闸与本人状态，
  *        PUT /agent/user-profile/agents/:id 即时落库（不进页面草稿）；正文仍在注入 → 偏好改。
@@ -23,7 +24,7 @@ import { el } from "./dom.js";
 // 目标模式（2026-11-25）：当前目标弹层里的状态行与动作按钮；服务端 GOAL_MODE 关着时整段不出
 import { goalActionFor, goalStatusShort, goalStatusText, postGoalAction } from "./goal-status.js";
 import { chevSvg } from "./icons.js";
-import { attr, esc } from "./markdown.js";
+import { attr, esc, renderMarkdown } from "./markdown.js";
 import { request } from "./net.js";
 import { openSecMenu } from "./sec-menu.js";
 import { openAvatarPanel } from "./partner-editor.js";
@@ -287,8 +288,11 @@ function pfMarkup(partnerId, partner, detail) {
   const status = PT_STATUS[partner.status] || { text: partner.status || "未知", cls: "" };
   const isChief = partnerId === "chief";
 
+  /* B 版骨架（2026-11-27 用户拍板）：左边一列是这个人的全部条目，
+     右边只放选中项的详情。所有条目的卡片仍由 pfWirePersona 里那几个 builder 造，
+     先落在隐藏容器里，paint() 结束后由 syncNav / syncPane 分拣。 */
   return `
-  <div class="pf" data-pf-id="${attr(partnerId)}">
+  <div class="pf pf-b" data-pf-id="${attr(partnerId)}">
     <button class="pf-back" type="button" id="pf-back">${PF_BACK}<span>总管与执事</span></button>
 
     <header class="pf-hero">
@@ -308,113 +312,56 @@ function pfMarkup(partnerId, partner, detail) {
       </div>`}
     </header>
 
-    <!-- ① 人设：名字 / 领域 / 头像 / 正文，一次保存（服务端 PATCH 本就收多槽位） -->
-    <section class="pf-sec">
-      <div class="pf-sec-head">
-        <h2 class="pf-sec-title">人设</h2>
-        <span class="pf-sec-note" id="pf-soul-note">${soul.length} 字</span>
-      </div>
-      <div class="card pf-panel">
-        <div class="pf-id-row">
-          <label class="pf-field">
-            <span>名字</span>
-            <input class="set-input" id="pf-name" type="text" maxlength="${PF_NAME_LIMIT}" value="${attr(name)}" />
-          </label>
-        </div>
-
-        <div class="pf-soul-head">
-          <span class="pf-block-title">正文</span>
-          <em class="pf-tag">每轮进提示词</em>
-        </div>
-        <textarea class="pf-soul" id="pf-soul" spellcheck="false" aria-label="人设正文"
-                  placeholder="例：你是这个家的总管。先给结论，再给理由；不确定就说不知道。">${esc(soul)}</textarea>
-
-        <div class="pf-foot" id="pf-identity-foot" hidden>
-          <div class="pf-state" id="pf-state"><i aria-hidden="true"></i><span>没有改动</span></div>
-          <button class="ghost" type="button" id="pf-reset" disabled>撤销</button>
-          <button class="btn-primary" type="button" id="pf-save" disabled>保存</button>
-        </div>
-        <p class="pf-hint" id="pf-hint"></p>
-      </div>
-    </section>
-
-    <!-- ①·五 人格模块（2026-11-15 二次重构：岗位 + 能力并入，全部卡片化）
-         一列模块卡，组标题只做扫读锚：
-         - 带开关的卡：开 = 可点开编辑 + 进提示词；关 = 不能改、不进提示词（内容保留）；
-         - 必做项与能力项没有"注入开关"语义，不带开关，点开即用（用户口径：必须做的直接放外边）。
-         卡片全部由 pfWirePersona 统一画（数据三路：persona 端点 / partner 行 / detail）。
-         2026-11-15 打磨：右侧常驻解释删掉，收进标题的悬停黑框（data-tip）。 -->
-    <section class="pf-sec" id="pf-persona">
-      <div class="pf-sec-head">
-        <h2 class="pf-sec-title" data-tip="开 = 进提示词、可编辑；关 = 不进、不可改（内容保留）">人格模块</h2>
-      </div>
-      <div class="card pf-panel">
-        <div class="pf-presets" id="pf-persona-presets" role="group" aria-label="人格预设"></div>
-        <div class="pf-mod-cards" id="pf-persona-cards"></div>
+    <div class="pf-b-grid">
+      <aside class="pf-nav">
+        <div class="pf-nav-grp is-static"><span>预设</span></div>
+        <div class="pf-presets pf-presets-nav" id="pf-persona-presets" role="group" aria-label="人格预设"></div>
+        <div class="pf-nav-list" id="pf-nav-list"></div>
         <p class="pf-hint" id="pf-persona-hint"></p>
-      </div>
-    </section>
+      </aside>
 
-    <!-- ①·六 每轮固定注入（2026-11-15 人设页打磨二轮改名）：100% 每句话都带，不带筛。
-         纪律（默认可看、行为纪律可覆盖；红线固定）/ 在办 / 履历（现查现拼，点卡看实际注入原文）+ 负责项目（每轮带一行项目索引）。
-         与下面「按相关度召回」是两种机制，别混：这里是恒定下发，那边是先打分再决定。 -->
-    <section class="pf-sec" id="pf-injected">
-      <div class="pf-sec-head">
-        <h2 class="pf-sec-title" data-tip="100% 都进：不管你聊什么，每句话都带着这几段（不带筛选）。点卡看每轮实际注入的原文">每轮固定注入</h2>
-      </div>
-      <div class="card pf-panel">
-        <div class="pf-mod-cards" id="pf-injected-cards"></div>
-      </div>
-    </section>
+      <div class="pf-pane">
+        <div class="pf-pane-head">
+          <h2 class="pf-pane-title" id="pf-pane-title">人设正文</h2>
+        </div>
+        <div class="pf-pane-body" id="pf-pane-body"></div>
 
-    <!-- ①·六·一 一次性请求（2026-11-24）：跑一次就结束，不属于每轮注入。
-         开场问候生成在隐藏会话 task-greeting-… 里（侧栏与上下文页都不列），
-         这里只放入口：看那次请求发出去的原文与用量（跳到设置 → 注入 → 上下文）。 -->
-    <section class="pf-sec" id="pf-oneshot">
-      <div class="pf-sec-head">
-        <h2 class="pf-sec-title" data-tip="跑一次就结束，不属于每轮注入。点卡看那次请求的系统提示词、消息与用量。">一次性请求</h2>
-      </div>
-      <div class="card pf-panel">
-        <div class="pf-mod-cards" id="pf-oneshot-cards"></div>
-      </div>
-    </section>
+        <!-- 人设：名字 / 头像 / 正文，一次保存（服务端 PATCH 本就收多槽位） -->
+        <div class="pf-pane-item" id="pf-identity">
+          <div class="pf-id-row">
+            <label class="pf-field">
+              <span>名字</span>
+              <input class="set-input" id="pf-name" type="text" maxlength="${PF_NAME_LIMIT}" value="${attr(name)}" />
+            </label>
+          </div>
 
-    <!-- ①·六·二 按相关度召回（2026-11-15 打磨二轮）：记忆四类 + 挂载项目的记忆。
-         不是恒定注入——同一句话不同时间浮出来的不一样；点卡说明机制与开关。 -->
-    <section class="pf-sec" id="pf-recall">
-      <div class="pf-sec-head">
-        <h2 class="pf-sec-title" data-tip="先打分再决定进不进：按你这轮说的话算相关度，够线的才浮出，不相关不占位">按相关度召回</h2>
-      </div>
-      <div class="card pf-panel">
-        <div class="pf-mod-cards" id="pf-recall-cards"></div>
-      </div>
-    </section>
+          <div class="pf-soul-head"><span class="pf-block-title">正文</span></div>
+          <textarea class="pf-soul" id="pf-soul" spellcheck="false" aria-label="人设正文"
+                    placeholder="例：你是这个家的总管。先给结论，再给理由；不确定就说不知道。">${esc(soul)}</textarea>
 
-    <!-- ①·七 高级开关（2026-11-15 人设页打磨）：结果整理 + 日记执事另起一块。
-         不写"默认全开"——结果整理默认跟随全局（开），日记执事是"全家只有一位"的指派。 -->
-    <!-- ①·六·三 能用的工具（2026-11-16 工具裁剪 B）：逐项勾选这个模型能看到哪些工具。
-         存"取消名单"、默认全开；取消后下一轮起生效。PARTNER_TOOLS_ENABLED=false 时整段隐藏。 -->
-    <section class="pf-sec" id="pf-tools">
-      <div class="pf-sec-head">
-        <h2 class="pf-sec-title" data-tip="勾上 = 他看得到、调得动；取消 = 下一轮起看不到；默认全开">能用的工具</h2>
+          <div class="pf-foot" id="pf-identity-foot" hidden>
+            <div class="pf-state" id="pf-state"><i aria-hidden="true"></i><span>没有改动</span></div>
+            <button class="ghost" type="button" id="pf-reset" disabled>撤销</button>
+            <button class="btn-primary" type="button" id="pf-save" disabled>保存</button>
+          </div>
+          <p class="pf-hint" id="pf-hint"></p>
+        </div>
       </div>
-      <div class="card pf-panel">
-        <div class="pf-mod-cards" id="pf-tools-cards"></div>
-      </div>
-    </section>
+    </div>
 
-    <section class="pf-sec" id="pf-advanced">
-      <div class="pf-sec-head">
-        <h2 class="pf-sec-title" data-tip="只影响他一个人：结果整理默认跟随全局（开）；日记执事全家只有一位，选了他别人就自动退出">高级开关</h2>
-      </div>
-      <div class="card pf-panel">
-        <div class="pf-mod-cards" id="pf-advanced-cards"></div>
-      </div>
-    </section>
+    <!-- 卡片工场：builder 照旧往这些容器里放，页面上不显示（syncPane 会把选中的那件搬进右栏）。
+         别删：pfWirePersona / pfWireTools 都按这些 id 取容器。 -->
+    <div class="pf-stores" hidden aria-hidden="true">
+      <section class="pf-sec" id="pf-persona"><div class="pf-mod-cards" id="pf-persona-cards"></div></section>
+      <section class="pf-sec" id="pf-injected"><div class="pf-mod-cards" id="pf-injected-cards"></div></section>
+      <section class="pf-sec" id="pf-oneshot"><div class="pf-mod-cards" id="pf-oneshot-cards"></div></section>
+      <section class="pf-sec" id="pf-recall"><div class="pf-mod-cards" id="pf-recall-cards"></div></section>
+      <section class="pf-sec" id="pf-advanced"><div class="pf-mod-cards" id="pf-advanced-cards"></div></section>
+      <section class="pf-sec" id="pf-tools"><div class="pf-mod-cards" id="pf-tools-cards"></div></section>
+    </div>
 
     <!-- 统一保存条（2026-11-16）：人格模块 / 高级开关只改草稿，点这里才落库；
-         离开页面前还有未保存改动会弹「保存并退出 / 不保存退出 / 取消」，避免误触后忘掉。
-         2026-11-23：多一行草稿影响提示——哪些改动会重建固定前缀、哪些只追加尾部。 -->
+         离开页面前还有未保存改动会弹「保存并退出 / 不保存退出 / 取消」。 -->
     <div class="pf-savebar" id="pf-savebar" hidden>
       <div class="pf-savebar-row">
         <div class="pf-state" id="pf-savebar-state"><i aria-hidden="true"></i><span>没有改动</span></div>
@@ -473,7 +420,7 @@ function pfWireIdentity(root, partnerId, partner, detail, onDirty) {
     stateNode.classList.toggle("is-dirty", dirty > 0);
     stateNode.querySelector("span").textContent = dirty ? `${dirty} 处改动未保存` : "没有改动";
     if (foot) foot.hidden = dirty === 0;
-    note.textContent = `${soulArea.value.length} 字`;
+    if (note) note.textContent = `${soulArea.value.length} 字`;
     avatarBtn.disabled = saving;
     onDirty?.();
   };
@@ -587,7 +534,7 @@ function pfWireIdentity(root, partnerId, partner, detail, onDirty) {
         base.soul = restored;
         draft.soul = restored;
         soulArea.value = restored;
-        note.textContent = `${restored.length} 字`;
+        if (note) note.textContent = `${restored.length} 字`;
         toast("已回到上一版");
       });
       toast("人设已保存");
@@ -2617,6 +2564,10 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   const recallBox = root.querySelector("#pf-recall-cards");
   const advancedBox = root.querySelector("#pf-advanced-cards");
   const hint = root.querySelector("#pf-persona-hint");
+  const navList = root.querySelector("#pf-nav-list");
+  const paneTitle = root.querySelector("#pf-pane-title");
+  const paneBody = root.querySelector("#pf-pane-body");
+  const identityBox = root.querySelector("#pf-identity");
   if (!section || !presetBox || !cardsBox || !hint || !injectedBox || !oneshotBox || !recallBox || !advancedBox) return;
 
   /** 端点形状与 shared 的 PartnerPersonaView 一致；这里只留界面要用的三样。
@@ -2628,7 +2579,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   let baseline = null;
   const baselinePartner = {
     toolProjection: partner.toolProjection ?? null,
-    diary: partner.diary === true,
   };
   const MODULE_IDS = PF_PERSONA_MODULES.map((module) => module.id);
   const SWITCH_IDS = ["moodAffectTone", "nudgeEnabled", "memoryRecallEnabled"];
@@ -2644,7 +2594,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     for (const id of MODULE_IDS) if (moduleDirty(id)) count += 1;
     for (const key of SWITCH_IDS) if (switchDirty(key)) count += 1;
     if ((partner.toolProjection ?? null) !== baselinePartner.toolProjection) count += 1;
-    if ((partner.diary === true) !== baselinePartner.diary) count += 1;
     return count;
   };
   const notify = () => onDraftChange?.();
@@ -2824,6 +2773,41 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     return card;
   };
 
+  /**
+   * 技能入口（2026-11-26）：技能卡从人设页撤掉，改成一条超链接直达「注入 → 技能」。
+   * 技能按人开关全在那一页（顶部选人）；这里只留发现入口，不再重复一套弹层。
+   */
+  const skillsLinkCard = () => {
+    const card = document.createElement("a");
+    card.className = "pf-mod-card is-clickable pf-mod-link";
+    card.dataset.pfPane = "skills";
+    card.href = "#/settings/skills";
+    card.dataset.tip = "技能 = 操作手册。按人开关去「设置 → 注入 → 技能」：顶部选人，只给这个人开或关。";
+    const label = document.createElement("div");
+    label.className = "pf-mod-label";
+    const name = document.createElement("span");
+    name.className = "pf-mod-name";
+    name.textContent = "技能";
+    const sum = document.createElement("span");
+    sum.className = "pf-mod-sum";
+    sum.textContent = "去「注入 → 技能」按人调 →";
+    label.append(name, sum);
+    const chev = document.createElement("span");
+    chev.className = "pf-mod-chev";
+    chev.setAttribute("aria-hidden", "true");
+    chev.innerHTML = PF_CHEV;
+    card.append(label, chev);
+    // 带上这个人：注入 → 技能 页读到后直接选到他（一次性，读完即删）。
+    card.addEventListener("click", () => {
+      try {
+        sessionStorage.setItem("lifediary.skillPerson", partnerId);
+      } catch {
+        // 隐私模式 / 存储满：退回「所有人」，链接本身照常跳
+      }
+    });
+    return card;
+  };
+
   const ROW_DEFS = {
     // 结果整理（2026-11-15 打磨：原「结果契约」改名 + 三态循环改两态）。
     // 全局 TOOL_PROJECTION 默认开；这张卡只做"对他一个人强制关"的例外，
@@ -2835,13 +2819,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       summary: () => (partner.toolProjection === 0 ? "关（只他一个回原始结果）" : "开"),
       checked: () => partner.toolProjection !== 0,
     },
-    diary: {
-      id: "diary",
-      name: "日记执事",
-      tip: "手机端记日记走他（原文归档 + 周报）。全家只有一位。",
-      summary: () => (partner.diary ? "是他" : "不是"),
-      checked: () => partner.diary === true,
-    },
+    // 日记执事卡已随日记功能线退役（2026-11-26）。
   };
 
   // 每轮固定注入（2026-11-15 打磨二轮命名）：100% 每句话都带，不带筛。
@@ -2997,16 +2975,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
           ? "读取中…"
           : `${counts.routineCount} 条 · ${counts.memorySummary || "整理记忆…"}`,
     },
-    skills: {
-      id: "skills",
-      name: "技能",
-      tip: "三层：全局已开人人都有（个人页锁死）；全局未开可只给他开；他自带的只对他生效。",
-      summary: () => {
-        if (counts.skillCount == null) return "读取中…";
-        if (counts.globalSkillTotal == null) return `自带 ${counts.skillCount} 本`;
-        return `全局 ${counts.globalSkillEnabled ?? 0} · 独开 ${counts.globalSkillOverride ?? 0} · 自带 ${counts.skillCount}`;
-      },
-    },
   };
 
   /* ── 偏好（2026-11-23）──
@@ -3093,6 +3061,380 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     return card;
   };
 
+  /* ── B 版：左清单 + 右正文（2026-11-27 三稿）──────────────────
+     用户口径：左栏名字下给一句「这是干啥的」，右栏是这一项的正文 + 解释 + 动作；
+     能就地看到的就就地画（契约渲染 MD、印象温度、心情、纪律/在办/履历原文），
+     只有真要改才进弹层。*/
+
+  const NAV_GROUPS = [
+    { label: "人设", keys: ["identity", "expression", "values", "scenario", "contract", "goal"] },
+    { label: "他的状态", keys: ["impression", "mood", "heart", "learning", "proactivity", "nudge", "profiles"] },
+    {
+      label: "他能得到什么",
+      keys: ["pref", "discipline", "currentWork", "workHistory", "project", "memory",
+        "skills", "tools", "chain", "routines", "projection", "greeting"],
+    },
+  ];
+
+  const NAV_NAMES = {
+    identity: "人设正文", expression: "口吻", values: "里子", scenario: "处境",
+    contract: "岗位契约", goal: "当前目标",
+    impression: "印象", mood: "心情", heart: "内心生活", learning: "学习",
+    proactivity: "主动性", nudge: "挂念", profiles: "人设库",
+    pref: "偏好", discipline: "纪律", currentWork: "在办状态", workHistory: "履历摘要",
+    project: "负责项目", memory: "记忆召回",
+    chain: "备选模型", routines: "定时任务", skills: "技能", tools: "工具",
+    projection: "结果整理", greeting: "开场问候",
+  };
+
+  /** 右栏解释：这一项是什么、怎么生效、有什么边界。不是广告，是给人看的说明。 */
+  const NAV_ABOUT = {
+    impression: "关系温度只有五档文字，跨档会留一条变化账；下面的印象只从结算时真发生的事里提炼，可以手改或删。",
+    mood: "被谢会愉悦、连败会低落、久无单会平静。心情会轻微影响他说话的语气；可以手改。",
+    heart: "日记是白天你说的话的原话底稿，不编不升华；成长笔记与愿望只给他自己看，永不回写人设。",
+    learning: "只存提炼后的规则和 ≤40 字的短例句，不进日志、不进导出。",
+    proactivity: "只加一句「回话末尾可以自然追问」，不新起调度、不自己找时机。",
+    nudge: "一天最多一条：在你忙完一轮或周盘点时，挑一条今天相关的事提醒你。要先开着「主动性」才跑得起来；点左边开关会顺手把主动性也打开。",
+    profiles: "存整套人格快照（最多 5 份），一键切回。应用快照不会改人设正文。",
+    pref: "你写的称呼、输入习惯、说话禁忌，每轮当固定背景带给他。正文在「设置 → 注入 → 偏好」改；这里只切这一位读不读。",
+    discipline: "下面是他现在每轮实际会注入的纪律原文。点开编辑可以逐节改；主人数据红线固定注入，不能覆盖。",
+    currentWork: "下面是此刻会注入的原文；没活干时整段不出现。",
+    workHistory: "下面是此刻会注入的原文；没干过活时整段不出现。",
+    project: "挂上只影响记忆：每轮多一行项目索引，这些项目的记忆进召回池打分。文件边界是全部已登记目录，不靠这个限定。",
+    memory: "经历 / 事实 / 偏好 / 人和物 + 挂载项目的记忆，每轮按你这句话打分。关掉只是这一位不再自动带，他仍可以用 recall 主动查。",
+    chain: "主模型不可用时从前往后试。只在他这条会话里生效。",
+    routines: "到点让他自己跑一轮：内容、时间、暂停都能改。每晚「整理记忆」单独调度，不在这张表里。",
+    skills: "技能 = 操作手册，按人开或关。右边按钮会跳到「设置 → 注入 → 技能」，已经带着他预选。",
+    tools: "右边按钮会跳到「设置 → 注入 → 工具」：按人三态调（常驻 / 按需 / 关），只影响他一个人。",
+    projection: "他汇报干活结果时，把工具原始输出整理成人能读的改动摘要。全局默认开；关掉只是他一个人回原始结果。",
+    greeting: "新建执事后第一次打开专线时，服务端另起一条隐藏会话跑一次，不在侧栏也不在会话列表里。首条请求没有缓存可命中。",
+  };
+
+  /** 右栏动作按钮：沿用原来卡片上的 data-* 属性，点击仍走同一个委托分支。 */
+  const PANE_ACTIONS = {
+    expression: ["编辑", 'data-pf-card="expression"'],
+    values: ["编辑", 'data-pf-card="values"'],
+    scenario: ["编辑", 'data-pf-card="scenario"'],
+    contract: ["编辑", 'data-pf-card="contract"'],
+    goal: ["设置", 'data-pf-card="goal"'],
+    impression: ["编辑", 'data-pf-card="impression"'],
+    mood: ["编辑", 'data-pf-card="mood"'],
+    heart: ["编辑", 'data-pf-card="heart"'],
+    learning: ["编辑", 'data-pf-card="learning"'],
+    profiles: ["打开", 'data-pf-card="profiles"'],
+    discipline: ["编辑", 'data-pf-view="discipline"'],
+    project: ["挂载", 'data-pf-plain="project"'],
+    chain: ["调整", 'data-pf-plain="chain"'],
+    routines: ["管理", 'data-pf-plain="routines"'],
+    greeting: ["看请求", 'data-pf-view="greeting"'],
+  };
+
+  /** 带开关的模块。在办 / 履历的两个 module 位恒为 true、用户不能关，所以不给开关。 */
+  const MODULE_SWITCH_KEYS = new Set([
+    "expression", "values", "scenario", "contract", "goal",
+    "impression", "mood", "heart", "learning", "proactivity", "profiles", "discipline",
+  ]);
+
+  /** 需要现拉原文的三项（/injection-preview）。 */
+  const PREVIEW_KEYS = new Set(["discipline", "currentWork", "workHistory"]);
+
+  const navSwitch = (sw) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "switch is-mini";
+    button.setAttribute("role", "switch");
+    button.setAttribute("aria-label", sw.label || "");
+    button.setAttribute("aria-checked", String(sw.checked === true));
+    if (sw.disabled) {
+      button.disabled = true;
+      button.setAttribute("aria-disabled", "true");
+    }
+    if (sw.kind === "module") button.dataset.pfMod = sw.key;
+    else if (sw.kind === "switch") button.dataset.pfSwitch = sw.key;
+    else if (sw.kind === "row") button.dataset.pfRow = sw.key;
+    else if (sw.kind === "pref") button.dataset.pfPref = "1";
+    button.innerHTML = `<span class="switch-thumb" aria-hidden="true"></span>`;
+    return button;
+  };
+
+  const moduleSwitch = (id) => {
+    const lock = id === "learning" ? memoryLock : null;
+    return {
+      kind: "module",
+      key: id,
+      checked: lock ? false : persona?.modules?.[id] === true,
+      disabled: Boolean(lock),
+      label: NAV_NAMES[id] || id,
+    };
+  };
+
+  /** 左栏模型：名字 + 一句说明 + 开关。 */
+  const navModel = () => {
+    const rows = [];
+    for (const group of NAV_GROUPS) {
+      rows.push({ type: "grp", label: group.label, collapsed: collapsedGroups.has(group.label) });
+      for (const key of group.keys) {
+        // 工具总闸关着时整项不出现（与旧版「整段隐藏」同口径）。
+        if (key === "tools" && root.querySelector("#pf-tools")?.hidden) continue;
+        let sw = null;
+        if (key === "nudge") sw = { kind: "switch", key: "nudgeEnabled", checked: persona?.switches?.nudgeEnabled === true, label: "挂念" };
+        else if (key === "pref" && prefState) sw = { kind: "pref", checked: prefState.enabled && prefState.read === true, disabled: !prefState.enabled, label: "读偏好" };
+        else if (key === "memory") sw = { kind: "switch", key: "memoryRecallEnabled", checked: persona?.switches?.memoryRecallEnabled !== false, disabled: Boolean(memoryRecallLock), label: "记忆召回" };
+        else if (key === "projection") sw = { kind: "row", key: "projection", checked: partner.toolProjection !== 0, disabled: Boolean(projectionLock), label: "结果整理" };
+        else if (MODULE_SWITCH_KEYS.has(key)) sw = moduleSwitch(key);
+        rows.push({
+          type: "item",
+          key,
+          name: NAV_NAMES[key] || key,
+          sw,
+        });
+      }
+    }
+    return rows;
+  };
+
+  let selectedKey = "identity";
+  /** 左栏三组的收起状态：只在这一次进页面内有效（重渲染同一页不丢）。 */
+  const collapsedGroups = new Set();
+  let previewState = { data: null, loading: false, error: "" };
+
+  const ensurePreview = () => {
+    if (previewState.data || previewState.loading) return;
+    previewState.loading = true;
+    void (async () => {
+      try {
+        const response = await request(
+          `/api/v1/partners/${encodeURIComponent(partnerId)}/injection-preview`,
+          { cache: "no-store" },
+        );
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.ok) {
+          throw new Error(data.message || data.error || `HTTP ${response.status}`);
+        }
+        previewState.data = data;
+      } catch (error) {
+        previewState.error = error.message === "forbidden" ? "无权查看" : error.message;
+      } finally {
+        previewState.loading = false;
+        if (pfRouteId() === partnerId) syncPane();
+      }
+    })();
+  };
+
+  const syncNav = () => {
+    if (!navList) return;
+    const frag = document.createDocumentFragment();
+    let collapsed = false;
+    for (const row of navModel()) {
+      if (row.type === "grp") {
+        collapsed = row.collapsed;
+        const head = document.createElement("button");
+        head.type = "button";
+        head.className = "pf-nav-grp";
+        head.dataset.pfGroup = row.label;
+        head.setAttribute("aria-expanded", String(!row.collapsed));
+        head.innerHTML = `${chevSvg("pf-nav-chev chev")}<span>${esc(row.label)}</span>`;
+        frag.append(head);
+        continue;
+      }
+      if (collapsed) continue;
+      const line = document.createElement("div");
+      line.className = "pf-nav-row";
+      if (row.key === selectedKey) line.classList.add("is-cur");
+      if (row.sw && row.sw.checked !== true) line.classList.add("is-off");
+      line.dataset.pfSelect = row.key;
+      line.setAttribute("role", "button");
+      line.tabIndex = 0;
+      const name = document.createElement("span");
+      name.className = "pf-nav-name";
+      name.textContent = row.name;
+      line.append(name);
+      if (row.sw) line.append(navSwitch(row.sw));
+      frag.append(line);
+    }
+    navList.replaceChildren(frag);
+  };
+
+  const emptyLine = (text) => `<p class="pf-pane-empty">${esc(text)}</p>`;
+
+  /** 口吻 / 里子 / 处境：手里有字段就逐行列出（标签 · 值）。 */
+  const staticPreview = (key) => {
+    const editorKey = { expression: "style", values: "values", scenario: "scenario" }[key];
+    if (!editorKey) return "";
+    const conf = PF_PERSONA_EDITORS[editorKey];
+    const data = persona?.contents?.[editorKey] ?? {};
+    const rows = (conf?.fields || [])
+      .map((field) => {
+        const raw = data[field.key];
+        const text = (Array.isArray(raw) ? raw.join("、") : raw == null ? "" : String(raw)).trim();
+        return text && text !== "不限" ? `<div class="pf-read-row"><span>${esc(field.label)}</span><b>${esc(text)}</b></div>` : "";
+      })
+      .filter(Boolean)
+      .join("");
+    return rows ? `<div class="pf-pane-read">${rows}</div>` : emptyLine("还没填。点「编辑」写三两句就像他了。");
+  };
+
+  const livingImpression = () => {
+    const living = persona?.living;
+    if (!living) return emptyLine("还没读到印象。");
+    const parts = [
+      `<div class="pf-pane-kv"><span>关系温度</span><b>${esc(living.ownerTier || "生疏")}</b></div>`,
+    ];
+    if (living.tierNote) parts.push(`<p class="pf-pane-sub">最近一次变化：${esc(living.tierNote)}</p>`);
+    const list = Array.isArray(living.impressions) ? living.impressions : [];
+    if (list.length) {
+      parts.push(
+        `<ul class="pf-pane-list">${list
+          .map((entry) => `<li><b>对${esc(entry.subjectName)}</b>${esc(entry.text)}<span class="pf-read-meta">${esc(pfShortTime(entry.at))}</span></li>`)
+          .join("")}</ul>`,
+      );
+    } else {
+      parts.push(emptyLine("还没有印象——相处一阵，结算时会自己长出来。"));
+    }
+    return parts.join("");
+  };
+
+  const livingMood = () => {
+    const mood = persona?.living?.mood;
+    if (!mood || !String(mood.mood || "").trim() || mood.mood === "平静") {
+      const reason = mood?.reason ? `<p class="pf-pane-sub">${esc(mood.reason)}</p>` : "";
+      return `<div class="pf-pane-kv"><span>此刻</span><b>平静</b></div>${reason}`;
+    }
+    const nearby = mood.nearby ? `<p class="pf-pane-sub">${esc(mood.nearby)}</p>` : "";
+    const reason = mood.reason ? `<p class="pf-pane-sub">${esc(mood.reason)}</p>` : "";
+    const at = mood.updatedAt ? `<span class="pf-read-meta">${esc(pfShortTime(mood.updatedAt))}</span>` : "";
+    return `<div class="pf-pane-kv"><span>此刻</span><b>${esc(mood.mood)}</b>${at}</div>${reason}${nearby}`;
+  };
+
+  const livingHeart = () => {
+    const diary = persona?.living?.diary;
+    const growth = persona?.living?.growth;
+    const wishes = Array.isArray(persona?.living?.wishes) ? persona.living.wishes : [];
+    const count = diary?.count ?? 0;
+    const parts = [`<div class="pf-pane-kv"><span>日记</span><b>${count} 条</b></div>`];
+    if (diary?.latestText) parts.push(`<p class="pf-pane-quote">「${esc(diary.latestText)}」</p>`);
+    else parts.push(emptyLine("还没有日记——他会在晚上把你白天说的话收一篇。"));
+    if (growth) parts.push(`<p class="pf-pane-sub">成长笔记：${esc(String(growth).slice(0, 80))}</p>`);
+    if (wishes.length) parts.push(`<p class="pf-pane-sub">愿望 ${wishes.length} 条</p>`);
+    return parts.join("");
+  };
+
+  const livingLearning = () => {
+    const voice = persona?.voice;
+    const rules = Array.isArray(voice?.rules) ? voice.rules : [];
+    const parts = [
+      `<div class="pf-pane-kv"><span>学的规则</span><b>${voice?.ruleCount ?? 0} 条</b><span class="pf-read-meta">黑话 ${voice?.jargonCount ?? 0} 个</span></div>`,
+    ];
+    if (rules.length) {
+      parts.push(
+        `<ul class="pf-pane-list">${rules
+          .slice(0, 8)
+          .map((rule) => `<li>${esc(rule.text || "")}</li>`)
+          .join("")}</ul>`,
+      );
+    } else {
+      parts.push(emptyLine("还没学到东西——多聊几次，他会自己总结你的说法。"));
+    }
+    return parts.join("");
+  };
+
+  const paneContent = (key) => {
+    if (key === "contract") {
+      const text = String(detail.contract ?? "").trim();
+      return text ? `<div class="pf-md">${renderMarkdown(text)}</div>` : emptyLine("还没写岗位契约。");
+    }
+    if (key === "goal") {
+      const text = String(detail.currentGoal ?? "").trim();
+      if (!text) return emptyLine("还没有当前目标。");
+      const status = detail.goal ? `<span class="pf-read-meta">${esc(goalStatusShort(detail.goal))}</span>` : "";
+      return `<div class="pf-pane-block"><p class="pf-pane-text">${esc(text)}${status}</p></div>`;
+    }
+    if (key === "impression") return livingImpression();
+    if (key === "mood") return livingMood();
+    if (key === "heart") return livingHeart();
+    if (key === "learning") return livingLearning();
+    if (key === "profiles") {
+      const items = Array.isArray(persona?.profiles?.items) ? persona.profiles.items : [];
+      const limit = persona?.profiles?.limit ?? 5;
+      if (!items.length) return emptyLine(`还没有存过快照（最多 ${limit} 份）。`);
+      return `<ul class="pf-pane-list">${items
+        .map((item) => `<li><b>${esc(item.name || "快照")}</b>${esc(item.preset || "")}<span class="pf-read-meta">${esc(pfShortTime(item.createdAt))}</span></li>`)
+        .join("")}</ul>`;
+    }
+    if (key === "project") {
+      const ids = Array.isArray(partner.projectIds) ? partner.projectIds : [];
+      if (!ids.length) return emptyLine("还没挂项目。");
+      return `<p class="pf-pane-text">${esc(counts.projectName || `${ids.length} 个项目`)}</p>`;
+    }
+    if (key === "chain") {
+      const chain = Array.isArray(detail.modelChain) ? detail.modelChain : [];
+      if (!chain.length) return emptyLine("没有备选模型：主模型不可用时直接报错。");
+      return `<ol class="pf-pane-list">${chain
+        .map((item) => `<li>${esc(item.modelId || "")}<span class="pf-read-meta">${esc(item.providerId || "")}</span></li>`)
+        .join("")}</ol>`;
+    }
+    if (key === "routines") {
+      return counts.routineCount == null
+        ? emptyLine("读取中…")
+        : counts.routineCount
+          ? `<p class="pf-pane-text">${counts.routineCount} 条定时任务。</p>`
+          : emptyLine("还没有定时任务。");
+    }
+    if (PREVIEW_KEYS.has(key)) {
+      if (previewState.error) return emptyLine(`读不到原文：${previewState.error}`);
+      if (!previewState.data) return emptyLine("读取中…");
+      const text = previewState.data[key];
+      if (!text) return emptyLine(PF_VIEW_FIELDS[key]?.empty || "现在没有这一段。");
+      return `<pre class="pf-pane-pre">${esc(text)}</pre>`;
+    }
+    return "";
+  };
+
+  const paneAction = (key) => {
+    if (key === "skills") return `<a class="ghost" href="#/settings/skills" data-pf-link="skills">去「注入 → 技能」</a>`;
+    if (key === "tools") return `<a class="ghost" href="#/settings/tools" data-pf-link="tools">去「注入 → 工具」</a>`;
+    const action = PANE_ACTIONS[key];
+    if (!action) return "";
+    return `<button class="ghost" type="button" ${action[1]}>${action[0]}</button>`;
+  };
+
+  const paneView = (key) => {
+    const about = NAV_ABOUT[key] || "";
+    // 口吻 / 里子 / 处境：正文自己就说明了，不再叠一段解释。
+    const showAbout = about && !["expression", "values", "scenario", "identity"].includes(key);
+    const parts = [];
+    if (showAbout) parts.push(`<p class="pf-pane-about">${esc(about)}</p>`);
+    parts.push(paneContent(key));
+    const action = paneAction(key);
+    if (action) parts.push(`<div class="pf-pane-actions">${action}</div>`);
+    return parts.join("");
+  };
+
+  const syncPane = () => {
+    if (!paneBody || !paneTitle) return;
+    const items = navModel().filter((row) => row.type === "item");
+    let current = items.find((row) => row.key === selectedKey);
+    if (!current) {
+      selectedKey = "identity";
+      current = items.find((row) => row.key === "identity");
+    }
+    paneTitle.textContent = current ? current.name : "";
+    const isIdentity = selectedKey === "identity";
+    if (identityBox) identityBox.hidden = !isIdentity;
+    paneBody.hidden = isIdentity;
+    if (isIdentity) {
+      paneBody.replaceChildren();
+      return;
+    }
+    paneBody.innerHTML = paneView(selectedKey);
+    if (PREVIEW_KEYS.has(selectedKey)) ensurePreview();
+  };
+
+  const syncLayout = () => {
+    syncNav();
+    syncPane();
+  };
+
   const paint = () => {
     // 预设条（persona 读到了才画）
     presetBox.replaceChildren();
@@ -3146,7 +3488,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     cardsBox.append(moduleCard(mod("profiles")));
 
     groupTitle("能力");
-    cardsBox.append(plainCard(PLAIN_DEFS.chain), plainCard(PLAIN_DEFS.routines), plainCard(PLAIN_DEFS.skills));
+    cardsBox.append(plainCard(PLAIN_DEFS.chain), plainCard(PLAIN_DEFS.routines), skillsLinkCard());
 
     // 每轮固定注入（100% 每句都带）：偏好（读不读主人写的长期背景）+ 纪律 / 在办 / 履历
     // （看原文）+ 负责项目（管挂载）。项目放这里讲清两件事：挂载 → 每轮带一行项目索引；
@@ -3166,7 +3508,8 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
 
     // 高级开关区（默认全开，只做"对他一个人"的例外）
     advancedBox.replaceChildren();
-    advancedBox.append(rowCard(ROW_DEFS.projection), rowCard(ROW_DEFS.diary));
+    advancedBox.append(rowCard(ROW_DEFS.projection));
+    syncLayout();
   };
 
   // persona 卡的编辑层路由（点卡进弹层；无编辑器的卡在别处处理）
@@ -3257,8 +3600,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       MODULE_IDS.some((id) => moduleDirty(id)) ||
       SWITCH_IDS.some((key) => switchDirty(key));
     const projectionChanged = (partner.toolProjection ?? null) !== baselinePartner.toolProjection;
-    const diaryChanged = (partner.diary === true) !== baselinePartner.diary;
-    if (!personaDirty && !projectionChanged && !diaryChanged) return true;
+    if (!personaDirty && !projectionChanged) return true;
 
     saving = true;
     setHint("保存中…");
@@ -3279,28 +3621,16 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
         }
         applyServerPersona(data);
       }
-      if (projectionChanged || diaryChanged) {
-        const patch = {};
-        if (projectionChanged) patch.tool_projection = partner.toolProjection ?? null;
-        if (diaryChanged) patch.diary = partner.diary === true;
+      if (projectionChanged) {
+        const patch = { tool_projection: partner.toolProjection ?? null };
         const data = await pfPatchPartner(partnerId, patch);
         if (data.partner) {
           partner.toolProjection = data.partner.toolProjection ?? null;
-          partner.diary = data.partner.diary === true;
         }
         baselinePartner.toolProjection = partner.toolProjection ?? null;
-        baselinePartner.diary = partner.diary === true;
         const cached = state.partners.find((item) => item.id === partnerId);
         if (cached) {
           cached.toolProjection = partner.toolProjection;
-          cached.diary = partner.diary;
-        }
-        // 日记执事是唯一位：开了别人，别人的开关要跟着灭
-        if (partner.diary === true) {
-          for (const item of state.partners) {
-            if (item.id !== partnerId && item.diary) item.diary = false;
-          }
-          void loadRoster();
         }
       }
       paint();
@@ -3322,10 +3652,20 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     persona.modules = { ...baseline.modules };
     persona.switches = { ...baseline.switches };
     partner.toolProjection = baselinePartner.toolProjection;
-    partner.diary = baselinePartner.diary;
     paint();
     notify();
   };
+
+  navList?.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const row = event.target.closest("[data-pf-select]");
+    if (!row) return;
+    event.preventDefault();
+    row.click();
+  });
+
+  // 工具卡是 pfWireTools 异步画的：画完通知一声，右栏才能把「工具」这一项接上。
+  root.addEventListener("pf-cards", () => syncLayout());
 
   presetBox.addEventListener("click", (event) => {
     const button = event.target.closest("[data-pf-preset]");
@@ -3395,8 +3735,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       if (def.id === "projection") {
         // 两态：开（跟随全局默认）↔ 关（只他一个回原始结果）；行上仍是三态值：关 = 0，开回 null。
         partner.toolProjection = partner.toolProjection === 0 ? null : 0;
-      } else if (def.id === "diary") {
-        partner.diary = partner.diary !== true;
       }
       paint();
       notify();
@@ -3414,17 +3752,52 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
           Object.assign(counts, next);
           paint();
         });
-      } else if (id === "skills") {
-        void pfOpenSkillsModal(partnerId, (next) => {
-          Object.assign(counts, next);
-          paint();
-        });
       }
       return;
     }
     const viewEl = event.target.closest("[data-pf-view]");
     if (viewEl) {
       pfOpenInjectionViewer(partnerId, viewEl.dataset.pfView, () => paint());
+      return;
+    }
+    // B 版左栏（2026-11-27）：点行 = 换右栏；点在开关上就交给上面的开关分支。
+    const paneLink = event.target.closest("[data-pf-link]");
+    if (paneLink) {
+      try {
+        sessionStorage.setItem(
+          paneLink.dataset.pfLink === "tools" ? "lifediary.toolPerson" : "lifediary.skillPerson",
+          partnerId,
+        );
+      } catch {
+        // 隐私模式 / 存储满：链接本身照常跳
+      }
+      return;
+    }
+    const prefSwitch = event.target.closest("[data-pf-pref]");
+    if (prefSwitch) {
+      // 偏好即时落库、不进草稿：回来后重画左栏，开关不会停在旧状态。
+      void flipPref().finally(() => syncLayout());
+      return;
+    }
+    const groupToggle = event.target.closest("[data-pf-group]");
+    if (groupToggle) {
+      const label = groupToggle.dataset.pfGroup;
+      if (collapsedGroups.has(label)) collapsedGroups.delete(label);
+      else collapsedGroups.add(label);
+      syncNav();
+      return;
+    }
+    const navRow = event.target.closest("[data-pf-select]");
+    if (navRow && !event.target.closest("button")) {
+      const key = navRow.dataset.pfSelect;
+      if (key && key !== selectedKey) {
+        selectedKey = key;
+        // 纪律 / 在办 / 履历是现查现拼的：换一次选中就重读一次。
+        previewState = { data: null, loading: false, error: "" };
+        paint();
+        // 左栏比视口高：点下面的条目时把右栏标题拉回视野，否则改的是屏幕外的内容。
+        paneTitle?.scrollIntoView({ block: "nearest" });
+      }
       return;
     }
     const cardEl = event.target.closest("[data-pf-card]");
@@ -3509,9 +3882,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       }
       if ((partner.toolProjection ?? null) !== baselinePartner.toolProjection) {
         parts.push({ kind: "row", id: "projection" });
-      }
-      if ((partner.diary === true) !== baselinePartner.diary) {
-        parts.push({ kind: "row", id: "diary" });
       }
       return parts;
     },
@@ -3717,11 +4087,14 @@ async function pfWireTools(root, partnerId) {
   const cards = root.querySelector("#pf-tools-cards");
   if (!section || !cards) return;
 
-  const card = document.createElement("div");
-  card.className = "pf-mod-card is-clickable";
-  card.dataset.pfToolsCard = "1";
+  // 2026-11-26：工具也改成超链接——编辑统一在「注入 → 工具」按人三态里做，
+  // 这里只留只读摘要（已开 x / y）+ 直达入口；点它带着这个人过去。
+  const card = document.createElement("a");
+  card.className = "pf-mod-card is-clickable pf-mod-link";
+  card.dataset.pfPane = "tools";
+  card.href = "#/settings/tools";
   card.innerHTML = `<div class="pf-mod-label">
-    <span class="pf-mod-name" data-tip="勾上 = 他看得到、调得动；取消 = 下一轮起看不到；默认全开">工具</span>
+    <span class="pf-mod-name" data-tip="去「注入 → 工具」按人调：常驻 / 按需 / 关">工具</span>
     <span class="pf-mod-sum" id="pf-tools-sum">读取中…</span>
   </div>`;
   const chev = document.createElement("span");
@@ -3755,14 +4128,18 @@ async function pfWireTools(root, partnerId) {
     paint(view);
   } catch (error) {
     if (error.message === "forbidden" || pfRouteId() !== partnerId) return;
-    // 失败给一句原因 + 可重试：点击卡片会再拉一次 GET 开弹层。
-    paint(null, `读不到工具目录：${error.message}（点击重试）`);
+    paint(null, `读不到工具目录：${error.message}`);
   }
 
+  // 带上这个人：注入 → 工具 页读到后直接选到他（一次性，读完即删）。
+  root.dispatchEvent(new CustomEvent("pf-cards"));
+
   card.addEventListener("click", () => {
-    void pfOpenToolsModal(root, partnerId, (view) => {
-      if (pfRouteId() === partnerId) paint(view);
-    });
+    try {
+      sessionStorage.setItem("lifediary.toolPerson", partnerId);
+    } catch {
+      // 隐私模式 / 存储满：退回「全局池」，链接本身照常跳
+    }
   });
 }
 
@@ -3784,7 +4161,6 @@ const PF_IMPACT_SWITCH_LABELS = {
 };
 const PF_IMPACT_ROW_LABELS = {
   projection: "结果整理",
-  diary: "日记执事",
 };
 const PF_IMPACT_PREFIX_MODULES = new Set(["expression", "values", "scenario"]);
 const PF_IMPACT_IDENTITY_LABELS = {

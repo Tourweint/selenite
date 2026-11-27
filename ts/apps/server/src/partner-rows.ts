@@ -88,7 +88,6 @@ function toPartner(row: Record<string, unknown>): PartnerRow {
 				: String(row.current_goal),
 		tagline:
 			row.tagline === null || row.tagline === undefined ? null : String(row.tagline),
-		diary: Number(row.diary ?? 0) !== 0,
 		projectIds: toProjectIds(row.project_ids),
 		disabledTools: toToolNames(row.disabled_tools),
 		promotedTools: toToolNames(row.promoted_tools),

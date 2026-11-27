@@ -194,7 +194,6 @@ function memoryElapsedSeconds(value) {
 
 function memorySourceLabel(source) {
   const value = String(source || "");
-  if (value === "diary") return "日记";
   if (value === "user") return "你说";
   if (value === "taught") return "你教的";
   if (value === "imported" || value.startsWith("import:")) return "导入";

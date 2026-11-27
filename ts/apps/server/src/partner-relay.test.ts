@@ -57,7 +57,6 @@ function partner(over: Partial<PartnerRow> & { id: string; name: string }): Part
 		toolProjection: null,
 		currentGoal: null,
 		tagline: null,
-		diary: false,
 		personaPreset: "work",
 		personaModules: {},
 		personaSwitches: {},

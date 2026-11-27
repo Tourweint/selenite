@@ -1079,7 +1079,6 @@ function baseEnv(): Record<string, string> {
 		PARTNER_HOMES_ROOT: join(ROOT, "partner-homes"),
 		ROUTINES_STATE_PATH: join(ROOT, "routines.json"),
 		AUTONOMY_STATE_PATH: join(ROOT, "autonomy-state.json"),
-		DIARY_DB_PATH: join(ROOT, "diary.sqlite"),
 		PAIRING_STORE_PATH: join(ROOT, "pairing.json"),
 		COMPANION_HOMES_PATH: join(ROOT, "companion-homes.json"),
 		REMOTE_DELEGATIONS_PATH: join(ROOT, "remote-delegations.json"),

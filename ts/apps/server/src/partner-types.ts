@@ -53,11 +53,6 @@ export interface PartnerRow {
 	 */
 	tagline: string | null;
 	/**
-	 * 日记执事（2026-11-12 日记 v2）：true = 这个执事是「和小记聊天」那条日记线的固定对象。
-	 * 全局至多一个（写 true 时同事务清掉其他执事）；不版本化，不参与派活路由。
-	 */
-	diary: boolean;
-	/**
 	 * 项目记忆挂载（2026-11-15 跟人走立项、同日多挂载方案扩化）：uuid 数组 = 负责的
 	 * 已登记项目（挂载 = 可达性：recall 全部可查、聊到的自动浮出、remember 指名写入），
 	 * 空数组 = 不挂。**不版本化**（不是身份）；解析在 agent/project-scope.ts

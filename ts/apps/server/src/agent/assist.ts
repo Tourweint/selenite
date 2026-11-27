@@ -1,11 +1,10 @@
 import { createMemoryEngine, scopeKey, type MemoryEngine, type MemoryScope } from "@lifediary/memory";
-import { diaryStore } from "../diary.ts";
 import { flagEnabled } from "../flags.ts";
-import { recentDiaryMemories, syncDiaryToMemory } from "../memory-ingest.ts";
 import { NOOP_EXTRACTOR, memoryExtractMode, memoryFallbackExtractor, preferenceExtractor } from "../memory-extract.ts";
 import { INJECTION_ORDER, type InjectionEntry, type InjectionProvider } from "./injection.ts";
 import {
 	COMPANIONS_ENABLED,
+	CHIEF_PARTNER_ID,
 	chiefPartnerEnabled,
 	chiefSkillsDir,
 	ensureChiefPartner,
@@ -206,12 +205,32 @@ export function refreshSkillStore(): void {
 }
 
 /**
+ * 总管首次播种时开的角色默认技能（2026-11-26 用户拍板「按角色给」）。
+ *
+ * 只在**首次创建总管**时写 `partners.chief` 覆盖层，不碰全局启停位：
+ * 之后用户手动关掉，重启也不会再补（存量总管完全不动）。
+ * core（delegate / work_review）恒开，不在这里。
+ */
+const CHIEF_DEFAULT_SKILLS = ["writing_plan", "memory_import"];
+
+/**
  * 总管播种（服务启动时调一次）。CHIEF_PARTNER=false / 执事能力关闭时 ensureChiefPartner 内部旁路。
  * 播种失败只 warn：主对话的 persona 会回落 PERSONA 常量，绝不会被弄哑。
  */
 export function seedChiefPartner(): void {
 	try {
+		const existed = Boolean(partnersStore().get(CHIEF_PARTNER_ID));
 		ensureChiefPartner(PERSONA);
+		if (existed) return;
+		// 首次创建：给总管开角色默认技能。单条写失败不挡播种；技能文件不存在时
+		// 这条覆盖位不会生效（索引只认真实文件），不影响别的技能。
+		for (const name of CHIEF_DEFAULT_SKILLS) {
+			try {
+				getSkillState().setEnabledFor(CHIEF_PARTNER_ID, name, true);
+			} catch {
+				// 单条失败不挡播种：技能索引最多少一行
+			}
+		}
 	} catch (error) {
 		const detail = error instanceof Error ? error.message : String(error);
 		console.warn(`[chief] 总管播种失败（主对话回落 PERSONA）: ${detail}`);
@@ -322,59 +341,12 @@ export function recallContext(conversationId: number, text: string): string {
 	}
 }
 
-/**
- * 任务会话的"近况记忆"块（2026-10-31，记忆方案 §3 的 B 路 + §4 注入例外）。
- *
- * 给**需要知道最近记了什么**的任务用（目前只有 `question` / `diary_review`）：
- * 数据源是日记镜像（`diary.sqlite` 近 N 天 `CONFIRMED`），不经过 App——
- * App 不再拼画像/近况（它是两处真相的源头，见方案 D7）。
- *
- * 位置：**拼在 instructions 的尾部**。这样模板那一大段前缀不变，缓存照旧命中，
- * 只有"近况"这一小段是新的（§2.3 实测：尾部追加不破坏前缀）。
- */
-export function taskMemoryBlock(days = 3, limit = 12): string {
-	// 总闸关着一律不注入（2026-11-16）：任务通道也不能绕过记忆总闸。
-	if (!flagEnabled("MEMORY_ENABLED")) return "";
-	try {
-		// 2026-10-31 二次收口：**先把镜像里的成稿摄入记忆，再从记忆取**。
-		// 之前这里直接读 diary.sqlite，等于在记忆系统旁边开了条捷径——聊天走记忆、任务读镜像，
-		// 两套并存，才会出现"记忆库是空的"这种怪事。现在两边同一个源。
-		syncDiaryToMemory(days);
-		let items = recentDiaryMemories(days, limit);
-		if (items.length === 0) {
-			// 兜底：记忆库还没就绪（例如 MEMORY_ENABLED=false）时，至少别让提问瞎问
-			const since = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
-			items = diaryStore()
-				.recent(since, limit)
-				.filter((entry) => (entry.finalText ?? "").trim().length > 0)
-				.map((entry) => ({
-					date: entry.entryDate ?? "",
-					text: String(entry.finalText).replace(/\s+/g, " ").trim(),
-				}));
-		}
-		if (items.length === 0) return "";
-		const lines = items.map((item) => `- ${item.date || "（无日期）"}：${item.text.slice(0, 120)}`);
-		return [
-			"<memory>",
-			`最近 ${days} 天你自己记下的（只作参考：可以呼应，不要逐条复述，也不要评价记多记少）：`,
-			...lines,
-			"</memory>",
-		].join("\n");
-	} catch (error) {
-		// 记忆读失败绝不能让任务失败（镜像/记忆库可能都还没建）
-		const detail = error instanceof Error ? error.message : String(error);
-		console.warn(`[memory] 近况读取失败，本次不注入: ${detail}`);
-		return "";
-	}
-}
-
 // ── 注入 provider（2026-11-10 批 27 §二）────────────────────
 //
-// 记忆的两个注入口都从这里出，装配层只收集、不再自己拼字符串：
-//   1. `recallContext` → 每轮模型请求前的 system 消息（lifecycle beforeRequest 第 1 处）；
-//   2. `taskMemoryBlock` → 任务通道 instructions 尾部（openai-compat 的 X-Task 分支）。
+// 记忆注入口从这里出，装配层只收集、不再自己拼字符串：
+//   1. `recallContext` → 每轮模型请求前的 system 消息（lifecycle beforeRequest 第 1 处）。
 // 人格常量（PERSONA / WORKER_PERSONA）是 persona section 的实文来源，已在 B 期随
-// `lifecycle-injections.ts` 接管——合起来就是"assist 涉及 3 处注入"的口径。
+// `lifecycle-injections.ts` 接管——合起来就是"assist 涉及注入"的口径。
 
 function memoryEntry(text: string): InjectionEntry {
 	return {
@@ -474,19 +446,7 @@ export const projectIndexProvider: InjectionProvider = (ctx) => {
 };
 
 /**
- * 任务近况记忆：拼在 instructions 尾部（不是消息流）。空 = 不注。
- * `channel: "system"` 表示"系统侧文本"，位置由调用方决定（openai-compat 的模板尾部）。
- * 审计（dryRun）不跑：`taskMemoryBlock` 会先摄入日记镜像（写库），读端点不该有副作用。
+ * 任务近况记忆（`taskMemoryBlock` / `taskMemoryProvider`，2026-10-31 批 27 §二）已随
+ * 日记功能线删除（2026-11-26）：其唯一数据源是日记镜像摄入的 `diary:` 记忆，镜像删除后无来源。
+ * `question` 任务不再有近况注入（方案 §8 明确不补）。
  */
-export const taskMemoryProvider: InjectionProvider = (ctx) => {
-	if (ctx.dryRun) return undefined;
-	const text = taskMemoryBlock();
-	if (!text) return undefined;
-	return {
-		id: "task_memory",
-		text,
-		order: INJECTION_ORDER.task_memory,
-		scope: "turn",
-		channel: "system",
-	};
-};

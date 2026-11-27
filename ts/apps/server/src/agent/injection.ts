@@ -126,8 +126,7 @@ export const INJECTION_ORDER = {
 	partner_impression: 310,
 	partner_mood: 320,
 	partner_heart: 330,
-	// assist：任务通道的近况记忆（拼在 instructions 尾部，不在消息流里）
-	task_memory: 400,
+	// task_memory（任务通道近况记忆，400）已随日记功能线删除（2026-11-26）。
 } as const;
 
 function cmp(a: string, b: string): number {

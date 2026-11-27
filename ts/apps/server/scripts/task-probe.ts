@@ -1,4 +1,3 @@
-import { DatabaseSync } from "node:sqlite";
 /**
  * 任务通道（`X-Task`）端到端探针 —— 2026-10-30。
  *
@@ -21,6 +20,8 @@ import { DatabaseSync } from "node:sqlite";
  *   9. 思考档（2026-11-04）：`/mode {thinking:low}` 后上游 body = `reasoning_effort:low`
  *      且**无** `enable_thinking`、model 名干净；未声明档位 `medium` → 400（默认域 off/low/high）。
  *
+ *   （近况记忆注入段已随日记功能线删除，2026-11-26：任务通道不再有 `<memory>` 块。）
+ *
  *   pnpm --filter @lifediary/server tasks
  */
 import { spawn, type ChildProcess } from "node:child_process";
@@ -35,8 +36,6 @@ const UPSTREAM_PORT = PORT + 1;
 const BASE = `http://127.0.0.1:${PORT}`;
 const DB = ".data/probe-task.sqlite";
 const MEMORY_DB = ".data/probe-task-memory.db";
-/** 日记镜像（记忆 B 路的数据源；探针用独立库，不碰生产 mirror） */
-const DIARY_DB = ".data/probe-task-diary.sqlite";
 /** 供应商配置探针独立文件（播种会写它） */
 const PROVIDERS_DB = ".data/probe-task-providers.json";
 
@@ -136,7 +135,6 @@ function startServer(): ChildProcess {
 			AGENT_DB_PATH: DB,
 			AUTONOMY_ENABLED: "false", // 探针显式关（默认已于 2026-11-13 翻成开）
 			MEMORY_DB_PATH: MEMORY_DB,
-			DIARY_DB_PATH: DIARY_DB,
 			// 播种会写 providers.json；探针必须隔离，别碰真实 .data
 			PROVIDERS_PATH: PROVIDERS_DB,
 			JEV_ROUTE: "off",
@@ -230,7 +228,6 @@ function systemMessageOf(body: Record<string, unknown>): string {
 
 rmSync(DB, { force: true });
 rmSync(MEMORY_DB, { force: true });
-rmSync(DIARY_DB, { force: true });
 rmSync(PROVIDERS_DB, { force: true });
 
 await new Promise<void>((resolve) => upstream.listen(UPSTREAM_PORT, "127.0.0.1", resolve));
@@ -238,24 +235,6 @@ let server = startServer();
 
 try {
 	await waitForReady();
-
-	// ── 0. 记忆 B 路的 fixture（方案 §3/§7.1）：先往镜像库推三天成稿 ──────
-	console.log("\n· 0. 日记镜像 fixture（记忆 B 路的数据源）");
-	const today = new Date();
-	const dayStr = (offset: number) => new Date(today.getTime() - offset * 86_400_000).toISOString().slice(0, 10);
-	const fixtureText = "和同事把一个拖了两周的问题定下来了，方案改成两步走";
-	const syncRes = await fetch(`${BASE}/api/v1/diary/sync`, {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({
-			entries: [
-				{ id: "probe-f1", entryDate: dayStr(3), finalText: "今天把评审的边界问题补清楚了。", status: "CONFIRMED", types: ["WORK_STUDY"] },
-				{ id: "probe-f2", entryDate: dayStr(2), finalText: "晚上在江边跑了七公里，风很大。", status: "CONFIRMED", types: ["BODY"] },
-				{ id: "probe-f3", entryDate: dayStr(1), finalText: fixtureText, status: "CONFIRMED", types: ["WORK_STUDY"] },
-			],
-		}),
-	});
-	check(syncRes.status === 200, "fixture 推进镜像库", String(syncRes.status));
 
 	// ── 1. 三个任务：各自一条会话、可回读、参数透传 ──────────
 	console.log("\n· 1. 三个任务各跑一遍（X-Task → Agent 会话 → 落库 → 回读）");
@@ -499,25 +478,8 @@ try {
 		check(false, "重启前没拿到 weekly 的会话 id");
 	}
 
-	// ── 6b. 记忆注入：只有声明了 memory 的任务才带 <memory>（方案 §4 例外表）──
-	console.log("\n· 6b. 近况记忆注入（question 有、segment 没有）");
-	{
-		const before = recorded.length;
-		const ask = await callTask("question", VARS.question, "请按上面的语气与规范，生成今天的一个问题。", PARAMS.question);
-		check(ask.status === 200, "question 返回 200", String(ask.status));
-		const sent = recorded[before]?.body;
-		if (sent) {
-			const system = systemMessageOf(sent);
-			check(system.includes("<memory>"), "question 的 system 里带了近况记忆块");
-			check(system.includes(fixtureText.slice(0, 12)), "记忆块里含 fixture 的成稿内容");
-		}
-		const beforePlain = recorded.length;
-		await callTask("segment", VARS.segment, "请按上面的格式只输出 JSON", PARAMS.segment);
-		const plainBody = recorded[beforePlain]?.body;
-		if (plainBody) {
-			check(!systemMessageOf(plainBody).includes("<memory>"), "segment 不注入记忆（无 memory 声明）");
-		}
-	}
+	// ── 6b.（2026-11-26 退役）近况记忆注入段随日记功能线删除：
+	// 任务通道不再有 `<memory>` 近况块，question / segment 均不注入。此处保留编号占位说明。
 
 	// ── 7. 每次调用一个会话；任务会话不进"历史对话" ──────────
 	console.log("\n· 7. 任务会话：一次调用一条、不进列表");
@@ -538,24 +500,6 @@ try {
 	check(leaked.length === 0, "历史对话列表里没有任务会话", `${leaked.length} 条混进来`);
 	const fresh = await readMessages(firstId);
 	check(fresh.length >= 2, "任务会话本身仍可按 id 回读", `${fresh.length} 条`);
-
-	// 记忆里确实有"日记来源"的记录：B 路摄入器真的写了库，而不是只在读镜像
-	try {
-		const mem = new DatabaseSync(MEMORY_DB);
-		const rows = mem.prepare("SELECT id, content FROM memories WHERE id LIKE 'diary:%'").all() as {
-			id: string;
-			content: string;
-		}[];
-		check(rows.length >= 3, "日记已摄入记忆（id 前缀 diary:）", `${rows.length} 条`);
-		check(
-			rows.some((row) => row.content.includes(fixtureText.slice(0, 12))),
-			"记忆内容含 fixture 的成稿",
-			rows[0]?.content.slice(0, 40) ?? "",
-		);
-		mem.close();
-	} catch (error) {
-		check(false, "读取记忆库失败", error instanceof Error ? error.message : String(error));
-	}
 } finally {
 	server.kill();
 	await sleep(300);
@@ -564,16 +508,15 @@ try {
 	rmSync(`${DB}-wal`, { force: true });
 	rmSync(`${DB}-shm`, { force: true });
 	rmSync(MEMORY_DB, { force: true });
-	rmSync(DIARY_DB, { force: true });
 	rmSync(PROVIDERS_DB, { force: true });
 }
 
 /** 逐字节对照：harness 的资产必须与 App 的同一份资产完全一样（允许 App 用 CRLF） */
 function checkAssetMatchesApp(spec: TaskSpec): void {
 	const appPath = join(APP_PROMPTS_DIR, spec.asset);
-	if (!existsSync(appPath)) {
-		// harness-only 模板（2026-10-31 方案 §10：diary_review 生在 harness，App 侧没有旧资产）：
-		// 黄金用例改为内容断言——声明变量齐全、钩子规则在场。
+		if (!existsSync(appPath)) {
+			// harness-only 模板：黄金用例改为内容断言——声明变量齐全、钩子规则在场。
+			//（原 diary_review 一项已随日记功能线删除，2026-11-26。）
 		const ours = templateOf(spec);
 		const missingVars = spec.vars.filter((key) => !ours.includes(`{{${key}}}`));
 		check(

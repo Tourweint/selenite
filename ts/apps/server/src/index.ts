@@ -97,7 +97,6 @@ import {
 import { ChatEventStore, sseSeqEnabled } from "./chat-events.ts";
 // stream_stalled 看门狗（2026-11-09 任务书 T3 §4）：只记账，不改行为、不中断。
 import { stallWatchdog } from "./watchdog.ts";
-import { mountDiary } from "./diary.ts";
 import { mountOpenAiCompat } from "./openai-compat.ts";
 import {
   PairingStore,
@@ -207,7 +206,6 @@ import { mountReminderCandidates } from "./reminder-distill.ts";
 import { mountReminderAdvice } from "./reminder-advice.ts";
 import { mountWeb } from "./web.ts";
 import { mountWorkerShell } from "./worker-shell.ts";
-import { syncDiaryToMemory } from "./memory-ingest.ts";
 import { RelayClient } from "./relay-client.ts";
 import { RelayChannelHub, type RelayChannelDeps, type RelayHttpRequest } from "./relay-channels.ts";
 import {
@@ -676,9 +674,6 @@ function redeemRateLimited(ip: string, now = Date.now()): boolean {
 
 // OpenAI 兼容端点：手机 App 已经在按这个协议说话，服务端适配比改客户端便宜
 mountOpenAiCompat(app);
-
-// 日记成稿镜像（2026-10-29）：独立库 .data/diary.sqlite，只收手机的推送，没有"在这里改日记"的入口
-mountDiary(app);
 
 // 手机 worker 通道（2026-11-02）：poll / model / result，鉴权沿用上面的 /api/v1/* 中间件
 mountPhoneWorker(app);
@@ -1289,9 +1284,9 @@ function policyProjection() {
 }
 
 /**
- * 思考强度档（2026-11-04 思考档位方案 D4）：同一个模型的四条思考变体，不换模型。
+ * 思考强度档（2026-11-04 思考档位方案 D4；2026-11-26 增 max）：同一个模型的五条思考变体，不换模型。
  *
- * body：`{ thinking: "off"|"low"|"medium"|"high" }`；旧 `{ mode: "fast"|"deep" }` 兼容映射
+ * body：`{ thinking: "off"|"low"|"medium"|"high"|"max" }`；旧 `{ mode: "fast"|"deep" }` 兼容映射
  * （fast→off、deep→high）。按**当前模型支持域**校验：未知值或未声明档位 → 400。
  * 写入即 configure 持久化到 durable 会话（重启保留）；faux 下 chatModelRef 原样返回，空操作 ok。
  */
@@ -1305,7 +1300,7 @@ app.post("/api/v1/agent/chat/:conversationId/mode", async (c) => {
     return c.json(
       {
         error: "bad_request",
-        message: "thinking 只能是 off / low / medium / high（旧 mode 兼容 fast / deep）",
+        message: "thinking 只能是 off / low / medium / high / max（旧 mode 兼容 fast / deep）",
       },
       400,
     );
@@ -1438,7 +1433,8 @@ function parseThinkingLevel(body: { thinking?: unknown; mode?: unknown } | null)
 
 app.get("/healthz", (c) => {
   // model/models 给"这台机器现在用什么模型"一个扁平答案（2026-11-04 批次五）：
-  // models 语义收窄为**默认供应商的清单**；要分组 / 要 key 状态请走 /agent/model 与 /agent/providers。
+  // models = **当前模型所在供应商的清单**（2026-11-26 起不再有默认供应商）；
+  // 要分组 / 要 key 状态请走 /agent/model 与 /agent/providers。
   // mock 时 model=null；faux 时 model="faux"、清单为空。
   const info = runtimeModelInfo();
   return c.json({
@@ -1490,7 +1486,8 @@ app.get("/api/v1/agent/model", async (c) => {
   return c.json({
     ...catalog,
     current: info ? { providerId: info.provider, modelId: info.modelId } : catalog.current,
-    thinking: info?.thinking ?? null,
+    // 支持域可能不含 off（如上游只给 low/high/max）：展示档一律 clamp 后回，避免回一个下游不能用的值。
+    thinking: info ? clampThinkingLevel(info.thinking ?? "off", info.levels ?? []) : null,
     thinkingLevels: info?.levels ?? [],
     default: catalog.current,
     session: Boolean(info),
@@ -1515,7 +1512,7 @@ app.post("/api/v1/agent/model", async (c) => {
   const level = wantsThinking ? parseThinkingLevel(body) : null;
   if (wantsThinking && !level) {
     return c.json(
-      { error: "bad_request", message: "thinking 只能是 off / low / medium / high（旧 mode 兼容 fast / deep）" },
+      { error: "bad_request", message: "thinking 只能是 off / low / medium / high / max（旧 mode 兼容 fast / deep）" },
       400,
     );
   }
@@ -1542,7 +1539,7 @@ app.post("/api/v1/agent/model", async (c) => {
     const status = result.reason === "llm_not_configured" ? 503 : 400;
     return c.json({ error: result.reason, message: result.message }, status);
   }
-  // 换模型时带档：设完模型再设档（按新模型支持域 clamp，off 兜底）
+  // 换模型时带档：设完模型再设档（按新模型支持域 clamp，域内最低支持档兜底）
   let applied: string | undefined;
   if (level) {
     const thinkingResult = setRuntimeThinking(level);
@@ -1563,7 +1560,7 @@ app.post("/api/v1/agent/model", async (c) => {
   });
 });
 
-/** 设置页投影（接口文档 §2.10）：比 composer 多 baseUrl / keyEnv / isDefault，仍无密钥值 */
+/** 设置页投影（接口文档 §2.10）：比 composer 多 baseUrl / keyEnv，仍无密钥值 */
 app.get("/api/v1/agent/providers", (c) => c.json(providerCatalog()));
 
 /** 新增 / 更新供应商；`test:true` 不写文件。密钥只出现在 env 里，请求只带变量名。 */
@@ -3754,15 +3751,6 @@ serve({ fetch: app.fetch, port }, (info) => {
   // 批次D D1：首次启动播种总管（固定 id "chief"，SOUL.md = 旧 PERSONA 原文，幂等）。
   // CHIEF_PARTNER=false / 执事能力关闭时内部旁路；播种失败只 warn，主对话回落 PERSONA。
   seedChiefPartner();
-  // 2026-10-31：启动即把日记镜像里的近况摄入记忆（幂等 upsert）。
-  // 目的不是"启动时干活"，而是让记忆库**一开始就有东西**——之前它是空的，
-  // 注入点接好了也注入不出内容（记忆方案 §0 记的就是这个坑）。
-  try {
-    const ingested = syncDiaryToMemory(3, { force: true });
-    if (ingested > 0) console.log(`[memory] 启动摄入日记 ${ingested} 条`);
-  } catch (error) {
-    console.warn(`[memory] 启动摄入失败（不影响服务）: ${error instanceof Error ? error.message : error}`);
-  }
   // 2026-11-04：派单崩溃恢复。只结算上一进程留下的 inflight 单：
   // 没跨合并点的自动续一次，跨过的转「待你处理」。只记计数，不记内容。
   // 批次四（A3b）：逐单收结果，结算完把终态单写回原对话（一行状态，不是结果正文）。

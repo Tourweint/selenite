@@ -22,8 +22,8 @@ after(() => {
 test("side 链接登记 + linkOfSession / sideLinksOf / sessionLinksMap；sessionIdOfPartner 仍只认 canonical", () => {
 	const store = new PartnersStore(join(root, "links.sqlite"), join(root, "homes"));
 	try {
-		const partner = store.create("diary");
-		const sideExternalId = "partner-diary-side-1a2b3c4d";
+		const partner = store.create("资料员");
+		const sideExternalId = `partner-${partner.id}-side-1a2b3c4d`;
 		store.linkSession({
 			partnerId: partner.id,
 			role: "side",

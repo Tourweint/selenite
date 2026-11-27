@@ -25,7 +25,6 @@ export const PARTNER_TEMPLATES = [
 		name: "小安",
 		desc: "查、整、写、盯，家里的杂事都接；每天收尾时报一句今天干了啥。",
 		dispatch: false,
-		diary: false,
 		preset: "work",
 		modules: { expression: true, values: true, scenario: true },
 		identity:
@@ -71,7 +70,6 @@ export const PARTNER_TEMPLATES = [
 		name: "",
 		desc: "一摊事他管到底：自己不动手干重活，拆好派给工人、盯到验收，只回一行结论。",
 		dispatch: true,
-		diary: false,
 		toolProjection: 1,
 		preset: "work",
 		modules: null,
@@ -91,7 +89,6 @@ export const PARTNER_TEMPLATES = [
 		name: "小巡",
 		desc: "定时盯一件事：价格、快递、到期日、任务状态。有变化才报，没变化就安静。",
 		dispatch: false,
-		diary: false,
 		preset: "work",
 		modules: { expression: true, values: true, scenario: true },
 		identity:
@@ -136,7 +133,6 @@ export const PARTNER_TEMPLATES = [
 		name: "墨墨",
 		desc: "每晚问三个问题收日记，原文归档；每周日出周报：做了什么、拖了什么、下周先做什么。",
 		dispatch: false,
-		diary: true,
 		preset: "work",
 		modules: { expression: true, values: true, scenario: true },
 		identity:
@@ -181,7 +177,6 @@ export const PARTNER_TEMPLATES = [
 		name: "小卷",
 		desc: "书、文章、说明书拍照丢给它：出笔记、按章节答问题、记保修到哪天。",
 		dispatch: false,
-		diary: false,
 		preset: "work",
 		modules: { expression: true, values: true, scenario: true },
 		identity:
@@ -226,7 +221,6 @@ export const PARTNER_TEMPLATES = [
 		name: "阿暖",
 		desc: "陪我说话的：接得住情绪也接得住事；我随口提过的人和事，下次她记得接着问。",
 		dispatch: false,
-		diary: false,
 		preset: "companion",
 		modules: null,
 		identity:
@@ -267,6 +261,22 @@ export const PARTNER_TEMPLATES = [
 function tplFill(text, name, domain) {
 	return String(text ?? "").replaceAll("{名字}", name).replaceAll("{领域}", domain || "");
 }
+
+/**
+ * 角色默认技能（2026-11-26 用户拍板「按角色给」）。
+ *
+ * 只用内置技能（`apps/server/skills/`），换台机器/新装也能复现；core 的
+ * `delegate` / `work_review` 恒开，不列。建完执事后逐条走「只给这个人开」的端点，
+ * 不动全局启停位；某条失败（技能文件不存在 / 全局已开 409）不挡建档。
+ */
+const TEMPLATE_DEFAULT_SKILLS = {
+	butler: ["executing_plan", "verifying_done"],
+	overseer: ["writing_plan", "verifying_done"],
+	watcher: [],
+	diarist: ["recall_guide", "memory_import"],
+	scholar: [],
+	companion: ["recall_guide"],
+};
 
 /**
  * 从模板建一个执事。四步任何一步失败都会抛错（调用方把话说在 hint）；
@@ -327,9 +337,8 @@ export async function applyTemplateChain(tpl, name, opts = {}) {
 		}
 	}
 
-	// ④ 岗位开关（日记官 / 监工）。一次 PATCH 带齐，没有就不发。
+	// ④ 岗位开关（监工；日记官已随日记功能线退役 2026-11-26）。一次 PATCH 带齐，没有就不发。
 	const patchBody = {};
-	if (tpl.diary) patchBody.diary = true;
 	if (tpl.dispatch) patchBody.dispatchAuthority = true;
 	// 监工的结果契约跟随默认原来是「带领域→开」；领域退役后显式钉住，行为不变。
 	if (tpl.toolProjection !== undefined) patchBody.tool_projection = tpl.toolProjection;
@@ -341,6 +350,18 @@ export async function applyTemplateChain(tpl, name, opts = {}) {
 		if (!patch.ok) {
 			const data = await patch.json().catch(() => ({}));
 			throw new Error(data.message || data.error || `岗位开关没开成：HTTP ${patch.status}`);
+		}
+	}
+	// ⑤ 角色默认技能（2026-11-26）：只给他一个人开，不动全局启停位。
+	// 技能文件不存在 / 全局已开（409）/ 单条网络失败都不挡建档——默认只是少一行索引。
+	for (const skill of TEMPLATE_DEFAULT_SKILLS[tpl.id] ?? []) {
+		try {
+			await request(
+				`/api/v1/partners/${encodeURIComponent(partnerId)}/skills/${encodeURIComponent(skill)}/enabled`,
+				{ method: "PUT", body: JSON.stringify({ enabled: true }) },
+			);
+		} catch {
+			// 单条失败不挡建档
 		}
 	}
 	return partnerId;
@@ -418,7 +439,7 @@ export function openHireModal(tpl, onDone) {
 		body.innerHTML = `
 			<p class="modal-desc">${esc(tpl.desc)}<br />会自动套好：身份、预设与开关${
 				tpl.contents ? "、口吻 / 里子 / 处境" : ""
-			}${tpl.contract ? "、岗位契约" : ""}${tpl.diary ? "、日记执事" : ""}${
+			}${tpl.contract ? "、岗位契约" : ""}${
 				tpl.dispatch ? "、接派单" : ""
 			}。</p>
 			<div class="modal-field">

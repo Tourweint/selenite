@@ -19,7 +19,6 @@ export {
 	refreshSkillStore,
 	seedChiefPartner,
 	skillStore,
-	taskMemoryBlock,
 	workerChatEnabled,
 } from "./agent/assist.ts";
 

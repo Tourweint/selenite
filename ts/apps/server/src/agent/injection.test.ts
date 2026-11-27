@@ -70,7 +70,7 @@ const {
 	verificationIronLawProvider,
 } = await import("./lifecycle-injections.ts");
 const { LIFECYCLE_SECTIONS } = await import("./lifecycle.ts");
-const { PERSONA, skillStore, taskMemoryProvider } = await import("./assist.ts");
+const { PERSONA, skillStore } = await import("./assist.ts");
 const { readWorkerPersona, WORKER_PERSONA_CHAT_TOOLS } = await import("../worker-persona.ts");
 const { buildPartnerTurnContext } = await import("./partner-context.ts");
 const { PartnersStore, partnersStore } = await import("../partners.ts");
@@ -395,7 +395,6 @@ test("顺序快照：INJECTION_ORDER 是缓存前缀资产（改它 = 有意的�
 		"partner_impression",
 		"partner_mood",
 		"partner_heart",
-		"task_memory",
 	]);
 	const values = Object.values(INJECTION_ORDER);
 	assert.equal(new Set(values).size, values.length, "order 不允许重值");
@@ -561,7 +560,6 @@ test("审计：只回 {id,source,scope,channel,length}，不回正文", () => {
 	assert.ok(ids.includes("injection_guard"));
 	assert.ok(ids.includes("persona"));
 	assert.ok(!ids.includes("skills"), "按会话冻结的技能不进审计（避免冻结）");
-	assert.ok(!ids.includes("task_memory"), "任务近况要摄入日记，审计不跑");
 	for (const row of rows) {
 		assert.deepEqual(Object.keys(row).sort(), ["channel", "id", "length", "scope", "source"]);
 		assert.equal(row.source, "lifecycle");
@@ -603,9 +601,6 @@ test("审计开关 AGENT_INJECTION_AUDIT：默认开，显式 false 关", () => 
 	assert.equal(injectionAuditEnabled({ AGENT_INJECTION_AUDIT: "FALSE" }), false);
 });
 
-test("taskMemoryProvider：审计不跑（会摄入日记镜像）", () => {
-	assert.equal(taskMemoryProvider({ conversationId: 0, dryRun: true }), undefined);
-});
 
 // ── 撞上限前提示（2026-11-13 工具层结果契约化批次三 §2.2）────────────
 

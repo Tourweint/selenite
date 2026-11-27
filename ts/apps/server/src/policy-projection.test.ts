@@ -104,7 +104,6 @@ function baseEnv(root: string, port: number): Record<string, string> {
 		ROUTINES_STATE_PATH: join(root, "routines.json"),
 		AGENT_WAKE_PENDING_PATH: join(root, "wake-pending.json"),
 		AUTONOMY_STATE_PATH: join(root, "autonomy-state.json"),
-		DIARY_DB_PATH: join(root, "diary.sqlite"),
 		PAIRING_STORE_PATH: join(root, "pairing.json"),
 		COMPANION_HOMES_PATH: join(root, "companion-homes.json"),
 		REMOTE_DELEGATIONS_PATH: join(root, "remote-delegations.json"),
