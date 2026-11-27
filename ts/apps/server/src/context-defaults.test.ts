@@ -30,7 +30,7 @@ process.env.AUTONOMY_STATE_PATH = join(root, "autonomy-state.json");
 process.env.AGENT_SKILLS_STATE_PATH = join(root, "skills-state.json");
 process.env.PARTNER_TOOLS_ENABLED = "true";
 process.env.WORKER_TOOLS_PATH = join(root, "worker-tools.json");
-// 2026-11-25 按需池默认空：把池配置也挪到临时目录，断言"默认全部常驻"时不受 .data/tool-pool.json 影响。
+// 2026-11-26 按需池默认 9 件：把池配置也挪到临时目录，断言默认名单时不受 .data/tool-pool.json 影响。
 process.env.AGENT_TOOL_POOL_PATH = join(root, "tool-pool.json");
 
 const {
@@ -124,19 +124,19 @@ test("工具面按 role 的 disabledTools 过滤：partner / chief 少一项", a
 	store.setDisabledTools(CHIEF_PARTNER_ID, []);
 });
 
-test("默认全部常驻：没有 tool_index 段、没有 tool_search，旧按需工具都在初始工具面（2026-11-25）", async () => {
+test("默认 9 件按需：注册 tool_search、按需工具不在初始工具面（2026-11-26 恢复）", async () => {
 	const payload = await contextDefaultPayload("chief");
 	assert.ok(payload, "总管默认页可读");
 	assert.ok(
 		!payload!.system.sections.some((item) => item.key === "tool_index"),
-		"system 段里不再有 tool_index（改走尾部消息注入）",
+		"system 段里没有 tool_index（走尾部消息注入，默认页不列）",
 	);
 
 	const names = payload!.tools.items.map((item) => item.name);
-	assert.ok(!names.includes("tool_search"), "没有按需工具就不注册 tool_search");
-	// 旧默认按需池里的四件在本装配环境里一定注册，默认全常驻后应直接出现在初始工具面。
-	for (const resident of ["routine_manage", "partner_manage", "group_manage", "send_to_agent"]) {
-		assert.ok(names.includes(resident), `${resident} 默认常驻，应在初始工具面`);
+	assert.ok(names.includes("tool_search"), "默认有按需工具，应注册 tool_search");
+	// 默认按需池里的四件在本装配环境里一定注册，deferred 不进初始工具面。
+	for (const deferred of ["routine_manage", "partner_manage", "group_manage", "send_to_agent"]) {
+		assert.ok(!names.includes(deferred), `${deferred} 默认按需，不应在初始工具面`);
 	}
 });
 

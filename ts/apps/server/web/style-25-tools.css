@@ -99,6 +99,28 @@
 .tool-pool-move:hover { background: var(--accent-soft); color: var(--accent); }
 .tool-pool-move:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tool-pool-move:disabled { opacity: .4; cursor: default; background: none; color: var(--text-2); }
+/* 按人视图（2026-11-26）：单栏 + 三态胶囊。三态按钮的选中态跟上下文页的模式开关同一套 token。 */
+.tool-pool-board.is-person { grid-template-columns: minmax(0, 1fr); }
+.tool-pool-tri {
+  margin-left: auto; flex: none;
+  display: inline-flex; align-items: center; gap: 0;
+  height: 26px; padding: 2px; border-radius: var(--r-full);
+  background: var(--surface-low);
+}
+.tool-pool-tri button {
+  height: 22px; padding: 0 10px;
+  border: 0; border-radius: var(--r-full); background: transparent;
+  color: var(--text-2); font-family: inherit; font-size: 11.5px; line-height: 1;
+  white-space: nowrap; cursor: pointer;
+  transition: background-color .16s var(--ease-standard), color .16s var(--ease-standard);
+}
+.tool-pool-tri button:hover { color: var(--text); }
+.tool-pool-tri button[aria-checked="true"] {
+  background: var(--card-high); color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .10), inset 0 0 0 1px var(--card-border);
+}
+.tool-pool-tri button:disabled { opacity: .4; cursor: not-allowed; }
+.tool-pool-tri button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* tool_search 的固定位置：它是加载按需工具的唯一入口，不给移动动作 */
 .tool-pool-lock {
   margin-left: auto; flex: none; height: 24px; padding: 0 8px;

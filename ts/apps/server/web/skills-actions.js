@@ -47,6 +47,43 @@ async function toggleSkillEnabled(name, enabled, sw) {
   }
 }
 
+/**
+ * 按人开关（2026-11-26）：只写 `partners.<id>` 覆盖层，不动全局启停位。
+ * 全局已开的技能在页面上是只读「全局开」，正常点不到这里；服务端也会 409 兜底。
+ */
+async function togglePartnerSkill(name, enabled, sw) {
+  const partnerId = skillAdvice.partnerId;
+  if (!partnerId) return;
+  if (skillAdvice.items.some((item) => item.name === name && item.core === true)) return;
+  if (sw) sw.disabled = true;
+  try {
+    const response = await request(
+      `/api/v1/partners/${encodeURIComponent(partnerId)}/skills/${encodeURIComponent(name)}/enabled`,
+      { method: "PUT", body: JSON.stringify({ enabled }) },
+    );
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      toast(data.message || `没存成：HTTP ${response.status}`);
+      if (sw) sw.disabled = false;
+      return;
+    }
+    if (sw) {
+      sw.setAttribute("aria-checked", String(enabled));
+      sw.disabled = false;
+    }
+    const who = skillAdvice.partnerName || "这个人";
+    toast(
+      enabled
+        ? `已给「${who}」开「${name}」，下一个会话进他的索引`
+        : `已给「${who}」关「${name}」`,
+    );
+    void loadSkills();
+  } catch (error) {
+    if (error.message !== "forbidden") toast(`没存成：${error.message}`);
+    if (sw) sw.disabled = false;
+  }
+}
+
 async function toggleAllSkills(enabled) {
   try {
     const response = await request("/api/v1/agent/skills/enabled-all", {
@@ -171,4 +208,4 @@ function openCreateSkillChoiceModal() {
   });
 }
 
-export { openBulkSkillModal, openCreateSkillChoiceModal, openSkillAgentCreate, skillAgentCreatePrompt, toggleAllSkills, toggleSkillEnabled, winToPosixPath };
+export { openBulkSkillModal, openCreateSkillChoiceModal, openSkillAgentCreate, skillAgentCreatePrompt, toggleAllSkills, togglePartnerSkill, toggleSkillEnabled, winToPosixPath };

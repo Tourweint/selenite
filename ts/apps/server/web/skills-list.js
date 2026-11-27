@@ -12,7 +12,7 @@ import { attr, esc } from "./markdown.js";
 import { request } from "./net.js";
 import { popAnimateIn, popAnimateOut } from "./pop-anim.js";
 import { switchMarkup } from "./settings-atoms.js";
-import { toggleSkillEnabled } from "./skills-actions.js";
+import { togglePartnerSkill, toggleSkillEnabled } from "./skills-actions.js";
 import { openDeleteSkillModal, openEditSkillModal } from "./skills-modals.js";
 import { SKILL_ADVICE_BUCKET_LABEL, SKILL_ADVICE_FILTERS, SKILL_ADVICE_FREQ_LABEL, SKILL_FREQ_RANK, SKILL_ORIGIN_LABEL, SKILL_SORT_OPTIONS, skillAdvice, skillAdvicePlan, skillLastUsedText, skillSizeText, skillWhenText } from "./skills-settings.js";
 import { flagOn } from "./surfaces.js";
@@ -174,8 +174,9 @@ function renderSkillControls(items) {
 
   const bulk = document.getElementById("skill-bulk");
   if (bulk) {
-    const allOn = items.length > 0 && items.every((item) => item.enabled === true);
-    bulk.hidden = items.length === 0;
+    const allOn = items.length > 0 && items.every((item) => skillVisibleToPerson(item));
+    // 按人模式不做批量：批量端点写的是全局启停位，不能拿它改某个人。
+    bulk.hidden = items.length === 0 || Boolean(skillAdvice.partnerId);
     bulk.textContent = allOn ? "全部关闭" : "全部开启";
     bulk.title = allOn ? "批量关闭全部技能（需要确认）" : "批量开启全部技能（需要确认）";
   }
@@ -255,8 +256,17 @@ function sortSkillItems(items) {
 }
 
 /** 一张技能卡（A+C 版）：名字当主角、建议 = 色点 + 四个字、底部只留用量 + 开关/删除 */
+/** 当前这个人是否开着这个技能：全局模式看 enabled，按人模式看 partnerEnabled（2026-11-26）。 */
+function skillVisibleToPerson(item) {
+  return skillAdvice.partnerId ? item.partnerEnabled === true : item.enabled === true;
+}
+
 function buildSkillCard(item, view) {
   const name = String(item.name || "");
+  const partnerMode = Boolean(skillAdvice.partnerId);
+  const on = skillVisibleToPerson(item);
+  // 全局已开的人人都有；按人页锁死，不给按人关。
+  const lockedByGlobal = partnerMode && item.enabled === true;
   // 代码内置技能（2026-11-16 工具裁剪 A）：始终可用、没有启停位 → 不渲染可点开关，
   // 只留一个只读「内置」标记（data-tip 走全局悬停浮签）。其它行布局不变。
   const core = item.core === true;
@@ -335,7 +345,9 @@ function buildSkillCard(item, view) {
         ${
           core
             ? `<span class="sk-core" data-tip="系统内置技能，始终可用">内置</span>`
-            : switchMarkup(item.enabled === true, { label: `开关 ${name}`, attrs: switchAttrs })
+            : lockedByGlobal
+              ? `<span class="sk-core" data-tip="全局已开，所有人都有；按人页不能关——要关去「所有人（全局）」">全局开</span>`
+              : switchMarkup(on, { label: `开关 ${name}`, attrs: switchAttrs })
         }
         ${
           readOnly
@@ -350,7 +362,9 @@ function buildSkillCard(item, view) {
   const sw = card.querySelector("[data-skill-switch]");
   if (sw) {
     sw.addEventListener("click", () => {
-      void toggleSkillEnabled(name, sw.getAttribute("aria-checked") !== "true", sw);
+      const next = sw.getAttribute("aria-checked") !== "true";
+      if (partnerMode) void togglePartnerSkill(name, next, sw);
+      else void toggleSkillEnabled(name, next, sw);
     });
   }
   const remove = card.querySelector("[data-skill-delete]");
@@ -389,8 +403,8 @@ function renderSkillList(box, items) {
     return;
   }
   const groups = [
-    ["已开启", sortSkillItems(filtered.filter((item) => item.enabled === true))],
-    ["未开启", sortSkillItems(filtered.filter((item) => item.enabled !== true))],
+    ["已开启", sortSkillItems(filtered.filter((item) => skillVisibleToPerson(item)))],
+    ["未开启", sortSkillItems(filtered.filter((item) => !skillVisibleToPerson(item)))],
   ];
   for (const [label, group] of groups) {
     if (!group.length) continue;

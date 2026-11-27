@@ -3,9 +3,9 @@
  *
  * 机制完全交给内核，这里只做三件事：
  *   1. 一份按需名单 —— 哪些工具注册时打 `deferred: true`（初始不进请求）。
- *      名单住 `tool-pool.ts`：**2026-11-25 起代码默认 `[]` = 全部常驻**，按需池是
- *      显式 opt-in；用户可在「设置 → 工具」开启（`.data/tool-pool.json`，
- *      **重启后生效**：deferred 是注册期属性）；
+ *      名单住 `tool-pool.ts`：**2026-11-26 起代码默认 9 件低频管理工具按需**
+ *      （2026-11-25 曾默认全常驻，已翻回）；用户可在「设置 → 工具」改
+ *      （`.data/tool-pool.json`，**重启后生效**：deferred 是注册期属性）；
  *   2. `markDeferred()` —— 在 createTools 之后给名单内工具补属性，浅拷贝、不改原对象、不动顺序；
  *   3. `toolIndexText()` —— 把"当前可加载的 deferred"投影成一段 prompt 文本。
  *      2026-11-25 起这段走**请求尾部 user 注入**（`channel:"message"`），不再进 system 前缀。

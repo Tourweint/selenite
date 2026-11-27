@@ -11,6 +11,7 @@ import { el } from "./dom.js";
 import { esc } from "./markdown.js";
 import { request } from "./net.js";
 import { openChiefChat } from "./partners-status.js";
+import { fillPersonSelect, loadPeople, wirePersonSelect } from "./person-select.js";
 import { resize } from "./plus-menu.js";
 import { setModalHint } from "./project-modal.js";
 import { renderSkillList } from "./skills-list.js";
@@ -66,11 +67,14 @@ const skillAdvice = {
   dir: "",
   dirs: [],
   extraDirs: true,
+  /** 按人看（2026-11-26）：空 = 所有人（全局启停位）；否则是该执事 id / chief。 */
+  partnerId: "",
+  partnerName: "",
 };
 
 /** 上一次成功读到的技能列表：设置页来回切时先用它渲染，后台再拉最新。
  *  只放进程内，不落 localStorage：技能会在磁盘上被别人改，缓存不该跨重启变成真相。 */
-const skillCache = { data: null, advice: null, signature: "" };
+const skillCache = { data: null, advice: null, signature: "", partnerId: "" };
 
 function skillPageSignature(data, advice) {
   try {
@@ -100,10 +104,12 @@ function applySkillPageMeta(data, locations, countEl) {
   renderSkillLocations(locations, data, { reload: loadSkills });
 }
 
-/** 有缓存就先画：页面不再从「读取中…」开始闪一下；数据回来只在真变了才重画。 */
+/** 有缓存就先画：页面不再从「读取中…」开始闪一下；数据回来只在真变了才重画。
+ *  缓存分人：全局缓存不能拿去画某个人的开关状态。 */
 function paintSkillCache(box, locations, countEl) {
-  if (!box || !skillCache.data) return false;
+  if (!box || !skillCache.data || skillCache.partnerId !== skillAdvice.partnerId) return false;
   applySkillPageMeta(skillCache.data, locations, countEl);
+  if (locations) locations.hidden = Boolean(skillAdvice.partnerId);
   skillAdvice.view = skillCache.advice;
   renderSkillList(box, skillCache.data.items);
   return true;
@@ -116,6 +122,23 @@ const SKILL_SORT_OPTIONS = [
   { key: "advice", label: "Agent 建议" },
 ];
 const SKILL_FREQ_RANK = { daily: 0, weekly: 1, monthly: 2, rare: 3 };
+
+/** 按人选择器（2026-11-26）：名单/填充/接线走公共组件 `person-select.js`。 */
+function wireSkillPersonSelect() {
+  const select = document.getElementById("skill-person");
+  if (!select) return;
+  wirePersonSelect(select, (value, text) => {
+    skillAdvice.partnerId = value;
+    skillAdvice.partnerName = text || "";
+    skillAdvice.view = null;
+    skillAdvice.filter = "all";
+    skillCache.partnerId = "";
+    void loadSkills();
+  });
+  void fillPersonSelect(select, skillAdvice.partnerId).then(() => {
+    if (select.value) skillAdvice.partnerName = select.selectedOptions[0]?.textContent || "";
+  });
+}
 
 async function fetchSkillAdvice() {
   try {
@@ -282,18 +305,42 @@ async function loadSkills() {
   const countEl = document.getElementById("skill-count");
   const add = document.getElementById("skill-add");
   if (!box) return;
+  // 从人设页「技能」链接过来时带了一个一次性的按人提示（2026-11-26）：
+  // 只在当前还没选人时用，读完即删，不污染下一次进页。
+  if (!skillAdvice.partnerId) {
+    try {
+      const wanted = sessionStorage.getItem("lifediary.skillPerson");
+      if (wanted) {
+        sessionStorage.removeItem("lifediary.skillPerson");
+        const people = await loadPeople();
+        const person = people.find((item) => item.id === wanted);
+        if (person) {
+          skillAdvice.partnerId = person.id;
+          skillAdvice.partnerName = person.name;
+        }
+      }
+    } catch {
+      // sessionStorage 不可用 / 名单读失败：保持「所有人」
+    }
+  }
+  wireSkillPersonSelect();
+  const person = skillAdvice.partnerId || "";
   const hadCache = paintSkillCache(box, locations, countEl);
   try {
-    // 建议快照与列表并行取；404（SKILL_ADVICE=false）= 功能整体不出现
+    // 建议快照只跟全局有关；按人看时不拉（分类 / 建议条整块不出现）。
+    const skillsUrl = person
+      ? `/api/v1/agent/skills?partnerId=${encodeURIComponent(person)}`
+      : "/api/v1/agent/skills";
     const [response, adviceView] = await Promise.all([
-      request("/api/v1/agent/skills", { cache: "no-store" }),
-      fetchSkillAdvice(),
+      request(skillsUrl, { cache: "no-store" }),
+      person ? Promise.resolve(null) : fetchSkillAdvice(),
     ]);
     const data = await response.json().catch(() => ({}));
     if (response.status === 404) {
       skillCache.data = null;
       skillCache.advice = null;
       skillCache.signature = "";
+      skillCache.partnerId = "";
       if (countEl) {
         countEl.textContent = "";
         countEl.hidden = true;
@@ -319,11 +366,17 @@ async function loadSkills() {
       dirs: Array.isArray(data.dirs) ? data.dirs : [],
       extraDirs: data.extraDirs !== false,
     };
-    const signature = skillPageSignature(next, adviceView);
+    const signature = `${person}|${skillPageSignature(next, adviceView)}`;
     const changed = !hadCache || signature !== skillCache.signature;
     applySkillPageMeta(next, locations, countEl);
+    if (locations) locations.hidden = Boolean(person);
+    const adviceRun = document.getElementById("skill-advice-run");
+    if (adviceRun) adviceRun.hidden = Boolean(person);
+    const bulk = document.getElementById("skill-bulk");
+    if (bulk) bulk.hidden = Boolean(person);
     skillCache.data = next;
     skillCache.advice = adviceView;
+    skillCache.partnerId = person;
     skillCache.signature = signature;
     skillAdvice.view = adviceView;
     // 缓存已经把同一份内容画上去了就不要再拆一次 DOM，避免后台刷新打断滚动/筛选

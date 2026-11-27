@@ -31,13 +31,17 @@ function tool(name: string): ToolRegistration {
 	} as unknown as ToolRegistration;
 }
 
-test("DEFERRED_TOOL_NAMES：2026-11-25 起代码默认为空 = 全部常驻", () => {
-	assert.deepEqual([...DEFERRED_TOOL_NAMES], []);
+test("DEFERRED_TOOL_NAMES：2026-11-26 起代码默认 9 件低频管理工具按需", () => {
+	assert.equal(DEFERRED_TOOL_NAMES.size, 9);
+	for (const name of ["routine_manage", "partner_manage", "send_to_agent", "respond_escalation"]) {
+		assert.ok(DEFERRED_TOOL_NAMES.has(name), `${name} 在默认按需名单里`);
+	}
+	assert.ok(!DEFERRED_TOOL_NAMES.has("read"), "read 不在默认按需名单里");
 });
 
-test("isDeferredTool：默认全常驻；显式按需池才为真", () => {
-	assert.equal(isDeferredTool("routine_manage", missing), false);
-	assert.equal(isDeferredTool("send_to_agent", missing), false);
+test("isDeferredTool：默认名单内为真、名单外为假；配置文件整体覆盖", () => {
+	assert.equal(isDeferredTool("routine_manage", missing), true);
+	assert.equal(isDeferredTool("send_to_agent", missing), true);
 	assert.equal(isDeferredTool("read", missing), false);
 
 	const optIn = join(root, "opt-in.json");
@@ -48,11 +52,15 @@ test("isDeferredTool：默认全常驻；显式按需池才为真", () => {
 	assert.equal(isDeferredTool("read", env), false);
 });
 
-test("markDeferred：默认名单为空 → 全部原样；显式按需池才浅拷贝加属性", () => {
+test("markDeferred：默认标记名单内四件；配置文件覆盖名单", () => {
 	const tools = [tool("read"), tool("routine_manage"), tool("write"), tool("send_to_agent")];
-	const untouched = markDeferred(tools, missing);
-	assert.equal(untouched.every((item) => item.deferred === undefined), true, "默认全常驻");
-	assert.equal(untouched[1], tools[1], "不产生浅拷贝");
+	const markedDefault = markDeferred(tools, missing);
+	assert.equal(markedDefault[0], tools[0], "名单外原样返回");
+	assert.equal(markedDefault[2], tools[2]);
+	assert.equal(markedDefault[1]?.deferred, true);
+	assert.notEqual(markedDefault[1], tools[1], "名单内的是浅拷贝");
+	assert.equal(tools[1]?.deferred, undefined, "原对象没被改");
+	assert.equal(markedDefault[3]?.deferred, true);
 
 	const optIn = join(root, "opt-in-mark.json");
 	writeFileSync(optIn, JSON.stringify({ deferred: ["routine_manage", "send_to_agent"] }), "utf8");

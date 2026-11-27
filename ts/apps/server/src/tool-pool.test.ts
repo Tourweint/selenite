@@ -32,8 +32,22 @@ test.after(() => {
 	rmSync(root, { recursive: true, force: true });
 });
 
-test("缺文件 / 坏 JSON / deferred 不是数组 → 回落代码默认名单（2026-11-25 起为空 = 全部常驻）", () => {
-	assert.deepEqual([...DEFAULT_DEFERRED_TOOL_NAMES], [], "代码默认全部常驻");
+test("缺文件 / 坏 JSON / deferred 不是数组 → 回落代码默认 9 件按需（2026-11-26 恢复）", () => {
+	assert.deepEqual(
+		[...DEFAULT_DEFERRED_TOOL_NAMES],
+		[
+			"routine_manage",
+			"partner_manage",
+			"group_manage",
+			"save_skill_advice",
+			"partner_skill_write",
+			"propose_project",
+			"send_to_agent",
+			"respond_escalation",
+			"save_reminder_advice",
+		],
+		"代码默认 9 件低频管理工具按需",
+	);
 	assert.deepEqual(readDeferredToolNames(env), [...DEFAULT_DEFERRED_TOOL_NAMES]);
 	writeFileSync(path, "not json", "utf8");
 	assert.deepEqual(readDeferredToolNames(env), [...DEFAULT_DEFERRED_TOOL_NAMES]);

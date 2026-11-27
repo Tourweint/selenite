@@ -1,21 +1,21 @@
 /**
- * 设置 → 工具（2026-11-17 全局工具池；2026-11-23 双栏泳池版式）
+ * 设置 → 工具（2026-11-17 全局工具池；2026-11-23 双栏泳池版式；2026-11-26 按人三态）
  *
  * 一页管所有模型可见工具：常驻（每轮带完整定义）还是按需（初始不进请求，
- * 模型要用先 tool_search 搜出来）。存 `.data/tool-pool.json` 的按需名单。
+ * 模型要用先 tool_search 搜出来）。全局池存 `.data/tool-pool.json` 的按需名单；
+ * 按人视图存 `partners.disabled_tools` / `promoted_tools`。
  *
- * **生效边界**：内核的 deferred 是工具注册期属性，保存后必须重启服务
- * （重开 Harness）才生效；服务端 GET 回 `restartPending`，本页据此挂一条提示。
+ * **生效边界**：内核的 deferred 是工具注册期属性，全局池保存后必须重启服务
+ * （重开 Harness）才生效；按人改动下一次请求生效（服务端既有口径）。
  *
- * 按人覆盖仍在「人设 → 某人 → 能用的工具」：勾选 = 能不能用，按需/常驻胶囊 = 提升。
- *
- * 2026-11-23 版式（用户拍板「双栏泳池」）：左常驻右按需，栏头直接报个数与 token；
- * 卡片可点开看说明原文与参数。池归属是这一页的第一信息，不再是一枚行尾小胶囊。
+ * 2026-11-26（用户口径）：按人也搬到这一页——顶部人员选择器，选「全局池」改池，
+ * 选某个人给他三态（常驻 / 按需 / 关）；人设页不再管工具。
  */
 
 import { chevSvg } from "./icons.js";
 import { attr, esc } from "./markdown.js";
 import { request } from "./net.js";
+import { fillPersonSelect, personSelectMarkup, wirePersonSelect } from "./person-select.js";
 import { sectionMarkup } from "./settings-atoms.js";
 // 2026-11-24 M4：异常处理只做只读回显 + 打开插件页同一个弹层，不在这页做第二套保存逻辑。
 import { loadToolPolicy, openToolPolicyModal, toolPolicyConfigurable, toolPolicyLine } from "./settings-tool-policy.js";
@@ -29,10 +29,10 @@ const LOCKED_TOOL = "tool_search";
 
 const POOL_TIP =
   "常驻 = 每轮请求都带完整定义，占固定前缀；按需 = 初始不带，模型要用先 tool_search 搜出来。" +
-  "这份名单全局生效；按人能不能用去「注入 → 人设 → 某人 → 能用的工具」。" +
-  "工具的名字、描述和参数是代码资产，这里不能改文案。保存后需重启服务生效。";
+  "左上选「全局池」改所有人生效的候选名单；选某个人给他三态（常驻 / 按需 / 关），只影响他。" +
+  "不在全局池里的工具只能常驻或关。工具的名字、描述和参数是代码资产，这里不能改文案。";
 
-/** 页面骨架：标题悬停讲口径 + 待重启提示 + 双栏泳池；标题右侧「恢复默认 / 保存」。 */
+/** 页面骨架：标题悬停讲口径 + 待重启提示 + 双栏泳池；标题右侧「按人 + 恢复默认 / 保存」。 */
 function toolPoolMarkup() {
   return sectionMarkup(
     `<span data-tip="${attr(POOL_TIP)}">工具池</span>`,
@@ -40,8 +40,9 @@ function toolPoolMarkup() {
      <div class="tool-pool-board" id="tool-pool-card"><div class="use-loading">读取中…</div></div>`,
     "",
     `<span class="tool-pool-actions">
+       ${personSelectMarkup("tool-pool-person", { allLabel: "全局池", ariaLabel: "按人查看工具" })}
        <span class="use-foot" id="tool-pool-dirty" hidden>有改动</span>
-       <button class="ghost" type="button" id="tool-pool-defaults" data-tip="恢复成代码默认的按需名单（当前默认全部常驻）">恢复默认</button>
+       <button class="ghost" type="button" id="tool-pool-defaults" data-tip="恢复成代码默认的按需名单（当前默认 9 件低频管理工具）">恢复默认</button>
        <button class="btn-primary" type="button" id="tool-pool-save" disabled data-tip="按需是注册期属性：保存后重启服务才生效">保存</button>
      </span>`,
   );
@@ -61,6 +62,15 @@ const state = {
   tools: [],
   payload: null,
   open: new Set(),
+  /** 按人视图（2026-11-26）：空 id = 全局池；否则是 chief / 执事 id。 */
+  person: {
+    id: "",
+    name: "",
+    tools: [],
+    disabled: new Set(),
+    promoted: new Set(),
+    loaded: false,
+  },
 };
 
 /** 把服务端 payload 落进 state（不动 DOM）。 */
@@ -218,14 +228,217 @@ function columnHtml(items, deferred) {
 function drawToolPool() {
   const card = document.getElementById("tool-pool-card");
   if (!card) return;
+  if (state.person.id) {
+    drawPersonTools();
+    return;
+  }
+  syncPersonChrome();
   if (!state.tools.length) {
     card.innerHTML = `<div class="use-empty"><div class="use-empty-title">没有可配置的工具</div><div class="use-empty-hint">服务端没回工具目录；工具面为空时没有可调的池子。</div></div>`;
     return;
   }
   const on = state.tools.filter((tool) => !state.configured.has(tool.name));
   const off = state.tools.filter((tool) => state.configured.has(tool.name));
+  card.className = "tool-pool-board";
   card.innerHTML = `${columnHtml(on, false)}${columnHtml(off, true)}`;
   syncDirty();
+}
+
+/* ── 按人视图（2026-11-26）────────────────────────────────
+ * 三态：常驻 / 按需 / 关。不在全局按需池的工具只能常驻或关（内核 deferred 是
+ * 注册期属性，按人降不成按需）。改动即时保存，走 PUT /partners/:id/tools。 */
+
+function personRowOf(name) {
+  return state.person.tools.find((tool) => tool.name === name) || null;
+}
+
+function personStatusOf(name) {
+  const row = personRowOf(name);
+  const disabled = state.person.disabled.has(name);
+  const deferred = row?.deferred === true;
+  const promoted = state.person.promoted.has(name);
+  return {
+    disabled,
+    deferred,
+    promoted,
+    resident: !disabled && (!deferred || promoted),
+    demand: !disabled && deferred && !promoted,
+  };
+}
+
+function personCardHtml(tool) {
+  const name = String(tool.name || "");
+  const row = personRowOf(name);
+  const status = personStatusOf(name);
+  const open = state.open.has(name);
+  const locked = name === LOCKED_TOOL;
+  const catalog = state.tools.find((item) => item.name === name) || {};
+  const summaryText = String(catalog.summary || row?.summary || "（没有摘要）");
+  const full = String(catalog.description || summaryText).replace(/\*\*|__|`/g, "");
+  const params = JSON.stringify(catalog.parameters ?? {}, null, 2);
+  const tokens = Number(catalog.tokens) || 0;
+  const usageRow = flagOn("TOOL_USAGE")
+    ? `<span class="tool-pool-usage">${esc(usageText(catalog))}</span>`
+    : "";
+  const tri = locked
+    ? `<span class="tool-pool-lock" title="tool_search 是加载按需工具的唯一入口，不能关">加载入口</span>`
+    : `<div class="tool-pool-tri" role="radiogroup" aria-label="${attr(name)} 对这个人怎么用">
+        <button type="button" data-person-set="resident" aria-checked="${status.resident}" title="每轮都带完整定义">常驻</button>
+        <button type="button" data-person-set="demand" aria-checked="${status.demand}" ${
+          status.deferred ? `title="初始不带，模型要用先 tool_search"` : `disabled title="不在全局按需池：只能常驻或关" `
+        }>按需</button>
+        <button type="button" data-person-set="off" aria-checked="${status.disabled}" title="关掉：这个人和 tool_search 都用不了">关</button>
+      </div>`;
+  return `<article class="tool-pool-card is-person" data-tool-card="${attr(name)}">
+    <button class="tool-pool-open" type="button" data-tool-open="${attr(name)}" aria-expanded="${open}" title="点开看说明原文与参数">
+      <span class="tool-pool-top">
+        ${chevSvg("tool-pool-caret chev")}
+        <span class="tool-pool-name">${esc(name)}</span>
+        <span class="tool-pool-card-cost" title="完整定义约 ${tokens} token">${tokens} token</span>
+      </span>
+      <span class="tool-pool-summary" title="${attr(summaryText)}">${esc(summaryText)}</span>
+    </button>
+    <div class="tool-pool-foot">
+      ${usageRow}
+      ${tri}
+    </div>
+    <div class="tool-pool-detail"${open ? "" : " hidden"}>
+      <div class="tool-pool-detail-inner">
+        <div class="tool-pool-detail-block">
+          <div class="tool-pool-detail-label">说明原文</div>
+          <div class="tool-pool-desc">${esc(full)}</div>
+        </div>
+        <div class="tool-pool-detail-block">
+          <div class="tool-pool-detail-label">参数（JSON Schema）</div>
+          <pre class="tool-pool-params">${esc(params)}</pre>
+        </div>
+      </div>
+    </div>
+  </article>`;
+}
+
+function syncPersonChrome() {
+  const personMode = Boolean(state.person.id);
+  for (const id of ["tool-pool-defaults", "tool-pool-save"]) {
+    const button = document.getElementById(id);
+    if (button) button.hidden = personMode;
+  }
+  const dirty = document.getElementById("tool-pool-dirty");
+  if (dirty && personMode) dirty.hidden = true;
+}
+
+function drawPersonTools() {
+  const card = document.getElementById("tool-pool-card");
+  if (!card) return;
+  syncPersonChrome();
+  if (!state.person.loaded) {
+    card.className = "tool-pool-board";
+    card.innerHTML = `<div class="use-loading">读取 ${esc(state.person.name || "这个人")} 的工具…</div>`;
+    return;
+  }
+  const rows = state.tools.filter((tool) => personRowOf(tool.name));
+  if (!rows.length) {
+    card.className = "tool-pool-board";
+    card.innerHTML = `<div class="use-empty"><div class="use-empty-title">没有可配置的工具</div><div class="use-empty-hint">服务端没回这个人的工具面。</div></div>`;
+    return;
+  }
+  let resident = 0;
+  let demand = 0;
+  let off = 0;
+  for (const tool of rows) {
+    const status = personStatusOf(tool.name);
+    if (status.disabled) off += 1;
+    else if (status.demand) demand += 1;
+    else resident += 1;
+  }
+  card.className = "tool-pool-board is-person";
+  card.innerHTML = `<section class="tool-pool-col" data-pool="person">
+    <div class="tool-pool-head">
+      <span class="tool-pool-dot is-on"></span>
+      <span class="tool-pool-title">${esc(state.person.name || "这个人")} 的工具</span>
+      <span class="tool-pool-count">${rows.length}</span>
+      <span class="tool-pool-cost">常驻 ${resident} · 按需 ${demand} · 关 ${off} · 改动即时生效</span>
+    </div>
+    <div class="tool-pool-cards">${rows.map((tool) => personCardHtml(tool)).join("")}</div>
+  </section>`;
+}
+
+async function loadPersonTools() {
+  const card = document.getElementById("tool-pool-card");
+  if (!card || !state.person.id) return;
+  state.person.loaded = false;
+  card.className = "tool-pool-board";
+  card.innerHTML = `<div class="use-loading">读取中…</div>`;
+  setPending("");
+  try {
+    const response = await request(
+      `/api/v1/partners/${encodeURIComponent(state.person.id)}/tools`,
+      { cache: "no-store" },
+    );
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.ok !== true) throw new Error(data.message || String(response.status));
+    state.person.tools = Array.isArray(data.tools) ? data.tools : [];
+    state.person.disabled = new Set(Array.isArray(data.disabled) ? data.disabled : []);
+    state.person.promoted = new Set(Array.isArray(data.promoted) ? data.promoted : []);
+    state.person.loaded = true;
+    drawPersonTools();
+  } catch (error) {
+    if (error.message !== "forbidden") {
+      card.innerHTML = `<div class="use-empty"><div class="use-empty-title">读取失败</div><div class="use-empty-hint">${esc(error.message)}</div></div>`;
+    }
+  }
+}
+
+async function savePersonTools() {
+  if (!state.person.id) return;
+  const previousDisabled = new Set(state.person.disabled);
+  const previousPromoted = new Set(state.person.promoted);
+  drawPersonTools();
+  try {
+    const response = await request(
+      `/api/v1/partners/${encodeURIComponent(state.person.id)}/tools`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          disabled: [...state.person.disabled].sort(),
+          promoted: [...state.person.promoted].sort(),
+        }),
+      },
+    );
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.ok !== true) throw new Error(data.message || String(response.status));
+    state.person.tools = Array.isArray(data.tools) ? data.tools : state.person.tools;
+    state.person.disabled = new Set(Array.isArray(data.disabled) ? data.disabled : []);
+    state.person.promoted = new Set(Array.isArray(data.promoted) ? data.promoted : []);
+    drawPersonTools();
+    setPending("");
+  } catch (error) {
+    state.person.disabled = previousDisabled;
+    state.person.promoted = previousPromoted;
+    drawPersonTools();
+    if (error.message !== "forbidden") setPending(`没存成：${error.message}`);
+  }
+}
+
+function setPersonTool(name, mode) {
+  if (!state.person.id) return;
+  const row = personRowOf(name);
+  const deferred = row?.deferred === true;
+  if (mode === "off") {
+    state.person.disabled.add(name);
+    state.person.promoted.delete(name);
+  } else {
+    state.person.disabled.delete(name);
+    if (mode === "demand") {
+      state.person.promoted.delete(name);
+    } else if (mode === "resident" && deferred) {
+      state.person.promoted.add(name);
+    } else {
+      state.person.promoted.delete(name);
+    }
+  }
+  void savePersonTools();
 }
 
 function setPending(text) {
@@ -283,8 +496,12 @@ async function loadToolPool() {
     ]);
     state.usage = usage;
     applyPayload(payload);
-    setPending(pendingTextOf(payload));
-    drawToolPool();
+    // 按人视图：全局 payload 只当目录（描述/参数/token），工具状态以 /partners/:id/tools 为准。
+    if (state.person.id) await loadPersonTools();
+    else {
+      setPending(pendingTextOf(payload));
+      drawToolPool();
+    }
   } catch (error) {
     if (error.message !== "forbidden") {
       card.innerHTML = `<div class="use-empty"><div class="use-empty-title">读取失败</div><div class="use-empty-hint">${esc(error.message)}</div></div>`;
@@ -367,6 +584,14 @@ function wireToolPool() {
       void openToolPolicyModal(policyOpen.getAttribute("data-tool-policy-open") || "");
       return;
     }
+    // 按人三态（2026-11-26）：常驻 / 按需 / 关，即时保存。
+    const personSet = target?.closest("[data-person-set]");
+    if (personSet && card.contains(personSet)) {
+      const name = personSet.closest("[data-tool-card]")?.getAttribute("data-tool-card");
+      const mode = personSet.getAttribute("data-person-set");
+      if (name && mode) setPersonTool(name, mode);
+      return;
+    }
     // 池动作优先：点它只切池，不展开卡。
     const move = target?.closest("[data-pool-for]");
     if (move && card.contains(move)) {
@@ -411,6 +636,38 @@ function wireToolPool() {
       syncDirty();
     }
   });
+
+  // 人员选择器（2026-11-26）：全局池 / 总管 / 各执事。切人只影响这一页的视图；
+  // 按人的三态改动走 PUT /partners/:id/tools，即时生效。
+  const personSelect = document.getElementById("tool-pool-person");
+  if (personSelect) {
+    // 从人设页「工具」链接过来时带一个一次性按人提示（2026-11-26）：读完即删。
+    if (!state.person.id) {
+      try {
+        const wanted = sessionStorage.getItem("lifediary.toolPerson");
+        if (wanted) {
+          sessionStorage.removeItem("lifediary.toolPerson");
+          state.person.id = wanted;
+        }
+      } catch {
+        // sessionStorage 不可用：保持全局池
+      }
+    }
+    wirePersonSelect(personSelect, (value, text) => {
+      state.person.id = value;
+      state.person.name = text || "";
+      state.person.loaded = false;
+      state.open.clear();
+      setPending("");
+      if (value) void loadPersonTools();
+      else drawToolPool();
+    });
+    void fillPersonSelect(personSelect, state.person.id).then(() => {
+      if (personSelect.value) {
+        state.person.name = personSelect.selectedOptions[0]?.textContent || state.person.name;
+      }
+    });
+  }
 
   void loadToolPool();
 }
