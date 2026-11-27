@@ -25,6 +25,9 @@ ts/.qa-memory/
 qa/
 qa-*.png
 
+# headless Chrome 浏览器自动化的临时用户数据目录（用完即弃，不入库）
+chrome-profile-*/
+
 # AI 编码代理的会话产物（2026-11-09 登记）：派活日志、计划、临时脚本，当次用完即弃，不入库
 .zcode/
 ws.json
