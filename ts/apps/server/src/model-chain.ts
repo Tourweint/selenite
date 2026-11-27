@@ -1,3 +1,4 @@
+import { ThinkingLevelSchema } from "@lifediary/shared";
 
 /**
  * 执事的模型候选链（2026-11-05 批次B B4）。
@@ -19,7 +20,7 @@ export interface ModelChainItem {
 	modelId: string;
 	/** env 变量名（不是值！） */
 	keyEnv: string;
-	/** 可选思考档（off/low/medium/high；validateModelChain 校验过）。v1 落库未接线 */
+	/** 可选思考档（off/low/medium/high/max；validateModelChain 校验过）。v1 落库未接线 */
 	thinkingLevel?: string;
 }
 
@@ -120,8 +121,9 @@ export function validateModelChain(items: unknown): string | null {
 				return `链项不许带 ${forbidden}（只允许 keyEnv 名，密钥纪律）`;
 			}
 		}
-		if (item.thinkingLevel !== undefined && !["off", "low", "medium", "high"].includes(String(item.thinkingLevel))) {
-			return "thinkingLevel 只能是 off / low / medium / high";
+		// 白名单跟 shared 契约同源，避免两处枚举漂移（2026-11-26 增 max）
+		if (item.thinkingLevel !== undefined && !ThinkingLevelSchema.safeParse(String(item.thinkingLevel)).success) {
+			return "thinkingLevel 只能是 off / low / medium / high / max";
 		}
 	}
 	return null;

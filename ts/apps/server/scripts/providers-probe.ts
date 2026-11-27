@@ -11,8 +11,8 @@
  *   4. 改 B 的 baseUrl → 同进程下一轮即新地址；
  *   5. 改 B 的 keyEnv → 下一轮 Authorization 变新值（请求前一刻读 env）；
  *   6. hasKey:false 的供应商：投影正确；选中后请求报正常错误事件、服务不崩；
- *   7. 删除不拦「在用」；旧会话引用被删供应商 → 回退默认供应商；
- *   8. 旧 `{model}` 与旧 runtime.json 裸 id 都落默认供应商；默认供应商也能删（默认顺延）；
+ *   7. 删除不拦「在用」；旧会话引用被删供应商 → 回退到当前全局模型；
+ *   8. 旧 `{model}` 与旧 runtime.json 裸 id 都落「第一家含该模型的供应商」；供应商都能删（删当前 → 落到下一家）；
  *   9. 播种矩阵：env → 文件；重启改 env → 文件为准；删文件 → env 为准；删到零供应商 → mock；PROVIDERS_CONFIG=false → env 为准；
  *  10. faux：CRUD 可用、POST /model 400、不播种、不污染真实 .data。
  * 另断言：派生变体 id 不漏到上游 body.model。
@@ -304,7 +304,7 @@ try {
 		? (JSON.parse(readFileSync(PROVIDERS, "utf8")) as Record<string, unknown>)
 		: {};
 	const seededProviders = (seeded.providers ?? []) as { id: string; baseUrl: string; keyEnv: string }[];
-	check(seededProviders.length === 1, "播种只有默认供应商", String(seededProviders.length));
+	check(seededProviders.length === 1, "播种只有一家供应商", String(seededProviders.length));
 	check(seededProviders[0]?.baseUrl === `http://127.0.0.1:${A_PORT}/v1`, "播种 baseUrl 来自 env", String(seededProviders[0]?.baseUrl));
 	check(seededProviders[0]?.keyEnv === "LLM_API_KEY", "种子只存 keyEnv 变量名", String(seededProviders[0]?.keyEnv));
 	check(
@@ -519,7 +519,7 @@ try {
 	const currentAfterDel = afterDelCurrent.json.current as { providerId?: string; modelId?: string } | undefined;
 	check(
 		currentAfterDel?.providerId === "bailian" && currentAfterDel.modelId === MODEL,
-		"当前模型回落到默认供应商 A",
+		"当前模型回落到第一家 A",
 		JSON.stringify(currentAfterDel),
 	);
 	const afterDel = await getJson("/api/v1/agent/providers");
@@ -537,7 +537,7 @@ try {
 	check(fallback.status === 200 && fallback.done, "旧会话这一轮完成", fallback.events.join(","));
 	check(
 		fallbackChats.length === 1,
-		"旧会话回退到默认供应商 A",
+		"旧会话回退到当前全局模型（A）",
 		`A 对话请求 ${aBeforeFallback} → ${aBeforeFallback + fallbackChats.length}`,
 	);
 	check(upstreamC.received.length === cBeforeFallback, "没有再拿旧引用打已删地址");
@@ -545,7 +545,7 @@ try {
 	// ── 8. 旧形状兼容 ─────────────────────────────────────
 	console.log("\n· 8. 旧 {model} 与旧 runtime.json 裸 id");
 	const legacyPost = await postJson("/api/v1/agent/model", { model: MODEL });
-	check(legacyPost.status === 200 && legacyPost.json.provider === "bailian", "旧 {model} 落在默认供应商", JSON.stringify(legacyPost.json));
+	check(legacyPost.status === 200 && legacyPost.json.provider === "bailian", "旧 {model} 落在第一家含该模型的供应商", JSON.stringify(legacyPost.json));
 	const addedD = await postJson("/api/v1/agent/providers", {
 		id: "d",
 		name: "D",
@@ -553,14 +553,14 @@ try {
 		keyEnv: "B_KEY",
 		models: [MODEL],
 	});
-	check(addedD.status === 200, "再加一个非默认供应商 D", String(addedD.status));
+	check(addedD.status === 200, "再加一个供应商 D", String(addedD.status));
 	await postJson("/api/v1/agent/model", { providerId: "d", modelId: MODEL });
 	writeFileSync(RUNTIME, `${JSON.stringify({ model: MODEL })}\n`);
 	const legacyRuntime = await getJson("/api/v1/agent/model");
 	const current = legacyRuntime.json.current as { providerId?: string; modelId?: string } | undefined;
 	check(
 		current?.providerId === "bailian" && current.modelId === MODEL,
-		"旧裸 id 映射到默认供应商",
+		"旧裸 id 映射到第一家含该模型的供应商",
 		JSON.stringify(current),
 	);
 	await postJson("/api/v1/agent/model", { providerId: "bailian", modelId: MODEL });
@@ -630,33 +630,30 @@ try {
 		JSON.stringify(globalFinal),
 	);
 
-	// ── 8.6 默认供应商也能删（2026-11-23）───────────────────
-	console.log("\n· 8.6 默认供应商可删：默认顺延到下一家还有模型的");
-	const beforeDefaultDel = await getJson("/api/v1/agent/providers");
-	const defaultRow = ((beforeDefaultDel.json.providers ?? []) as { id: string; isDefault?: boolean }[]).find(
-		(item) => item.isDefault,
-	);
-	check(defaultRow?.id === "bailian", "删除前默认是 A", JSON.stringify(defaultRow));
-	const delDefault = await deletePath("/api/v1/agent/providers/bailian");
-	check(delDefault.status === 200, "默认供应商也能删", JSON.stringify(delDefault.json));
+	// ── 8.6 当前供应商也能删（2026-11-23；2026-11-26 退役默认概念）────────
+	console.log("\n· 8.6 删当前供应商：当前模型落到下一家还有模型的");
+	const delCurrentProvider = await deletePath("/api/v1/agent/providers/bailian");
+	check(delCurrentProvider.status === 200, "当前供应商也能删", JSON.stringify(delCurrentProvider.json));
 	const afterDefaultDel = await getJson("/api/v1/agent/providers");
-	const selection = afterDefaultDel.json.defaultSelection as { providerId?: string; modelId?: string } | null;
 	check(
-		selection?.providerId === "d" && selection.modelId === MODEL,
-		"默认顺延到下一家还有模型的 D（跳过空清单的 E）",
-		JSON.stringify(selection),
+		!("defaultSelection" in afterDefaultDel.json),
+		"投影不再有 defaultSelection",
+		JSON.stringify(afterDefaultDel.json.defaultSelection),
 	);
-	const promotedRow = ((afterDefaultDel.json.providers ?? []) as { id: string; isDefault?: boolean }[]).find(
-		(item) => item.isDefault,
+	check(
+		!((afterDefaultDel.json.providers ?? []) as Record<string, unknown>[]).some((row) =>
+			"isDefault" in row,
+		),
+		"投影不再有 isDefault",
+		JSON.stringify((afterDefaultDel.json.providers ?? []) as { id?: string }[]),
 	);
-	check(promotedRow?.id === "d", "D 变成默认", JSON.stringify(promotedRow));
 	const afterDefaultModel = await getJson("/api/v1/agent/model");
 	const currentAfterDefault = afterDefaultModel.json.current as
 		| { providerId?: string; modelId?: string }
 		| undefined;
 	check(
 		currentAfterDefault?.providerId === "d" && currentAfterDefault.modelId === MODEL,
-		"当前模型跟着落到 D",
+		"当前模型落到下一家还有模型的 D（跳过空清单的 E）",
 		JSON.stringify(currentAfterDefault),
 	);
 	const cBeforePromoted = upstreamC.received.length;
@@ -665,7 +662,7 @@ try {
 	const promotedChats = upstreamC.received
 		.slice(cBeforePromoted)
 		.filter((item) => Array.isArray(item.body.tools));
-	check(promotedChat.status === 200 && promotedChat.done, "删默认后新会话这一轮完成", promotedChat.events.join(","));
+	check(promotedChat.status === 200 && promotedChat.done, "删当前供应商后新会话这一轮完成", promotedChat.events.join(","));
 	check(
 		promotedChats.length === 1,
 		"新会话打到 D 的地址（C 上游）",
@@ -706,11 +703,7 @@ try {
 	const emptyCatalog = await getJson("/api/v1/agent/providers");
 	const emptyProviders = (emptyCatalog.json.providers ?? []) as { id: string }[];
 	check(emptyProviders.length === 0, "供应商列表为空");
-	check(
-		emptyCatalog.json.defaultSelection === null,
-		"没有默认选择",
-		JSON.stringify(emptyCatalog.json.defaultSelection),
-	);
+	check(!("defaultSelection" in emptyCatalog.json), "零供应商也没有默认字段");
 	const emptyModel = await getJson("/api/v1/agent/model");
 	check(emptyModel.json.current === null, "composer 没有当前模型", JSON.stringify(emptyModel.json.current));
 	const emptyHealth = (await (await fetch(`${BASE}/healthz`)).json()) as { llm?: string; model?: string };
@@ -828,9 +821,9 @@ try {
 	const fauxSwitch = await postJson("/api/v1/agent/model", { providerId: "x", modelId: "m1" }, FAUX_BASE);
 	check(fauxSwitch.status === 400 && fauxSwitch.json.error === "faux", "faux 下切模型 400", JSON.stringify(fauxSwitch.json));
 	const delFauxDefault = await fetch(`${FAUX_BASE}/api/v1/agent/providers/x`, { method: "DELETE" });
-	check(delFauxDefault.status === 200, "faux 下默认供应商也能删", String(delFauxDefault.status));
+	check(delFauxDefault.status === 200, "faux 下供应商也能删", String(delFauxDefault.status));
 	const delFauxY = await fetch(`${FAUX_BASE}/api/v1/agent/providers/y`, { method: "DELETE" });
-	check(delFauxY.status === 200, "faux 下删非默认供应商（删到零）", String(delFauxY.status));
+	check(delFauxY.status === 200, "faux 下删到零", String(delFauxY.status));
 
 	const realAfter = existsSync(REAL_PROVIDERS)
 		? `${statSync(REAL_PROVIDERS).mtimeMs}:${statSync(REAL_PROVIDERS).size}`

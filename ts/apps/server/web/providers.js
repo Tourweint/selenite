@@ -329,7 +329,6 @@ function templatePlanByBaseUrl(baseUrl) {
 const PROVIDER_ERROR_TEXT = {
   providers_disabled: "供应商配置被环境变量关掉了（PROVIDERS_CONFIG=false）。",
   provider_id_locked: "供应商 id 不能改；要换 id 请新建一个。",
-  selected_model_missing: "这家供应商上还选着模型：先把「默认模型」切到别处，再改模型清单。",
   bad_key_env: "环境变量名只能是大写字母、数字、下划线，且不以数字开头（如 DASHSCOPE_API_KEY）。",
   bad_base_url: "Base URL 要写完整地址（http:// 或 https://），不带 /chat/completions。",
   bad_provider_name: "名称需要 1–80 个字符。",
@@ -391,7 +390,7 @@ async function loadProviders() {
   }
 }
 
-/** 默认落点：当前默认供应商 > 第一家；模板/新建态保持不动 */
+/** 默认落点：第一家（2026-11-26 起没有「默认供应商」）；模板/新建态保持不动 */
 function ensureProviderView() {
   const list = state.providers || [];
   const view = state.providerView || { mode: "empty" };
@@ -401,7 +400,7 @@ function ensureProviderView() {
     state.providerView = { mode: "empty", providerId: "", templateId: "" };
     return;
   }
-  const preferred = list.find((provider) => provider.isDefault) || list[0];
+  const preferred = list[0];
   state.providerView = { mode: "form", providerId: preferred.id, templateId: "" };
 }
 

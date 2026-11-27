@@ -50,12 +50,12 @@ const RESERVED_PROVIDER_IDS = new Set(["faux", "mock"]);
 const FORBIDDEN_FIELDS = new Set(["apiKey", "key", "headers"]);
 
 /**
- * 思考档位（2026-11-04 思考档位方案 D2）：
- * - 缺省支持域 = `["off","low","high"]`，**刻意不含 medium**（glm-5.3 实测 400）；
- * - 序是 `off < low < medium < high`，换模型回退按这个序取"≤ 当前档的最高档"。
+ * 思考档位（2026-11-04 思考档位方案 D2；2026-11-26 增 `max`）：
+ * - 缺省支持域 = `["off","low","high"]`，**刻意不含 medium / max**（未声明模型的保守缺省）；
+ * - 序是 `off < low < medium < high < max`，换模型回退按这个序取"≤ 当前档的最高档"。
  */
 const DEFAULT_THINKING_LEVELS: ThinkingLevel[] = ["off", "low", "high"];
-const THINKING_LEVEL_ORDER: ThinkingLevel[] = ["off", "low", "medium", "high"];
+const THINKING_LEVEL_ORDER: ThinkingLevel[] = ["off", "low", "medium", "high", "max"];
 const THINKING_LEVEL_SET = new Set<string>(THINKING_LEVEL_ORDER);
 
 // ── 类型 ─────────────────────────────────────────────────
@@ -107,7 +107,6 @@ export interface ProviderEntry {
 interface ProvidersDocument {
 	schemaVersion: 1;
 	providers: ProviderEntry[];
-	defaultSelection: PublicModelRef | null;
 }
 
 /** 设置页投影用的行：清单仍是扁平字符串（脚本与表单只认 id） */
@@ -121,7 +120,6 @@ export interface ProviderSummary {
 export interface ProviderDetail extends ProviderSummary {
 	baseUrl: string;
 	keyEnv: string;
-	isDefault: boolean;
 	/** 稀疏：只含用户显式设置过的模型（缺省值不落盘，也不在这里展开） */
 	modelMeta: Record<string, ModelMeta>;
 	/** 每模型**生效**的思考档（含缺省域），UI 直接渲染，不用再猜默认 */
@@ -184,7 +182,8 @@ const ProvidersFileSchema = z
 	.object({
 		schemaVersion: z.literal(1),
 		providers: z.array(ProviderEntrySchema),
-		defaultSelection: SelectionSchema.nullable(),
+		// 2026-11-26 退役「默认供应商」：字段只做旧文件兼容读，解析后丢弃、不再写回
+		defaultSelection: SelectionSchema.nullable().optional(),
 	})
 	.strict();
 
@@ -221,7 +220,6 @@ function parseProvidersFile(text: string): ProvidersDocument {
 				...(Object.keys(levels).length > 0 ? { modelThinkingLevels: levels } : {}),
 			};
 		}),
-		defaultSelection: parsed.data.defaultSelection,
 	};
 	if (document.providers.some((entry) => RESERVED_PROVIDER_IDS.has(entry.id))) {
 		throw new Error("供应商 id 不能用保留字 faux / mock");
@@ -400,7 +398,6 @@ function envDocument(): ProvidersDocument | null {
 				createdAt: new Date().toISOString(),
 			},
 		],
-		defaultSelection: { providerId: DEFAULT_PROVIDER_ID, modelId },
 	};
 }
 
@@ -723,7 +720,7 @@ function readStoredSelection(): PublicModelRef | null {
 
 	try {
 		const parsed = JSON.parse(readFileSync(path, "utf8")) as { model?: unknown; thinking?: unknown };
-		// 思考档先于模型解析：文件里只有档没有模型（坏档）时档也保住，默认供应商接得住
+		// 思考档先于模型解析：文件里只有档没有模型（坏档）时档也保住，第一家接得住
 		if (typeof parsed.thinking === "string") {
 			const level = ThinkingLevelSchema.safeParse(parsed.thinking.trim().toLowerCase());
 			storedThinking = level.success ? level.data : null;
@@ -739,8 +736,12 @@ function readStoredSelection(): PublicModelRef | null {
 			}
 		}
 		if (typeof raw === "string" && raw.trim()) {
-			const providerId = document?.defaultSelection?.providerId ?? document?.providers[0]?.id;
-			storedSelection = providerId ? { providerId, modelId: raw.trim() } : null;
+			const modelId = raw.trim();
+			// 2026-11-26 起没有「默认供应商」：裸 id 落到第一家含这个模型的供应商
+			const providerId =
+				document?.providers.find((entry) => entry.models.includes(modelId))?.id ??
+				document?.providers[0]?.id;
+			storedSelection = providerId ? { providerId, modelId } : null;
 			return storedSelection;
 		}
 		storedSelection = null;
@@ -756,12 +757,13 @@ function selectionValid(ref: PublicModelRef | null): boolean {
 	return Boolean(entry?.models.includes(ref.modelId));
 }
 
-/** 优先级：runtime.json > defaultSelection > 第一个供应商的第一个模型 */
+/**
+ * 优先级：runtime.json > 第一家 `models[]` 非空的供应商的第一个模型（2026-11-26 起没有「默认供应商」）
+ */
 function resolveSelection(): PublicModelRef | null {
 	if (!document) return null;
 	const stored = modelOverrideEnabled() ? readStoredSelection() : null;
 	if (selectionValid(stored)) return stored;
-	if (selectionValid(document.defaultSelection)) return document.defaultSelection;
 	const first = document.providers.find((entry) => entry.models.length > 0);
 	return first ? { providerId: first.id, modelId: first.models[0] } : null;
 }
@@ -814,6 +816,24 @@ function clearStoredSelectionIf(providerId: string): void {
 	}
 }
 
+/**
+ * 模型被移出清单后把运行时选择改挂到同家剩下的第一个模型（2026-11-26）。
+ *
+ * 编辑模型清单不再拦「在用」：删掉的正好是当前模型时不能留一条死引用，
+ * 也不跨供应商猜（删 B 家的模型不该把当前模型带到 A 家）；同家一个不剩才清掉。
+ * `thinking` 不动，与删除供应商同口径。
+ */
+function repointStoredSelection(providerId: string, models: string[]): void {
+	if (!modelOverrideEnabled()) return;
+	const stored = readStoredSelection();
+	if (stored?.providerId !== providerId || models.includes(stored.modelId)) return;
+	if (models.length > 0) {
+		writeStoredSelection({ providerId, modelId: models[0] });
+		return;
+	}
+	clearStoredSelectionIf(providerId);
+}
+
 /** 全局默认思考档；null = 没设过（新会话建档落到 off） */
 export function runtimeThinking(): ThinkingLevel | null {
 	return modelOverrideEnabled() ? storedThinking : null;
@@ -821,7 +841,7 @@ export function runtimeThinking(): ThinkingLevel | null {
 
 /**
  * 设全局默认思考档（2026-11-21 用户口径：设置里默认模型要能带档位，新会话好继承）。
- * 按当前全局模型的支持域 clamp（off 兜底）；只改档不换模型，写同一份 runtime.json。
+ * 按当前全局模型的支持域 clamp（域内最低支持档兜底）；只改档不换模型，写同一份 runtime.json。
  * 切模型时这里不动：档保持原值，消费方按新模型支持域再 clamp。
  */
 export function setRuntimeThinking(level: ThinkingLevel): SetModelResult {
@@ -892,8 +912,8 @@ export function readLlmConfig(): LlmConfig | null {
 /**
  * 聊天档位的**思考变体**（2026-11-04 思考档位方案 D1/D3）。
  *
- * 档位不靠换模型（换模型 = 上游缓存清零），而是**同一个模型的四条思考变体**：
- * `off → enable_thinking:false`；`low/medium/high → reasoning_effort:<档>`。
+ * 档位不靠换模型（换模型 = 上游缓存清零），而是**同一个模型的思考变体**（off/low/medium/high/max）：
+ * `off → enable_thinking:false`；`low/medium/high/max → reasoning_effort:<档>`。
  * 透传手段与任务派生模型同款：`samplingParams` 的键原样合并进上游请求体、且最后写入，
  * `model` 盖回真实模型名（派生 id 漏到上游就 404）。
  * 支持域校验在调用方（/mode 直接 400；X-Mode / D3 按 `clampThinkingLevel` 落回）。
@@ -973,8 +993,10 @@ export function currentThinkingLevels(): ThinkingLevel[] {
 }
 
 /**
- * 落回支持域内 **≤ 目标档的最高档**（序 `off < low < medium < high`），没有就 `off` 兜底。
+ * 落回支持域内 **≤ 目标档的最高档**（序 `off < low < medium < high < max`）。
  * 2026-11-04 思考档位 D8：换模型 / X-Mode / D3 目标档越界时用，不靠报错把用户卡住。
+ * 2026-11-26 修正：目标档比支持域最低档还低时（如域 `["low","high","max"]` 上的目标 `off`），
+ * 回**域内按等级序最低的支持档**，不再硬编码 `off`（上游可能根本不支持关闭思考）。
  */
 export function clampThinkingLevel(level: ThinkingLevel, domain: ThinkingLevel[]): ThinkingLevel {
 	const supported = domain.length > 0 ? domain : DEFAULT_THINKING_LEVELS;
@@ -982,7 +1004,8 @@ export function clampThinkingLevel(level: ThinkingLevel, domain: ThinkingLevel[]
 		const candidate = THINKING_LEVEL_ORDER[index];
 		if (candidate && supported.includes(candidate)) return candidate;
 	}
-	return "off";
+	// 目标比域内最低档还低：取域内最低的支持档（不硬编码 off）
+	return THINKING_LEVEL_ORDER.find((candidate) => supported.includes(candidate)) ?? "off";
 }
 
 // ── 思考档自动探活（2026-11-04 D1）───────────────────────
@@ -998,7 +1021,7 @@ export function clampThinkingLevel(level: ThinkingLevel, domain: ThinkingLevel[]
  * `off` 不探：`enable_thinking:false` 是兼容基线，一律视为支持。
  * 探活只读 providers.json 里的 baseUrl / keyEnv，密钥现读 env，绝不落盘、绝不进日志。
  */
-const PROBE_LEVELS: ThinkingLevel[] = ["low", "medium", "high"];
+const PROBE_LEVELS: ThinkingLevel[] = ["low", "medium", "high", "max"];
 const PROBE_TIMEOUT_MS = 8_000;
 /** 同一时刻最多两个模型的探活（串行跑档位）；超出的排队，避免上游限流连坐 */
 const PROBE_MAX_CONCURRENT = 2;
@@ -1100,7 +1123,7 @@ function describeVerdict(verdict: ProbeVerdict): string {
 }
 
 /** 探完落盘；任何异常只记日志，绝不外抛到聊天主链路 */
-async function probeAndPersist(providerId: string, modelId: string): Promise<void> {
+export async function probeAndPersist(providerId: string, modelId: string): Promise<void> {
 	const verdicts = new Map<ThinkingLevel, ProbeVerdict>();
 	let entry: ProviderEntry | undefined;
 	for (const level of PROBE_LEVELS) {
@@ -1114,12 +1137,6 @@ async function probeAndPersist(providerId: string, modelId: string): Promise<voi
 	const summary = PROBE_LEVELS.map(
 		(level) => `${level}=${describeVerdict(verdicts.get(level)!)}`,
 	).join(" ");
-	const unknown = PROBE_LEVELS.filter((level) => verdicts.get(level)?.kind === "unknown");
-	if (unknown.length > 0) {
-		// 未知不等于不支持：宁可不写，让 UI 按缺省域兜底
-		console.log(`[probe] ${providerId}/${modelId} ${summary} -> 未写入(unknown)`);
-		return;
-	}
 
 	// 落盘前再确认一次：期间可能已被声明（声明 = 事实源，永不覆盖）
 	ensureDocument();
@@ -1133,12 +1150,41 @@ async function probeAndPersist(providerId: string, modelId: string): Promise<voi
 		return;
 	}
 
-	const supported = new Set(
-		PROBE_LEVELS.filter((level) => verdicts.get(level)?.kind === "ok"),
-	);
-	const levels = THINKING_LEVEL_ORDER.filter(
-		(level) => level === "off" || supported.has(level),
-	);
+	// 2026-11-26：上游元数据优先（与检测端点同源）。元数据是上游自述的完整支持域，
+	// 比单档探测更权威；有它就照写，探测里的 unknown 不拦。
+	const meta = await fetchModelLimits(latest, modelId);
+	const source = meta.thinkingLevels.length > 0 ? "meta" : "probe";
+
+	// 元数据请求期间可能又被声明 / 模型被删：落盘前再确认一次。
+	ensureDocument();
+	const current = document?.providers.find((provider) => provider.id === providerId);
+	if (!current || !current.models.includes(modelId)) return;
+	const declaredNow = current.modelThinkingLevels?.[modelId];
+	if (declaredNow && declaredNow.length > 0) {
+		console.log(
+			`[probe] ${providerId}/${modelId} ${summary} -> 已声明(${JSON.stringify(declaredNow)})，不覆盖`,
+		);
+		return;
+	}
+
+	let levels: ThinkingLevel[];
+	if (source === "meta") {
+		levels = [...meta.thinkingLevels];
+	} else {
+		// 元数据缺失：回到旧行为——任一档 unknown 就不写；否则 off + 探测 ok。
+		const unknown = PROBE_LEVELS.filter((level) => verdicts.get(level)?.kind === "unknown");
+		if (unknown.length > 0) {
+			// 未知不等于不支持：宁可不写，让 UI 按缺省域兜底
+			console.log(`[probe] ${providerId}/${modelId} ${summary} -> 未写入(unknown)`);
+			return;
+		}
+		const supported = new Set(
+			PROBE_LEVELS.filter((level) => verdicts.get(level)?.kind === "ok"),
+		);
+		levels = THINKING_LEVEL_ORDER.filter(
+			(level) => level === "off" || supported.has(level),
+		);
+	}
 	const next: ProvidersDocument = {
 		...document!,
 		providers: document!.providers.map((provider) =>
@@ -1154,7 +1200,9 @@ async function probeAndPersist(providerId: string, modelId: string): Promise<voi
 		),
 	};
 	persistDocument(next);
-	console.log(`[probe] ${providerId}/${modelId} ${summary} -> ${JSON.stringify(levels)}`);
+	console.log(
+		`[probe] ${providerId}/${modelId} ${summary} -> ${source} ${JSON.stringify(levels)}`,
+	);
 }
 
 /**
@@ -1226,7 +1274,7 @@ export interface ModelDetection {
 	latencyMs: number | null;
 	contextWindow: number | null;
 	maxTokens: number | null;
-	/** 推断出的支持域（off + 探测为 ok 的档）；无法确认的档不写入 */
+	/** 推断出的支持域：上游元数据优先，其次探测为 ok 的档；实在拿不到才退已声明 / 缺省域 */
 	thinkingLevels: ThinkingLevel[];
 	/** 逐档结论：ok / rejected / unknown（UI 用来解释"为什么没勾上"） */
 	levels: Record<string, "ok" | "rejected" | "unknown">;
@@ -1292,10 +1340,57 @@ function numberField(record: Record<string, unknown>, keys: string[]): number | 
 	return undefined;
 }
 
-/** 从模型记录里抽上下文 / 输出上限；再看一层嵌套（如 OpenRouter 的 top_provider） */
+const REASONING_LEVEL_KEYS = ["reasoning_levels", "reasoninglevels"];
+const SUPPORTED_REASONING_LEVEL_KEYS = ["supported_reasoning_levels", "supportedreasoninglevels"];
+
+/**
+ * 从模型记录抽上游声明的思考档（2026-11-26）。
+ *
+ * 认两种形状：`reasoning_levels: ["low","high","max"]` 与
+ * `supported_reasoning_levels: [{ "effort": "low" }]`。只留本仓已知档位
+ * （`none` / `xhigh` 等一律过滤），按本仓等级序去重；上游顺序不作为契约。
+ * 顶层没有再看一层嵌套（与上下文字段同口径）。
+ */
+function reasoningLevelsFromRecord(record: Record<string, unknown>): ThinkingLevel[] {
+	const kept = new Set<ThinkingLevel>();
+	const add = (raw: unknown): void => {
+		if (typeof raw !== "string") return;
+		const level = raw.trim().toLowerCase();
+		if (THINKING_LEVEL_SET.has(level)) kept.add(level as ThinkingLevel);
+	};
+	const scan = (value: Record<string, unknown>): void => {
+		for (const [rawKey, rawValue] of Object.entries(value)) {
+			const key = rawKey.trim().toLowerCase();
+			if (REASONING_LEVEL_KEYS.includes(key)) {
+				if (Array.isArray(rawValue)) rawValue.forEach(add);
+				continue;
+			}
+			if (SUPPORTED_REASONING_LEVEL_KEYS.includes(key)) {
+				if (!Array.isArray(rawValue)) continue;
+				for (const item of rawValue) {
+					if (typeof item === "string") add(item);
+					else if (item && typeof item === "object") {
+						add((item as { effort?: unknown }).effort);
+					}
+				}
+			}
+		}
+	};
+	scan(record);
+	if (kept.size === 0) {
+		for (const value of Object.values(record)) {
+			if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+			scan(value as Record<string, unknown>);
+		}
+	}
+	return THINKING_LEVEL_ORDER.filter((level) => kept.has(level));
+}
+
+/** 从模型记录里抽上下文 / 输出上限与上游声明的思考档；再看一层嵌套（如 OpenRouter 的 top_provider） */
 function limitsFromRecord(record: Record<string, unknown>): {
 	contextWindow: number | null;
 	maxTokens: number | null;
+	thinkingLevels: ThinkingLevel[];
 } {
 	let contextWindow = numberField(record, CONTEXT_KEYS) ?? null;
 	let maxTokens = numberField(record, OUTPUT_KEYS) ?? null;
@@ -1307,7 +1402,7 @@ function limitsFromRecord(record: Record<string, unknown>): {
 			maxTokens ??= numberField(nested, OUTPUT_KEYS) ?? null;
 		}
 	}
-	return { contextWindow, maxTokens };
+	return { contextWindow, maxTokens, thinkingLevels: reasoningLevelsFromRecord(record) };
 }
 
 function modelRecordFrom(payload: unknown, modelId: string): Record<string, unknown> | null {
@@ -1338,7 +1433,11 @@ function modelRecordFrom(payload: unknown, modelId: string): Record<string, unkn
 async function fetchModelLimits(
 	entry: ProviderEntry,
 	modelId: string,
-): Promise<{ contextWindow: number | null; maxTokens: number | null }> {
+): Promise<{
+	contextWindow: number | null;
+	maxTokens: number | null;
+	thinkingLevels: ThinkingLevel[];
+}> {
 	const base = entry.baseUrl.replace(/\/+$/, "");
 	const headers: Record<string, string> = {};
 	const key = process.env[entry.keyEnv]?.trim();
@@ -1360,10 +1459,10 @@ async function fetchModelLimits(
 
 	const list = await readJson(`${base}/models`);
 	const found = list ? modelRecordFrom(list, modelId) : null;
-	if (found) {
-		const limits = limitsFromRecord(found);
-		if (limits.contextWindow !== null || limits.maxTokens !== null) return limits;
-	}
+	const fromList = found
+		? limitsFromRecord(found)
+		: { contextWindow: null, maxTokens: null, thinkingLevels: [] as ThinkingLevel[] };
+	if (fromList.contextWindow !== null && fromList.maxTokens !== null) return fromList;
 	const single = await readJson(`${base}/models/${encodeURIComponent(modelId)}`);
 	const singleRecord =
 		single && typeof single === "object" && !Array.isArray(single)
@@ -1371,14 +1470,23 @@ async function fetchModelLimits(
 				? ((single as { data: Record<string, unknown> }).data)
 				: (single as Record<string, unknown>))
 			: null;
-	return singleRecord ? limitsFromRecord(singleRecord) : { contextWindow: null, maxTokens: null };
+	const fromSingle = singleRecord
+		? limitsFromRecord(singleRecord)
+		: { contextWindow: null, maxTokens: null, thinkingLevels: [] as ThinkingLevel[] };
+	// 列表里缺的字段由单模型端点补；思考档优先用列表那份（同一份上游元数据，列表通常更全）
+	return {
+		contextWindow: fromList.contextWindow ?? fromSingle.contextWindow,
+		maxTokens: fromList.maxTokens ?? fromSingle.maxTokens,
+		thinkingLevels:
+			fromList.thinkingLevels.length > 0 ? fromList.thinkingLevels : fromSingle.thinkingLevels,
+	};
 }
 
 /**
  * 检测一个模型（只读，不写配置）：
  *   - 真打一次 /chat/completions 看连通；
- *   - 从 /models 找上下文 / 输出上限；
- *   - 并行探 low/medium/high 思考档（off 视为兼容基线）。
+ *   - 从 /models 找上下文 / 输出上限与上游声明的思考档（`reasoning_levels`）；
+ *   - 并行探 low/medium/high/max 思考档（off 视为兼容基线，不探）。
  * 允许检测尚未加入 models[] 的 ID——添加模型本来就是"先检测再添加"。
  */
 export async function detectProviderModel(
@@ -1403,7 +1511,7 @@ export async function detectProviderModel(
 		return { ok: false, status: 400, error: "bad_request", message: "需要 modelId" };
 	}
 
-	// 四路并行：ping / 元数据 / 三个思考档；任何一路慢都不拖住其它
+	// 四路并行：ping / 元数据 / 四个思考档；任何一路慢都不拖住其它
 	const levelProbes = Promise.all(PROBE_LEVELS.map((level) => probeLevel(entry, modelId, level)));
 	const [ping, limits] = await Promise.all([
 		pingModel(entry, modelId),
@@ -1416,10 +1524,21 @@ export async function detectProviderModel(
 		const verdict = verdicts[index];
 		levels[level] = verdict?.kind === "ok" ? "ok" : verdict?.kind === "rejected" ? "rejected" : "unknown";
 	});
-	const thinkingLevels: ThinkingLevel[] = [
-		"off",
-		...PROBE_LEVELS.filter((level) => levels[level] === "ok"),
-	];
+	// 支持域取值优先级（2026-11-26）：
+	//   1. 上游 /models 给了 reasoning_levels → 用元数据（不补 off）；
+	//   2. 没给 → 探测通过的档（不补 off）；
+	//   3. 探测全 unknown/rejected → 该 provider 已声明的 levels；
+	//   4. 再没有 → 缺省域。
+	const declaredLevels = entry.modelThinkingLevels?.[modelId];
+	const probedLevels = PROBE_LEVELS.filter((level) => levels[level] === "ok");
+	const thinkingLevels: ThinkingLevel[] =
+		limits.thinkingLevels.length > 0
+			? [...limits.thinkingLevels]
+			: probedLevels.length > 0
+				? [...probedLevels]
+				: declaredLevels && declaredLevels.length > 0
+					? [...declaredLevels]
+					: [...DEFAULT_THINKING_LEVELS];
 	const reachable =
 		ping.reached || verdicts.some((verdict) => verdict.kind !== "unknown" || verdict.status !== undefined);
 
@@ -1653,33 +1772,25 @@ function summaryOf(entry: ProviderEntry): ProviderSummary {
 }
 
 /** 设置页投影：回填编辑需要 baseUrl / keyEnv；仍无任何密钥值 */
-export function providerCatalog(): {
-	providers: ProviderDetail[];
-	defaultSelection: PublicModelRef | null;
-} {
+export function providerCatalog(): { providers: ProviderDetail[] } {
 	ensureDocument();
-	const defaultId = document?.defaultSelection?.providerId ?? null;
-	return {
-		providers: (document?.providers ?? []).map((entry) => detailOf(entry, defaultId)),
-		defaultSelection: document?.defaultSelection ?? null,
-	};
+	return { providers: (document?.providers ?? []).map((entry) => detailOf(entry)) };
 }
 
 export interface RuntimeModelInfo {
 	/** 当前生效的模型 id；未配置（mock 流）时是 null */
 	model: string | null;
-	/** /healthz 的扁平清单：默认供应商的模型；不可切 / faux / mock 时 [] */
+	/** /healthz 的扁平清单：当前模型所在供应商的模型；不可切 / faux / mock 时 [] */
 	models: string[];
 }
 
-/** /healthz：`models` 语义收窄为"默认供应商的清单"（接口文档 §2.5） */
+/** /healthz：`models` 语义是"当前模型所在供应商的清单"（接口文档 §2.5） */
 export function runtimeModelInfo(): RuntimeModelInfo {
 	if (isFaux()) return { model: "faux", models: [] };
 	const config = readLlmConfig();
 	if (!config) return { model: null, models: [] };
 	if (!modelOverrideEnabled()) return { model: config.model.modelId, models: [] };
-	const defaultId = document?.defaultSelection?.providerId ?? document?.providers[0]?.id;
-	const provider = document?.providers.find((entry) => entry.id === defaultId);
+	const provider = document?.providers.find((entry) => entry.id === config.model.provider);
 	return { model: config.model.modelId, models: provider ? [...provider.models] : [] };
 }
 
@@ -1716,16 +1827,25 @@ export function setRuntimeModel(input: { modelId: string; providerId?: string })
 			message: "未配置 LLM_API_KEY（mock 流），没有模型可切",
 		};
 	}
-	const providerId = input.providerId?.trim() || document.defaultSelection?.providerId;
-	const entry = document.providers.find((provider) => provider.id === providerId);
-	if (!providerId || !entry) {
-		return {
-			ok: false,
-			reason: "unknown_provider",
-			message: `没有这个供应商：${providerId ?? "（未指定默认供应商）"}`,
-		};
-	}
 	const modelId = input.modelId.trim();
+	const providerId = input.providerId?.trim();
+	// 显式给了 id 就只认它；旧形状只带 model 时落到第一家含这个模型的供应商（2026-11-26）
+	const entry = providerId
+		? document.providers.find((provider) => provider.id === providerId)
+		: document.providers.find((provider) => provider.models.includes(modelId));
+	if (!entry) {
+		return providerId
+			? {
+					ok: false,
+					reason: "unknown_provider",
+					message: `没有这个供应商：${providerId}`,
+				}
+			: {
+					ok: false,
+					reason: "unknown_model",
+					message: `没有供应商的清单里有这个模型：${modelId}`,
+				};
+	}
 	if (!entry.models.includes(modelId)) {
 		return {
 			ok: false,
@@ -1761,12 +1881,11 @@ export type ProviderResult =
 	| { ok: true; provider: ProviderDetail; message?: string }
 	| { ok: false; status: 400 | 404; error: string; message: string };
 
-function detailOf(entry: ProviderEntry, defaultId: string | null): ProviderDetail {
+function detailOf(entry: ProviderEntry): ProviderDetail {
 	return {
 		...summaryOf(entry),
 		baseUrl: entry.baseUrl,
 		keyEnv: entry.keyEnv,
-		isDefault: entry.id === defaultId,
 		modelMeta: { ...(entry.modelMeta ?? {}) },
 		modelThinkingLevels: Object.fromEntries(
 			entry.models.map((modelId) => [modelId, thinkingLevelsFor(entry.id, modelId)]),
@@ -1958,7 +2077,7 @@ export async function saveProvider(input: ProviderInput): Promise<ProviderResult
 		return bad("providers_disabled", "PROVIDERS_CONFIG=false：供应商配置文件已停用");
 	}
 	ensureDocument();
-	const doc = document ?? { schemaVersion: 1 as const, providers: [], defaultSelection: null };
+	const doc = document ?? { schemaVersion: 1 as const, providers: [] };
 
 	if (input.previousId && input.id && input.previousId.trim() !== input.id.trim()) {
 		return bad("provider_id_locked", "供应商 id 不能改；要换 id 请新建一个供应商");
@@ -2008,7 +2127,6 @@ export async function saveProvider(input: ProviderInput): Promise<ProviderResult
 				keyEnv,
 				models: testModels,
 				hasKey: true,
-				isDefault: doc.defaultSelection?.providerId === id,
 				modelMeta: {},
 				modelThinkingLevels: Object.fromEntries(
 					testModels.map((modelId) => [modelId, [...DEFAULT_THINKING_LEVELS]]),
@@ -2035,17 +2153,6 @@ export async function saveProvider(input: ProviderInput): Promise<ProviderResult
 	if (models.length === 0 && existing && !allowEmptyModels) models = [...existing.models];
 	if (models.length === 0 && !allowEmptyModels) {
 		return bad("bad_models", "模型清单不能为空：填几个模型 id，或先存 Key 后拉取清单");
-	}
-
-	// 编辑不变量：当前选中 / 默认选择的模型不能被悄悄删掉（先切走再来改）
-	const current = resolveSelection();
-	if (existing) {
-		const defaultHit =
-			doc.defaultSelection?.providerId === id && !models.includes(doc.defaultSelection.modelId);
-		const currentHit = current?.providerId === id && !models.includes(current.modelId);
-		if (defaultHit || currentHit) {
-			return bad("selected_model_missing", "这个供应商上还选着模型；先把当前模型切到别处，再改模型清单");
-		}
 	}
 
 	// 思考档 / 元数据：传了就以请求为准（UI 逐模型编辑），没传就保留旧值并随清单裁剪。
@@ -2080,16 +2187,11 @@ export async function saveProvider(input: ProviderInput): Promise<ProviderResult
 	const providers = existing
 		? doc.providers.map((item) => (item.id === id ? entry : item))
 		: [...doc.providers, entry];
-	const keptDefault =
-		doc.defaultSelection && providers.some((item) => item.id === doc.defaultSelection?.providerId)
-			? doc.defaultSelection
-			: null;
-	// 空清单供应商不能当默认；等第一次加模型时再落默认（上面已保留别家的默认）
-	const defaultSelection =
-		keptDefault ?? (models.length > 0 ? { providerId: id, modelId: models[0] } : null);
 
-	persistDocument({ schemaVersion: 1, providers, defaultSelection });
-	return { ok: true, provider: detailOf(entry, defaultSelection?.providerId ?? null) };
+	persistDocument({ schemaVersion: 1, providers });
+	// 删掉的正好是在用模型：同家还有模型就改挂第一个，没有就清掉选择（2026-11-26）
+	repointStoredSelection(id, models);
+	return { ok: true, provider: detailOf(entry) };
 }
 
 export function removeProvider(id: string): ProviderResult {
@@ -2105,19 +2207,10 @@ export function removeProvider(id: string): ProviderResult {
 		return { ok: false, status: 404, error: "unknown_provider", message: `没有这个供应商：${id}` };
 	}
 	// 2026-11-23 用户拍板：默认 / 在用 / 最后一家都不拦——"没供应商也没关系"。
-	// 删的是默认那家就把默认顺延到下一家还有模型的（没有则 null）；后续由
-	// resolveSelection 的兜底链与 mock 流接住，不要求用户先绕一圈改默认。
+	// 2026-11-26 起没有「默认供应商」概念：删谁只影响它自己，运行时选择指向它时清掉；
+	// 后续由 resolveSelection 的兜底（第一家还有模型的）与 mock 流接住。
 	const providers = document.providers.filter((provider) => provider.id !== id);
-	const removedDefault = document.defaultSelection?.providerId === id;
-	const promoted = removedDefault
-		? providers.find((provider) => provider.models.length > 0)
-		: undefined;
-	const defaultSelection = !removedDefault
-		? document.defaultSelection
-		: promoted
-			? { providerId: promoted.id, modelId: promoted.models[0] }
-			: null;
-	persistDocument({ ...document, providers, defaultSelection });
+	persistDocument({ ...document, providers });
 	clearStoredSelectionIf(id);
 	// 删除联动（2026-11-05 H2）：旧 keyEnv 与界面直填绑定名都试一遍。
 	// 清理失败只告警，不改删除结果——供应商已经删掉，残留条目最多是条无主密钥。
@@ -2129,7 +2222,7 @@ export function removeProvider(id: string): ProviderResult {
 	} catch {
 		console.warn(`[secret] provider ${entry.id} 的密钥条目清除失败（不影响删除结果）`);
 	}
-	return { ok: true, provider: detailOf(entry, document.defaultSelection?.providerId ?? null) };
+	return { ok: true, provider: detailOf(entry) };
 }
 
 function persistDocument(next: ProvidersDocument): void {

@@ -198,9 +198,9 @@ async function alignConversationToGlobal(
 			`[model] 会话 ${internalId} 对齐到 ${config.model.provider}/${config.model.modelId}（档位 ${level}）`,
 		);
 	} catch (error) {
-		// 旧会话引用的供应商可能已被删：真回退默认供应商（审查 S4）
+		// 旧会话引用的供应商可能已被删：真回退到当前全局模型（审查 S4）
 		console.warn(
-			`[model] 会话 ${internalId} 对齐失败，回退默认供应商: ${error instanceof Error ? error.message : String(error)}`,
+			`[model] 会话 ${internalId} 对齐失败，回退当前全局模型: ${error instanceof Error ? error.message : String(error)}`,
 		);
 		try {
 			await conversation.configure(
@@ -209,7 +209,7 @@ async function alignConversationToGlobal(
 			);
 		} catch (fallbackError) {
 			console.warn(
-				`[model] 会话 ${internalId} 回退默认供应商也失败: ${
+				`[model] 会话 ${internalId} 回退当前全局模型也失败: ${
 					fallbackError instanceof Error ? fallbackError.message : String(fallbackError)
 				}`,
 			);

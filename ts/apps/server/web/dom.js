@@ -153,6 +153,7 @@ const el = {
   lightboxImg: document.getElementById("lightbox-img"),
   modelPill: document.getElementById("model-pill"),
   modelPillLabel: document.getElementById("model-pill-label"),
+  modelPillThink: document.getElementById("model-pill-think"),
   modelMenu: document.getElementById("model-menu"),
   chatSettingsBtn: document.getElementById("chat-settings-btn"),
   chatSettingsDrawer: document.getElementById("chat-settings-drawer"),

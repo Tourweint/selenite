@@ -305,7 +305,7 @@ function providerFormValues(editingId) {
 
 /** 删除确认（复用 .modal，确认钮走 destructive 色；不用 window.confirm） */
 function confirmDeleteProvider(provider) {
-  // 删掉后会发生什么先说清（2026-11-23 起默认也能删）：默认顺延到下一家，一家不剩就落 mock
+  // 删掉后会发生什么先说清（2026-11-23 起默认 / 在用 / 最后一家都能删）
   const withModels = (state.providers || []).filter(
     (item) => Array.isArray(item.models) && item.models.length > 0,
   );
@@ -314,9 +314,7 @@ function confirmDeleteProvider(provider) {
     withModels.length <= 1 && Array.isArray(provider.models) && provider.models.length > 0;
   const outcome = lastOne
     ? "这是最后一家能用的供应商：删掉后没有可用模型，对话会走 mock 回显。"
-    : provider.isDefault
-      ? "删掉后默认模型会落到下一家还有模型的供应商。"
-      : "";
+    : "";
   openModal("删除供应商", (body) => {
     body.innerHTML = `
       <p class="modal-desc">删除「${esc(provider.name)}」之后不能撤销。</p>

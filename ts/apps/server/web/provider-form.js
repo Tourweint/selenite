@@ -80,7 +80,7 @@ function providerFormMarkup() {
         </svg>
       </button>
       <div class="row-main">
-        <div class="set-card-title" data-tip="供应商的地址与密钥：API Key 只落本机环境变量，不写进档案；标「默认」的是新对话默认用的那家。"><span id="pv-title">供应商</span><span class="pill-tag" id="pv-default" hidden>默认</span></div>
+        <div class="set-card-title" data-tip="供应商的地址与密钥：API Key 只落本机环境变量，不写进档案。"><span id="pv-title">供应商</span></div>
         <div class="set-hint" id="pv-new-hint" hidden></div>
       </div>
     </div>
@@ -162,8 +162,6 @@ function fillProviderForm(host, provider, template) {
   if (back) back.hidden = isEdit;
   const title = q("#pv-title");
   if (title) title.textContent = isEdit ? "编辑供应商" : "新建供应商";
-  const badge = q("#pv-default");
-  if (badge) badge.hidden = !(isEdit && provider.isDefault);
   const newHint = q("#pv-new-hint");
   if (newHint) {
     // 自建供应商没有可说的：Key 落哪是本机常识，不占一行

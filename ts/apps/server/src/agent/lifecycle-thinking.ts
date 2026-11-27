@@ -10,7 +10,7 @@ import { chatModelRef, clampThinkingLevel, currentThinkingLevels, readLlmConfig 
 import { CTX, ResolvedChat } from "./shared.ts";
 import { Context } from "@earendil-works/chord";
 import type { Conversation, HookApi } from "@earendil-works/pi-durable";
-import { ThinkingLevel } from "@lifediary/shared";
+import { ThinkingLevel, ThinkingLevelSchema } from "@lifediary/shared";
 import { getHarness } from "./lifecycle-harness.ts";
 
 const stickyLevels = new Map<number, ThinkingLevel>();
@@ -101,7 +101,9 @@ async function switchThinkingOnTool(api: HookApi, context: Context): Promise<voi
 function thinkingToolLevel(): ThinkingLevel {
 	const raw = (process.env.AGENT_THINK_TOOL_LEVEL ?? "").trim().toLowerCase();
 	if (!raw) return "low";
-	if (raw === "off" || raw === "low" || raw === "medium" || raw === "high") return raw;
+	// 档位白名单跟 shared 契约同源（2026-11-26 增 max）
+	const parsed = ThinkingLevelSchema.safeParse(raw);
+	if (parsed.success) return parsed.data;
 	console.warn(`[agent] AGENT_THINK_TOOL_LEVEL=${raw} 不是合法档位，按 low 处理`);
 	return "low";
 }

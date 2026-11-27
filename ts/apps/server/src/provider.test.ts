@@ -18,9 +18,17 @@ process.env.MODEL_RUNTIME_OVERRIDE = "true";
 process.env.PROVIDERS_PATH = join(dir, "providers.json");
 process.env.MODEL_RUNTIME_PATH = join(dir, "runtime.json");
 
-const { modelCatalog, providerCatalog, removeProvider, saveProvider, setRuntimeModel, setRuntimeThinking } = await import(
-	"./provider.ts"
-);
+const {
+	clampThinkingLevel,
+	detectProviderModel,
+	modelCatalog,
+	probeAndPersist,
+	providerCatalog,
+	removeProvider,
+	saveProvider,
+	setRuntimeModel,
+	setRuntimeThinking,
+} = await import("./provider.ts");
 const providersPath = process.env.PROVIDERS_PATH;
 
 test("新增供应商只写 keyEnv 变量名", async () => {
@@ -36,9 +44,10 @@ test("新增供应商只写 keyEnv 变量名", async () => {
 	assert.ok(raw.includes('"keyEnv": "ALPHA_KEY"'));
 	assert.ok(!raw.includes("apiKey"));
 	assert.ok(!raw.includes("headers"));
+	assert.ok(!raw.includes("defaultSelection"), "不再写默认选择");
 	const catalog = providerCatalog();
 	assert.equal(catalog.providers.length, 1);
-	assert.equal(catalog.providers[0]?.isDefault, true);
+	assert.ok(!("isDefault" in (catalog.providers[0] ?? {})), "不再有默认标记");
 	assert.equal(catalog.providers[0]?.hasKey, false);
 });
 
@@ -91,7 +100,15 @@ test("空清单要显式开关；不带开关仍按老语义拒绝", async () =>
 	assert.equal(removeProvider("empty").ok, true);
 });
 
-test("编辑把默认模型移出清单 → 400，必须先切走", async () => {
+/**
+ * 2026-11-26 用户口径：不再有「默认供应商」，删模型也不再拦「在用」。
+ * 删掉的正好是运行时当前模型时，同家还有模型就改挂第一个，没有就清掉选择。
+ */
+test("编辑把在用模型移出清单 → 允许，运行时选择改挂同家剩余模型", async () => {
+	writeFileSync(
+		process.env.MODEL_RUNTIME_PATH as string,
+		`${JSON.stringify({ model: { providerId: "alpha", modelId: "m1" } })}\n`,
+	);
 	const result = await saveProvider({
 		id: "alpha",
 		previousId: "alpha",
@@ -100,11 +117,19 @@ test("编辑把默认模型移出清单 → 400，必须先切走", async () => 
 		keyEnv: "ALPHA_KEY",
 		models: ["m2"],
 	});
-	assert.equal(result.ok, false);
-	if (!result.ok) assert.equal(result.error, "selected_model_missing");
+	assert.equal(result.ok, true, "删掉在用的模型不再 400");
+	const runtime = JSON.parse(
+		readFileSync(process.env.MODEL_RUNTIME_PATH as string, "utf8"),
+	) as { model?: { providerId?: string; modelId?: string }; thinking?: string };
+	assert.deepEqual(
+		runtime.model,
+		{ providerId: "alpha", modelId: "m2" },
+		"同家改挂到剩下的第一个模型",
+	);
+	assert.equal(runtime.thinking, undefined, "思考档不动");
 });
 
-test("删非默认供应商：允许，默认不动", async () => {
+test("删供应商：允许，其余供应商不动，响应不再有默认字段", async () => {
 	await saveProvider({
 		id: "beta",
 		name: "Beta",
@@ -116,8 +141,8 @@ test("删非默认供应商：允许，默认不动", async () => {
 	assert.equal(removed.ok, true);
 	const catalog = providerCatalog();
 	assert.equal(catalog.providers.length, 1);
-	assert.equal(catalog.providers[0]?.isDefault, true, "默认仍是 alpha");
-	assert.deepEqual(catalog.defaultSelection, { providerId: "alpha", modelId: "m1" });
+	assert.equal(catalog.providers[0]?.id, "alpha");
+	assert.ok(!("defaultSelection" in catalog), "响应里没有 defaultSelection");
 });
 
 test("faux 下切模型返回 faux", () => {
@@ -158,10 +183,10 @@ test("运行期坏文件保留上一份可用配置", () => {
 
 /**
  * 2026-11-23 用户拍板：默认 / 在用 / 最后一家都不设删除保护。
- * 删默认 → 默认顺延到下一家还有模型的；删到零 → providers 空、defaultSelection null
+ * 2026-11-26 起没有「默认供应商」：删谁只影响它自己；删到零 = 零供应商
  * （对话入口读 `readLlmConfig()` 得 null，自然走 mock 流；真 HTTP 由 providers-probe §9 验）。
  */
-test("默认供应商可以删：默认顺延到下一家；删最后一家 = 零供应商", async () => {
+test("供应商都能删：删光 = 零供应商，落盘不再写默认字段", async () => {
 	const added = await saveProvider({
 		id: "beta",
 		name: "Beta",
@@ -170,19 +195,20 @@ test("默认供应商可以删：默认顺延到下一家；删最后一家 = �
 		models: ["b1"],
 	});
 	assert.equal(added.ok, true);
-	const removedDefault = removeProvider("alpha");
-	assert.equal(removedDefault.ok, true, "默认供应商不再拦");
+	const removed = removeProvider("alpha");
+	assert.equal(removed.ok, true, "任何供应商都能删");
 	const catalog = providerCatalog();
 	assert.equal(catalog.providers.length, 1);
 	assert.equal(catalog.providers[0]?.id, "beta");
-	assert.equal(catalog.providers[0]?.isDefault, true, "默认顺延到还有模型的 beta");
-	assert.deepEqual(catalog.defaultSelection, { providerId: "beta", modelId: "b1" });
+	assert.ok(!("defaultSelection" in catalog), "响应里没有 defaultSelection");
 
 	const removedLast = removeProvider("beta");
 	assert.equal(removedLast.ok, true, "最后一家也能删");
 	const empty = providerCatalog();
 	assert.equal(empty.providers.length, 0);
-	assert.equal(empty.defaultSelection, null);
+	assert.ok(!("defaultSelection" in empty), "零供应商也没有默认字段");
+	const raw = JSON.parse(readFileSync(providersPath, "utf8")) as Record<string, unknown>;
+	assert.ok(!("defaultSelection" in raw), "落盘不再写 defaultSelection");
 });
 
 /**
@@ -274,6 +300,221 @@ test("重启（注册表重建）后目录内模型的派生变体可直接解�
 			else process.env[key] = value;
 		}
 		rmSync(restartDir, { recursive: true, force: true });
+	}
+});
+
+/**
+ * 2026-11-26 新语义：clamp 不再硬编码 off 兜底。
+ * 支持域为 `["low","high","max"]` 时，目标 off 要落回域内最低档 low（上游可能根本不支持关思考）。
+ */
+test("clampThinkingLevel：≤ 目标最高档；目标低于域内最低档时取域内最低档（2026-11-26）", () => {
+	assert.equal(clampThinkingLevel("high", ["low", "high", "max"]), "high");
+	assert.equal(clampThinkingLevel("max", ["low", "high"]), "high");
+	assert.equal(clampThinkingLevel("off", ["low", "high", "max"]), "low");
+	assert.equal(clampThinkingLevel("off", ["low", "high"]), "low");
+	assert.equal(clampThinkingLevel("medium", ["off", "low", "high"]), "low");
+	assert.equal(clampThinkingLevel("max", ["off", "low", "high"]), "high");
+	// 空支持域走缺省 off/low/high
+	assert.equal(clampThinkingLevel("off", []), "off");
+	assert.equal(clampThinkingLevel("max", []), "high");
+});
+
+/**
+ * 2026-11-26：检测结果的支持域优先级 —
+ * 上游 reasoning_levels / supported_reasoning_levels > 探测 ok > 已声明 > 缺省域。
+ * 都不补 off（上游没有关闭档时不能假装有）。
+ */
+test("单模型检测：思考档优先上游元数据，其次探测 / 已声明 / 缺省（2026-11-26）", async () => {
+	writeFileSync(
+		providersPath,
+		`${JSON.stringify({
+			schemaVersion: 1,
+			providers: [
+				{
+					id: "meta",
+					name: "Meta",
+					baseUrl: "http://127.0.0.1:9/v1",
+					keyEnv: "META_KEY",
+					models: ["m1", "m2", "m3", "m4", "m5"],
+					modelThinkingLevels: { m3: ["off", "low"], m4: ["off", "low"] },
+					createdAt: "2026-11-26T00:00:00.000Z",
+				},
+			],
+			defaultSelection: { providerId: "meta", modelId: "m1" },
+		})}\n`,
+	);
+
+	const modelsPayload = {
+		data: [
+			{
+				id: "m1",
+				context_length: 4096,
+				max_output_tokens: 512,
+				reasoning_levels: ["low", "high", "max", "none", "xhigh"],
+				supported_reasoning_levels: [{ effort: "high" }, { effort: "max" }],
+			},
+			{
+				id: "m2",
+				context_length: 4096,
+				max_output_tokens: 512,
+				supported_reasoning_levels: [{ effort: "low" }, { effort: "medium" }],
+			},
+			{ id: "m3", context_length: 4096, max_output_tokens: 512 },
+			{ id: "m4", context_length: 4096, max_output_tokens: 512 },
+			{ id: "m5", context_length: 4096, max_output_tokens: 512 },
+		],
+	};
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = (async (
+		input: Parameters<typeof fetch>[0],
+		init?: Parameters<typeof fetch>[1],
+	) => {
+		const url = String(input);
+		if (url.endsWith("/models")) {
+			return new Response(JSON.stringify(modelsPayload), { status: 200 });
+		}
+		if (url.includes("/chat/completions")) {
+			const body = JSON.parse(String(init?.body ?? "{}")) as {
+				model?: string;
+				reasoning_effort?: string;
+			};
+			const model = body.model ?? "";
+			const level = body.reasoning_effort;
+			if (model === "m1") {
+				return new Response('{"error":{"code":"InvalidParameter"}}', { status: 400 });
+			}
+			if (model === "m4" || model === "m5") {
+				return new Response("upstream error", { status: 500 });
+			}
+			if (model === "m3" && (level === "medium" || level === "max")) {
+				return new Response('{"error":"unsupported reasoning effort"}', { status: 400 });
+			}
+			return new Response("{}", { status: 200 });
+		}
+		return new Response("{}", { status: 404 });
+	}) as typeof fetch;
+
+	try {
+		const r1 = await detectProviderModel("meta", "m1");
+		assert.equal(r1.ok, true);
+		if (!r1.ok) return;
+		// 上游元数据优先；none / xhigh 过滤掉；不补 off
+		assert.deepEqual(r1.detection.thinkingLevels, ["low", "high", "max"]);
+		assert.equal(r1.detection.levels.max, "rejected", "探测结论仍逐档返回");
+
+		const r2 = await detectProviderModel("meta", "m2");
+		assert.equal(r2.ok, true);
+		if (!r2.ok) return;
+		assert.deepEqual(r2.detection.thinkingLevels, ["low", "medium"]);
+
+		const r3 = await detectProviderModel("meta", "m3");
+		assert.equal(r3.ok, true);
+		if (!r3.ok) return;
+		// 元数据没有 → 只留探测 ok 的档（medium/max rejected），不补 off
+		assert.deepEqual(r3.detection.thinkingLevels, ["low", "high"]);
+		assert.equal(r3.detection.levels.medium, "rejected");
+		assert.equal(r3.detection.levels.max, "rejected");
+
+		const r4 = await detectProviderModel("meta", "m4");
+		assert.equal(r4.ok, true);
+		if (!r4.ok) return;
+		// 探测全 unknown → 回退 provider 已声明的 levels
+		assert.deepEqual(r4.detection.thinkingLevels, ["off", "low"]);
+		assert.equal(r4.detection.levels.low, "unknown");
+
+		const r5 = await detectProviderModel("meta", "m5");
+		assert.equal(r5.ok, true);
+		if (!r5.ok) return;
+		// 没有元数据、探测全 unknown、也没声明 → 缺省域
+		assert.deepEqual(r5.detection.thinkingLevels, ["off", "low", "high"]);
+	} finally {
+		globalThis.fetch = realFetch;
+	}
+});
+
+/**
+ * 2026-11-26：后台自动探活（`probeAndPersist`）与检测端点同源 —
+ * 上游元数据优先（不补 off），元数据缺失才回到旧行为（unknown 不写 / off + 探测 ok）。
+ */
+test("自动探活落盘：元数据优先不补 off；无元数据保持旧行为（2026-11-26）", async () => {
+	writeFileSync(
+		providersPath,
+		`${JSON.stringify({
+			schemaVersion: 1,
+			providers: [
+				{
+					id: "probe",
+					name: "Probe",
+					baseUrl: "http://127.0.0.1:9/v1",
+					keyEnv: "PROBE_KEY",
+					models: ["p1", "p2", "p3"],
+					createdAt: "2026-11-26T00:00:00.000Z",
+				},
+			],
+			defaultSelection: { providerId: "probe", modelId: "p1" },
+		})}\n`,
+	);
+
+	const modelsPayload = {
+		data: [
+			{
+				id: "p1",
+				context_length: 4096,
+				max_output_tokens: 512,
+				reasoning_levels: ["low", "high", "max"],
+			},
+			{ id: "p2", context_length: 4096, max_output_tokens: 512 },
+			{ id: "p3", context_length: 4096, max_output_tokens: 512 },
+		],
+	};
+	const readLevels = (): Record<string, string[]> | undefined => {
+		const raw = JSON.parse(readFileSync(providersPath, "utf8")) as {
+			providers: { id: string; modelThinkingLevels?: Record<string, string[]> }[];
+		};
+		return raw.providers.find((item) => item.id === "probe")?.modelThinkingLevels;
+	};
+
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = (async (
+		input: Parameters<typeof fetch>[0],
+		init?: Parameters<typeof fetch>[1],
+	) => {
+		const url = String(input);
+		if (url.endsWith("/models")) {
+			return new Response(JSON.stringify(modelsPayload), { status: 200 });
+		}
+		if (url.includes("/chat/completions")) {
+			const body = JSON.parse(String(init?.body ?? "{}")) as {
+				model?: string;
+				reasoning_effort?: string;
+			};
+			const model = body.model ?? "";
+			const level = body.reasoning_effort;
+			if (model === "p1" || model === "p3") {
+				return new Response("upstream error", { status: 500 });
+			}
+			if (model === "p2" && (level === "medium" || level === "max")) {
+				return new Response('{"error":"unsupported reasoning effort"}', { status: 400 });
+			}
+			return new Response("{}", { status: 200 });
+		}
+		return new Response("{}", { status: 404 });
+	}) as typeof fetch;
+
+	try {
+		// 元数据给了 low/high/max：即使探测全 unknown 也照写，且不补 off
+		await probeAndPersist("probe", "p1");
+		assert.deepEqual(readLevels()?.p1, ["low", "high", "max"]);
+
+		// 元数据缺失：探测 low/high ok、medium/max rejected → 旧行为 off + 探测 ok
+		await probeAndPersist("probe", "p2");
+		assert.deepEqual(readLevels()?.p2, ["off", "low", "high"]);
+
+		// 元数据缺失且探测有 unknown：不写
+		await probeAndPersist("probe", "p3");
+		assert.equal(readLevels()?.p3, undefined);
+	} finally {
+		globalThis.fetch = realFetch;
 	}
 });
 
