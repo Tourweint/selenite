@@ -795,6 +795,10 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
 .executor-kind-btn > span {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* 卡内分隔线（模型行 / 权限行之间）调浅一档（2026-11-28）：11-25 主题收口后 --divider 变深，
+   这条横在卡中间偏重。只改透明度，深浅主题都跟着走；没直接换成 .divider-soft（0.45 太淡，
+   卡里就分不出两行了）。 */
+.executor-card .divider { opacity: 0.6; }
 .executor-card .row-label { display: inline-flex; align-items: center; gap: 6px; }
 .executor-model-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .executor-model-box {
