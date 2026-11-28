@@ -11,8 +11,10 @@ import {
 	type Model,
 	type Models,
 	type Provider,
+	type ProviderStreams,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { ThinkingLevelSchema, type ThinkingLevel } from "@lifediary/shared";
 import { z } from "zod";
 import { KEY_ENV_PATTERN, removeProviderKeys, writeProviderKey } from "./provider-secrets.ts";
@@ -48,6 +50,18 @@ const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 const RESERVED_PROVIDER_IDS = new Set(["faux", "mock"]);
 /** 这些字段写进 providers.json 就整份拒绝：密钥值只能待在 .env */
 const FORBIDDEN_FIELDS = new Set(["apiKey", "key", "headers"]);
+
+/**
+ * 逐模型线协议（2026-11-27 Responses 路线方案 §2.1）。
+ *
+ * 协议只由 `providers.json` 的 `modelApis[modelId]` 决定：缺省 `openai-completions`
+ * （旧文件无需改）；显式 `openai-responses` 才挂 pi-ai 的原生 Responses 适配器。
+ * **不做能力探测、不做静默回退**：配错时上游错误原样暴露（方案 §4）。
+ */
+export type ModelApi = "openai-completions" | "openai-responses";
+const MODEL_API_VALUES: readonly ModelApi[] = ["openai-completions", "openai-responses"];
+const MODEL_API_SET = new Set<string>(MODEL_API_VALUES);
+const DEFAULT_MODEL_API: ModelApi = "openai-completions";
 
 /**
  * 思考档位（2026-11-04 思考档位方案 D2；2026-11-26 增 `max`）：
@@ -101,6 +115,12 @@ export interface ProviderEntry {
 	 * 用供应商级 record 而不是改 `models[]` 的形状，对 `.strict()` 侵入最小（方案 D9）。
 	 */
 	modelThinkingLevels?: Record<string, ThinkingLevel[]>;
+	/**
+	 * 每模型线协议（键 = modelId）。可选：缺省 `openai-completions`。
+	 * 同一个供应商下不同路由能力不同（AUTO 组走 Responses、OpenCode 组走 Completions），
+	 * 所以协议按模型配、不按供应商配（2026-11-27 Responses 路线方案 §2.1）。
+	 */
+	modelApis?: Record<string, ModelApi>;
 	createdAt: string;
 }
 
@@ -124,6 +144,8 @@ export interface ProviderDetail extends ProviderSummary {
 	modelMeta: Record<string, ModelMeta>;
 	/** 每模型**生效**的思考档（含缺省域），UI 直接渲染，不用再猜默认 */
 	modelThinkingLevels: Record<string, ThinkingLevel[]>;
+	/** 稀疏：只含用户显式配置过的协议（缺省 openai-completions 不展开） */
+	modelApis: Record<string, ModelApi>;
 }
 
 /** composer 投影的模型行（2026-11-04 思考档位方案 D9；2026-11-05 补上下文 / 输出） */
@@ -174,6 +196,9 @@ const ProviderEntrySchema = z
 		// 只校验"是字符串数组"，具体档位在 parseProvidersFile 里过滤：
 		// 一个拼错的档位名不该让整份配置读不了（旧文件兼容，方案 D2）
 		modelThinkingLevels: z.record(z.string(), z.array(z.string())).optional(),
+		// 只校验"是字符串映射"，具体协议名在 parseProvidersFile 里过滤：
+		// 一个拼错的协议名回退缺省，不该让整份配置读不了（2026-11-27 方案 §2.1）
+		modelApis: z.record(z.string(), z.string()).optional(),
 		createdAt: z.string().min(1),
 	})
 	.strict();
@@ -209,15 +234,17 @@ function parseProvidersFile(text: string): ProvidersDocument {
 	}
 	const document: ProvidersDocument = {
 		schemaVersion: 1,
-		providers: parsed.data.providers.map(({ modelMeta, modelThinkingLevels, ...entry }) => {
+		providers: parsed.data.providers.map(({ modelMeta, modelThinkingLevels, modelApis, ...entry }) => {
 			const models = dedupe(entry.models);
 			const levels = modelThinkingLevels ? normalizeThinkingLevels(modelThinkingLevels, models) : {};
 			const meta = modelMeta ? normalizeModelMeta(modelMeta, models) : {};
+			const apis = modelApis ? normalizeModelApis(modelApis, models) : {};
 			return {
 				...entry,
 				models,
 				...(Object.keys(meta).length > 0 ? { modelMeta: meta } : {}),
 				...(Object.keys(levels).length > 0 ? { modelThinkingLevels: levels } : {}),
+				...(Object.keys(apis).length > 0 ? { modelApis: apis } : {}),
 			};
 		}),
 	};
@@ -268,6 +295,32 @@ function fileSignature(path: string): string {
 
 function dedupe(values: string[]): string[] {
 	return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+}
+
+/**
+ * 过滤非法协议名（拼错的回退缺省，而不是整份拒绝）；只留仍在清单里的模型。
+ * 空对象不写进文件（缺省不落盘，与 modelMeta 同口径）。
+ */
+function normalizeModelApis(
+	raw: Record<string, string>,
+	models: string[],
+): Record<string, ModelApi> {
+	const normalized: Record<string, ModelApi> = {};
+	for (const [modelId, value] of Object.entries(raw)) {
+		if (!models.includes(modelId)) {
+			console.warn(`[provider] modelApis.${modelId} 不在 models[] 里，已忽略`);
+			continue;
+		}
+		const api = value.trim().toLowerCase();
+		if (!MODEL_API_SET.has(api)) {
+			console.warn(
+				`[provider] modelApis.${modelId}=${JSON.stringify(value)} 不是已知协议（${MODEL_API_VALUES.join(" / ")}），按 ${DEFAULT_MODEL_API} 处理`,
+			);
+			continue;
+		}
+		normalized[modelId] = api as ModelApi;
+	}
+	return normalized;
 }
 
 /** 过滤非法档位值（拼错的名字丢掉而不是整份拒绝），按档位序排好 */
@@ -351,6 +404,23 @@ function modelMetaInput(
 		if (!isPlainRecord(value)) return null;
 	}
 	return normalizeModelMeta(raw, models);
+}
+
+/**
+ * 请求里的逐模型协议：undefined = 不改；不是对象 = 400；
+ * 非字符串 / 未知协议名丢弃（按缺省 completions），与读文件同口径。
+ */
+function modelApisInput(
+	raw: unknown,
+	models: string[],
+): Record<string, ModelApi> | null | undefined {
+	if (raw === undefined) return undefined;
+	if (!isPlainRecord(raw)) return null;
+	const record: Record<string, string> = {};
+	for (const [modelId, value] of Object.entries(raw)) {
+		if (typeof value === "string") record[modelId] = value;
+	}
+	return normalizeModelApis(record, models);
 }
 
 function errorText(error: unknown): string {
@@ -544,21 +614,39 @@ function rebuild(): void {
 	builtRevision = revision;
 }
 
-function buildModel(entry: ProviderEntry, modelId: string): Model<"openai-completions"> {
+/** 聊天模型：本仓只挂这两条线协议（2026-11-27 Responses 路线方案 §2.2） */
+type ChatModel = Model<"openai-completions"> | Model<"openai-responses">;
+
+/** 某模型该走哪条线协议：`providers.json` 显式配置优先，缺省 completions */
+function modelApiOf(entry: ProviderEntry, modelId: string): ModelApi {
+	return entry.modelApis?.[modelId] ?? DEFAULT_MODEL_API;
+}
+
+function buildModel(entry: ProviderEntry, modelId: string): ChatModel {
 	const meta = entry.modelMeta?.[modelId];
-	return {
+	const shared = {
 		id: modelId,
 		name: modelId,
-		api: "openai-completions",
 		provider: entry.id,
 		baseUrl: entry.baseUrl,
 		reasoning: false,
-		input: ["text"],
+		input: ["text" as const],
 		// 单价填 0：用量按 token 计数，不假装知道人民币价格
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: meta?.contextWindow ?? CUSTOM_CONTEXT_WINDOW,
 		maxTokens: meta?.maxTokens ?? CUSTOM_MAX_TOKENS,
 	};
+	if (modelApiOf(entry, modelId) === "openai-responses") {
+		return {
+			...shared,
+			api: "openai-responses",
+			// 只开这两个：toolSearch 决定 getResponsesToolSupport() 返回 "additions"；
+			// 系统消息必须按原位置保留，否则适配器会把整段历史的 toolsAdded 合并进首条
+			// system message，延迟加载的工具直接进顶层 tools（方案 §2.3 有源码取证）。
+			compat: { supportsToolSearch: true, supportsMidConvoSystemMessages: true },
+		};
+	}
+	return { ...shared, api: "openai-completions" };
 }
 
 /**
@@ -601,18 +689,120 @@ export function buildApi(): ReturnType<typeof openAICompletionsApi> {
 	} as ReturnType<typeof openAICompletionsApi>;
 }
 
+/**
+ * Responses 线协议（2026-11-27 Responses 路线方案 §2.2，用户实测口径）。
+ *
+ * 两层：
+ *   1. 原样用 pi-ai 的适配器：`toolsAdded` → `tool_search_call` / `tool_search_output`、
+ *      增量 `toolsAdded` 都在库内，不打补丁；
+ *   2. **原生 `tool_search` 声明**：官方 / OpenCode 的原生 /v1/responses 要求顶层
+ *      `tools` 里是 `{type:"tool_search", execution:"client", description, parameters}`，
+ *      而不是同名 function 工具（只有 magpie 会替 completions-only 供应商模拟）。
+ *      在 `onPayload` 里把 function 版替换掉，**不保留两份**（共存会 400）。
+ *
+ * `onPayload` 是 pi-ai 的公开口子（`dist/api/openai-responses.js` 请求前调用），
+ * 不 fork 库。没有 `tool_search`（按需池为空 / 被按人关闭）时一个字节都不动。
+ *
+ * **刻意不套** `buildApi()` 的 web_search `onPayload` 包装：`deepseek_web_search`
+ * 是 Chat Completions 白名单端点认的服务端工具，Responses 请求体形状不同。
+ */
+export function buildResponsesApi(): ProviderStreams {
+	const base = openAIResponsesApi();
+	const withNativeToolSearch = (options: any) => ({
+		...options,
+		onPayload: async (params: any, model: any) => {
+			// 先换声明、再交给调用方的 onPayload：外部观察到的就是真实上线形状
+			const tools = Array.isArray(params?.tools) ? params.tools : [];
+			const index = tools.findIndex(
+				(tool: unknown) =>
+					Boolean(tool) &&
+					typeof tool === "object" &&
+					(tool as { type?: unknown }).type === "function" &&
+					(tool as { name?: unknown }).name === "tool_search",
+			);
+			const original =
+				index >= 0 ? (tools[index] as { description?: unknown; parameters?: unknown }) : null;
+			if (original) {
+				params.tools = tools.map((tool: unknown, position: number) =>
+					position === index
+						? {
+								type: "tool_search",
+								execution: "client",
+								description: original.description,
+								parameters: original.parameters,
+							}
+						: tool,
+				);
+				console.log(`[responses-tools] ${model?.id ?? "?"} → 原生 tool_search 声明（替换 function 版）`);
+			}
+			if (!options?.onPayload) return params;
+			return (await options.onPayload(params, model)) ?? params;
+		},
+	});
+	return {
+		...base,
+		stream: (model, context, options) => base.stream(model, context, withNativeToolSearch(options)),
+		streamSimple: (model, context, options) =>
+			base.streamSimple(model, context, withNativeToolSearch(options)),
+	} as ProviderStreams;
+}
+
+/**
+ * 派生模型的 `samplingParams` 是按 Chat Completions 形状写的（`enable_thinking` /
+ * `reasoning_effort` / `max_tokens` / `response_format`）。Responses 端点对未知字段
+ * 会直接 400（2026-11-27 实测：OpenCode 对 `enable_thinking` 报
+ * "requires a native Responses target"），所以按协议换形：
+ *   - `off` 变体（`enable_thinking:false`）不送 reasoning；
+ *   - 其它档 `reasoning_effort` → `reasoning.effort`；
+ *   - 任务变体的 `enable_thinking:true` → `reasoning.effort:"high"`（与 `#think-on`
+ *     旧读法一致）；
+ *   - `max_tokens` → `max_output_tokens`；
+ *   - `response_format` 不搬（Responses 的 `text.format` 形状不同，本批不做，任务通道
+ *     在 Responses 模型上不启用 JSON 模式）。
+ * Completions 模型原样返回，逐字节不变。
+ */
+function variantSamplingParams(api: ModelApi, spec: VariantSpec): Record<string, unknown> {
+	const params = spec.samplingParams;
+	if (api !== "openai-responses") return params;
+	const { enable_thinking, reasoning_effort, max_tokens, response_format: _format, ...rest } = params;
+	const effort =
+		typeof reasoning_effort === "string"
+			? reasoning_effort
+			: enable_thinking === true
+				? "high"
+				: undefined;
+	return {
+		...rest,
+		...(effort ? { reasoning: { effort } } : {}),
+		...(typeof max_tokens === "number" ? { max_output_tokens: max_tokens } : {}),
+	};
+}
+
 function buildProvider(entry: ProviderEntry): Provider {
-	const models = entry.models.map((modelId) => buildModel(entry, modelId));
+	const models: ChatModel[] = entry.models.map((modelId) => buildModel(entry, modelId));
 	for (const spec of variantSpecs.values()) {
 		if (spec.providerId !== entry.id) continue;
 		const base = models.find((model) => model.id === spec.baseModelId);
 		if (!base) continue;
 		models.push({
-			...(base as Model<"openai-completions">),
+			...base,
 			id: spec.id,
 			name: spec.id,
-			samplingParams: spec.samplingParams,
+			samplingParams: variantSamplingParams(base.api, spec),
 		});
+	}
+	// 始终挂 completions：空清单供应商（allowEmptyModels）没有模型，但 createProvider
+	// 拒绝空 api map；多挂一份未用到的适配器没有副作用。
+	const apis: Partial<Record<ModelApi, ProviderStreams>> = { "openai-completions": buildApi() };
+	for (const model of models) {
+		if (model.api === "openai-responses") apis["openai-responses"] ??= buildResponsesApi();
+	}
+	for (const modelId of entry.models) {
+		if (modelApiOf(entry, modelId) === "openai-responses") {
+			console.log(
+				`[provider] ${entry.id}/${modelId} 协议=openai-responses（原生 tool_search 追加，顶层 tools 不变）`,
+			);
+		}
 	}
 	return createProvider({
 		id: entry.id,
@@ -621,7 +811,7 @@ function buildProvider(entry: ProviderEntry): Provider {
 		// 每次解析都读 env：换 key 不用重启，也永远不会把值写进配置
 		auth: { apiKey: envApiKeyAuth(`${entry.name} API key`, [entry.keyEnv]) },
 		models,
-		api: buildApi(),
+		api: apis,
 	});
 }
 
@@ -1873,6 +2063,8 @@ export interface ProviderInput {
 	modelMeta?: unknown;
 	/** 每模型思考档（不传 = 保留旧值） */
 	modelThinkingLevels?: unknown;
+	/** 每模型线协议（不传 = 保留旧值） */
+	modelApis?: unknown;
 	/** 允许空模型清单（新 UI 先建供应商、再逐个加模型；旧客户端不传 = 维持原校验） */
 	allowEmptyModels?: boolean;
 }
@@ -1890,6 +2082,8 @@ function detailOf(entry: ProviderEntry): ProviderDetail {
 		modelThinkingLevels: Object.fromEntries(
 			entry.models.map((modelId) => [modelId, thinkingLevelsFor(entry.id, modelId)]),
 		),
+		// 稀疏回显：让用户不翻 providers.json 也能看到哪个模型走哪种协议
+		modelApis: { ...(entry.modelApis ?? {}) },
 	};
 }
 
@@ -2131,6 +2325,7 @@ export async function saveProvider(input: ProviderInput): Promise<ProviderResult
 				modelThinkingLevels: Object.fromEntries(
 					testModels.map((modelId) => [modelId, [...DEFAULT_THINKING_LEVELS]]),
 				),
+				modelApis: {},
 			},
 			message: "钥匙已就位（变量有值且模型清单可访问；不代表模型一定可用）",
 		};
@@ -2164,6 +2359,13 @@ export async function saveProvider(input: ProviderInput): Promise<ProviderResult
 	if (meta === null) {
 		return bad("bad_model_meta", "modelMeta 必须是 { modelId: { contextWindow, maxTokens } }");
 	}
+	const apis = modelApisInput(input.modelApis, models);
+	if (apis === null) {
+		return bad(
+			"bad_model_apis",
+			'modelApis 必须是 { modelId: "openai-completions" | "openai-responses" }',
+		);
+	}
 	const keptLevels =
 		levels ??
 		Object.fromEntries(
@@ -2174,6 +2376,11 @@ export async function saveProvider(input: ProviderInput): Promise<ProviderResult
 		Object.fromEntries(
 			Object.entries(existing?.modelMeta ?? {}).filter(([modelId]) => models.includes(modelId)),
 		);
+	const keptApis =
+		apis ??
+		Object.fromEntries(
+			Object.entries(existing?.modelApis ?? {}).filter(([modelId]) => models.includes(modelId)),
+		);
 	const entry: ProviderEntry = {
 		id,
 		name,
@@ -2182,6 +2389,7 @@ export async function saveProvider(input: ProviderInput): Promise<ProviderResult
 		models,
 		...(Object.keys(keptMeta).length > 0 ? { modelMeta: keptMeta } : {}),
 		...(Object.keys(keptLevels).length > 0 ? { modelThinkingLevels: keptLevels } : {}),
+		...(Object.keys(keptApis).length > 0 ? { modelApis: keptApis } : {}),
 		createdAt: existing?.createdAt ?? new Date().toISOString(),
 	};
 	const providers = existing

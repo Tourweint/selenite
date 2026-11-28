@@ -1590,6 +1590,7 @@ app.post("/api/v1/agent/providers", async (c) => {
     test: body.test === true,
     modelMeta: body.modelMeta,
     modelThinkingLevels: body.modelThinkingLevels,
+    modelApis: body.modelApis,
     allowEmptyModels: body.allowEmptyModels === true,
   });
   if (!result.ok) return c.json({ error: result.error, message: result.message }, result.status);

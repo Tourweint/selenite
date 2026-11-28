@@ -47,7 +47,7 @@ ts/
 ├── packages/memory/     记忆四层：存储 / 抽取 / 巩固 / 召回 + 引擎装配
 ├── apps/server/         Hono + SSE，持有 LLM key，装配 Harness
 │   ├── src/agent.ts     ★ 从这里看：Harness / 会话 / 流 / 提醒
-│   ├── src/provider.ts  模型接入（百炼 OpenAI 兼容 / faux）
+│   ├── src/provider.ts  模型接入（按模型选 openai-completions / openai-responses；faux）
 │   ├── src/tools.ts     remember / recall / set_reminder
 │   ├── src/reminder.ts  定时提醒任务（sleepUntil）
 │   └── web/             界面：HTML/CSS/JS，服务同源发出，无构建步骤

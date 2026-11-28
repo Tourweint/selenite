@@ -15,6 +15,7 @@
     "http": "tsx scripts/http-probe.ts",
     "memory-bank": "tsx scripts/memory-bank-probe.ts",
     "providers": "tsx scripts/providers-probe.ts",
+    "responses": "tsx scripts/responses-probe.ts",
     "settings": "tsx scripts/settings-probe.ts",
     "flags-cascade": "tsx scripts/flags-cascade-probe.ts",
     "skills": "tsx scripts/skills-probe.ts",

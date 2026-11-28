@@ -26,6 +26,7 @@ const {
 	providerCatalog,
 	removeProvider,
 	saveProvider,
+	setProviderSecret,
 	setRuntimeModel,
 	setRuntimeThinking,
 } = await import("./provider.ts");
@@ -300,6 +301,296 @@ test("重启（注册表重建）后目录内模型的派生变体可直接解�
 			else process.env[key] = value;
 		}
 		rmSync(restartDir, { recursive: true, force: true });
+	}
+});
+
+/**
+ * 2026-11-27 Responses 路线：modelApis 缺省 / 显式 / 非法值 / PUT 往返。
+ *
+ * 口径：缺省 openai-completions 不落盘；显式值（含显式 completions）保留；
+ * 非法协议名与不在 models[] 里的键过滤掉，不让整份配置读不了。
+ */
+test("modelApis：缺省不落盘、显式保留、非法值过滤、PUT 密钥往返不丢（2026-11-27）", async () => {
+	const saved = await saveProvider({
+		id: "mix",
+		name: "Mix",
+		baseUrl: "http://127.0.0.1:9/v1",
+		keyEnv: "MIX_KEY",
+		models: ["chat", "resp"],
+		modelApis: {
+			resp: "openai-responses",
+			chat: "openai-completions",
+			bogus: "openai-telepathy",
+			ghost: "openai-responses",
+		},
+	});
+	assert.equal(saved.ok, true);
+	if (!saved.ok) return;
+	// bogus / ghost 都不在 models[] 里 → 丢弃（非法协议名的回退由下一条用例覆盖）
+	assert.deepEqual(saved.provider.modelApis, {
+		chat: "openai-completions",
+		resp: "openai-responses",
+	});
+	const raw = JSON.parse(readFileSync(providersPath, "utf8")) as {
+		providers: { id: string; modelApis?: Record<string, string> }[];
+	};
+	assert.deepEqual(raw.providers.find((item) => item.id === "mix")?.modelApis, {
+		chat: "openai-completions",
+		resp: "openai-responses",
+	});
+
+	// 缺省 = 不写进文件，投影里是空对象（稀疏，与 modelMeta 同口径）
+	const plain = await saveProvider({
+		id: "plain-api",
+		name: "Plain",
+		baseUrl: "http://127.0.0.1:9/v1",
+		keyEnv: "PLAIN_KEY",
+		models: ["p1"],
+	});
+	assert.equal(plain.ok, true);
+	if (!plain.ok) return;
+	assert.deepEqual(plain.provider.modelApis, {});
+	const rawAfter = JSON.parse(readFileSync(providersPath, "utf8")) as {
+		providers: { id: string; modelApis?: Record<string, string> }[];
+	};
+	assert.equal(rawAfter.providers.find((item) => item.id === "plain-api")?.modelApis, undefined);
+
+	// 非对象 → 400；不传 modelApis = 保留旧值并按清单裁剪
+	const badInput = await saveProvider({
+		id: "mix",
+		previousId: "mix",
+		name: "Mix",
+		baseUrl: "http://127.0.0.1:9/v1",
+		keyEnv: "MIX_KEY",
+		models: ["chat", "resp"],
+		modelApis: ["openai-responses"],
+	});
+	assert.equal(badInput.ok, false);
+	if (!badInput.ok) assert.equal(badInput.error, "bad_model_apis");
+
+	const kept = await saveProvider({
+		id: "mix",
+		previousId: "mix",
+		name: "Mix",
+		baseUrl: "http://127.0.0.1:9/v1",
+		keyEnv: "MIX_KEY",
+		models: ["chat", "resp"],
+	});
+	assert.equal(kept.ok, true);
+	if (!kept.ok) return;
+	assert.deepEqual(kept.provider.modelApis, {
+		chat: "openai-completions",
+		resp: "openai-responses",
+	});
+
+	// PUT 密钥（会整份重写 providers.json）必须保留 modelApis
+	const keysPath = join(dir, "provider-keys.json");
+	const previousKeysPath = process.env.PROVIDER_KEYS_PATH;
+	process.env.PROVIDER_KEYS_PATH = keysPath;
+	try {
+		const secret = setProviderSecret("mix", "sk-test-not-a-real-key");
+		assert.equal(secret.ok, true);
+	} finally {
+		if (previousKeysPath === undefined) delete process.env.PROVIDER_KEYS_PATH;
+		else process.env.PROVIDER_KEYS_PATH = previousKeysPath;
+	}
+	const afterSecret = providerCatalog().providers.find((item) => item.id === "mix");
+	assert.deepEqual(afterSecret?.modelApis, {
+		chat: "openai-completions",
+		resp: "openai-responses",
+	});
+	const secretRaw = JSON.parse(readFileSync(providersPath, "utf8")) as {
+		providers: { id: string; modelApis?: Record<string, string> }[];
+	};
+	assert.deepEqual(secretRaw.providers.find((item) => item.id === "mix")?.modelApis, {
+		chat: "openai-completions",
+		resp: "openai-responses",
+	});
+
+	// 模型被移出清单 → 对应协议条目跟着裁掉
+	const pruned = await saveProvider({
+		id: "mix",
+		previousId: "mix",
+		name: "Mix",
+		baseUrl: "http://127.0.0.1:9/v1",
+		keyEnv: "MIX_KEY",
+		models: ["chat"],
+	});
+	assert.equal(pruned.ok, true);
+	if (!pruned.ok) return;
+	assert.deepEqual(pruned.provider.modelApis, { chat: "openai-completions" });
+
+	removeProvider("mix");
+	removeProvider("plain-api");
+});
+
+/**
+ * 2026-11-27：读文件的非法协议名回退缺省；buildModel 按模型选协议，
+ * 且 provider 按 model.api 分发到真的适配器（抓 fetch 的 URL 验）。
+ * 用带 query 的独立模块实例，避免污染本文件其它用例的 faux 单例。
+ */
+test("modelApis 装配：Responses 模型带 compat，变体继承，分发到 /responses（2026-11-27）", async () => {
+	const apiDir = mkdtempSync(join(tmpdir(), "lifediary-model-apis-"));
+	const apiProviders = join(apiDir, "providers.json");
+	const apiRuntime = join(apiDir, "runtime.json");
+	writeFileSync(
+		apiProviders,
+		`${JSON.stringify({
+			schemaVersion: 1,
+			providers: [
+				{
+					id: "mix",
+					name: "Mix",
+					baseUrl: "http://127.0.0.1:9/v1",
+					keyEnv: "MIX_KEY",
+					models: ["resp", "chat"],
+					// bad 非法 → 回退缺省；ghost 不在清单 → 丢弃
+					modelApis: {
+						resp: "openai-responses",
+						chat: "openai-completions",
+						bad: "responses-native",
+						ghost: "openai-responses",
+					},
+					createdAt: "2026-11-27T00:00:00.000Z",
+				},
+				{
+					id: "plain",
+					name: "Plain",
+					baseUrl: "http://127.0.0.1:9/v1",
+					keyEnv: "PLAIN_KEY",
+					models: ["p1"],
+					createdAt: "2026-11-27T00:00:00.000Z",
+				},
+				{
+					// 空清单供应商（allowEmptyModels 的建档中间态）：createProvider 不接受空 api map
+					id: "empty",
+					name: "Empty",
+					baseUrl: "http://127.0.0.1:9/v1",
+					keyEnv: "EMPTY_KEY",
+					models: [],
+					createdAt: "2026-11-27T00:00:00.000Z",
+				},
+			],
+		})}\n`,
+	);
+
+	const envKeys = [
+		"LLM_PROVIDER",
+		"LLM_API_KEY",
+		"PROVIDERS_CONFIG",
+		"PROVIDERS_PATH",
+		"MODEL_RUNTIME_PATH",
+		"MODEL_VARIANT_PRESEEDED",
+		"MIX_KEY",
+	] as const;
+	const saved = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+	try {
+		process.env.LLM_PROVIDER = "";
+		process.env.LLM_API_KEY = "";
+		process.env.PROVIDERS_CONFIG = "true";
+		process.env.PROVIDERS_PATH = apiProviders;
+		process.env.MODEL_RUNTIME_PATH = apiRuntime;
+		process.env.MODEL_VARIANT_PRESEEDED = "true";
+		process.env.MIX_KEY = "probe-key";
+		const fresh = await import(`./provider.ts?modelApis=${Date.now()}`);
+		const catalog = fresh.providerCatalog();
+		assert.deepEqual(catalog.providers.find((item: { id: string }) => item.id === "mix")?.modelApis, {
+			chat: "openai-completions",
+			resp: "openai-responses",
+		});
+		assert.deepEqual(catalog.providers.find((item: { id: string }) => item.id === "plain")?.modelApis, {});
+
+		const models = fresh.currentModels();
+		assert.equal(models.getModel("empty", "none"), undefined, "空清单供应商也能装配（不抛）");
+		const resp = models.getModel("mix", "resp") as
+			| { api?: string; compat?: Record<string, unknown> }
+			| undefined;
+		assert.equal(resp?.api, "openai-responses");
+		assert.deepEqual(resp?.compat, {
+			supportsToolSearch: true,
+			supportsMidConvoSystemMessages: true,
+		});
+		const chat = models.getModel("mix", "chat") as
+			| { api?: string; compat?: Record<string, unknown> }
+			| undefined;
+		assert.equal(chat?.api, "openai-completions");
+		assert.equal(chat?.compat, undefined, "completions 模型不额外设 compat");
+		const plainModel = models.getModel("plain", "p1") as { api?: string } | undefined;
+		assert.equal(plainModel?.api, "openai-completions", "旧文件缺省 = completions");
+
+		// 思考变体从基座浅拷贝：api / compat 必须一起带过去
+		const variant = models.getModel("mix", "resp#think-off") as
+			| { api?: string; compat?: Record<string, unknown>; samplingParams?: Record<string, unknown> }
+			| undefined;
+		assert.equal(variant?.api, "openai-responses");
+		assert.deepEqual(variant?.compat, {
+			supportsToolSearch: true,
+			supportsMidConvoSystemMessages: true,
+		});
+		// Responses 不认 completions 形状的 samplingParams（实测 OpenCode 对 enable_thinking 400）
+		assert.deepEqual(variant?.samplingParams, { model: "resp" }, "off 变体不送 reasoning/enable_thinking");
+		const lowVariant = models.getModel("mix", "resp#think-low") as
+			| { samplingParams?: Record<string, unknown> }
+			| undefined;
+		assert.deepEqual(lowVariant?.samplingParams, {
+			model: "resp",
+			reasoning: { effort: "low" },
+		});
+		const chatVariant = models.getModel("mix", "chat#think-off") as
+			| { samplingParams?: Record<string, unknown> }
+			| undefined;
+		assert.deepEqual(
+			chatVariant?.samplingParams,
+			{ model: "chat", enable_thinking: false },
+			"Completions 变体保持原形状",
+		);
+		// 任务变体：enable_thinking→reasoning.effort、max_tokens→max_output_tokens，
+		// response_format 不搬到 Responses
+		const taskRef = fresh.taskModelRef({
+			temperature: 0.2,
+			maxTokens: 500,
+			responseFormat: { type: "json_object" },
+		});
+		assert.equal(taskRef.provider, "mix");
+		const taskVariant = models.getModel(taskRef.provider, taskRef.modelId) as
+			| { samplingParams?: Record<string, unknown> }
+			| undefined;
+		assert.deepEqual(taskVariant?.samplingParams, {
+			model: "resp",
+			temperature: 0.2,
+			reasoning: { effort: "high" },
+			max_output_tokens: 500,
+		});
+
+		// 分发验证：同一供应商下两条协议各打各的端点（fetch 只抓 URL 就中止）
+		const urls: string[] = [];
+		const fetchStub = (async (input: unknown) => {
+			urls.push(String(input));
+			throw new Error("probe-stop");
+		}) as unknown as typeof fetch;
+		const run = async (model: Parameters<typeof models.streamSimple>[0]) => {
+			const stream = models.streamSimple(
+				model,
+				{ messages: [{ role: "user", content: "hi", timestamp: 0 }] },
+				{ fetch: fetchStub, maxRetries: 0, reasoning: "off" },
+			);
+			for await (const event of stream) void event;
+		};
+		await run(models.getModel("mix", "resp")!);
+		await run(models.getModel("mix", "chat")!);
+		assert.equal(urls.length, 2, `两次请求都应到达 fetch：${urls.join(", ")}`);
+		assert.ok(urls[0]?.endsWith("/responses"), `Responses 模型打到 /responses：${urls[0]}`);
+		assert.ok(
+			urls[1]?.endsWith("/chat/completions"),
+			`Completions 模型打到 /chat/completions：${urls[1]}`,
+		);
+	} finally {
+		for (const key of envKeys) {
+			const value = saved[key];
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+		rmSync(apiDir, { recursive: true, force: true });
 	}
 });
 

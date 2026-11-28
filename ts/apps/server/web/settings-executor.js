@@ -936,12 +936,16 @@ function readDoctorCache() {
     const raw = localStorage.getItem(DOCTOR_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!parsed || !Array.isArray(parsed.results) || parsed.results.length === 0) {
-      return null;
-    }
+    if (!parsed || !Array.isArray(parsed.results)) return null;
+    // 2026-11-27：旧进程可能回过含 pool 的结果；池不是 CLI，读缓存时直接剔掉，
+    // 免得旧数据把「无需 CLI」渲染成未知状态。
+    const results = parsed.results.filter(
+      (entry) => entry && typeof entry.id === "string" && entry.id !== "pool",
+    );
+    if (results.length === 0) return null;
     return {
       checkedAt: Number(parsed.checkedAt) || 0,
-      results: parsed.results,
+      results,
     };
   } catch {
     // 坏值 / 隐私模式禁用存储：当作没有上次结果，不影响本次检测。

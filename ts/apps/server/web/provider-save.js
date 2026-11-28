@@ -203,6 +203,7 @@ async function saveProviderFlow() {
         models: [],
         modelMeta: {},
         modelThinkingLevels: {},
+        modelApis: {},
         modelsUrl: "1",
       });
       if (pulled.response.ok) {
@@ -259,6 +260,7 @@ function providerModelPayload(models) {
   const ids = [];
   const modelMeta = {};
   const modelThinkingLevels = {};
+  const modelApis = {};
   for (const model of models || []) {
     if (!model.id) continue;
     ids.push(model.id);
@@ -271,17 +273,29 @@ function providerModelPayload(models) {
     if (Array.isArray(model.thinkingLevels) && model.thinkingLevels.length) {
       modelThinkingLevels[model.id] = [...model.thinkingLevels];
     }
+    // 稀疏：只写显式选 Responses 的（缺省 Chat Completions 不落盘）
+    if (model.api === "openai-responses") modelApis[model.id] = "openai-responses";
   }
-  return { models: ids, modelMeta, modelThinkingLevels };
+  return { models: ids, modelMeta, modelThinkingLevels, modelApis };
 }
 
 function providerFormValues(editingId) {
   const name = (document.getElementById("pv-name")?.value || "").trim();
   const baseUrl = (document.getElementById("pv-base")?.value || "").trim();
-  const { models, modelMeta, modelThinkingLevels } = providerModelPayload(state.providerModels);
+  const { models, modelMeta, modelThinkingLevels, modelApis } = providerModelPayload(
+    state.providerModels,
+  );
   const keyEnvInput = (document.getElementById("pv-keyenv")?.value || "").trim();
   // 空清单显式允许：先建档（拿 key），再逐个添加并检测模型
-  const base = { name, baseUrl, models, modelMeta, modelThinkingLevels, allowEmptyModels: true };
+  const base = {
+    name,
+    baseUrl,
+    models,
+    modelMeta,
+    modelThinkingLevels,
+    modelApis,
+    allowEmptyModels: true,
+  };
   if (editingId) {
     const provider = providerById(editingId);
     // 编辑时 keyEnv 默认沿用磁盘上的那个；只有退回 env 形态才读手输框

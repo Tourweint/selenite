@@ -260,7 +260,7 @@ function fillProviderForm(host, provider, template) {
   setProviderHint(host, "", false);
 }
 
-/** 从服务端投影 / 模板重建模型草稿（上下文与档位缺省 = 服务端缺省） */
+/** 从服务端投影 / 模板重建模型草稿（上下文、档位与协议缺省 = 服务端缺省） */
 function hydrateProviderModels(provider, template, plan) {
   const ids = provider
     ? [...(provider.models || [])]
@@ -273,8 +273,14 @@ function hydrateProviderModels(provider, template, plan) {
     const meta = (provider && provider.modelMeta && provider.modelMeta[id]) || {};
     const levels =
       provider && provider.modelThinkingLevels ? provider.modelThinkingLevels[id] : null;
+    // 稀疏 modelApis：只有显式配成 Responses 的模型才不是缺省 Chat Completions
+    const api =
+      provider && provider.modelApis && provider.modelApis[id] === "openai-responses"
+        ? "openai-responses"
+        : "openai-completions";
     return {
       id,
+      api,
       contextWindow: Number.isFinite(meta.contextWindow) ? meta.contextWindow : null,
       maxTokens: Number.isFinite(meta.maxTokens) ? meta.maxTokens : null,
       thinkingLevels: Array.isArray(levels) && levels.length ? [...levels] : null,
@@ -324,13 +330,26 @@ function renderProviderModelList(host) {
     const contextText = formatTokenCount(model.contextWindow ?? DEFAULT_CONTEXT_WINDOW);
     const outputText = formatTokenCount(model.maxTokens ?? DEFAULT_MAX_TOKENS);
     metaLine.textContent = `${contextText} · ${outputText}`;
+    const isResponses = model.api === "openai-responses";
+    if (isResponses) metaLine.classList.add("is-with-protocol");
     metaLine.title = [
       `上下文 ${contextText}`,
       `输出 ${outputText}`,
       `思考 ${effectiveThinkingLevels(model)
         .map((level) => THINKING_LABELS[level] || level)
         .join("/")}`,
+      ...(isResponses
+        ? ["协议 Responses：原生延迟加载工具；上游不支持 /responses 时对话会直接报错"]
+        : []),
     ].join(" · ");
+    if (isResponses) {
+      // 只加小标记；完整说明在 title，不写解释文字
+      const badge = document.createElement("span");
+      badge.className = "svc-model-badge";
+      badge.textContent = "Responses";
+      badge.title = "接口协议：Responses（原生延迟加载工具；上游不支持 /responses 时对话会直接报错）";
+      metaLine.append(" · ", badge);
+    }
     main.append(idLine, metaLine);
 
     const edit = document.createElement("button");
@@ -375,7 +394,14 @@ function openProviderModelDialog(host, index) {
   const editing = Number.isInteger(index) && index >= 0;
   const model = editing
     ? { ...state.providerModels[index] }
-    : { id: "", contextWindow: null, maxTokens: null, thinkingLevels: null };
+    : {
+        id: "",
+        api: "openai-completions",
+        contextWindow: null,
+        maxTokens: null,
+        thinkingLevels: null,
+      };
+  const apiOf = (item) => (item.api === "openai-responses" ? "openai-responses" : "openai-completions");
   const { provider } = currentProviderFormTarget();
   const levelsFor = effectiveThinkingLevels(model);
 
@@ -415,6 +441,20 @@ function openProviderModelDialog(host, index) {
           ).join("")}
         </div>
       </div>
+      <div class="modal-field">
+        <span>接口协议</span>
+        <div class="pm-levels">
+          <label class="pm-level-opt">
+            <input class="pm-api" type="radio" name="pm-api" value="openai-completions"${apiOf(model) === "openai-completions" ? " checked" : ""} />
+            <span>Chat Completions</span>
+          </label>
+          <label class="pm-level-opt" title="原生延迟加载工具；上游不支持 /responses 时对话会直接报错">
+            <input class="pm-api" type="radio" name="pm-api" value="openai-responses"${apiOf(model) === "openai-responses" ? " checked" : ""} />
+            <span>Responses</span>
+          </label>
+        </div>
+        <p class="modal-hint">只有上游支持 Responses 时才选；不确定就保持默认，选错会在对话时直接报错</p>
+      </div>
       <p class="modal-hint" id="pm-hint"></p>
       <div class="modal-actions">
         <button class="ghost" type="button" data-modal-cancel>取消</button>
@@ -427,6 +467,7 @@ function openProviderModelDialog(host, index) {
     const ctxInput = body.querySelector("#pm-ctx");
     const maxInput = body.querySelector("#pm-max");
     const levelBoxes = [...body.querySelectorAll(".pm-level")];
+    const apiBoxes = [...body.querySelectorAll(".pm-api")];
     const detect = body.querySelector("#pm-detect");
     const save = body.querySelector("#pm-save");
 
@@ -512,7 +553,15 @@ function openProviderModelDialog(host, index) {
         setModalHint(hint, "至少选一个思考档（不想思考就只留「关」）");
         return;
       }
-      const next = { id: modelId, contextWindow, maxTokens, thinkingLevels };
+      const next = {
+        id: modelId,
+        api: apiBoxes.some((box) => box.checked && box.value === "openai-responses")
+          ? "openai-responses"
+          : "openai-completions",
+        contextWindow,
+        maxTokens,
+        thinkingLevels,
+      };
       if (editing) state.providerModels[index] = next;
       else state.providerModels.push(next);
       renderProviderModelList(host);

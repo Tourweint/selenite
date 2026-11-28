@@ -239,6 +239,14 @@
   font-size: 11px; color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
+/* 显式 Responses 的模型：行尾多一个小标记（2026-11-27）；放开定宽免得被裁掉 */
+.svc-model-meta.is-with-protocol { width: auto; max-width: 160px; }
+.svc-model-badge {
+  display: inline-block; padding: 0 4px;
+  border: 1px solid var(--outline); border-radius: 4px;
+  font-size: 10px; line-height: 14px; color: var(--text-3);
+  vertical-align: 1px;
+}
 @media (max-width: 719px) {
   .svc-model-main { flex-direction: column; align-items: flex-start; gap: 2px; }
   .svc-model-meta { width: auto; text-align: left; }
