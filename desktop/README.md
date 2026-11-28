@@ -68,8 +68,8 @@ put_IsGeneralAutofillEnabled`）。不关的话 WebView2 会把页面里输入�
 
 `build.ps1` 会自动先跑这一步，手工构建/开发才需要自己跑。
 
-上游缺口：[egoist/mygo#2407](https://github.com/egoist/mygo/issues/2407)（建议加
-`PageOptions.Autofill`）；上游支持后按新版本升级 mygo、去掉补丁。
+上游已修：[egoist/mygo#2408](https://github.com/egoist/mygo/pull/2408)（2026-11-27 合并）把 Windows
+改成默认关闭，但修复不在 v0.10.0 里（最新 release 仍是 v0.10.0）；等下一个 tag 出来再升 mygo、删补丁。
 
 ## 出 exe
 
