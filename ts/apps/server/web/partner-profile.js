@@ -566,6 +566,13 @@ function pfWireIdentity(root, partnerId, partner, detail, onDirty) {
    原就地编辑（契约折叠 / 目标行 / 项目行 / 岗位三开关 / 能力三折叠）全部搬进弹层；
    卡片本体由 pfWirePersona 统一画。 */
 
+/** 弹层 / 右栏就地共用（2026-11-28）：这几个编辑器原来只在弹层里，
+    现在点条目直接画进右栏；callback 与保存逻辑一个字没改。 */
+function pfOpenInto(host, title, builder, options) {
+  if (host) builder(host);
+  else openModal(title, builder, options);
+}
+
 /** partner 行字段 PATCH 公共路（接派单 / 结果契约 / 日记执事 / 负责项目共用）。 */
 async function pfPatchPartner(partnerId, patchBody) {
   const response = await request(`/api/v1/partners/${encodeURIComponent(partnerId)}`, {
@@ -575,178 +582,6 @@ async function pfPatchPartner(partnerId, patchBody) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.message || data.error || `HTTP ${response.status}`);
   return data;
-}
-
-/** 岗位契约编辑弹层（原岗位卡的折叠编辑整段搬进来；契约与 SOUL 共用身份版本号）。 */
-function pfOpenContractEditor(partnerId, detail, onChanged) {
-  if (!("contract" in detail)) {
-    toast("岗位契约未启用（PARTNER_CONTRACT=false）");
-    return;
-  }
-  openModal("岗位契约", (body) => {
-    const original = String(detail.contract ?? "");
-    body.innerHTML = `
-      <p class="modal-desc">调岗用：职责 / 决策分级 / 验收标准 / 汇报对象。改完下一轮起用。</p>
-      <div class="pf-fold-tools">
-        <button class="pf-mini" type="button" id="pf-contract-tpl">套用模板</button>
-      </div>
-      <textarea class="pf-contract" id="pf-contract" rows="9" spellcheck="false" aria-label="岗位契约"
-        placeholder="写清管什么、怎么定、怎么验收、向谁汇报">${esc(original)}</textarea>
-      <p class="modal-hint" id="pf-contract-hint"></p>
-      <div class="modal-actions">
-        <button class="ghost" type="button" data-modal-cancel>关闭</button>
-        <button class="ghost" type="button" id="pf-contract-reset" disabled>撤销</button>
-        <button class="modal-primary" type="button" id="pf-contract-save" disabled>保存</button>
-      </div>`;
-    const area = body.querySelector("#pf-contract");
-    const save = body.querySelector("#pf-contract-save");
-    const reset = body.querySelector("#pf-contract-reset");
-    const hint = body.querySelector("#pf-contract-hint");
-    const tpl = body.querySelector("#pf-contract-tpl");
-    let saving = false;
-    const refresh = () => {
-      const dirty = area.value !== original;
-      save.disabled = saving || !dirty;
-      reset.disabled = saving || !dirty;
-      if (tpl) tpl.hidden = Boolean(area.value.trim());
-    };
-    refresh();
-    tpl?.addEventListener("click", () => {
-      area.value = CS_CONTRACT_TEMPLATE;
-      setModalHint(hint, "模板已填好：按四节改成它自己的口径，再保存。", false);
-      refresh();
-    });
-    area.addEventListener("input", () => {
-      setModalHint(hint, "", false);
-      refresh();
-    });
-    reset.addEventListener("click", () => {
-      area.value = original;
-      setModalHint(hint, "", false);
-      refresh();
-    });
-    save.addEventListener("click", async () => {
-      if (saving || area.value === original) return;
-      saving = true;
-      refresh();
-      setModalHint(hint, "保存中…", false);
-      try {
-        const response = await request(`/api/v1/partners/${encodeURIComponent(partnerId)}/contract`, {
-          method: "PUT",
-          body: JSON.stringify({ contract: area.value }),
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          setModalHint(hint, data.message || data.error || `没存成：HTTP ${response.status}`, true);
-          return;
-        }
-        detail.contract = data.contract ?? area.value;
-        detail.contractVersion = data.contractVersion ?? detail.contractVersion;
-        // 快照退役（2026-11-15）：契约刻意不做上一份/回滚（低频慎重、有弹窗确认），只报生效时机
-        setModalHint(hint, "已保存，下一轮起用。", false);
-        toast("岗位契约已保存");
-        saving = false;
-        refresh();
-        if (typeof onChanged === "function") onChanged();
-      } catch (error) {
-        if (error.message !== "forbidden") setModalHint(hint, `没存成：${error.message}`, true);
-        saving = false;
-        refresh();
-      }
-    });
-    body.querySelector("[data-modal-cancel]")?.addEventListener("click", () => closeModal());
-  });
-}
-
-/** 当前目标编辑弹层（2026-11-15 打磨：与岗位契约同一弹层结构——大框 + 撤销/保存 + 关闭）。 */
-function pfOpenGoalEditor(partnerId, current, onChanged, goal) {
-  openModal("当前目标", (body) => {
-    const original = String(current ?? "");
-    // 目标状态（2026-11-25 目标模式）：开关关着时是 null，状态行与按钮都不出
-    let goalState = goal ?? null;
-    body.innerHTML = `
-      <p class="modal-desc">这一阵在奔什么。留空 = 清除；写了他每轮都记得。</p>
-      <textarea class="pf-contract" id="pf-goal" maxlength="1000" spellcheck="false"
-                placeholder="本季度要奔的事">${esc(original)}</textarea>
-      <p class="modal-hint" id="pf-goal-status" hidden></p>
-      <p class="modal-hint" id="pf-goal-hint"></p>
-      <div class="modal-actions">
-        <button class="ghost" type="button" data-modal-cancel>关闭</button>
-        <button class="ghost" type="button" id="pf-goal-action" hidden></button>
-        <button class="ghost" type="button" id="pf-goal-reset" disabled>撤销</button>
-        <button class="modal-primary" type="button" id="pf-goal-save" disabled>保存</button>
-      </div>`;
-    const input = body.querySelector("#pf-goal");
-    const save = body.querySelector("#pf-goal-save");
-    const reset = body.querySelector("#pf-goal-reset");
-    const hint = body.querySelector("#pf-goal-hint");
-    body.querySelector("[data-modal-cancel]")?.addEventListener("click", () => closeModal());
-    // 目标模式（2026-11-25）：有状态才出状态行；按钮按状态换文案（开始 / 暂停 / 继续 / 撤销完成）。
-    const statusLine = body.querySelector("#pf-goal-status");
-    const action = body.querySelector("#pf-goal-action");
-    const renderGoalState = () => {
-      const next = goalState ? goalActionFor(goalState) : null;
-      statusLine.hidden = !goalState;
-      statusLine.textContent = goalState ? goalStatusText(goalState) : "";
-      action.hidden = !next;
-      action.textContent = next ? next.label : "";
-    };
-    renderGoalState();
-    action.addEventListener("click", async () => {
-      const next = goalState ? goalActionFor(goalState) : null;
-      if (!next || action.disabled) return;
-      action.disabled = true;
-      setModalHint(hint, "处理中…", false);
-      try {
-        goalState = await postGoalAction(partnerId, next);
-        renderGoalState();
-        setModalHint(hint, "", false);
-        toast(next.toast);
-        if (typeof onChanged === "function") onChanged(original);
-      } catch (error) {
-        if (error.message !== "forbidden") setModalHint(hint, `没做成：${error.message}`, true);
-      } finally {
-        action.disabled = false;
-      }
-    });
-    let saving = false;
-    const refresh = () => {
-      const dirty = input.value !== original;
-      save.disabled = saving || !dirty;
-      reset.disabled = saving || !dirty;
-    };
-    refresh();
-    input.addEventListener("input", () => {
-      setModalHint(hint, "", false);
-      refresh();
-    });
-    reset.addEventListener("click", () => {
-      input.value = original;
-      setModalHint(hint, "", false);
-      refresh();
-    });
-    save.addEventListener("click", async () => {
-      if (save.disabled) return;
-      saving = true;
-      refresh();
-      setModalHint(hint, "保存中…", false);
-      try {
-        const data = await pfPatchPartner(partnerId, { currentGoal: input.value });
-        setModalHint(hint, input.value.trim() ? "已保存，下次对话起生效。" : "已清除目标。", false);
-        toast("当前目标已更新");
-        saving = false;
-        // 目标模式（2026-11-25）：PATCH 回显最新状态（清除目标后 = null，状态行随之收起）
-        goalState = data.goal ?? null;
-        renderGoalState();
-        if (typeof onChanged === "function") onChanged(data.partner?.currentGoal ?? input.value);
-      } catch (error) {
-        if (error.message !== "forbidden") setModalHint(hint, `没存成：${error.message}`, true);
-        saving = false;
-      } finally {
-        refresh();
-      }
-    });
-  });
 }
 
 /* ── 注入预览（2026-11-15 人设页打磨）────────────────────── */
@@ -858,8 +693,8 @@ function pfDisciplineRedMarkup(redLine) {
 }
 
 /** 纪律逐节编辑弹层：七个行为节 + 主人数据红线（只读）同在一列，整体交给弹层滚。 */
-function pfOpenDisciplineEditor(partnerId, onChanged) {
-  openModal("纪律", (body) => {
+function pfOpenDisciplineEditor(partnerId, onChanged, host) {
+  pfOpenInto(host, "纪律", (body) => {
     body.innerHTML = `
       <div id="pf-discipline-loading" class="modal-hint">读取中…</div>
       <div id="pf-discipline-editor" hidden>
@@ -1181,8 +1016,8 @@ function pfOpenInjectionViewer(partnerId, kind, onChanged) {
  * 所以从人设页给一个入口。请求的系统提示词 / 消息 / 用量由上下文页按 id 读——
  * 深链 `#/settings/context?chat=&label=`，与普通会话同一条只读链路。
  */
-function pfOpenGreetingRecord(partnerId) {
-  openModal("一次性请求 · 开场问候", (body) => {
+function pfOpenGreetingRecord(partnerId, host) {
+  pfOpenInto(host, "一次性请求 · 开场问候", (body) => {
     body.innerHTML = `
       <p class="modal-desc">这不在每轮注入里：新建执事后第一次打开专线时，服务端会另起一条隐藏会话，用「人设正文 + 问候要求」跑一次模型，再把结果写回正式会话。这次请求不在侧栏，也不在上下文页的会话列表里；这里给你它的入口。</p>
       <p class="modal-desc">它像定时任务到点让助手自己跑一轮：服务端替助手发起，不是你说了什么。首条请求的前缀从没被缓存过（和正式会话的缓存互不影响），第一次打开会多等一会儿；整条请求只跑这一次。</p>
@@ -1238,13 +1073,13 @@ function pfOpenGreetingRecord(partnerId) {
 }
 
 /** 负责项目弹层（2026-11-15 多挂载：单选下拉改勾选清单；PARTNER_PROJECT_MEMORY 关时卡片不渲染）。 */
-async function pfOpenProjectEditor(partnerId, partner, onChanged) {
+async function pfOpenProjectEditor(partnerId, partner, onChanged, host) {
   if (!("projectIds" in partner)) {
     toast("项目记忆未启用（PARTNER_PROJECT_MEMORY=false）");
     return;
   }
   const attached = Array.isArray(partner.projectIds) ? partner.projectIds : [];
-  openModal("负责项目", async (body) => {
+  pfOpenInto(host, "负责项目", async (body) => {
     body.innerHTML = `
       <p class="modal-desc">挂上项目只影响记忆，不限定他能改哪些目录：①他每轮固定收到一行「你负责的项目：…」（和纪律一样，100% 每句话都带）；②这些项目的记忆进召回池，按你这轮说的话打分，够相关的才浮出；往项目记忆里写也只写进挂上的这些项目。执事自己的私人记忆照旧。</p>
       <p class="modal-hint">总管 / 执事对所有已登记的工作区 / 项目本来就能读写（文件边界是登记根并集）；派出去的 worker 才由单子绑定的项目限定，一个单子只在一个项目里动。</p>
@@ -1359,8 +1194,8 @@ function pfProjectNamesOf(partner, projects) {
 }
 
 /** 备选模型弹层（原能力卡的备选链折叠搬进来；编辑器 mountChainEditor 原样复用）。 */
-function pfOpenChainModal(partnerId, detail, onChanged) {
-  openModal(
+function pfOpenChainModal(partnerId, detail, onChanged, host) {
+  pfOpenInto(host, 
     "备选模型",
     (body) => {
     body.innerHTML = `
@@ -1442,10 +1277,10 @@ async function pfLoadGlobalSkills(partnerId) {
 }
 
 /** 定时任务弹层：整理记忆 + 这个人的 routines / reminders（清单与编辑器两页共用）。 */
-async function pfOpenRoutinesModal(partnerId, onChanged) {
+async function pfOpenRoutinesModal(partnerId, onChanged, host) {
   let nightly = await pfLoadMemoryNightly();
 
-  openModal(
+  pfOpenInto(host, 
     "定时任务",
     (body) => {
       body.innerHTML = `
@@ -1518,7 +1353,7 @@ async function pfOpenRoutinesModal(partnerId, onChanged) {
               },
             },
             () => {
-              void pfOpenRoutinesModal(partnerId, onChanged);
+              void pfOpenRoutinesModal(partnerId, onChanged, host);
             },
           );
         };
@@ -1561,7 +1396,7 @@ async function pfOpenRoutinesModal(partnerId, onChanged) {
 
       ptWireRoutineForm(body, partnerId, listBox, {
         // 编辑器换掉了当前弹层：保存/删完后重新打开这张任务清单，卡片计数也一并刷新。
-        onChanged: () => void pfOpenRoutinesModal(partnerId, onChanged),
+        onChanged: () => void pfOpenRoutinesModal(partnerId, onChanged, host),
       });
       const render = () =>
         ptRenderRoutineList(listBox, partnerId, {
@@ -1570,7 +1405,7 @@ async function pfOpenRoutinesModal(partnerId, onChanged) {
             if (countTag) countTag.textContent = `${count} 条`;
             report(count);
           },
-          onChanged: () => void pfOpenRoutinesModal(partnerId, onChanged),
+          onChanged: () => void pfOpenRoutinesModal(partnerId, onChanged, host),
         });
       void render();
       body.querySelector("[data-modal-cancel]")?.addEventListener("click", () => closeModal());
@@ -1915,83 +1750,6 @@ async function pfPrefetchCardSummaries(partnerId, partner, apply) {
   });
 }
 
-/* ── ①·五 人格模块：预设 / 开关 / 静态内容 ───────────────────── */
-
-/**
- * 静态模块编辑弹层：复用 modal-field / modal-input / pt-ta 这套现成样式（与人设编辑窗同族）。
- * 字段上限来自 PF_PERSONA_EDITORS（与 shared 的 limits 对齐），前端先拦一道，服务端仍全量复核。
- */
-function pfOpenPersonaEditor(partnerId, persona, moduleKey, onSaved) {
-  const editor = PF_PERSONA_EDITORS[moduleKey];
-  if (!editor) return;
-  const current = persona.contents?.[moduleKey] || {};
-  openModal(
-    `人格 · ${editor.title}`,
-    (body) => {
-      body.innerHTML = `
-        <p class="modal-desc">${esc(editor.desc)}</p>
-        <div class="pf-edit-grid">
-          ${editor.fields.map((field) => pfPersonaFieldMarkup(field, current)).join("")}
-        </div>
-        <p class="modal-hint" id="pf-edit-hint"></p>
-        <div class="modal-actions">
-          <button class="ghost" type="button" data-modal-cancel>取消</button>
-          <button class="modal-primary" id="pf-edit-save" type="button">保存</button>
-        </div>`;
-
-      const hint = body.querySelector("#pf-edit-hint");
-      const save = body.querySelector("#pf-edit-save");
-      body.querySelector("[data-modal-cancel]")?.addEventListener("click", () => closeModal());
-
-      save.addEventListener("click", async () => {
-        if (save.disabled) return;
-        const values = {};
-        for (const field of editor.fields) {
-          const node = body.querySelector(`[data-pf-field="${field.key}"]`);
-          if (!node) continue;
-          const parsed = pfPersonaValue(field, node.value);
-          if (parsed.problem) {
-            hint.textContent = parsed.problem;
-            hint.classList.add("is-error");
-            node.focus();
-            return;
-          }
-          // 空字符串 = 清空该字段（服务端按字段合并，省略的字段不动）。
-          values[field.key] = parsed.value;
-        }
-        save.disabled = true;
-        hint.textContent = "保存中…";
-        hint.classList.remove("is-error");
-        try {
-          const response = await request(`/api/v1/partners/${encodeURIComponent(partnerId)}/persona`, {
-            method: "PUT",
-            body: JSON.stringify({ contents: { [moduleKey]: values } }),
-          });
-          const data = await response.json().catch(() => ({}));
-          if (!response.ok) {
-            hint.textContent = data.message || data.error || `没存成：HTTP ${response.status}`;
-            hint.classList.add("is-error");
-            return;
-          }
-          // 草稿模式（2026-11-16）：这里只存内容。preset / modules 是页面上的未保存草稿，
-          // 不能用服务端回读的旧开关把它们冲掉；底部保存时才一起落库。
-          persona.contents = data.contents || persona.contents;
-          closeModal();
-          onSaved?.(moduleKey, persona.contents?.[moduleKey] || {});
-          toast(`${editor.title}已保存`);
-        } catch (error) {
-          if (error.message === "forbidden") return;
-          hint.textContent = `没存成：${error.message}`;
-          hint.classList.add("is-error");
-        } finally {
-          save.disabled = false;
-        }
-      });
-    },
-    { className: "modal-wide" },
-  );
-}
-
 /* ── ①·五 人格模块 · 活状态（2026-11-15 批2）──────────────────
  *
  * 三行活模块的展示与手改：印象（温度 + 全部条目）、心情（状态 + 原因 + 近况）、
@@ -2151,8 +1909,8 @@ const PF_VOICE_KIND_NAMES = {
 };
 
 /** 人设库弹层：存当前整套 / 应用某份 / 删某份。应用快照不碰 SOUL（服务端保证）。 */
-function pfOpenProfilesModal(partnerId, persona, onChanged) {
-  openModal(
+function pfOpenProfilesModal(partnerId, persona, onChanged, host) {
+  pfOpenInto(host, 
     "人格 · 人设库",
     (body) => {
       body.innerHTML = `
@@ -2276,10 +2034,10 @@ async function pfPutLiving(partnerId, living, hint, onOk) {
 }
 
 /** 印象弹层：温度五档 + 全部条目（可改 / 可删）+ 加一条对主人的印象。 */
-function pfOpenImpressionModal(partnerId, persona, onChanged) {
+function pfOpenImpressionModal(partnerId, persona, onChanged, host) {
   const living = persona.living;
   if (!living) return;
-  openModal(
+  pfOpenInto(host, 
     "人格 · 印象",
     (body) => {
       body.innerHTML = `
@@ -2367,10 +2125,10 @@ function pfOpenImpressionModal(partnerId, persona, onChanged) {
 }
 
 /** 心情弹层：五种枚举 + 原因 + 近况（手改 = manual，规则下次仍可再改）。 */
-function pfOpenMoodModal(partnerId, persona, onChanged) {
+function pfOpenMoodModal(partnerId, persona, onChanged, host) {
   const living = persona.living;
   if (!living) return;
-  openModal("人格 · 心情", (body) => {
+  pfOpenInto(host, "人格 · 心情", (body) => {
     body.innerHTML = `
       <p class="modal-desc">心情只有五种。规则是可见的：被明确致谢 → 愉悦；连续两单失败或中止 → 低落；72 小时没有新单落账 → 平静。手改随时生效，下一次规则事件仍可以再改。</p>
       <label class="modal-field"><span>此刻</span>
@@ -2416,10 +2174,10 @@ function pfOpenMoodModal(partnerId, persona, onChanged) {
 }
 
 /** 内心生活弹层：愿望清单（可改）+ 日记列表（赞 / 删 / 补一条）+ 成长笔记（只读）。 */
-function pfOpenHeartModal(partnerId, persona, onChanged) {
+function pfOpenHeartModal(partnerId, persona, onChanged, host) {
   const living = persona.living;
   if (!living) return;
-  openModal(
+  pfOpenInto(host, 
     "人格 · 内心生活",
     (body) => {
       body.innerHTML = `
@@ -2513,10 +2271,10 @@ function pfOpenHeartModal(partnerId, persona, onChanged) {
   );
 }
 
-function pfOpenLivingEditor(partnerId, persona, kind, onChanged) {
-  if (kind === "impression") pfOpenImpressionModal(partnerId, persona, onChanged);
-  else if (kind === "mood") pfOpenMoodModal(partnerId, persona, onChanged);
-  else if (kind === "heart") pfOpenHeartModal(partnerId, persona, onChanged);
+function pfOpenLivingEditor(partnerId, persona, kind, onChanged, host) {
+  if (kind === "impression") pfOpenImpressionModal(partnerId, persona, onChanged, host);
+  else if (kind === "mood") pfOpenMoodModal(partnerId, persona, onChanged, host);
+  else if (kind === "heart") pfOpenHeartModal(partnerId, persona, onChanged, host);
 }
 
 /** 读插件页的父子锁态（2026-11-16）：人设页只关心 effectiveValue / lockedBy；
@@ -3097,7 +2855,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     nudge: "一天最多一条：在你忙完一轮或周盘点时，挑一条今天相关的事提醒你。要先开着「主动性」才跑得起来；点左边开关会顺手把主动性也打开。",
     profiles: "存整套人格快照（最多 5 份），一键切回。应用快照不会改人设正文。",
     pref: "你写的称呼、输入习惯、说话禁忌，每轮当固定背景带给他。正文在「设置 → 注入 → 偏好」改；这里只切这一位读不读。",
-    discipline: "下面是他现在每轮实际会注入的纪律原文。点开编辑可以逐节改；主人数据红线固定注入，不能覆盖。",
+    discipline: "下面是他现在每轮实际会注入的纪律原文，逐节可改；主人数据红线固定注入，不能覆盖。",
     currentWork: "下面是此刻会注入的原文；没活干时整段不出现。",
     workHistory: "下面是此刻会注入的原文；没干过活时整段不出现。",
     project: "挂上只影响记忆：每轮多一行项目索引，这些项目的记忆进召回池打分。文件边界是全部已登记目录，不靠这个限定。",
@@ -3110,33 +2868,14 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     greeting: "新建执事后第一次打开专线时，服务端另起一条隐藏会话跑一次，不在侧栏也不在会话列表里。首条请求没有缓存可命中。",
   };
 
-  /** 右栏动作按钮：沿用原来卡片上的 data-* 属性，点击仍走同一个委托分支。 */
-  const PANE_ACTIONS = {
-    expression: ["编辑", 'data-pf-card="expression"'],
-    values: ["编辑", 'data-pf-card="values"'],
-    scenario: ["编辑", 'data-pf-card="scenario"'],
-    contract: ["编辑", 'data-pf-card="contract"'],
-    goal: ["设置", 'data-pf-card="goal"'],
-    impression: ["编辑", 'data-pf-card="impression"'],
-    mood: ["编辑", 'data-pf-card="mood"'],
-    heart: ["编辑", 'data-pf-card="heart"'],
-    learning: ["编辑", 'data-pf-card="learning"'],
-    profiles: ["打开", 'data-pf-card="profiles"'],
-    discipline: ["编辑", 'data-pf-view="discipline"'],
-    project: ["挂载", 'data-pf-plain="project"'],
-    chain: ["调整", 'data-pf-plain="chain"'],
-    routines: ["管理", 'data-pf-plain="routines"'],
-    greeting: ["看请求", 'data-pf-view="greeting"'],
-  };
-
   /** 带开关的模块。在办 / 履历的两个 module 位恒为 true、用户不能关，所以不给开关。 */
   const MODULE_SWITCH_KEYS = new Set([
     "expression", "values", "scenario", "contract", "goal",
     "impression", "mood", "heart", "learning", "proactivity", "profiles", "discipline",
   ]);
 
-  /** 需要现拉原文的三项（/injection-preview）。 */
-  const PREVIEW_KEYS = new Set(["discipline", "currentWork", "workHistory"]);
+  /** 需要现拉原文的两项（/injection-preview）。纪律改成右栏直接逐节编辑（2026-11-28）。 */
+  const PREVIEW_KEYS = new Set(["currentWork", "workHistory"]);
 
   const navSwitch = (sw) => {
     const button = document.createElement("button");
@@ -3257,66 +2996,244 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
 
   const emptyLine = (text) => `<p class="pf-pane-empty">${esc(text)}</p>`;
 
-  /** 口吻 / 里子 / 处境：手里有字段就逐行列出（标签 · 值）。 */
-  const staticPreview = (key) => {
-    const editorKey = { expression: "style", values: "values", scenario: "scenario" }[key];
-    if (!editorKey) return "";
-    const conf = PF_PERSONA_EDITORS[editorKey];
-    const data = persona?.contents?.[editorKey] ?? {};
-    const rows = (conf?.fields || [])
-      .map((field) => {
-        const raw = data[field.key];
-        const text = (Array.isArray(raw) ? raw.join("、") : raw == null ? "" : String(raw)).trim();
-        return text && text !== "不限" ? `<div class="pf-read-row"><span>${esc(field.label)}</span><b>${esc(text)}</b></div>` : "";
-      })
-      .filter(Boolean)
+  /* ── 右栏就地编辑（2026-11-28）────────────────────────────────
+     用户口径：这一页不再弹浮起来的小卡片。点条目 = 右栏直接摊开正文，
+     能改的就是表单，底下出「撤销 / 保存」，改完就地落库。
+     输入草稿按条目 key 存在 inlineDrafts 里（切走再回来不丢），保存成功才清。 */
+
+  const INLINE_STATIC = { expression: "style", values: "values", scenario: "scenario" };
+  /** 契约：默认渲染 MD，点「改原文」才摊开编辑。 */
+  let contractEditing = false;
+
+  /** 未保存的就地输入：静态模块存「字段 → 表单原文」，契约 / 目标存 {contract} / {currentGoal}。 */
+  const inlineDrafts = new Map();
+
+  /** 服务端字段值 → 表单原文（行文本、数字、下拉默认「不限」都对齐渲染时的样子）。 */
+  const pfFieldRaw = (field, value) => {
+    if (field.kind === "lines") return Array.isArray(value) ? value.join("\n") : "";
+    if (field.kind === "keywords") return Array.isArray(value) ? value.join("、") : "";
+    if (field.kind === "number") return typeof value === "number" ? String(value) : "";
+    if (field.kind === "select") return typeof value === "string" && value ? value : field.options[0];
+    return value == null ? "" : String(value);
+  };
+
+  /** 表单原文 → 渲染用字段值（只决定 input / textarea 里显示什么）。 */
+  const pfFieldValue = (field, raw) => {
+    if (field.kind === "lines") return String(raw).split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+    if (field.kind === "keywords") return String(raw).split(/[,，、]/).map((item) => item.trim()).filter(Boolean);
+    if (field.kind === "number") {
+      const text = String(raw).trim();
+      const num = Number(text);
+      return text && Number.isFinite(num) ? num : undefined;
+    }
+    return raw;
+  };
+
+  const inlineFieldMarkup = (field, raw) => pfPersonaFieldMarkup(field, { [field.key]: pfFieldValue(field, raw) });
+
+  /** 右栏表单当前值（一律表单原文）：既是草稿快照，也是脏判断的一边。 */
+  const inlineSnapshot = (key) => {
+    if (key === "contract") {
+      const node = paneBody.querySelector("#pf-inline-contract");
+      return { contract: node ? node.value : String(detail.contract ?? "") };
+    }
+    if (key === "goal") {
+      const node = paneBody.querySelector("#pf-inline-goal");
+      return { currentGoal: node ? node.value : String(detail.currentGoal ?? "") };
+    }
+    const raw = {};
+    for (const field of PF_PERSONA_EDITORS[INLINE_STATIC[key]].fields) {
+      const node = paneBody.querySelector(`[data-pf-field="${field.key}"]`);
+      raw[field.key] = node ? node.value : "";
+    }
+    return raw;
+  };
+
+  /** 服务端当前值（同一套表单原文）：草稿脏不脏只跟它比。 */
+  const inlineSaved = (key) => {
+    if (key === "contract") return { contract: String(detail.contract ?? "") };
+    if (key === "goal") return { currentGoal: String(detail.currentGoal ?? "") };
+    const data = persona?.contents?.[INLINE_STATIC[key]] ?? {};
+    const raw = {};
+    for (const field of PF_PERSONA_EDITORS[INLINE_STATIC[key]].fields) raw[field.key] = pfFieldRaw(field, data[field.key]);
+    return raw;
+  };
+
+  const inlineDirty = (key) => JSON.stringify(inlineSnapshot(key)) !== JSON.stringify(inlineSaved(key));
+
+  /** 输入 / 换内容后刷按钮；契约的「套用模板」只在正文空着时露出。 */
+  const syncInlineActions = () => {
+    const box = paneBody.querySelector("[data-pf-inline]");
+    if (!box) return;
+    const dirty = inlineDirty(box.dataset.pfInline);
+    box.querySelectorAll("[data-pf-inline-save], [data-pf-inline-reset]").forEach((button) => {
+      button.disabled = !dirty;
+    });
+    const tpl = box.querySelector("[data-pf-inline-tpl]");
+    const area = box.querySelector("#pf-inline-contract");
+    if (tpl && area) tpl.hidden = Boolean(area.value.trim());
+  };
+
+  const inlineShell = (key, bodyHtml) => `
+    <div class="pf-edit" data-pf-inline="${attr(key)}">
+      ${bodyHtml}
+      <p class="pf-pane-hint" data-pf-inline-hint></p>
+      <div class="pf-pane-actions">
+        <button class="ghost" type="button" data-pf-inline-reset disabled>撤销</button>
+        <button class="modal-primary" type="button" data-pf-inline-save disabled>保存</button>
+      </div>
+    </div>`;
+
+  /** 口吻 / 里子 / 处境：字段表单就地摊开（说明就是字段自己的 hint）。 */
+  const inlineStatic = (key) => {
+    if (!persona) return emptyLine("人格模块总开关关着（PARTNER_PERSONA_MODULES=false）：这里只读，不在页面上改。");
+    const conf = PF_PERSONA_EDITORS[INLINE_STATIC[key]];
+    const data = persona.contents?.[INLINE_STATIC[key]] ?? {};
+    const draft = inlineDrafts.get(key);
+    const fields = conf.fields
+      .map((field) => inlineFieldMarkup(field, draft && field.key in draft ? draft[field.key] : pfFieldRaw(field, data[field.key])))
       .join("");
-    return rows ? `<div class="pf-pane-read">${rows}</div>` : emptyLine("还没填。点「编辑」写三两句就像他了。");
+    const off = persona.modules?.[key] !== true
+      ? `<p class="pf-pane-note">模块关着：这里改了也不会进提示词（左边开关打开才生效）。</p>`
+      : "";
+    return inlineShell(key, `${off}<div class="pf-edit-grid">${fields}</div>`);
   };
 
-  const livingImpression = () => {
-    const living = persona?.living;
-    if (!living) return emptyLine("还没读到印象。");
-    const parts = [
-      `<div class="pf-pane-kv"><span>关系温度</span><b>${esc(living.ownerTier || "生疏")}</b></div>`,
-    ];
-    if (living.tierNote) parts.push(`<p class="pf-pane-sub">最近一次变化：${esc(living.tierNote)}</p>`);
-    const list = Array.isArray(living.impressions) ? living.impressions : [];
-    if (list.length) {
-      parts.push(
-        `<ul class="pf-pane-list">${list
-          .map((entry) => `<li><b>对${esc(entry.subjectName)}</b>${esc(entry.text)}<span class="pf-read-meta">${esc(pfShortTime(entry.at))}</span></li>`)
-          .join("")}</ul>`,
-      );
-    } else {
-      parts.push(emptyLine("还没有印象——相处一阵，结算时会自己长出来。"));
+  /** 岗位契约：原文直接可改（Markdown 照写），空着才给模板。 */
+  const inlineContract = () => {
+    if (!("contract" in detail)) return emptyLine("岗位契约未启用（PARTNER_CONTRACT=false）。");
+    const draft = inlineDrafts.get("contract");
+    const text = draft ? draft.contract : String(detail.contract ?? "");
+    // 有正文时先按 Markdown 渲染（2026-11-27 口径），点「改原文」才摊开编辑。
+    if (!contractEditing && text.trim()) {
+      return `<div class="pf-pane-actions pf-pane-actions-top">
+         <button class="ghost" type="button" data-pf-contract-mode="edit">改原文</button>
+       </div>
+       <div class="pf-md">${renderMarkdown(text)}</div>`;
     }
-    return parts.join("");
+    return inlineShell(
+      "contract",
+      `<div class="pf-pane-actions pf-pane-actions-top">
+         <button class="ghost" type="button" data-pf-inline-tpl${text.trim() ? " hidden" : ""}>套用模板</button>
+         ${text.trim() ? `<button class="ghost" type="button" data-pf-contract-mode="preview">预览</button>` : ""}
+       </div>
+       <textarea class="pf-contract" id="pf-inline-contract" rows="14" spellcheck="false"
+                 aria-label="岗位契约" placeholder="写清管什么、怎么定、怎么验收、向谁汇报">${esc(text)}</textarea>`,
+    );
   };
 
-  const livingMood = () => {
-    const mood = persona?.living?.mood;
-    if (!mood || !String(mood.mood || "").trim() || mood.mood === "平静") {
-      const reason = mood?.reason ? `<p class="pf-pane-sub">${esc(mood.reason)}</p>` : "";
-      return `<div class="pf-pane-kv"><span>此刻</span><b>平静</b></div>${reason}`;
+  /** 当前目标：原文 + 目标模式的状态行与动作。 */
+  const inlineGoal = () => {
+    const draft = inlineDrafts.get("goal");
+    const text = draft ? draft.currentGoal : String(detail.currentGoal ?? "");
+    const goal = detail.goal ?? null;
+    const next = goal ? goalActionFor(goal) : null;
+    const status = goal ? `<p class="pf-pane-sub" data-pf-goal-status>${esc(goalStatusText(goal))}</p>` : "";
+    const action = next ? `<p class="pf-pane-sub"><button class="ghost" type="button" data-pf-goal-action>${esc(next.label)}</button></p>` : "";
+    return inlineShell(
+      "goal",
+      `${status}${action}
+       <textarea class="pf-contract" id="pf-inline-goal" rows="6" maxlength="1000" spellcheck="false"
+                 aria-label="当前目标" placeholder="这一阵在奔什么（留空 = 清除）">${esc(text)}</textarea>`,
+    );
+  };
+
+  /** 就地保存：静态模块 / 契约 / 目标各走原端点；成功才清草稿并重画右栏。 */
+  const saveInline = async (key) => {
+    const box = paneBody.querySelector(`[data-pf-inline="${key}"]`);
+    if (!box || !key) return;
+    const hint = box.querySelector("[data-pf-inline-hint]");
+    const say = (text, isError = false) => {
+      if (!hint) return;
+      hint.textContent = text;
+      hint.classList.toggle("is-error", Boolean(isError && text));
+    };
+    box.querySelectorAll("[data-pf-inline-save], [data-pf-inline-reset]").forEach((button) => {
+      button.disabled = true;
+    });
+
+    if (key === "contract") {
+      const area = box.querySelector("#pf-inline-contract");
+      say("保存中…");
+      try {
+        const response = await request(`/api/v1/partners/${encodeURIComponent(partnerId)}/contract`, {
+          method: "PUT",
+          body: JSON.stringify({ contract: area.value }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          say(data.message || data.error || `没存成：HTTP ${response.status}`, true);
+          syncInlineActions();
+          return;
+        }
+        detail.contract = data.contract ?? area.value;
+        detail.contractVersion = data.contractVersion ?? detail.contractVersion;
+        inlineDrafts.delete(key);
+        contractEditing = false;
+        syncPane();
+        setHint("岗位契约已保存，下一轮起用。");
+        toast("岗位契约已保存");
+      } catch (error) {
+        if (error.message !== "forbidden") say(`没存成：${error.message}`, true);
+        syncInlineActions();
+      }
+      return;
     }
-    const nearby = mood.nearby ? `<p class="pf-pane-sub">${esc(mood.nearby)}</p>` : "";
-    const reason = mood.reason ? `<p class="pf-pane-sub">${esc(mood.reason)}</p>` : "";
-    const at = mood.updatedAt ? `<span class="pf-read-meta">${esc(pfShortTime(mood.updatedAt))}</span>` : "";
-    return `<div class="pf-pane-kv"><span>此刻</span><b>${esc(mood.mood)}</b>${at}</div>${reason}${nearby}`;
-  };
 
-  const livingHeart = () => {
-    const diary = persona?.living?.diary;
-    const growth = persona?.living?.growth;
-    const wishes = Array.isArray(persona?.living?.wishes) ? persona.living.wishes : [];
-    const count = diary?.count ?? 0;
-    const parts = [`<div class="pf-pane-kv"><span>日记</span><b>${count} 条</b></div>`];
-    if (diary?.latestText) parts.push(`<p class="pf-pane-quote">「${esc(diary.latestText)}」</p>`);
-    else parts.push(emptyLine("还没有日记——他会在晚上把你白天说的话收一篇。"));
-    if (growth) parts.push(`<p class="pf-pane-sub">成长笔记：${esc(String(growth).slice(0, 80))}</p>`);
-    if (wishes.length) parts.push(`<p class="pf-pane-sub">愿望 ${wishes.length} 条</p>`);
-    return parts.join("");
+    if (key === "goal") {
+      const area = box.querySelector("#pf-inline-goal");
+      say("保存中…");
+      try {
+        const data = await pfPatchPartner(partnerId, { currentGoal: area.value });
+        detail.currentGoal = data.partner?.currentGoal ?? area.value;
+        detail.goal = data.goal ?? null;
+        inlineDrafts.delete(key);
+        syncPane();
+        setHint(area.value.trim() ? "当前目标已保存，下次对话起生效。" : "已清除目标。");
+        toast("当前目标已更新");
+      } catch (error) {
+        if (error.message !== "forbidden") say(`没存成：${error.message}`, true);
+        syncInlineActions();
+      }
+      return;
+    }
+
+    // 静态模块：先按 shared 的上限逐字段校验，过了再发（服务端仍全量复核）。
+    const conf = PF_PERSONA_EDITORS[INLINE_STATIC[key]];
+    const values = {};
+    for (const field of conf.fields) {
+      const node = box.querySelector(`[data-pf-field="${field.key}"]`);
+      if (!node) continue;
+      const parsed = pfPersonaValue(field, node.value);
+      if (parsed.problem) {
+        say(parsed.problem, true);
+        node.focus();
+        syncInlineActions();
+        return;
+      }
+      values[field.key] = parsed.value;
+    }
+    say("保存中…");
+    try {
+      const response = await request(`/api/v1/partners/${encodeURIComponent(partnerId)}/persona`, {
+        method: "PUT",
+        body: JSON.stringify({ contents: { [INLINE_STATIC[key]]: values } }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.ok === false) {
+        say(data.message || data.error || `没存成：HTTP ${response.status}`, true);
+        syncInlineActions();
+        return;
+      }
+      persona.contents = data.contents || persona.contents;
+      inlineDrafts.delete(key);
+      syncPane();
+      setHint(`${conf.title}已保存。`);
+      toast(`${conf.title}已保存`);
+    } catch (error) {
+      if (error.message !== "forbidden") say(`没存成：${error.message}`, true);
+      syncInlineActions();
+    }
   };
 
   const livingLearning = () => {
@@ -3339,47 +3256,10 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   };
 
   const paneContent = (key) => {
-    if (key === "contract") {
-      const text = String(detail.contract ?? "").trim();
-      return text ? `<div class="pf-md">${renderMarkdown(text)}</div>` : emptyLine("还没写岗位契约。");
-    }
-    if (key === "goal") {
-      const text = String(detail.currentGoal ?? "").trim();
-      if (!text) return emptyLine("还没有当前目标。");
-      const status = detail.goal ? `<span class="pf-read-meta">${esc(goalStatusShort(detail.goal))}</span>` : "";
-      return `<div class="pf-pane-block"><p class="pf-pane-text">${esc(text)}${status}</p></div>`;
-    }
-    if (key === "impression") return livingImpression();
-    if (key === "mood") return livingMood();
-    if (key === "heart") return livingHeart();
+    if (INLINE_STATIC[key]) return inlineStatic(key);
+    if (key === "contract") return inlineContract();
+    if (key === "goal") return inlineGoal();
     if (key === "learning") return livingLearning();
-    if (key === "profiles") {
-      const items = Array.isArray(persona?.profiles?.items) ? persona.profiles.items : [];
-      const limit = persona?.profiles?.limit ?? 5;
-      if (!items.length) return emptyLine(`还没有存过快照（最多 ${limit} 份）。`);
-      return `<ul class="pf-pane-list">${items
-        .map((item) => `<li><b>${esc(item.name || "快照")}</b>${esc(item.preset || "")}<span class="pf-read-meta">${esc(pfShortTime(item.createdAt))}</span></li>`)
-        .join("")}</ul>`;
-    }
-    if (key === "project") {
-      const ids = Array.isArray(partner.projectIds) ? partner.projectIds : [];
-      if (!ids.length) return emptyLine("还没挂项目。");
-      return `<p class="pf-pane-text">${esc(counts.projectName || `${ids.length} 个项目`)}</p>`;
-    }
-    if (key === "chain") {
-      const chain = Array.isArray(detail.modelChain) ? detail.modelChain : [];
-      if (!chain.length) return emptyLine("没有备选模型：主模型不可用时直接报错。");
-      return `<ol class="pf-pane-list">${chain
-        .map((item) => `<li>${esc(item.modelId || "")}<span class="pf-read-meta">${esc(item.providerId || "")}</span></li>`)
-        .join("")}</ol>`;
-    }
-    if (key === "routines") {
-      return counts.routineCount == null
-        ? emptyLine("读取中…")
-        : counts.routineCount
-          ? `<p class="pf-pane-text">${counts.routineCount} 条定时任务。</p>`
-          : emptyLine("还没有定时任务。");
-    }
     if (PREVIEW_KEYS.has(key)) {
       if (previewState.error) return emptyLine(`读不到原文：${previewState.error}`);
       if (!previewState.data) return emptyLine("读取中…");
@@ -3393,15 +3273,77 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   const paneAction = (key) => {
     if (key === "skills") return `<a class="ghost" href="#/settings/skills" data-pf-link="skills">去「注入 → 技能」</a>`;
     if (key === "tools") return `<a class="ghost" href="#/settings/tools" data-pf-link="tools">去「注入 → 工具」</a>`;
-    const action = PANE_ACTIONS[key];
-    if (!action) return "";
-    return `<button class="ghost" type="button" ${action[1]}>${action[0]}</button>`;
+    return "";
+  };
+
+  /** 原来只能进弹层的编辑块：现在直接挂进右栏（2026-11-28），保存逻辑仍是原来那份。 */
+  const INLINE_MOUNT = new Set([
+    "impression", "mood", "heart", "profiles", "discipline",
+    "project", "chain", "routines", "greeting",
+  ]);
+
+  const reloadLivingInline = () => {
+    void pfReloadPersona(partnerId).then((next) => {
+      if (!next) return;
+      applyServerPersona(next, true);
+      paint();
+      notify();
+    });
+  };
+
+  const mountInline = (key) => {
+    if (key === "impression" || key === "mood" || key === "heart") {
+      if (!persona?.living) {
+        paneBody.innerHTML = emptyLine("还没读到他的状态。");
+        return;
+      }
+      pfOpenLivingEditor(partnerId, persona, key, reloadLivingInline, paneBody);
+      return;
+    }
+    if (key === "profiles") {
+      if (!persona) {
+        paneBody.innerHTML = emptyLine("人格模块总开关关着，人设库读不到。");
+        return;
+      }
+      pfOpenProfilesModal(partnerId, persona, (applied) => {
+        if (applied) baseline = JSON.parse(JSON.stringify(persona));
+        paint();
+        notify();
+      }, paneBody);
+      return;
+    }
+    if (key === "discipline") {
+      pfOpenDisciplineEditor(partnerId, () => paint(), paneBody);
+      return;
+    }
+    if (key === "project") {
+      if (!("projectIds" in partner)) {
+        paneBody.innerHTML = emptyLine("项目记忆未启用（PARTNER_PROJECT_MEMORY=false）。");
+        return;
+      }
+      void pfOpenProjectEditor(partnerId, partner, () => paint(), paneBody);
+      return;
+    }
+    if (key === "chain") {
+      pfOpenChainModal(partnerId, detail, () => paint(), paneBody);
+      return;
+    }
+    if (key === "routines") {
+      // 每晚整理要先拉一次状态才画得出来；先给一行占位，别让右栏空着。
+      paneBody.innerHTML = emptyLine("读取中…");
+      // 列表每次重画都会回一次计数；这里只记数，不能再 paint（会重挂 → 再回报，成死循环）。
+      void pfOpenRoutinesModal(partnerId, (next) => {
+        Object.assign(counts, next);
+      }, paneBody);
+      return;
+    }
+    if (key === "greeting") pfOpenGreetingRecord(partnerId, paneBody);
   };
 
   const paneView = (key) => {
     const about = NAV_ABOUT[key] || "";
-    // 口吻 / 里子 / 处境：正文自己就说明了，不再叠一段解释。
-    const showAbout = about && !["expression", "values", "scenario", "identity"].includes(key);
+    // 自己有正文的（口吻/里子/处境）和自带说明的编辑块（印象/心情/…）不再叠一段解释。
+    const showAbout = about && !["expression", "values", "scenario", "identity"].includes(key) && !INLINE_MOUNT.has(key);
     const parts = [];
     if (showAbout) parts.push(`<p class="pf-pane-about">${esc(about)}</p>`);
     parts.push(paneContent(key));
@@ -3427,6 +3369,10 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       return;
     }
     paneBody.innerHTML = paneView(selectedKey);
+    // 编辑块直接挂进右栏（原来是弹层）：挂完再点亮保存态。
+    if (INLINE_MOUNT.has(selectedKey)) mountInline(selectedKey);
+    // 草稿还在（切走再回来 / 后台计数回来重画）：保存按钮按脏态点亮。
+    syncInlineActions();
     if (PREVIEW_KEYS.has(selectedKey)) ensurePreview();
   };
 
@@ -3512,25 +3458,10 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     syncLayout();
   };
 
-  // persona 卡的编辑层路由（点卡进弹层；无编辑器的卡在别处处理）
+  // persona 卡的编辑层路由（无编辑器的卡在别处处理）。
+  // 口吻 / 里子 / 处境 / 契约 / 目标 已改成右栏就地编辑（2026-11-28），不走这里。
   const openModuleCard = (module) => {
-    if (module.id === "contract") {
-      pfOpenContractEditor(partnerId, detail, () => {
-        paint();
-      });
-      return;
-    }
-    if (module.id === "goal") {
-      pfOpenGoalEditor(partnerId, detail.currentGoal ?? "", () => {
-        paint();
-      }, detail.goal ?? null);
-      return;
-    }
     if (!persona) return;
-    if (module.editable) {
-      pfOpenPersonaEditor(partnerId, persona, module.editable, () => paint());
-      return;
-    }
     if (module.living) {
       pfOpenLivingEditor(partnerId, persona, module.living, () => {
         void pfReloadPersona(partnerId).then((next) => {
@@ -3688,6 +3619,13 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   // 统一委托（2026-11-15 打磨：挂到整页容器上，三个区共用）：
   // 人格子开关（挂念 / 记忆）→ 模块开关（含注入区的纪律）→ 行开关（高级区）→ 注入内容卡 → 无开关卡 → 模块卡本体
   const page = section.closest(".pf") || section;
+  // 右栏就地编辑（2026-11-28）：输入即记草稿（切走再回来不丢），并刷新保存按钮。
+  page.addEventListener("input", (event) => {
+    const box = event.target.closest?.("[data-pf-inline]");
+    if (!box) return;
+    inlineDrafts.set(box.dataset.pfInline, inlineSnapshot(box.dataset.pfInline));
+    syncInlineActions();
+  });
   page.addEventListener("click", async (event) => {
     // 独立开关卡：点卡体（不是开关本身）= 切那个开关，全卡都是热区
     const cardSwitch = event.target.closest("[data-pf-switch-card]");
@@ -3797,6 +3735,59 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
         paint();
         // 左栏比视口高：点下面的条目时把右栏标题拉回视野，否则改的是屏幕外的内容。
         paneTitle?.scrollIntoView({ block: "nearest" });
+      }
+      return;
+    }
+    // 右栏里挂的编辑块（印象 / 心情 / 内心生活 / 人设库 / 纪律 / 项目 / 链 / 定时任务 / 问候）：
+    // 「取消 / 关闭」= 丢掉这次输入、重画右栏。弹层自己的回调照旧跑（closeModal 此时无副作用）。
+    if (event.target.closest("[data-modal-cancel]") && event.target.closest("#pf-pane-body")) {
+      syncPane();
+      return;
+    }
+    // 右栏就地编辑（2026-11-28）：保存 / 撤销 / 套模板 / 目标动作，全在同一个表单里。
+    const inlineSave = event.target.closest("[data-pf-inline-save]");
+    if (inlineSave) {
+      void saveInline(inlineSave.closest("[data-pf-inline]")?.dataset.pfInline);
+      return;
+    }
+    const inlineReset = event.target.closest("[data-pf-inline-reset]");
+    if (inlineReset) {
+      const key = inlineReset.closest("[data-pf-inline]")?.dataset.pfInline;
+      if (key) {
+        inlineDrafts.delete(key);
+        if (key === "contract") contractEditing = false;
+        syncPane();
+      }
+      return;
+    }
+    const contractMode = event.target.closest("[data-pf-contract-mode]");
+    if (contractMode) {
+      contractEditing = contractMode.dataset.pfContractMode === "edit";
+      syncPane();
+      return;
+    }
+    const inlineTpl = event.target.closest("[data-pf-inline-tpl]");
+    if (inlineTpl) {
+      const area = paneBody.querySelector("#pf-inline-contract");
+      if (area) {
+        area.value = CS_CONTRACT_TEMPLATE;
+        inlineDrafts.set("contract", { contract: area.value });
+        syncInlineActions();
+      }
+      return;
+    }
+    const goalAction = event.target.closest("[data-pf-goal-action]");
+    if (goalAction) {
+      const next = detail.goal ? goalActionFor(detail.goal) : null;
+      if (!next || goalAction.disabled) return;
+      goalAction.disabled = true;
+      try {
+        detail.goal = await postGoalAction(partnerId, next);
+        toast(next.toast);
+        syncPane();
+      } catch (error) {
+        if (error.message !== "forbidden") setHint(`没做成：${error.message}`, true);
+        goalAction.disabled = false;
       }
       return;
     }

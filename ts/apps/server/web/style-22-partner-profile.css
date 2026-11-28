@@ -86,6 +86,8 @@
 .pf-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .pf-field > span { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-3); }
 .pf-field .set-input { flex: none; width: 100%; height: 32px; font-size: 12.5px; }
+/* 本页字段底色跟其它可编辑方框一致（2026-11-28）；只在本页作用域覆盖，不动 style-14 的 .set-input */
+.pf-field .set-input { background: var(--card); }
 #settings-inner.is-partner-profile .set-input.is-invalid { border-color: var(--c-error); }
 
 /* 极短的注入标记：只标「进不进提示词 / 干什么用」，不写解释句 */
@@ -102,13 +104,26 @@
   width: 100%; height: 240px; resize: none;
   padding: 15px 17px;
   border: 1px solid var(--outline); border-radius: var(--r-md);
-  background: var(--surface); color: var(--text);
+  background: var(--card); color: var(--text);
   font-family: inherit; font-size: 13.5px; line-height: 1.95;
   letter-spacing: .01em; outline: none;
   transition: border-color .15s ease;
 }
 .pf-soul:focus { border-color: var(--accent); }
 .pf-soul::placeholder { color: var(--text-3); }
+
+/* 超椭圆圆角（2026-11-28）：Chrome 139+ 原生支持 corner-shape；
+   不支持的环境自动退回普通圆角，不影响布局。 */
+@supports (corner-shape: squircle) {
+  .pf-soul,
+  .pf-field .set-input,
+  .pf-contract,
+  .pf-pane-body .pt-ta,
+  .pf-pane-body .modal-input,
+  .pf-pane-body .set-input {
+    corner-shape: squircle;
+  }
+}
 
 .pf-foot { display: flex; align-items: center; gap: 8px; }
 .pf-foot[hidden] { display: none; }
@@ -546,17 +561,20 @@ a.pf-mod-card .pf-mod-sum { color: var(--accent); }
   .pf-nav { position: static; }
 }
 
-/* 右栏只读正文（2026-11-27）：本页手里就有的内容（口吻 / 里子 / 处境 / 契约 / 目标）。 */
-.pf-pane-read {
-  margin-top: 12px; padding: 12px 14px;
-  border: 1px solid var(--divider); border-radius: var(--r-md);
-  background: var(--surface);
-}
-.pf-read-row { display: flex; gap: 12px; padding: 4px 0; font-size: 12.5px; line-height: 1.7; }
-.pf-read-row + .pf-read-row { border-top: 1px solid var(--divider); }
-.pf-read-row > span { flex: none; width: 72px; font-size: 11.5px; color: var(--text-3); }
-.pf-read-row > b { min-width: 0; font-weight: 400; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
-.pf-read-text { margin: 0; font-size: 12.5px; line-height: 1.8; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
+/* 右栏就地编辑（2026-11-28）：表单 + 撤销/保存直接摊在右栏，不再弹浮层。 */
+.pf-edit { display: flex; flex-direction: column; gap: 12px; }
+.pf-edit .pf-edit-grid { max-height: none; overflow: visible; padding-right: 0; }
+.pf-edit .pf-contract { height: 260px; resize: vertical; min-height: 120px; }
+.pf-edit .pf-pane-actions { margin-top: 0; align-items: center; }
+.pf-pane-actions-top { min-height: 28px; justify-content: flex-end; }
+.pf-pane-actions-top:empty { display: none; }
+.pf-pane-note { margin: 0 0 10px; font-size: 12px; line-height: 1.7; color: var(--text-3); }
+.pf-pane-hint { min-height: 16px; margin: 0; font-size: 12px; color: var(--text-3); }
+.pf-pane-hint.is-error { color: var(--c-error); }
+/* 原弹层里的表单直接挂进右栏（2026-11-28）：按钮条不再贴底，说明字号跟右栏一致 */
+.pf-pane-body .modal-actions { position: static; background: none; padding-top: 0; margin-top: 14px; }
+.pf-pane-body .modal-desc { margin: 0 0 12px; font-size: 12.5px; line-height: 1.85; color: var(--text-2); }
+.pf-pane-body .pf-edit-grid { max-height: none; overflow: visible; padding-right: 0; }
 .pf-read-meta { margin-left: 6px; font-size: 11px; color: var(--text-3); }
 
 /* ── 右栏正文（2026-11-27 三稿）：解释 + 就地渲染的内容 + 动作 ───── */
