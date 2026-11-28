@@ -106,6 +106,17 @@ export function skillsAdminEnabled(env: NodeJS.ProcessEnv = process.env): boolea
 	return flagEnabled("SKILLS_ADMIN", env);
 }
 
+/**
+ * 2026-11-27：符号链接技能（如 ego-browser，软链 → 外部目录）是否放行到管理列表。
+ * 默认开；`SKILLS_LINKED_VISIBLE=false`/0/off 退回 11-10 形态（不进列表、详情 400、只走 API 启停）。
+ * 直读 process.env，不进 plugins.json——这是内部边界开关，不是用户功能；未登记的 flag 经
+ * flagEnabled 恒 false，不能走那条路。off 判据与 flags.ts 的 flagIsOff 保持一致。
+ */
+export function linkedSkillsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const value = (env.SKILLS_LINKED_VISIBLE ?? "").trim().toLowerCase();
+	return value !== "false" && value !== "0" && value !== "off";
+}
+
 export interface SkillsApiDeps {
 	/** 覆盖目录解析（单测/探针指临时目录）；不传 = resolveSkillsDir() */
 	resolve?: () => ResolvedSkillsDir;
@@ -313,6 +324,8 @@ export function mountSkills(app: Hono, deps: SkillsApiDeps = {}): void {
 			usageCount?: number;
 			lastUsedAt?: string | null;
 			stale: boolean;
+			/** 2026-11-27：技能文件是指向来源目录外的符号链接（如 ego-browser）。只读、不评估，但可开关。 */
+			linked?: boolean;
 		}[] = [];
 		const claimed = new Set<string>();
 		for (const source of resolved.dirs) {
@@ -323,8 +336,11 @@ export function mountSkills(app: Hono, deps: SkillsApiDeps = {}): void {
 				// 白名单外的文件名（如中文名）继续给模型用，但不进管理面：
 				// 管理端点只能按白名单读写，列出来也点不开。只读来源同样按这条过滤。
 				if (!SKILL_NAME.test(entry.name)) continue;
-				// 目录里若有指向外部的符号链接，内容可能是任意文件——不进管理列表
-				if (!insideSource(source.dir, entry.path)) continue;
+				// 2026-11-27：指向来源目录外的符号链接（如 ego-browser）放行到管理列表——
+				// 加载器已把它当合法技能解析过（entry.valid），不新增实质暴露面。标 linked + 只读。
+				// SKILLS_LINKED_VISIBLE=false 退回 11-10 形态（不进列表）。
+				const linked = !insideSource(source.dir, entry.path);
+				if (linked && !linkedSkillsEnabled()) continue;
 				try {
 					const stat = statSync(entry.path);
 					if (!stat.isFile()) continue;
@@ -338,8 +354,10 @@ export function mountSkills(app: Hono, deps: SkillsApiDeps = {}): void {
 						size: stat.size,
 						updatedAt: stat.mtime.toISOString(),
 						origin: source.origin,
-						writable: source.writable,
+						// 软链技能一律只读：即使来源可写也不给编辑/删除按钮（写删端点仍会 400）。
+						writable: linked ? false : source.writable,
 						form: entry.form,
+						...(linked ? { linked: true } : {}),
 						core,
 						dir: source.dir,
 						// 启停位（2026-11-09）：默认全关，界面上逐条/批量开。
@@ -731,8 +749,11 @@ export function mountSkills(app: Hono, deps: SkillsApiDeps = {}): void {
 		for (const source of sources) {
 			const found = findSkillInDir(source.dir, name);
 			if (!found) continue;
-			// 符号链接指向目录外：与写侧同一口径，一律 400，不读、不端出去
-			if (!insideSource(source.dir, found.path)) {
+			// 2026-11-27：符号链接指向目录外（如 ego-browser）——只读放行：仍是 findSkillInDir
+			// 认可的合法技能（两行结构、≤64KB）才返回，标 linked + writable:false，不提供写删。
+			// SKILLS_LINKED_VISIBLE=false 退回 11-10 形态（400）。
+			const linked = !insideSource(source.dir, found.path);
+			if (linked && !linkedSkillsEnabled()) {
 				return c.json({ error: "bad_request", message: "路径越出技能目录" }, 400);
 			}
 			if (!found.valid) {
@@ -745,8 +766,9 @@ export function mountSkills(app: Hono, deps: SkillsApiDeps = {}): void {
 					content: readFileSync(found.path, "utf8"),
 					origin: source.origin,
 					dir: source.dir,
-					writable: source.writable,
+					writable: linked ? false : source.writable,
 					form: found.form,
+					...(linked ? { linked: true } : {}),
 				});
 			} catch {
 				return c.json({ error: "not_found", message: "读不到这个技能" }, 404);

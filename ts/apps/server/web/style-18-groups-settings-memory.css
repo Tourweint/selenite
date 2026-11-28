@@ -242,6 +242,15 @@
   font-family: var(--mono); font-size: 13px; font-weight: 500; color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* 外部链接技能（软链 → 目录外，如 ego-browser）：卡片头跟在名字后的小标，只读。
+   2026-11-27 放行到管理列表；配色借 tertiary，与「待复核」同族但不抢名字的戏。 */
+.sk-external {
+  flex: none; font-size: 10.5px; line-height: 1; white-space: nowrap;
+  color: color-mix(in srgb, var(--c-tertiary) 82%, var(--text-3));
+  padding: 2px 5px; border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--c-tertiary) 32%, transparent);
+  cursor: help;
+}
 /* 建议 = 色点 + 四个字（C 版）：不抢名字的戏，频率与理由收进 hover。
    keep=正向（accent）、scene=中性（text-3）、skip=弱化（outline）、待复核=警示（tertiary）、未评估=虚线空圈 */
 .sk-bucket {
@@ -271,6 +280,7 @@
 /* 只读 / 久未使用只在 meta 里点一句，不再做成胶囊：卡片上只留一个视觉重点（名字）。
    2026-11-23：「只读」小字退役，来源与只读只在 hover 的 title 里说。 */
 .sk-stale { color: color-mix(in srgb, var(--c-tertiary) 78%, var(--text)); }
+.sk-linked-note { color: color-mix(in srgb, var(--c-tertiary) 82%, var(--text-3)); }
 .sk-item-actions { flex: none; display: flex; align-items: center; gap: 2px; }
 /* 内置技能（core）：没有启停位，小字只读标记代替开关（2026-11-16 工具裁剪 A） */
 .sk-core { font-size: 11px; color: var(--text-3); white-space: nowrap; cursor: help; }

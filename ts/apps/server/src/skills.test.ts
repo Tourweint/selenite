@@ -493,20 +493,61 @@ test("技能端点：应用目录内置手册仍可在主目录写同名覆盖�
 	assert.equal(items[0]?.summary, "我的摘要");
 });
 
-test("技能端点：目录内符号链接指向外部时读写一律 400", async (t) => {
+test("技能端点：目录内符号链接指向外部时只读放行、可开关，但写删仍 400", async (t) => {
 	const dir = freshDir("api-symlink");
-	const outside = join(root, "outside-secret.md");
-	writeFileSync(outside, "外面的文件\n不该被读到");
+	const outside = join(root, "outside-linked.md");
+	// 合法技能形态（两行）：摘要 + 正文，才能过 entry.valid 进列表
+	writeFileSync(outside, "外部技能摘要\n来自目录外的正文");
 	try {
-		symlinkSync(outside, join(dir, "evil.md"));
+		symlinkSync(outside, join(dir, "linked.md"));
 	} catch {
 		t.skip("当前系统不允许创建符号链接（Windows 需开发者模式）");
 		return;
 	}
 	const app = apiApp(dir);
-	assert.equal((await app.request("/api/v1/agent/skills/evil")).status, 400);
+
+	// 列表：软链技能进列表，标 linked + 只读（writable 强制 false）
 	const list = await json(await app.request("/api/v1/agent/skills"));
-	assert.deepEqual(list.items, [], "越界的符号链接不该出现在管理列表里");
+	const items = list.items as { name: string; linked?: boolean; writable: boolean }[];
+	assert.equal(items.length, 1, "软链技能应出现在管理列表里");
+	assert.equal(items[0]?.name, "linked");
+	assert.equal(items[0]?.linked, true, "标 linked");
+	assert.equal(items[0]?.writable, false, "软链技能一律只读");
+
+	// 详情：200 + 全文 + linked/writable 标记（2026-11-27 只读放行）
+	const detail = await json(await app.request("/api/v1/agent/skills/linked"));
+	assert.equal(detail.linked, true);
+	assert.equal(detail.writable, false);
+	assert.equal(String(detail.content), "外部技能摘要\n来自目录外的正文");
+
+	// 写 / 删：realpath 闸不动，仍 400
+	const overwrite = await put(app, "linked", "想改的外部内容\n正文");
+	assert.equal(overwrite.status, 400, "写端点仍挡软链");
+	const del = await app.request("/api/v1/agent/skills/linked", { method: "DELETE" });
+	assert.equal(del.status, 400, "删除端点仍挡软链");
+});
+
+test("技能端点：SKILLS_LINKED_VISIBLE=false 退回旧行为（软链不进列表、详情 400）", async (t) => {
+	const dir = freshDir("api-symlink-off");
+	const outside = join(root, "outside-linked-off.md");
+	writeFileSync(outside, "外部技能摘要\n来自目录外的正文");
+	try {
+		symlinkSync(outside, join(dir, "linked-off.md"));
+	} catch {
+		t.skip("当前系统不允许创建符号链接（Windows 需开发者模式）");
+		return;
+	}
+	const previous = process.env.SKILLS_LINKED_VISIBLE;
+	process.env.SKILLS_LINKED_VISIBLE = "false";
+	try {
+		const app = apiApp(dir);
+		const list = await json(await app.request("/api/v1/agent/skills"));
+		assert.deepEqual(list.items, [], "回滚开关下软链不进列表");
+		assert.equal((await app.request("/api/v1/agent/skills/linked-off")).status, 400, "回滚开关下详情 400");
+	} finally {
+		if (previous === undefined) delete process.env.SKILLS_LINKED_VISIBLE;
+		else process.env.SKILLS_LINKED_VISIBLE = previous;
+	}
 });
 
 test("技能端点：列表带 usageCount / lastUsedAt；>90 天未用标 stale（只标记，不删不移）", async () => {

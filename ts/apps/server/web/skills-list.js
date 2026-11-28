@@ -308,6 +308,10 @@ function buildSkillCard(item, view) {
     metaBits.push(`<span>${usage > 0 ? `用过 ${usage} 次` : "没用过"}</span>`);
     if (usage > 0 && lastUsed) metaBits.push(`<span>${esc(lastUsed)}</span>`);
   }
+  // 2026-11-27 外部链接技能（软链 → 来源目录外，如 ego-browser）：只读，正文到原目录看
+  if (item.linked === true) {
+    metaBits.push(`<span class="sk-linked-note">外部链接 · 只读</span>`);
+  }
   if (item.stale === true) {
     metaBits.push(
       `<span class="sk-stale" title="按最近一次使用时间算，已经 90 天没被取用过；只标记，不删不移">90 天未用</span>`,
@@ -326,6 +330,7 @@ function buildSkillCard(item, view) {
     skillSizeText(item.size),
     usage === null ? "" : usage > 0 ? `用过 ${usage} 次${lastUsed ? `，上次 ${lastUsed}` : ""}` : "没用过",
     readOnly ? `来自 ${originLabel}（只读）` : "",
+    item.linked === true ? "外部链接技能，指向技能目录之外；正文只读，要改请去原目录" : "",
   ]
     .filter(Boolean)
     .join("；");
@@ -335,6 +340,7 @@ function buildSkillCard(item, view) {
     <button class="sk-open" type="button" data-skill-open="${attr(name)}" title="点开${readOnly ? "查看" : "编辑"}">
       <span class="sk-item-head">
         <span class="sk-item-name">${esc(name)}</span>
+        ${item.linked === true ? `<span class="sk-external" data-tip="外部链接技能（指向技能目录之外），只读；要改请去原目录">外部</span>` : ""}
         ${adviceTag}
       </span>
       <span class="sk-item-summary" title="${attr(summaryText)}">${esc(summaryText)}</span>
@@ -437,6 +443,7 @@ async function readSkill(name, dir = "") {
       origin: String(data.origin || ""),
       dir: String(data.dir || ""),
       writable: data.writable === true,
+      linked: data.linked === true,
     };
   } catch (error) {
     if (error.message !== "forbidden") toast(`读不到技能：${error.message}`);

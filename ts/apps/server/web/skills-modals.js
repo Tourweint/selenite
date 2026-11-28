@@ -29,7 +29,8 @@ async function openEditSkillModal(name, item = null) {
   const skill = await readSkill(name, sourceDir);
   if (skill === null) return;
   const originLabel = skillDirLabel(skill.dir || sourceDir, skill.origin);
-  const editable = skill.form === "flat" && skill.origin !== "agents";
+  // 2026-11-27 外部链接技能（软链 → 目录外，如 ego-browser）一律只读，即使 flat + 可写来源。
+  const editable = skill.form === "flat" && skill.origin !== "agents" && !skill.linked;
   const parts = splitSkillContent(skill.content);
   // 目录形态的正文是整份 SKILL.md（含 frontmatter），摘要只能信列表里的解析结果
   const summary = skill.form === "dir" ? String(item?.summary || "") : parts.summary;
@@ -43,6 +44,10 @@ async function openEditSkillModal(name, item = null) {
     : skill.form === "dir"
       ? `目录形态（${esc(name)}/SKILL.md）：这里只读——保存只会写扁平 ${esc(name)}.md，不是改这一份。要改请去原目录（${esc(originLabel)}）。`
       : `来自只读技能目录（${esc(originLabel)}）：要改请去原目录。`;
+  // 外部链接技能：正文只读，明确说清为什么没有保存按钮
+  const linkedNote = skill.linked
+    ? `外部链接技能（指向技能目录之外）：这里的正文只读；要改请去原目录（${esc(originLabel)}）。`
+    : "";
   // 卡片上撤掉的细节在这里补全（更新时间 / 大小 / 用量 / 来源）：点开才看，不再挤列表
   const detailBits = [];
   if (item) {
@@ -64,7 +69,7 @@ async function openEditSkillModal(name, item = null) {
         // 只读：用文本块而不是 disabled 输入框——长摘要能整段换行显示，
         // 也不会被 openModal 的「聚焦并全选第一个输入框」卷到末尾。
         modalBody.innerHTML = `
-          <p class="modal-desc">${note}</p>
+          <p class="modal-desc">${linkedNote || note}</p>
           ${detailMeta ? `<p class="sk-detail-meta">${esc(detailMeta)}</p>` : ""}
           <div class="modal-field">
             <span>技能名（文件名，不可在这里改）</span>
