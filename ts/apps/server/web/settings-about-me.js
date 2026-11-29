@@ -11,16 +11,10 @@
  * 标题与 tab 由「关于我」改为「偏好」。
  */
 
-import { esc } from "./markdown.js";
 import { request } from "./net.js";
 import { toast } from "./ui-atoms.js";
 
 const UP_ENDPOINT = "/api/v1/agent/user-profile";
-const UP_PLACEHOLDER = [
-  "称呼我「……」。",
-  "我常用语音输入，文字里可能有识别错字：先按意思理解，不确定再问。",
-  "不要……（说话 / 做事上的禁忌）。",
-].join("\n");
 
 function upBytes(text) {
   return new TextEncoder().encode(String(text ?? "")).length;
@@ -29,8 +23,7 @@ function upBytes(text) {
 export function aboutMeMarkup() {
   return `<div class="up-page">
     <div class="card pf-panel">
-      <textarea class="pf-soul" id="up-text" spellcheck="false" aria-label="偏好"
-                placeholder="${esc(UP_PLACEHOLDER)}"></textarea>
+      <textarea class="pf-soul" id="up-text" spellcheck="false" aria-label="偏好"></textarea>
       <div class="pf-foot">
         <span class="pf-sec-note" id="up-count">0 / 8192 字节</span>
         <button class="ghost" type="button" id="up-reset" disabled>撤销</button>

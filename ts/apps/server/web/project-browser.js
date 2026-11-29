@@ -208,7 +208,8 @@ function renderProjectMenu(items) {
     if (!hasWorkspace) break;
     const row = document.createElement("div");
     row.className = "proj-item is-sub";
-    row.title = project.rootPath || project.name;
+    // 2026-11-28 需求方：项目行不再设原生 title——悬停会弹黑底 tooltip（需求方当成 bug），
+    // 主工作区行没有，两边不一致；路径信息弹层里本就不展示，删掉即两边同效。
     if (project.id === currentId) row.setAttribute("aria-current", "true");
     const name = document.createElement("span");
     name.className = "proj-item-name";

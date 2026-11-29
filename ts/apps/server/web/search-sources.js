@@ -261,7 +261,6 @@ function openAddSearchSourceModal() {
   }
   openModal("添加搜索源", (body) => {
     body.innerHTML = `
-      <p class="modal-desc">按列表顺序尝试，第一个有结果的生效。</p>
       <div class="modal-field">
         <span>搜索源</span>
         <select class="modal-input" id="src-new-vendor">
@@ -273,11 +272,13 @@ function openAddSearchSourceModal() {
             .join("")}
         </select>
       </div>
-      <label class="modal-field">
-        <span>API Key</span>
+      <div class="modal-field">
+        <div class="modal-field-head">
+          <span>API Key</span>
+          <a class="field-link" id="src-new-key-link" target="_blank" rel="noreferrer" hidden></a>
+        </div>
         <input class="modal-input" id="src-new-key" type="password" autocomplete="new-password" spellcheck="false" />
-        <span class="field-hint" id="src-new-key-hint"></span>
-      </label>
+      </div>
       <label class="modal-field" id="src-new-url-field" hidden>
         <span>地址</span>
         <input class="modal-input" id="src-new-url" type="url" spellcheck="false" placeholder="https://searx.example.com" />
@@ -290,7 +291,7 @@ function openAddSearchSourceModal() {
 
     const select = body.querySelector("#src-new-vendor");
     const keyInput = body.querySelector("#src-new-key");
-    const keyHint = body.querySelector("#src-new-key-hint");
+    const keyLink = body.querySelector("#src-new-key-link");
     const urlField = body.querySelector("#src-new-url-field");
     const urlInput = body.querySelector("#src-new-url");
     const hint = body.querySelector("#src-new-hint");
@@ -303,9 +304,14 @@ function openAddSearchSourceModal() {
       if (!vendor) return;
       urlField.hidden = !vendor.needsUrl;
       keyInput.placeholder = vendor.keyOptional ? "可留空" : "填 API Key";
-      keyHint.innerHTML = vendor.keyUrl
-        ? `变量名 <span class="is-mono">${esc(vendor.keyEnv)}</span> · <a href="${attr(vendor.keyUrl)}" target="_blank" rel="noreferrer">${vendor.id === "searxng" ? "部署文档" : "获取 Key"} ↗</a>`
-        : `变量名 <span class="is-mono">${esc(vendor.keyEnv)}</span>`;
+      // 申请入口收进字段名行右上角（2026-11-28）：不再在输入框下面另起一行写变量名
+      keyLink.hidden = !vendor.keyUrl;
+      if (vendor.keyUrl) {
+        keyLink.href = vendor.keyUrl;
+        keyLink.textContent = `${vendor.id === "searxng" ? "部署文档" : "获取 Key"} ↗`;
+      } else {
+        keyLink.removeAttribute("href");
+      }
       urlInput.value = "";
     };
     select.addEventListener("change", syncVendor);
