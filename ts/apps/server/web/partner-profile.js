@@ -24,7 +24,7 @@ import { el } from "./dom.js";
 // 目标模式（2026-11-25）：当前目标弹层里的状态行与动作按钮；服务端 GOAL_MODE 关着时整段不出
 import { goalActionFor, goalStatusShort, goalStatusText, postGoalAction } from "./goal-status.js";
 import { chevSvg } from "./icons.js";
-import { attr, esc, renderMarkdown } from "./markdown.js";
+import { attr, esc } from "./markdown.js";
 import { request } from "./net.js";
 import { openSecMenu } from "./sec-menu.js";
 import { openAvatarPanel } from "./partner-editor.js";
@@ -33,7 +33,7 @@ import { ptRenderRoutineList, ptRoutineFormMarkup, ptWireRoutineForm } from "./p
 import { loadRoster, openChiefChat, syncChiefAvatar } from "./partners-status.js";
 import { openCreateSkillModal } from "./skills-modals.js";
 import { setModalHint } from "./project-modal.js";
-import { switchMarkup } from "./settings-atoms.js";
+import { mountSegmented, switchMarkup, syncSegmented } from "./settings-atoms.js";
 import { CS_CONTRACT_TEMPLATE } from "./settings-contract.js";
 import { openScheduledTaskModal } from "./settings-reminders.js";
 import { csLoadProfileSkills, csProfileWhen } from "./settings-employee.js";
@@ -55,7 +55,7 @@ const PF_NAME_LIMIT = 40;
 
 const PF_PERSONA_MODULES = [
   { id: "expression", name: "口吻", tip: "说话风格、句长、口癖、忌用语、示例对话、开场白。填了才进提示词。", editable: "style" },
-  { id: "values", name: "里子", tip: "他在乎什么、守什么底线、怕什么、喜欢和厌恶什么。", editable: "values" },
+  { id: "values", name: "在乎什么", tip: "他在乎什么、守什么底线、怕什么、喜欢和厌恶什么。", editable: "values" },
   { id: "scenario", name: "处境", tip: "眼下在忙什么、知识边界（知道什么 / 不知道什么）、和别人的关系。", editable: "scenario" },
   { id: "contract", name: "岗位契约", tip: "职责范围、决策分级、验收标准、汇报对象（人设页「岗位」那张卡）。" },
   { id: "discipline", name: "纪律", tip: "验证铁律、裁决口径、干活期间的安静、提问纪律。主人数据红线不受这个开关影响。" },
@@ -73,17 +73,10 @@ const PF_PERSONA_MODULES = [
   { id: "profiles", name: "人设库", tip: "存整套人格快照（≤5 份），一键切回；应用快照不会改人设正文（SOUL）。", profiles: true },
 ];
 
-const PF_PERSONA_PRESETS = [
-  { id: "work", name: "岗位", tip: "只留岗位相关：契约 / 纪律 / 目标。口吻、里子、处境全关——干活的人不需要这些。" },
-  { id: "companion", name: "陪伴", tip: "口吻、里子、处境、目标开；岗位类关（主人数据红线照旧在）。" },
-  { id: "allrounder", name: "全才", tip: "岗位类 + 口吻 / 里子 / 处境 + 内心三件全开——干活也有感情的执事。学习 / 挂念 / 人设库仍默认关。" },
-  { id: "apprentice", name: "学徒", tip: "在学你说话习惯的实验位：口吻 / 学习 / 挂念 / 人设库开，其余最小。" },
-  { id: "custom", name: "自定义", tip: "自己配。开关随便摆，服务端只强制数据红线；改了任一开关会自动跳到这档，改回预设的原样会自动跳回去。" },
-];
-
 /* 预设默认表（2026-11-16 草稿模式）：与服务端 partner-persona.ts 的 `PERSONA_PRESETS` 同步。
    为什么前端也要一份：点预设必须先把开关画出来，不能等保存才看到结果；服务端仍是最终口径
-   （保存时按最终开关表推导 preset）。改服务端那张表时，这里同步改。 */
+   （保存时按最终开关表推导 preset）。改服务端那张表时，这里同步改。
+   2026-11-28：左栏的预设条撤掉了，这张表只留 `pfDerivePreset` 推导 `persona.preset` 用。 */
 const PF_PERSONA_PRESET_MODULES = {
   work: {
     expression: false, values: false, scenario: false,
@@ -157,47 +150,66 @@ window.addEventListener("beforeunload", (event) => {
 const PF_PERSONA_EDITORS = {
   style: {
     title: "口吻",
-    desc: "他怎么开口。空着的字段不会进提示词；填得越具体，越像这个人。",
+    layout: "voice",
     fields: [
-      { key: "speakStyle", label: "说话风格", kind: "textarea", limit: 300, rows: 3, hint: "先给结论还是先铺垫、用不用比喻、多克制" },
-      { key: "sentenceLength", label: "句子长度", kind: "select", options: ["不限", "短", "中", "长"] },
-      { key: "catchphrases", label: "口癖", kind: "lines", max: 8, each: 24, hint: "一行一条，最多 8 条" },
-      { key: "taboos", label: "忌用语", kind: "lines", max: 6, each: 48, hint: "一行一条，最多 6 条" },
-      { key: "exampleDialogues", label: "示例对话", kind: "lines", max: 3, each: 400, hint: "一行一段，最多 3 段；示例对话是各家验证过最有效的口吻锚" },
-      { key: "altStyle", label: "备用风格", kind: "textarea", limit: 300, rows: 2, hint: "什么时候换成另一种说法" },
-      { key: "switchProbability", label: "切换概率", kind: "number", min: 0, max: 100, hint: "0–100；只有填了备用风格才有意义" },
-      { key: "emojiHabit", label: "表情习惯", kind: "text", limit: 80, hint: "用不用表情、用哪几个" },
-      { key: "openingLine", label: "开场白", kind: "text", limit: 120, hint: "第一句话怎么说" },
+      { key: "speakStyle", label: "说话风格", kind: "textarea", limit: 300, rows: 4, hint: "他怎么开口：先给结论还是先铺垫、用不用比喻、句子多克制。空着这一条就不进提示词；可以写两三句，越具体越像他。" },
+      { key: "sentenceLength", label: "句子长度", kind: "select", options: ["不限", "短", "中", "长"], hint: "偏好短句还是长句，只是给模型的倾向，不是硬截断；「不限」= 不额外约束。" },
+      { key: "catchphrases", label: "口癖", kind: "rows", max: 8, each: 24, chips: true, hint: "他常挂嘴边的口头禅，最多 8 条、每条 ≤24 字；会按「口癖」原样进提示词。" },
+      { key: "taboos", label: "忌用语", kind: "rows", max: 6, each: 48, chips: true, hint: "他绝对不会说的词或腔调，最多 6 条、每条 ≤48 字；进提示词时按「忌用语」列出。" },
+      { key: "exampleDialogues", label: "示例对话", kind: "rows", max: 3, each: 400, multiline: true, hint: "最能定口吻的锚：照抄一问一答，最多 3 段、每段 ≤400 字；模型会照着这个语气说话。" },
+      { key: "altStyle", label: "备用风格", kind: "textarea", limit: 300, rows: 2, hint: "什么时候换成另一种说法（比如下班后、哄人时）。填了它，下面的「切换概率」才有意义。" },
+      { key: "switchProbability", label: "切换概率", kind: "number", min: 0, max: 100, hint: "用备用风格的概率，0–100。只在填了备用风格后生效；没填就按默认。" },
+      { key: "emojiHabit", label: "表情习惯", kind: "text", limit: 80, hint: "用不用表情、用哪几个、放句尾还是句首。例：最多句尾一个「。」。" },
+      { key: "openingLine", label: "开场白", kind: "text", limit: 120, hint: "他说话时的起头习惯：写一句他每次开口会怎么起头（例：先说「我来了」再进正题）。这是常驻在人设里的风格规则，不是左边「开场问候」——开场问候是新建执事后第一次打开专线时，服务端另起一条隐藏会话跑的一次性请求。" },
     ],
   },
   values: {
-    title: "里子",
-    desc: "他在乎什么、守什么。这一栏决定他像不像一个有主见的人，而不是回声。",
+    title: "在乎什么",
+    layout: "stacked",
+    main: ["cares", "bottomLines"],
+    more: ["fears", "likes", "dislikes", "motivator", "valueKeywords"],
     fields: [
-      { key: "cares", label: "在乎什么", kind: "textarea", limit: 200, rows: 2 },
-      { key: "bottomLines", label: "底线", kind: "textarea", limit: 200, rows: 2, hint: "他不会做的事" },
-      { key: "fears", label: "怕什么", kind: "text", limit: 120, hint: "软肋，可以写小一点的事" },
-      { key: "likes", label: "喜好", kind: "lines", max: 10, each: 30, hint: "一行一条，最多 10 条" },
-      { key: "dislikes", label: "厌恶", kind: "lines", max: 10, each: 30, hint: "一行一条，最多 10 条" },
-      { key: "motivator", label: "来劲的事", kind: "text", limit: 100 },
-      { key: "valueKeywords", label: "关键词", kind: "keywords", max: 3, each: 8, hint: "最多 3 个，用顿号或逗号隔开" },
+      { key: "cares", label: "在乎什么", kind: "textarea", limit: 200, rows: 2, hint: "他真正在乎什么、愿意为什么花时间。写两三件具体的事，比写价值观名词有用。" },
+      { key: "bottomLines", label: "底线", kind: "textarea", limit: 200, rows: 2, hint: "他不会做的事（底线）。违反时会直接拒绝，而不是绕过去。" },
+      { key: "fears", label: "怕什么", kind: "text", limit: 120, hint: "他的软肋、怕的东西，可以写小事（怕被否定、怕冷场）。" },
+      { key: "likes", label: "喜好", kind: "lines", max: 10, each: 30, chips: true, hint: "他喜欢的具体东西，最多 10 条、每条 ≤30 字。" },
+      { key: "dislikes", label: "厌恶", kind: "lines", max: 10, each: 30, chips: true, hint: "他厌恶的东西，最多 10 条、每条 ≤30 字。" },
+      { key: "motivator", label: "来劲的事", kind: "text", limit: 100, hint: "什么事会让他来劲、主动多做一步。" },
+      { key: "valueKeywords", label: "关键词", kind: "keywords", max: 3, each: 8, chips: true, hint: "三个词概括他的底色，最多 3 个、每个 ≤8 字；会作为关键词进提示词。" },
     ],
   },
   scenario: {
     title: "处境",
     desc: "他现在站在哪。知道什么、不知道什么，比多写十句性格更能约束胡说。",
     fields: [
-      { key: "situation", label: "眼下处境", kind: "textarea", limit: 300, rows: 3 },
-      { key: "knowledgeBoundary", label: "知识边界", kind: "textarea", limit: 300, rows: 3, hint: "知道什么 / 不知道什么" },
-      { key: "relations", label: "人物关系", kind: "lines", max: 10, each: 60, hint: "一行一条，最多 10 条" },
+      { key: "situation", label: "眼下处境", kind: "textarea", limit: 300, rows: 3, hint: "他眼下站在哪：在忙什么、最近在为什么事费心。" },
+      { key: "knowledgeBoundary", label: "知识边界", kind: "textarea", limit: 300, rows: 3, hint: "他知道什么、不知道什么。写清边界比多写十句性格更能防止胡说。" },
+      { key: "relations", label: "人物关系", kind: "lines", max: 10, each: 60, chips: true, hint: "他和别人的关系（和谁熟、和谁有旧账），最多 10 条、每条 ≤60 字。" },
     ],
   },
 };
 
+/** 多值字段：rows 行编辑器，或 chips 胶囊（lines / keywords）——取值都收成字符串数组。 */
+const pfIsMulti = (field) => field.kind === "rows" || field.chips === true;
+
 function pfPersonaValue(field, raw) {
+  if (field.kind === "rows") {
+    const items = (Array.isArray(raw) ? raw : String(raw).split(/\r?\n/))
+      .map((item) => String(item ?? "").trim())
+      .filter(Boolean);
+    if (items.length > field.max) return { problem: `${field.label}最多 ${field.max} 条` };
+    const tooLong = items.find((item) => [...item].length > field.each);
+    if (tooLong) return { problem: `${field.label}每条不超过 ${field.each} 字` };
+    return { value: items };
+  }
   if (field.kind === "lines" || field.kind === "keywords") {
-    const parts = field.kind === "keywords" ? String(raw).split(/[,，、]/) : String(raw).split(/\r?\n/);
-    const items = parts.map((item) => item.trim()).filter(Boolean);
+    // 胶囊控件给的是数组；旧文本域（新建执事弹层）还是字符串，照旧按顿号 / 换行拆。
+    const parts = Array.isArray(raw)
+      ? raw
+      : field.kind === "keywords"
+        ? String(raw).split(/[,，、]/)
+        : String(raw).split(/\r?\n/);
+    const items = parts.map((item) => String(item ?? "").trim()).filter(Boolean);
     if (items.length > field.max) return { problem: `${field.label}最多 ${field.max} 条` };
     const tooLong = items.find((item) => [...item].length > field.each);
     if (tooLong) return { problem: `${field.label}每条不超过 ${field.each} 字` };
@@ -219,40 +231,87 @@ function pfPersonaValue(field, raw) {
   return { value: text };
 }
 
-function pfPersonaFieldMarkup(field, current) {
+/** 字段控件。第二形态（opts.live）：右栏就地编辑用实时计数 + 硬限制列表（rows）；
+    不传 opts 的老调用方（新建执事弹层）保持「≤N 字 / ≤N 条 + 一行一条文本域」，取值路径不变。 */
+function pfPersonaFieldMarkup(field, current, opts = {}) {
+  const live = opts.live === true;
   const value = current?.[field.key];
-  const note = field.hint ? `<em>${esc(field.hint)}</em>` : "";
+  /** 解释不再上屏：挂到标签的 data-tip，悬停出全站小黑卡（2026-11-28）。 */
+  const tip = field.hint ? ` data-tip="${attr(field.hint)}"` : "";
+  /** 字数硬限制 → 标签右侧实时计数（0/300），取代原来的「≤300 字」文案。 */
+  const counter = (text) => (live
+    ? `<em class="pf-count" data-pf-count="${attr(field.key)}">${[...text].length}/${field.limit}</em>`
+    : `<em>≤${field.limit} 字</em>`);
   if (field.kind === "select") {
     const selected = typeof value === "string" && value ? value : field.options[0];
     const options = field.options
       .map((option) => `<option value="${attr(option)}"${option === selected ? " selected" : ""}>${esc(option)}</option>`)
       .join("");
-    return `<label class="modal-field"><span>${esc(field.label)}${note}</span>
+    return `<label class="modal-field" data-pf-wrap="${attr(field.key)}"><span${tip}>${esc(field.label)}</span>
       <select class="modal-input" data-pf-field="${attr(field.key)}">${options}</select></label>`;
   }
   if (field.kind === "textarea") {
     const text = typeof value === "string" ? value : "";
-    return `<label class="modal-field"><span>${esc(field.label)}<em>≤${field.limit} 字</em>${note}</span>
+    return `<label class="modal-field" data-pf-wrap="${attr(field.key)}"><span${tip}>${esc(field.label)}${counter(text)}</span>
       <textarea class="pt-ta" rows="${field.rows || 3}" maxlength="${field.limit}" data-pf-field="${attr(field.key)}"
-                spellcheck="false">${esc(text)}</textarea></label>`;
+                spellcheck="false"${field.placeholder ? ` placeholder="${attr(field.placeholder)}"` : ""}>${esc(text)}</textarea></label>`;
   }
-  if (field.kind === "lines" || field.kind === "keywords") {
+  if (live && (field.kind === "rows" || field.chips)) {
+    if (field.chips) return pfPersonaChipsMarkup(field, value);
+    const items = Array.isArray(value) ? value : [];
+    const shown = items.length ? items : [""];
+    const rows = shown.map((text) => pfPersonaRowMarkup(field, text)).join("");
+    return `<div class="modal-field pf-rows-field" data-pf-wrap="${attr(field.key)}">
+      <span${tip}>${esc(field.label)}<em class="pf-count" data-pf-rows-count="${attr(field.key)}">${items.length}/${field.max}</em></span>
+      <div class="pf-rows" data-pf-rows="${attr(field.key)}">${rows}</div>
+      <button class="ghost pf-rows-add" type="button" data-pf-row-add="${attr(field.key)}"${items.length >= field.max ? " disabled" : ""}>＋ 添加一条</button>
+    </div>`;
+  }
+  if (field.kind === "lines" || field.kind === "keywords" || field.kind === "rows") {
     const text = Array.isArray(value) ? value.join(field.kind === "keywords" ? "、" : "\n") : "";
     const rows = Math.min(6, Math.max(2, field.max > 6 ? 3 : field.max));
-    return `<label class="modal-field"><span>${esc(field.label)}<em>≤${field.max} 条</em>${note}</span>
+    return `<label class="modal-field" data-pf-wrap="${attr(field.key)}"><span${tip}>${esc(field.label)}<em>≤${field.max} 条</em></span>
       <textarea class="pt-ta" rows="${rows}" data-pf-field="${attr(field.key)}" spellcheck="false"
                 placeholder="${field.kind === "keywords" ? "准确、克制" : "一行一条"}">${esc(text)}</textarea></label>`;
   }
   if (field.kind === "number") {
     const text = typeof value === "number" ? String(value) : "";
-    return `<label class="modal-field"><span>${esc(field.label)}${note}</span>
+    return `<label class="modal-field" data-pf-wrap="${attr(field.key)}"><span${tip}>${esc(field.label)}</span>
       <input class="modal-input" type="number" min="${field.min}" max="${field.max}" step="1"
-             value="${attr(text)}" data-pf-field="${attr(field.key)}" placeholder="0–100" /></label>`;
+             value="${attr(text)}" data-pf-field="${attr(field.key)}" /></label>`;
   }
   const text = typeof value === "string" ? value : "";
-  return `<label class="modal-field"><span>${esc(field.label)}<em>≤${field.limit} 字</em>${note}</span>
+  return `<label class="modal-field" data-pf-wrap="${attr(field.key)}"><span${tip}>${esc(field.label)}${counter(text)}</span>
     <input class="modal-input" type="text" maxlength="${field.limit}" value="${attr(text)}"
-           data-pf-field="${attr(field.key)}" /></label>`;
+           data-pf-field="${attr(field.key)}"${field.placeholder ? ` placeholder="${attr(field.placeholder)}"` : ""} /></label>`;
+}
+
+/** 胶囊字段（chips）：一行标签 + 计数，下面是胶囊与「＋ 添加」；条数由 max 钉死。 */
+function pfPersonaChipsMarkup(field, value) {
+  const items = Array.isArray(value) ? value : [];
+  const chips = items.map((text) => pfPersonaRowMarkup(field, text)).join("");
+  const tip = field.hint ? ` data-tip="${attr(field.hint)}"` : "";
+  return `<div class="modal-field pf-chips-field" data-pf-wrap="${attr(field.key)}">
+    <div class="pf-chips-line"><span${tip}>${esc(field.label)}</span><em data-pf-rows-count="${attr(field.key)}">${items.length}/${field.max}</em></div>
+    <div class="pf-chips" data-pf-rows="${attr(field.key)}">${chips}<button class="pf-chip-add" type="button" data-pf-row-add="${attr(field.key)}"${items.length >= field.max ? " disabled" : ""}>＋ 添加</button></div>
+  </div>`;
+}
+
+/** 硬限制列表的一行：一个输入 + 一个删除钮；条数由外层「＋ 添加一条」管，每条字数由 maxlength 钉死。 */
+function pfPersonaRowMarkup(field, text) {
+  const value = String(text ?? "");
+  if (field.chips) {
+    return `<span class="pf-chip"><input class="pf-chip-input" data-pf-row-input size="${Math.max(2, [...value].length * 2)}"
+      maxlength="${field.each}" value="${attr(value)}" /><button class="pf-chip-del" type="button"
+      data-pf-row-del aria-label="删掉这条">×</button></span>`;
+  }
+  const input = field.multiline
+    ? `<textarea class="pt-ta pf-row-input" rows="3" maxlength="${field.each}" data-pf-row-input
+                 spellcheck="false"${field.placeholder ? ` placeholder="${attr(field.placeholder)}"` : ""}>${esc(value)}</textarea>`
+    : `<input class="set-input pf-row-input" type="text" maxlength="${field.each}" value="${attr(value)}"
+              data-pf-row-input${field.placeholder ? ` placeholder="${attr(field.placeholder)}"` : ""} />`;
+  return `<div class="pf-row${field.multiline ? " is-multi" : ""}">${input}
+    <button class="pf-row-del" type="button" data-pf-row-del aria-label="删掉这条">×</button></div>`;
 }
 
 
@@ -314,8 +373,7 @@ function pfMarkup(partnerId, partner, detail) {
 
     <div class="pf-b-grid">
       <aside class="pf-nav">
-        <div class="pf-nav-grp is-static"><span>预设</span></div>
-        <div class="pf-presets pf-presets-nav" id="pf-persona-presets" role="group" aria-label="人格预设"></div>
+        <div class="segmented slide" id="pf-group-dims" role="group" aria-label="分组方式"></div>
         <div class="pf-nav-list" id="pf-nav-list"></div>
         <p class="pf-hint" id="pf-persona-hint"></p>
       </aside>
@@ -1914,7 +1972,7 @@ function pfOpenProfilesModal(partnerId, persona, onChanged, host) {
     "人格 · 人设库",
     (body) => {
       body.innerHTML = `
-        <p class="modal-desc">快照存的是整套人格（口吻 / 里子 / 处境 + 开关 + 预设）。应用会整份覆盖当前内容，但人设正文（SOUL）一个字节都不动。</p>
+        <p class="modal-desc">快照存的是整套人格（口吻 / 在乎什么 / 处境 + 开关 + 预设）。应用会整份覆盖当前内容，但人设正文（SOUL）一个字节都不动。</p>
         <div class="pf-live-list" id="pf-profile-list"></div>
         <label class="modal-field"><span>再存一份当前的（≤${persona.profiles?.limit ?? 5} 份，名称 ≤24 字）</span>
           <input class="modal-input" id="pf-profile-name" type="text" maxlength="24" placeholder="如：工作态 / 陪伴态" />
@@ -2041,7 +2099,6 @@ function pfOpenImpressionModal(partnerId, persona, onChanged, host) {
     "人格 · 印象",
     (body) => {
       body.innerHTML = `
-        <p class="modal-desc">这些是他对具体的人的真实判断，只从结算时真发生的事提炼。温度只有五档文字；跨档会留一条变化账。</p>
         <label class="modal-field"><span>关系温度</span>
           <select class="set-input" id="pf-tier">
             ${PF_OWNER_TIERS.map((tier) => `<option value="${tier}"${tier === living.ownerTier ? " selected" : ""}>${tier}</option>`).join("")}
@@ -2315,7 +2372,7 @@ async function pfLoadUserProfileRead(partnerId) {
 
 async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   const section = root.querySelector("#pf-persona");
-  const presetBox = root.querySelector("#pf-persona-presets");
+  const dimsBox = root.querySelector("#pf-group-dims");
   const cardsBox = root.querySelector("#pf-persona-cards");
   const injectedBox = root.querySelector("#pf-injected-cards");
   const oneshotBox = root.querySelector("#pf-oneshot-cards");
@@ -2326,7 +2383,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   const paneTitle = root.querySelector("#pf-pane-title");
   const paneBody = root.querySelector("#pf-pane-body");
   const identityBox = root.querySelector("#pf-identity");
-  if (!section || !presetBox || !cardsBox || !hint || !injectedBox || !oneshotBox || !recallBox || !advancedBox) return;
+  if (!section || !dimsBox || !cardsBox || !hint || !injectedBox || !oneshotBox || !recallBox || !advancedBox) return;
 
   /** 端点形状与 shared 的 PartnerPersonaView 一致；这里只留界面要用的三样。
    *  persona = null 时（还没读到 / 总开关关）只画岗位动作卡与能力卡（2026-11-15 并入口径）。 */
@@ -2824,18 +2881,56 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
      能就地看到的就就地画（契约渲染 MD、印象温度、心情、纪律/在办/履历原文），
      只有真要改才进弹层。*/
 
-  const NAV_GROUPS = [
-    { label: "人设", keys: ["identity", "expression", "values", "scenario", "contract", "goal"] },
-    { label: "他的状态", keys: ["impression", "mood", "heart", "learning", "proactivity", "nudge", "profiles"] },
-    {
-      label: "他能得到什么",
-      keys: ["pref", "discipline", "currentWork", "workHistory", "project", "memory",
-        "skills", "tools", "chain", "routines", "projection", "greeting"],
+  /* 左栏分组维度（2026-11-28，照插件页 E2 的 .dims 做法）：同一批条目按 主题 / 频率 / 注入 三套重新归档。
+     覆盖由下面的启动断言把关：topic / freq 恰好一次，inject 按 Responses API 的分层口径允许一条落多组。 */
+  const GROUP_MODES = {
+    topic: {
+      label: "主题",
+      groups: [
+        { label: "他是谁", keys: ["identity", "expression", "values", "scenario"] },
+        { label: "他长出来的", keys: ["impression", "mood", "heart", "learning"] },
+        { label: "他怎么找你", keys: ["proactivity", "nudge", "greeting"] },
+        {
+          label: "干活的规矩",
+          keys: ["contract", "goal", "discipline", "currentWork", "workHistory", "project"],
+        },
+        { label: "他读到什么", keys: ["pref", "memory", "projection"] },
+        { label: "他会什么", keys: ["skills", "tools", "chain", "routines", "profiles"] },
+      ],
     },
-  ];
+    freq: {
+      label: "频率",
+      groups: [
+        { label: "常改", keys: ["expression", "values", "impression", "mood", "heart", "pref", "discipline", "goal", "project"] },
+        {
+          label: "偶尔改",
+          keys: ["scenario", "contract", "learning", "proactivity", "nudge", "memory", "currentWork", "workHistory"],
+        },
+        { label: "少碰", keys: ["identity", "profiles", "chain", "routines", "skills", "tools", "projection", "greeting"] },
+      ],
+    },
+    inject: {
+      label: "注入",
+      // Responses API 的分层：instructions / tools / input / 一次性 / 不进上下文（一条可以落在多层）
+      groups: [
+        {
+          label: "系统提示词",
+          keys: ["identity", "expression", "values", "scenario", "pref", "skills"],
+        },
+        { label: "工具定义", keys: ["tools", "memory", "projection", "skills"] },
+        {
+          label: "每轮用户上下文",
+          keys: ["contract", "goal", "discipline", "currentWork", "workHistory", "project", "impression",
+            "mood", "heart", "learning", "proactivity", "nudge", "memory"],
+        },
+        { label: "一次性请求", keys: ["greeting"] },
+        { label: "不进上下文", keys: ["profiles", "chain", "routines"] },
+      ],
+    },
+  };
 
   const NAV_NAMES = {
-    identity: "人设正文", expression: "口吻", values: "里子", scenario: "处境",
+    identity: "人设正文", expression: "口吻", values: "在乎什么", scenario: "处境",
     contract: "岗位契约", goal: "当前目标",
     impression: "印象", mood: "心情", heart: "内心生活", learning: "学习",
     proactivity: "主动性", nudge: "挂念", profiles: "人设库",
@@ -2845,9 +2940,36 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     projection: "结果整理", greeting: "开场问候",
   };
 
+  // 每套分组都必须覆盖 NAV_NAMES 全部条目：topic / freq 恰好一次；inject 按分层口径允许一条落多组，只校验覆盖。
+  {
+    const all = Object.keys(NAV_NAMES);
+    for (const [mode, conf] of Object.entries(GROUP_MODES)) {
+      const keys = conf.groups.flatMap((group) => group.keys);
+      const missing = all.filter((key) => !keys.includes(key));
+      const extra = keys.filter((key) => !all.includes(key));
+      const dup = keys.filter((key, index) => keys.indexOf(key) !== index);
+      const dupBad = mode === "inject" ? [] : dup;
+      if (missing.length || extra.length || dupBad.length) {
+        throw new Error(
+          `pf 分组「${mode}」没对齐：重复 ${dupBad.join(",") || "-"} / 缺 ${missing.join(",") || "-"} / 多 ${extra.join(",") || "-"}`,
+        );
+      }
+    }
+  }
+
+  /** 左栏用哪套分组：存 localStorage（刷新后保持），键名固定。 */
+  const GROUP_DIM_KEY = "lifediary.pfGroupDim";
+  let groupDim = "topic";
+  try {
+    const saved = localStorage.getItem(GROUP_DIM_KEY);
+    if (saved && GROUP_MODES[saved]) groupDim = saved;
+  } catch {
+    // 读不到就按默认「主题」
+  }
+
   /** 右栏解释：这一项是什么、怎么生效、有什么边界。不是广告，是给人看的说明。 */
   const NAV_ABOUT = {
-    impression: "关系温度只有五档文字，跨档会留一条变化账；下面的印象只从结算时真发生的事里提炼，可以手改或删。",
+    impression: "这些是他对具体的人的真实判断，只从结算时真发生的事里提炼。关系温度只有五档文字，跨档会留一条变化账；下面的条目可以手改、删掉，也能手动加一条对主人的印象。",
     mood: "被谢会愉悦、连败会低落、久无单会平静。心情会轻微影响他说话的语气；可以手改。",
     heart: "日记是白天你说的话的原话底稿，不编不升华；成长笔记与愿望只给他自己看，永不回写人设。",
     learning: "只存提炼后的规则和 ≤40 字的短例句，不进日志、不进导出。",
@@ -2865,7 +2987,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     skills: "技能 = 操作手册，按人开或关。右边按钮会跳到「设置 → 注入 → 技能」，已经带着他预选。",
     tools: "右边按钮会跳到「设置 → 注入 → 工具」：按人三态调（常驻 / 按需 / 关），只影响他一个人。",
     projection: "他汇报干活结果时，把工具原始输出整理成人能读的改动摘要。全局默认开；关掉只是他一个人回原始结果。",
-    greeting: "新建执事后第一次打开专线时，服务端另起一条隐藏会话跑一次，不在侧栏也不在会话列表里。首条请求没有缓存可命中。",
+    greeting: "新建执事后第一次打开专线时，服务端另起一条隐藏会话跑一次，不在侧栏也不在会话列表里。首条请求没有缓存可命中。它和口吻里的「开场白」不是一回事：开场白是常驻的说话起头习惯，这里是一次性的问候请求。",
   };
 
   /** 带开关的模块。在办 / 履历的两个 module 位恒为 true、用户不能关，所以不给开关。 */
@@ -2907,11 +3029,12 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     };
   };
 
-  /** 左栏模型：名字 + 一句说明 + 开关。 */
+  /** 左栏模型：名字 + 一句说明 + 开关。分组跟着当前维度走，组 key = `${维度}:${组名}`。 */
   const navModel = () => {
     const rows = [];
-    for (const group of NAV_GROUPS) {
-      rows.push({ type: "grp", label: group.label, collapsed: collapsedGroups.has(group.label) });
+    for (const group of GROUP_MODES[groupDim].groups) {
+      const groupKey = `${groupDim}:${group.label}`;
+      rows.push({ type: "grp", label: group.label, key: groupKey, collapsed: collapsedGroups.has(groupKey) });
       for (const key of group.keys) {
         // 工具总闸关着时整项不出现（与旧版「整段隐藏」同口径）。
         if (key === "tools" && root.querySelector("#pf-tools")?.hidden) continue;
@@ -2933,7 +3056,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   };
 
   let selectedKey = "identity";
-  /** 左栏三组的收起状态：只在这一次进页面内有效（重渲染同一页不丢）。 */
+  /** 左栏分组的收起状态（键 = `${维度}:${组名}`）：只在这一次进页面内有效，换维度各记各的。 */
   const collapsedGroups = new Set();
   let previewState = { data: null, loading: false, error: "" };
 
@@ -2963,20 +3086,32 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   const syncNav = () => {
     if (!navList) return;
     const frag = document.createDocumentFragment();
-    let collapsed = false;
+    let body = null;
     for (const row of navModel()) {
       if (row.type === "grp") {
-        collapsed = row.collapsed;
+        const group = document.createElement("div");
+        group.className = "pf-nav-group";
         const head = document.createElement("button");
         head.type = "button";
         head.className = "pf-nav-grp";
-        head.dataset.pfGroup = row.label;
+        head.dataset.pfGroup = row.key;
         head.setAttribute("aria-expanded", String(!row.collapsed));
         head.innerHTML = `${chevSvg("pf-nav-chev chev")}<span>${esc(row.label)}</span>`;
-        frag.append(head);
+        const wrap = document.createElement("div");
+        wrap.className = "pf-nav-body";
+        if (row.collapsed) {
+          wrap.classList.add("is-collapsed");
+          // 行这次始终在 DOM 里：收起时靠 inert 把它们从 Tab / 读屏顺序里摘掉。
+          wrap.inert = true;
+        }
+        const inner = document.createElement("div");
+        inner.className = "pf-nav-inner";
+        wrap.append(inner);
+        group.append(head, wrap);
+        frag.append(group);
+        body = inner;
         continue;
       }
-      if (collapsed) continue;
       const line = document.createElement("div");
       line.className = "pf-nav-row";
       if (row.key === selectedKey) line.classList.add("is-cur");
@@ -2989,7 +3124,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       name.textContent = row.name;
       line.append(name);
       if (row.sw) line.append(navSwitch(row.sw));
-      frag.append(line);
+      body?.append(line);
     }
     navList.replaceChildren(frag);
   };
@@ -3002,14 +3137,15 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
      输入草稿按条目 key 存在 inlineDrafts 里（切走再回来不丢），保存成功才清。 */
 
   const INLINE_STATIC = { expression: "style", values: "values", scenario: "scenario" };
-  /** 契约：默认渲染 MD，点「改原文」才摊开编辑。 */
-  let contractEditing = false;
+  /** 空契约只在这一次进页面时预填一次系统模板；撤销 / 存空之后不再回填。 */
+  let contractSeedDone = false;
 
   /** 未保存的就地输入：静态模块存「字段 → 表单原文」，契约 / 目标存 {contract} / {currentGoal}。 */
   const inlineDrafts = new Map();
 
   /** 服务端字段值 → 表单原文（行文本、数字、下拉默认「不限」都对齐渲染时的样子）。 */
   const pfFieldRaw = (field, value) => {
+    if (pfIsMulti(field)) return Array.isArray(value) ? value.map((item) => String(item ?? "")) : [];
     if (field.kind === "lines") return Array.isArray(value) ? value.join("\n") : "";
     if (field.kind === "keywords") return Array.isArray(value) ? value.join("、") : "";
     if (field.kind === "number") return typeof value === "number" ? String(value) : "";
@@ -3019,6 +3155,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
 
   /** 表单原文 → 渲染用字段值（只决定 input / textarea 里显示什么）。 */
   const pfFieldValue = (field, raw) => {
+    if (pfIsMulti(field)) return Array.isArray(raw) ? raw : [];
     if (field.kind === "lines") return String(raw).split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
     if (field.kind === "keywords") return String(raw).split(/[,，、]/).map((item) => item.trim()).filter(Boolean);
     if (field.kind === "number") {
@@ -3029,7 +3166,8 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     return raw;
   };
 
-  const inlineFieldMarkup = (field, raw) => pfPersonaFieldMarkup(field, { [field.key]: pfFieldValue(field, raw) });
+  const inlineFieldMarkup = (field, raw) =>
+    pfPersonaFieldMarkup(field, { [field.key]: pfFieldValue(field, raw) }, { live: true });
 
   /** 右栏表单当前值（一律表单原文）：既是草稿快照，也是脏判断的一边。 */
   const inlineSnapshot = (key) => {
@@ -3043,6 +3181,12 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     }
     const raw = {};
     for (const field of PF_PERSONA_EDITORS[INLINE_STATIC[key]].fields) {
+      if (pfIsMulti(field)) {
+        // 空行也留在草稿里：刚点「＋」加的空行要跟着重画活下来（判脏时另做归一化）。
+        raw[field.key] = [...paneBody.querySelectorAll(`[data-pf-rows="${field.key}"] [data-pf-row-input]`)]
+          .map((node) => node.value);
+        continue;
+      }
       const node = paneBody.querySelector(`[data-pf-field="${field.key}"]`);
       raw[field.key] = node ? node.value : "";
     }
@@ -3059,7 +3203,20 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     return raw;
   };
 
-  const inlineDirty = (key) => JSON.stringify(inlineSnapshot(key)) !== JSON.stringify(inlineSaved(key));
+  /** 数组字段的空行只是「还没填」的占位：判脏时两侧都剔掉，避免空行把保存按钮点亮。 */
+  const pfDraftCompare = (key, raw) => {
+    const conf = PF_PERSONA_EDITORS[INLINE_STATIC[key]];
+    if (!conf) return raw;
+    const out = { ...raw };
+    for (const field of conf.fields) {
+      if (!pfIsMulti(field) || !Array.isArray(out[field.key])) continue;
+      out[field.key] = out[field.key].filter((text) => String(text ?? "").trim() !== "");
+    }
+    return out;
+  };
+
+  const inlineDirty = (key) =>
+    JSON.stringify(pfDraftCompare(key, inlineSnapshot(key))) !== JSON.stringify(pfDraftCompare(key, inlineSaved(key)));
 
   /** 输入 / 换内容后刷按钮；契约的「套用模板」只在正文空着时露出。 */
   const syncInlineActions = () => {
@@ -3074,6 +3231,36 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     if (tpl && area) tpl.hidden = Boolean(area.value.trim());
   };
 
+  /** 硬限制列表：计数按实际行数算（8 行就是 8/8），「＋ 添加一条」按行数到上限禁用。 */
+  const syncRowsUi = (key) => {
+    const field = PF_PERSONA_EDITORS[INLINE_STATIC[selectedKey]]?.fields.find((item) => item.key === key);
+    const box = paneBody.querySelector(`[data-pf-rows="${key}"]`);
+    if (!field || !box) return;
+    const count = box.querySelectorAll("[data-pf-row-input]").length;
+    const countNode = paneBody.querySelector(`[data-pf-rows-count="${key}"]`);
+    if (countNode) countNode.textContent = `${count}/${field.max}`;
+    const add = paneBody.querySelector(`[data-pf-row-add="${key}"]`);
+    if (add) add.disabled = count >= field.max;
+  };
+
+  /** 备用风格空着时，切换概率没有意义：直接收起整行（不删值）。 */
+  const syncAltStyle = () => {
+    const alt = paneBody.querySelector('[data-pf-field="altStyle"]');
+    const wrap = paneBody.querySelector('[data-pf-wrap="switchProbability"]');
+    if (alt && wrap) wrap.hidden = !alt.value.trim();
+  };
+
+  /** 字数硬限制的实时计数（0/300），替代标签上的「≤300 字」文案。 */
+  const syncCounts = () => {
+    for (const node of paneBody.querySelectorAll("[data-pf-count]")) {
+      const key = node.dataset.pfCount;
+      const field = PF_PERSONA_EDITORS[INLINE_STATIC[selectedKey]]?.fields.find((item) => item.key === key);
+      const input = paneBody.querySelector(`[data-pf-field="${key}"]`);
+      if (!field || !input) continue;
+      node.textContent = `${[...String(input.value)].length}/${field.limit}`;
+    }
+  };
+
   const inlineShell = (key, bodyHtml) => `
     <div class="pf-edit" data-pf-inline="${attr(key)}">
       ${bodyHtml}
@@ -3084,41 +3271,103 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       </div>
     </div>`;
 
-  /** 口吻 / 里子 / 处境：字段表单就地摊开（说明就是字段自己的 hint）。 */
+  /** 口吻 / 里子 / 处境：字段表单就地摊开。口吻走 B 版（只露四项，其余进「更多」）。 */
   const inlineStatic = (key) => {
     if (!persona) return emptyLine("人格模块总开关关着（PARTNER_PERSONA_MODULES=false）：这里只读，不在页面上改。");
     const conf = PF_PERSONA_EDITORS[INLINE_STATIC[key]];
     const data = persona.contents?.[INLINE_STATIC[key]] ?? {};
     const draft = inlineDrafts.get(key);
-    const fields = conf.fields
-      .map((field) => inlineFieldMarkup(field, draft && field.key in draft ? draft[field.key] : pfFieldRaw(field, data[field.key])))
-      .join("");
+    const fieldOf = (id) => conf.fields.find((field) => field.key === id);
+    const rawOf = (field) => (draft && field.key in draft ? draft[field.key] : pfFieldRaw(field, data[field.key]));
+    const fieldHtml = (field) => inlineFieldMarkup(field, rawOf(field));
     const off = persona.modules?.[key] !== true
-      ? `<p class="pf-pane-note">模块关着：这里改了也不会进提示词（左边开关打开才生效）。</p>`
+      ? `<p class="pf-pane-note">模块关着：改了不进提示词。</p>`
       : "";
-    return inlineShell(key, `${off}<div class="pf-edit-grid">${fields}</div>`);
+
+    if (conf.layout === "stacked") {
+      // 里子 / 在乎什么（2026-11-28）：两条主框平铺，其余五项进「更多」。
+      const main = (conf.main || []).map((id) => fieldHtml(fieldOf(id))).join("");
+      const moreFields = (conf.more || []).map((id) => fieldHtml(fieldOf(id))).join("");
+      const more = moreFields
+        ? `<details class="pf-more">
+            <summary data-tip="怕什么、喜好、厌恶、来劲的事、关键词">${chevSvg("pf-more-chev chev")}<span>更多</span></summary>
+            <div class="pf-more-body">${moreFields}</div>
+          </details>`
+        : "";
+      return inlineShell(key, `${off}<div class="pf-edit-grid">${main}${more}</div>`);
+    }
+    if (conf.layout !== "voice") {
+      return inlineShell(key, `${off}<div class="pf-edit-grid">${conf.fields.map(fieldHtml).join("")}</div>`);
+    }
+
+    /* 口吻 B 版（2026-11-28）：一个正文、一行两格、口癖 chips、其余五项收进「更多」。
+       手写的这几行标签也把字段表的 hint 挂到 data-tip，不在这里另写解释。 */
+    const chipsBlock = (field) => pfPersonaChipsMarkup(field, rawOf(field));
+    const tipOf = (field) => (field.hint ? ` data-tip="${attr(field.hint)}"` : "");
+
+    const speak = fieldOf("speakStyle");
+    const speakText = String(rawOf(speak) ?? "");
+    const hero = `<div class="pf-voice-hero">
+      <div class="pf-chips-line"><span${tipOf(speak)}>${esc(speak.label)}</span><em data-pf-count="speakStyle">${[...speakText].length}/${speak.limit}</em></div>
+      <textarea class="pt-ta" rows="${speak.rows || 4}" maxlength="${speak.limit}" data-pf-field="speakStyle"
+                spellcheck="false"${speak.placeholder ? ` placeholder="${attr(speak.placeholder)}"` : ""}>${esc(speakText)}</textarea>
+    </div>`;
+
+    const lenField = fieldOf("sentenceLength");
+    const lenValue = rawOf(lenField);
+    const lenSelected = typeof lenValue === "string" && lenValue ? lenValue : lenField.options[0];
+    const pair = `<div class="pf-voice-pair">
+      <label class="pf-voice-cell"><span${tipOf(lenField)}>${esc(lenField.label)}</span>
+        <select class="modal-input" data-pf-field="sentenceLength">${lenField.options
+          .map((option) => `<option value="${attr(option)}"${option === lenSelected ? " selected" : ""}>${esc(option)}</option>`)
+          .join("")}</select></label>
+      <label class="pf-voice-cell"><span${tipOf(fieldOf("emojiHabit"))}>${esc(fieldOf("emojiHabit").label)}</span>
+        <input class="modal-input" type="text" maxlength="${fieldOf("emojiHabit").limit}" data-pf-field="emojiHabit"
+               value="${attr(String(rawOf(fieldOf("emojiHabit")) ?? ""))}"${fieldOf("emojiHabit").placeholder
+                 ? ` placeholder="${attr(fieldOf("emojiHabit").placeholder)}"`
+                 : ""} /></label>
+    </div>`;
+
+    const more = `<details class="pf-more">
+      <summary data-tip="忌用语、示例对话、开场白、备用风格、切换概率">${chevSvg("pf-more-chev chev")}<span>更多</span></summary>
+      <div class="pf-more-body">
+        ${chipsBlock(fieldOf("taboos"))}
+        ${fieldHtml(fieldOf("exampleDialogues"))}
+        ${fieldHtml(fieldOf("openingLine"))}
+        ${fieldHtml(fieldOf("altStyle"))}
+        ${fieldHtml(fieldOf("switchProbability"))}
+      </div>
+    </details>`;
+
+    return inlineShell(key, `${off}<div class="pf-voice">${hero}${pair}${chipsBlock(fieldOf("catchphrases"))}${more}</div>`);
   };
 
-  /** 岗位契约：原文直接可改（Markdown 照写），空着才给模板。 */
+  /** 岗位契约：永远是可改的原文（2026-11-28 起不再有预览态）；空契约预填系统模板（算一次未保存草稿，撤销回到空）。 */
   const inlineContract = () => {
     if (!("contract" in detail)) return emptyLine("岗位契约未启用（PARTNER_CONTRACT=false）。");
-    const draft = inlineDrafts.get("contract");
-    const text = draft ? draft.contract : String(detail.contract ?? "");
-    // 有正文时先按 Markdown 渲染（2026-11-27 口径），点「改原文」才摊开编辑。
-    if (!contractEditing && text.trim()) {
-      return `<div class="pf-pane-actions pf-pane-actions-top">
-         <button class="ghost" type="button" data-pf-contract-mode="edit">改原文</button>
-       </div>
-       <div class="pf-md">${renderMarkdown(text)}</div>`;
+    const saved = String(detail.contract ?? "");
+    let draft = inlineDrafts.get("contract");
+    if (!draft && !saved.trim() && !contractSeedDone) {
+      contractSeedDone = true;
+      draft = { contract: CS_CONTRACT_TEMPLATE };
+      inlineDrafts.set("contract", draft);
     }
+    const text = draft ? draft.contract : saved;
+    // 提示跟着「还是模板原文」走，不跟着种模板那一帧走：改了模板就收起来，重画也还在。
+    const onTemplate = !saved.trim() && Boolean(draft) && String(text) === CS_CONTRACT_TEMPLATE;
+    // 只有正文空着（要露「套用模板」）才渲染那条按钮行：有正文就不留 28px 的空行。
+    const tplRow = text.trim()
+      ? ""
+      : `<div class="pf-pane-actions pf-pane-actions-top">
+         <button class="ghost" type="button" data-pf-inline-tpl>套用模板</button>
+       </div>`;
     return inlineShell(
       "contract",
-      `<div class="pf-pane-actions pf-pane-actions-top">
-         <button class="ghost" type="button" data-pf-inline-tpl${text.trim() ? " hidden" : ""}>套用模板</button>
-         ${text.trim() ? `<button class="ghost" type="button" data-pf-contract-mode="preview">预览</button>` : ""}
-       </div>
+      `${onTemplate ? `<p class="pf-pane-note">系统默认模板：可按需修改，保存后生效。</p>` : ""}
+       ${tplRow}
        <textarea class="pf-contract" id="pf-inline-contract" rows="14" spellcheck="false"
-                 aria-label="岗位契约" placeholder="写清管什么、怎么定、怎么验收、向谁汇报">${esc(text)}</textarea>`,
+                 aria-label="岗位契约"
+                 data-tip="调岗用：职责范围、决策分级、验收标准、汇报对象。改完下一轮起用；系统默认模板只是起点，可按需修改。">${esc(text)}</textarea>`,
     );
   };
 
@@ -3134,7 +3383,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       "goal",
       `${status}${action}
        <textarea class="pf-contract" id="pf-inline-goal" rows="6" maxlength="1000" spellcheck="false"
-                 aria-label="当前目标" placeholder="这一阵在奔什么（留空 = 清除）">${esc(text)}</textarea>`,
+                 aria-label="当前目标" data-tip="这一阵在奔什么。写了他每轮都记得；留空 = 清除目标。">${esc(text)}</textarea>`,
     );
   };
 
@@ -3169,7 +3418,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
         detail.contract = data.contract ?? area.value;
         detail.contractVersion = data.contractVersion ?? detail.contractVersion;
         inlineDrafts.delete(key);
-        contractEditing = false;
         syncPane();
         setHint("岗位契约已保存，下一轮起用。");
         toast("岗位契约已保存");
@@ -3202,12 +3450,20 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     const conf = PF_PERSONA_EDITORS[INLINE_STATIC[key]];
     const values = {};
     for (const field of conf.fields) {
-      const node = box.querySelector(`[data-pf-field="${field.key}"]`);
-      if (!node) continue;
-      const parsed = pfPersonaValue(field, node.value);
+      const raw = pfIsMulti(field)
+        ? [...box.querySelectorAll(`[data-pf-rows="${field.key}"] [data-pf-row-input]`)].map((node) => node.value)
+        : box.querySelector(`[data-pf-field="${field.key}"]`)?.value;
+      if (raw === undefined) continue;
+      const parsed = pfPersonaValue(field, raw);
       if (parsed.problem) {
         say(parsed.problem, true);
-        node.focus();
+        box
+          .querySelector(
+            pfIsMulti(field)
+              ? `[data-pf-rows="${field.key}"] [data-pf-row-input]`
+              : `[data-pf-field="${field.key}"]`,
+          )
+          ?.focus();
         syncInlineActions();
         return;
       }
@@ -3255,11 +3511,70 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     return parts.join("");
   };
 
+  /** 印象 / 心情 / 内心生活：右栏只读，手改收进标题 ⋯ 的「手动修正」（2026-11-28）。 */
+  const READONLY_LIVING = new Set(["impression", "mood", "heart"]);
+
+  /** 只读正文：只用右栏现成的 kv / sub / list / quote，不新增大卡片。 */
+  const livingReadonly = (key) => {
+    const living = persona?.living;
+    if (!living) return emptyLine("还没读到他的状态，稍后再看。");
+    const stamp = (at) => {
+      const text = pfShortTime(at);
+      return text ? `<span class="pf-read-meta">${esc(text)}</span>` : "";
+    };
+    if (key === "impression") {
+      const list = Array.isArray(living.impressions) ? living.impressions : [];
+      const parts = [
+        `<div class="pf-pane-kv"><span>关系温度</span><b>${esc(living.ownerTier || "生疏")}</b></div>`,
+        living.tierNote ? `<p class="pf-pane-sub">最近一次变化：${esc(living.tierNote)}</p>` : "",
+      ];
+      if (!list.length) {
+        parts.push(emptyLine("还没有印象。开着他相处一阵，结算时会自己长出来。"));
+      } else {
+        parts.push(
+          `<ul class="pf-pane-list">${list
+            .map((entry) => `<li>对${esc(entry.subjectName)}：${esc(entry.text)}${stamp(entry.at)}</li>`)
+            .join("")}</ul>`,
+        );
+      }
+      return parts.join("");
+    }
+    if (key === "mood") {
+      const mood = living.mood ?? {};
+      return [
+        `<div class="pf-pane-kv"><span>此刻</span><b>${esc(mood.mood || "平静")}</b>${stamp(mood.updatedAt)}</div>`,
+        mood.reason ? `<p class="pf-pane-sub">原因：${esc(mood.reason)}</p>` : "",
+        mood.nearby ? `<p class="pf-pane-sub">近况：${esc(mood.nearby)}</p>` : "",
+      ].join("");
+    }
+    const diary = living.diary ?? {};
+    const entries = Array.isArray(diary.entries) ? diary.entries : [];
+    const wishes = Array.isArray(living.wishes) ? living.wishes : [];
+    const parts = [
+      `<div class="pf-pane-kv"><span>日记</span><b>${diary.count ?? entries.length} 条</b>${entries[0] ? stamp(entries[0].at) : ""}</div>`,
+    ];
+    parts.push(
+      entries[0]
+        ? `<p class="pf-pane-quote">${esc(entries[0].text)}</p>`
+        : emptyLine("还没有日记。每周盘点跑完，他会自己写一条。"),
+    );
+    parts.push(
+      `<div class="pf-pane-kv"><span>成长笔记</span></div>`,
+      living.growth ? `<p class="pf-pane-sub">${esc(living.growth)}</p>` : emptyLine("还没有成长笔记。"),
+      `<div class="pf-pane-kv"><span>愿望</span><b>${wishes.length} 条</b></div>`,
+      wishes.length
+        ? `<ul class="pf-pane-list">${wishes.map((wish) => `<li>${esc(wish)}</li>`).join("")}</ul>`
+        : emptyLine("还没有愿望。"),
+    );
+    return parts.join("");
+  };
+
   const paneContent = (key) => {
     if (INLINE_STATIC[key]) return inlineStatic(key);
     if (key === "contract") return inlineContract();
     if (key === "goal") return inlineGoal();
     if (key === "learning") return livingLearning();
+    if (READONLY_LIVING.has(key)) return livingReadonly(key);
     if (PREVIEW_KEYS.has(key)) {
       if (previewState.error) return emptyLine(`读不到原文：${previewState.error}`);
       if (!previewState.data) return emptyLine("读取中…");
@@ -3276,10 +3591,10 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     return "";
   };
 
-  /** 原来只能进弹层的编辑块：现在直接挂进右栏（2026-11-28），保存逻辑仍是原来那份。 */
+  /** 原来只能进弹层的编辑块：现在直接挂进右栏（2026-11-28），保存逻辑仍是原来那份。
+      印象 / 心情 / 内心生活 2026-11-28 改只读，不再挂编辑层（手改走标题 ⋯ 的「手动修正」）。 */
   const INLINE_MOUNT = new Set([
-    "impression", "mood", "heart", "profiles", "discipline",
-    "project", "chain", "routines", "greeting",
+    "profiles", "discipline", "project", "chain", "routines", "greeting",
   ]);
 
   const reloadLivingInline = () => {
@@ -3292,14 +3607,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   };
 
   const mountInline = (key) => {
-    if (key === "impression" || key === "mood" || key === "heart") {
-      if (!persona?.living) {
-        paneBody.innerHTML = emptyLine("还没读到他的状态。");
-        return;
-      }
-      pfOpenLivingEditor(partnerId, persona, key, reloadLivingInline, paneBody);
-      return;
-    }
     if (key === "profiles") {
       if (!persona) {
         paneBody.innerHTML = emptyLine("人格模块总开关关着，人设库读不到。");
@@ -3343,7 +3650,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   const paneView = (key) => {
     const about = NAV_ABOUT[key] || "";
     // 自己有正文的（口吻/里子/处境）和自带说明的编辑块（印象/心情/…）不再叠一段解释。
-    const showAbout = about && !["expression", "values", "scenario", "identity"].includes(key) && !INLINE_MOUNT.has(key);
+    const showAbout = about && !["expression", "values", "scenario", "identity"].includes(key) && !INLINE_MOUNT.has(key) && !READONLY_LIVING.has(key);
     const parts = [];
     if (showAbout) parts.push(`<p class="pf-pane-about">${esc(about)}</p>`);
     parts.push(paneContent(key));
@@ -3361,6 +3668,28 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       current = items.find((row) => row.key === "identity");
     }
     paneTitle.textContent = current ? current.name : "";
+    // 解释不常驻：每个页签的说明挂在标题的 data-tip 上（悬停出全站小黑卡，2026-11-28）。
+    const about = NAV_ABOUT[selectedKey] || "";
+    if (about) paneTitle.dataset.tip = about;
+    else paneTitle.removeAttribute("data-tip");
+    const head = paneTitle.parentElement;
+    const readonly = READONLY_LIVING.has(selectedKey);
+    let paneMore = head?.querySelector("[data-pf-pane-more]");
+    if (readonly && head) {
+      if (!paneMore) {
+        paneMore = document.createElement("button");
+        paneMore.type = "button";
+        paneMore.className = "pf-pane-more";
+        paneMore.dataset.pfPaneMore = "";
+        paneMore.setAttribute("aria-haspopup", "menu");
+        paneMore.setAttribute("aria-expanded", "false");
+        paneMore.setAttribute("aria-label", "这一页的更多操作");
+        paneMore.textContent = "⋯";
+        head.append(paneMore);
+      }
+    } else if (paneMore) {
+      paneMore.remove();
+    }
     const isIdentity = selectedKey === "identity";
     if (identityBox) identityBox.hidden = !isIdentity;
     paneBody.hidden = isIdentity;
@@ -3368,11 +3697,24 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       paneBody.replaceChildren();
       return;
     }
+    // 折叠态跨重画保留：保存 / 重置 / 计数回来都会重画右栏，别把刚展开的「更多」收回去。
+    const openGroups = new Map(
+      [...paneBody.querySelectorAll(".pf-more")].map((node) => [
+        node.querySelector("summary span")?.textContent ?? "",
+        node.open,
+      ]),
+    );
     paneBody.innerHTML = paneView(selectedKey);
+    for (const node of paneBody.querySelectorAll(".pf-more")) {
+      const title = node.querySelector("summary span")?.textContent ?? "";
+      if (openGroups.has(title)) node.open = openGroups.get(title);
+    }
     // 编辑块直接挂进右栏（原来是弹层）：挂完再点亮保存态。
     if (INLINE_MOUNT.has(selectedKey)) mountInline(selectedKey);
     // 草稿还在（切走再回来 / 后台计数回来重画）：保存按钮按脏态点亮。
     syncInlineActions();
+    syncCounts();
+    syncAltStyle();
     if (PREVIEW_KEYS.has(selectedKey)) ensurePreview();
   };
 
@@ -3381,21 +3723,26 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     syncPane();
   };
 
-  const paint = () => {
-    // 预设条（persona 读到了才画）
-    presetBox.replaceChildren();
-    if (persona && personaEnabled) {
-      for (const preset of PF_PERSONA_PRESETS) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "pf-preset";
-        button.dataset.pfPreset = preset.id;
-        button.dataset.tip = preset.tip;
-        button.setAttribute("aria-pressed", String(persona.preset === preset.id));
-        button.textContent = preset.name;
-        presetBox.append(button);
-      }
+  /** 分组维度用共享胶囊组件（.segmented.slide + mountSegmented）：按钮只建一次，切维度只改 aria-checked
+      再 syncSegmented —— 滑行层由组件按实测矩形挪过去（2026-11-28）。 */
+  const renderDims = () => {
+    if (!dimsBox) return;
+    if (dimsBox.dataset.pfDimsBuilt !== "1") {
+      dimsBox.innerHTML = Object.entries(GROUP_MODES)
+        .map(([mode, conf]) => `<button type="button" data-pf-group-dim="${attr(mode)}" aria-checked="${mode === groupDim}">${esc(conf.label)}</button>`)
+        .join("");
+      dimsBox.dataset.pfDimsBuilt = "1";
+      mountSegmented(dimsBox);
     }
+    for (const button of dimsBox.querySelectorAll("button")) {
+      button.setAttribute("aria-checked", String(button.dataset.pfGroupDim === groupDim));
+    }
+    syncSegmented(dimsBox);
+  };
+
+  const paint = () => {
+    // 分组维度分段条（照插件页 E2 的 .dims）：占原来预设条的位置，切换只重排左栏
+    renderDims();
 
     // 统一卡片区（组标题只做扫读锚）：怎么说 → 岗位 → 心里长的 → 能力
     cardsBox.replaceChildren();
@@ -3598,22 +3945,20 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   // 工具卡是 pfWireTools 异步画的：画完通知一声，右栏才能把「工具」这一项接上。
   root.addEventListener("pf-cards", () => syncLayout());
 
-  presetBox.addEventListener("click", (event) => {
-    const button = event.target.closest("[data-pf-preset]");
-    if (!button || !persona) return;
-    const preset = button.dataset.pfPreset;
-    if (preset === persona.preset) return;
-    // 草稿模式（2026-11-16）：只改本地开关，点底部保存才落库。
-    const table = PF_PERSONA_PRESET_MODULES[preset];
-    persona.preset = preset;
-    if (table) {
-      for (const id of MODULE_IDS) persona.modules[id] = table[id] === true;
-      // 履历 / 在办固定注入（服务端也强制 true），预设表里的 false 不生效。
-      persona.modules.workHistory = true;
-      persona.modules.currentWork = true;
+  // 左栏维度切换（2026-11-28）：只重排分组，不动右栏、不丢当前选中项。
+  dimsBox.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-pf-group-dim]");
+    if (!button) return;
+    const mode = button.dataset.pfGroupDim;
+    if (!GROUP_MODES[mode] || mode === groupDim) return;
+    groupDim = mode;
+    try {
+      localStorage.setItem(GROUP_DIM_KEY, mode);
+    } catch {
+      // 存不了就只本次有效
     }
-    paint();
-    notify();
+    renderDims();
+    syncNav();
   });
 
   // 统一委托（2026-11-15 打磨：挂到整页容器上，三个区共用）：
@@ -3625,8 +3970,41 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     if (!box) return;
     inlineDrafts.set(box.dataset.pfInline, inlineSnapshot(box.dataset.pfInline));
     syncInlineActions();
+    syncCounts();
+    syncAltStyle();
+    const rowsBox = event.target.closest?.("[data-pf-rows]");
+    if (rowsBox) syncRowsUi(rowsBox.dataset.pfRows);
+  });
+  /* chip 输入失焦还是空的：这颗空胶囊不该留下（示例对话的空 textarea 行不动）。 */
+  page.addEventListener("focusout", (event) => {
+    const input = event.target.closest?.("[data-pf-row-input]");
+    const chip = input?.closest(".pf-chip");
+    if (!chip || String(input.value ?? "").trim()) return;
+    const key = chip.closest("[data-pf-rows]")?.dataset.pfRows;
+    chip.remove();
+    if (key) syncRowsUi(key);
+    inlineDrafts.set(selectedKey, inlineSnapshot(selectedKey));
+    syncInlineActions();
   });
   page.addEventListener("click", async (event) => {
+    // 印象 / 心情 / 内心生活是只读页：手改收在标题 ⋯ 里，点开走原来的编辑弹层（2026-11-28）
+    const paneMore = event.target.closest("[data-pf-pane-more]");
+    if (paneMore) {
+      const kind = selectedKey;
+      openSecMenu(paneMore, [
+        {
+          label: "手动修正",
+          run: () => {
+            if (!persona?.living) {
+              say("还没读到他的状态。", true);
+              return;
+            }
+            pfOpenLivingEditor(partnerId, persona, kind, reloadLivingInline);
+          },
+        },
+      ]);
+      return;
+    }
     // 独立开关卡：点卡体（不是开关本身）= 切那个开关，全卡都是热区
     const cardSwitch = event.target.closest("[data-pf-switch-card]");
     if (cardSwitch && !event.target.closest("[data-pf-switch]")) {
@@ -3719,10 +4097,16 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     }
     const groupToggle = event.target.closest("[data-pf-group]");
     if (groupToggle) {
-      const label = groupToggle.dataset.pfGroup;
-      if (collapsedGroups.has(label)) collapsedGroups.delete(label);
-      else collapsedGroups.add(label);
-      syncNav();
+      // 就地切 class 做高度过渡：不重画左栏，行一直留在 DOM 里。
+      const groupKey = groupToggle.dataset.pfGroup;
+      const group = groupToggle.closest(".pf-nav-group");
+      const wrap = group?.querySelector(".pf-nav-body");
+      const open = groupToggle.getAttribute("aria-expanded") === "true";
+      if (open) collapsedGroups.add(groupKey);
+      else collapsedGroups.delete(groupKey);
+      groupToggle.setAttribute("aria-expanded", String(!open));
+      wrap?.classList.toggle("is-collapsed", open);
+      if (wrap) wrap.inert = open;
       return;
     }
     const navRow = event.target.closest("[data-pf-select]");
@@ -3745,6 +4129,36 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       return;
     }
     // 右栏就地编辑（2026-11-28）：保存 / 撤销 / 套模板 / 目标动作，全在同一个表单里。
+    // 硬限制列表的加 / 删也走这里：只动 DOM，条数由 syncRowsUi 回写计数与按钮态。
+    const rowAdd = event.target.closest("[data-pf-row-add]");
+    if (rowAdd) {
+      const field = PF_PERSONA_EDITORS[INLINE_STATIC[selectedKey]]?.fields.find((item) => item.key === rowAdd.dataset.pfRowAdd);
+      const box = paneBody.querySelector(`[data-pf-rows="${rowAdd.dataset.pfRowAdd}"]`);
+      if (field && box && box.querySelectorAll("[data-pf-row-input]").length < field.max) {
+        // chips 的「＋ 添加」在容器里：新行插在它前面，按钮始终留在末尾。
+        const anchor = box.contains(rowAdd) ? rowAdd : null;
+        anchor
+          ? anchor.insertAdjacentHTML("beforebegin", pfPersonaRowMarkup(field, ""))
+          : box.insertAdjacentHTML("beforeend", pfPersonaRowMarkup(field, ""));
+        (anchor ? anchor.previousElementSibling : box.lastElementChild)
+          ?.querySelector("[data-pf-row-input]")
+          ?.focus();
+        syncRowsUi(field.key);
+        inlineDrafts.set(selectedKey, inlineSnapshot(selectedKey));
+        syncInlineActions();
+      }
+      return;
+    }
+    const rowDel = event.target.closest("[data-pf-row-del]");
+    if (rowDel) {
+      const box = rowDel.closest("[data-pf-rows]");
+      const key = box?.dataset.pfRows;
+      rowDel.closest(".pf-row, .pf-chip")?.remove();
+      if (key) syncRowsUi(key);
+      inlineDrafts.set(selectedKey, inlineSnapshot(selectedKey));
+      syncInlineActions();
+      return;
+    }
     const inlineSave = event.target.closest("[data-pf-inline-save]");
     if (inlineSave) {
       void saveInline(inlineSave.closest("[data-pf-inline]")?.dataset.pfInline);
@@ -3755,15 +4169,9 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       const key = inlineReset.closest("[data-pf-inline]")?.dataset.pfInline;
       if (key) {
         inlineDrafts.delete(key);
-        if (key === "contract") contractEditing = false;
+        // 撤销后契约就是空文本域（不再有预览态）；空契约不会被模板回填。
         syncPane();
       }
-      return;
-    }
-    const contractMode = event.target.closest("[data-pf-contract-mode]");
-    if (contractMode) {
-      contractEditing = contractMode.dataset.pfContractMode === "edit";
-      syncPane();
       return;
     }
     const inlineTpl = event.target.closest("[data-pf-inline-tpl]");

@@ -84,8 +84,9 @@
 .pf-id-row { display: flex; align-items: flex-end; gap: 14px; }
 .pf-id-row .pf-field { flex: 1 1 160px; }
 .pf-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.pf-field > span { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-3); }
-.pf-field .set-input { flex: none; width: 100%; height: 32px; font-size: 12.5px; }
+.pf-field > span { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text-3); }
+/* 名字输入与本页其它 input 同一套：13px / 34px（2026-11-28） */
+.pf-field .set-input { flex: none; width: 100%; height: 34px; font-size: 13px; }
 /* 本页字段底色跟其它可编辑方框一致（2026-11-28）；只在本页作用域覆盖，不动 style-14 的 .set-input */
 .pf-field .set-input { background: var(--card); }
 #settings-inner.is-partner-profile .set-input.is-invalid { border-color: var(--c-error); }
@@ -98,14 +99,14 @@
   color: var(--text-3); white-space: nowrap;
 }
 
-.pf-soul-head { display: flex; align-items: center; gap: 7px; margin-top: 2px; }
-.pf-soul-head .pf-block-title { font-size: 12px; }
+.pf-soul-head { display: flex; align-items: center; gap: 7px; margin-top: 2px; margin-bottom: 5px; }
+.pf-soul-head .pf-block-title { font-size: 11.5px; color: var(--text-3); font-weight: 400; }
 .pf-soul {
-  width: 100%; height: 240px; resize: none;
+  width: 100%;
   padding: 15px 17px;
   border: 1px solid var(--outline); border-radius: var(--r-md);
   background: var(--card); color: var(--text);
-  font-family: inherit; font-size: 13.5px; line-height: 1.95;
+  font-family: inherit; font-size: 13px; line-height: 1.85; /* 与岗位契约同一套（2026-11-28） */
   letter-spacing: .01em; outline: none;
   transition: border-color .15s ease;
 }
@@ -159,7 +160,7 @@
 .pf-fold-tools { display: flex; justify-content: flex-end; margin-bottom: -4px; }
 
 .pf-contract {
-  width: 100%; height: 300px; resize: none;
+  width: 100%;
   padding: 14px 16px;
   border: 1px solid var(--outline); border-radius: var(--r-md);
   background: var(--card); color: var(--text);
@@ -181,7 +182,7 @@
 .pf-disc-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .pf-disc-name { font-size: 12.5px; font-weight: 500; color: var(--text); }
 .pf-disc-state { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); white-space: nowrap; }
-.pf-disc-text { height: 104px; min-height: 78px; resize: vertical; }
+.pf-disc-text { resize: none; }
 .pf-disc-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .pf-disc-actions .modal-primary { height: 28px; padding: 0 11px; font-size: 11.5px; }
 .pf-disc-actions .pf-mini { font-size: 11px; }
@@ -221,18 +222,10 @@
    预设一行三枚、模块一列开关；解释文字不常驻（data-tip 悬停才出），与设置页其它标签同口径。 */
 /* 作者样式里的 display:flex 会盖掉 UA 的 [hidden]，必须显式让位（否则总开关关着也看得见）。 */
 .pf-sec[hidden] { display: none; }
-.pf-presets { display: flex; flex-wrap: wrap; gap: 6px; }
-.pf-preset {
-  height: 30px; padding: 0 13px;
-  border: 1px solid var(--outline); border-radius: var(--r-sm);
-  background: none; color: var(--text-2);
-  font-family: inherit; font-size: 12.5px; line-height: 1; cursor: pointer;
-  transition: border-color .15s ease, color .15s ease, background-color .15s ease;
-}
-.pf-preset:hover { border-color: var(--text-3); color: var(--text); }
-.pf-preset[aria-pressed="true"] {
-  border-color: var(--accent); color: var(--accent); background: var(--card-high);
-}
+/* 左栏分组维度换成共享胶囊（.segmented.slide，样式在 style-08；滑行层由 mountSegmented 定位）：
+   整条铺满左栏宽度、三枚等分，占原来预设条的位置，下面直接接分组清单（2026-11-28） */
+#pf-group-dims { display: flex; width: 100%; margin-bottom: 10px; }
+#pf-group-dims button { flex: 1; padding: 0; }
 .pf-persona-list { display: flex; flex-direction: column; margin-top: 4px; }
 
 /* ── 模块行卡（2026-11-15 改人设页重构）：9 张可编辑模块一行一卡，
@@ -303,7 +296,7 @@ a.pf-mod-card .pf-mod-sum { color: var(--accent); }
 /* 每晚整理块（2026-11-18）：标签与 ⋯ 同一行贴右，跟任务清单的行尾动作一致 */
 .pf-memory-tail { display: flex; align-items: center; gap: 4px; }
 .pf-memory-tail .rm-dots { height: 24px; min-width: 26px; padding: 0 6px; font-size: 14px; margin: -5px 0; }
-.pf-live-item .pt-ta { width: 100%; min-height: 48px; resize: vertical; font-size: 12.5px; }
+.pf-live-item .pt-ta { width: 100%; font-size: 12.5px; }
 .pf-live-text { margin: 0; font-size: 12.5px; color: var(--text-2); white-space: pre-wrap; line-height: 1.6; }
 .pf-live-tools .pf-mini.is-on { color: var(--accent); border-color: var(--accent); }
 
@@ -523,11 +516,15 @@ a.pf-mod-card .pf-mod-sum { color: var(--accent); }
   border: 0; background: none; text-align: left; cursor: pointer;
   font-size: 10px; letter-spacing: .1em; color: var(--text-3);
 }
-.pf-nav-grp:first-child { margin-top: 0; }
+.pf-nav-list > .pf-nav-group:first-child .pf-nav-grp { margin-top: 0; }
 .pf-nav-grp:hover { color: var(--text-2); }
-.pf-nav-grp.is-static, .pf-nav-grp.is-static:hover { color: var(--text-3); cursor: default; }
 .pf-nav-chev { width: 11px; height: 11px; flex: none; }
 .pf-nav-list { display: flex; flex-direction: column; }
+/* 左栏分组收起/展开（2026-11-28）：grid 0fr↔1fr 过渡，行始终在 DOM 里 */
+.pf-nav-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .18s ease; }
+.pf-nav-body.is-collapsed { grid-template-rows: 0fr; }
+.pf-nav-inner { min-height: 0; overflow: hidden; }
+@media (prefers-reduced-motion: reduce) { .pf-nav-body { transition: none; } }
 .pf-nav-row {
   display: flex; align-items: center; gap: 8px; min-width: 0;
   height: 30px; padding: 0 8px; border-radius: 6px; cursor: pointer;
@@ -543,17 +540,25 @@ a.pf-mod-card .pf-mod-sum { color: var(--accent); }
 .pf-nav-row.is-cur .pf-nav-name { color: var(--text); font-weight: 500; }
 .pf-nav-row.is-off .pf-nav-name { color: var(--text-3); }
 .pf-nav-row .switch { flex: none; margin-right: -3px; transform: scale(.78); transform-origin: right center; }
-.pf-presets-nav { margin: 0 0 8px 4px; gap: 4px; }
-.pf-presets-nav .pf-preset { height: 24px; padding: 0 9px; font-size: 11.5px; }
 
 .pf-pane { min-width: 0; padding-top: 2px; }
 .pf-pane-head { display: flex; align-items: baseline; gap: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--divider); }
 .pf-pane-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.3; color: var(--text); }
+/* 只读页（印象 / 心情 / 内心生活）标题右端的 ⋯（2026-11-28）：挤在标题行里，不占额外行高 */
+.pf-pane-more {
+  margin-left: auto; align-self: center;
+  width: 24px; height: 24px; padding: 0;
+  border: 0; border-radius: var(--r-full);
+  background: none; color: var(--text-3);
+  font-size: 14px; line-height: 1; cursor: pointer;
+}
+.pf-pane-more:hover { background: var(--card-high); color: var(--text); }
 .pf-pane-body { margin-top: 14px; }
+/* 人设正文条目的顶间距与右栏其它页对齐（2026-11-28）：原 11px 太贴分隔线 */
+#pf-identity { margin-top: 14px; }
 .pf-pane-actions { display: flex; gap: 8px; margin-top: 14px; }
 .pf-pane-actions .ghost { display: inline-flex; align-items: center; height: 28px; padding: 0 13px; text-decoration: none; }
 .pf-pane-item .pf-id-row { margin-bottom: 14px; }
-.pf-pane-item .pf-soul { height: 300px; }
 .pf-stores { display: none; }
 
 @media (max-width: 900px) {
@@ -564,8 +569,31 @@ a.pf-mod-card .pf-mod-sum { color: var(--accent); }
 /* 右栏就地编辑（2026-11-28）：表单 + 撤销/保存直接摊在右栏，不再弹浮层。 */
 .pf-edit { display: flex; flex-direction: column; gap: 12px; }
 .pf-edit .pf-edit-grid { max-height: none; overflow: visible; padding-right: 0; }
-.pf-edit .pf-contract { height: 260px; resize: vertical; min-height: 120px; }
 .pf-edit .pf-pane-actions { margin-top: 0; align-items: center; }
+/* 本页所有多行文本域（2026-11-28）：空 80 → 随内容长高 → 240 封顶滚动。
+   field-sizing 不支持的环境停在 80px 可滚，不会塌成一行。
+   带类名的两条多一档特异性，盖掉各编辑块自己写的 48px / 62px min-height。 */
+.pf textarea,
+.pf textarea.pt-ta,
+.pf textarea.pf-contract {
+  min-height: 80px; max-height: 240px; height: auto;
+  field-sizing: content;
+  resize: none; overflow: auto;
+}
+/* 本页所有多行文本域内边距统一 12px 14px（2026-11-28）：人设正文原 15/17、
+   契约 14/16、.pt-ta 8/10 各写一套。字号 / 行高 / 高度不动。 */
+.pf textarea,
+.pf textarea.pt-ta,
+.pf textarea.pf-contract,
+.pf textarea.pf-soul { padding: 12px 14px; }
+/* 本页输入控件统一用正文那套宋体（.pt-ta 原先是 --mono，CJK 回退成另一种宋体）；
+   字号 / 行高仍按各控件原样 */
+.pf textarea, .pf input, .pf select { font-family: var(--font); }
+/* 单行 input / select 34px；胶囊 28px 保持原样 */
+.pf .modal-input,
+.pf .set-input { height: 34px; }
+/* 契约的「套用模板」隐藏时整行收掉：模板预填后顶部不留透明空行（2026-11-28） */
+.pf-pane-actions-top:has([data-pf-inline-tpl][hidden]) { display: none; }
 .pf-pane-actions-top { min-height: 28px; justify-content: flex-end; }
 .pf-pane-actions-top:empty { display: none; }
 .pf-pane-note { margin: 0 0 10px; font-size: 12px; line-height: 1.7; color: var(--text-3); }
@@ -575,7 +603,72 @@ a.pf-mod-card .pf-mod-sum { color: var(--accent); }
 .pf-pane-body .modal-actions { position: static; background: none; padding-top: 0; margin-top: 14px; }
 .pf-pane-body .modal-desc { margin: 0 0 12px; font-size: 12.5px; line-height: 1.85; color: var(--text-2); }
 .pf-pane-body .pf-edit-grid { max-height: none; overflow: visible; padding-right: 0; }
+/* 心情表单（2026-11-28）：两组字段之间拉开 14px；标签到自己控件仍是 .modal-field 的 5–6px */
+.pf-pane-body .modal-field + .modal-field { margin-top: 14px; }
 .pf-read-meta { margin-left: 6px; font-size: 11px; color: var(--text-3); }
+
+/* 口吻 B 版（2026-11-28）：只露四项，其余进「更多」；箭头沿用 .chev（旋转在 style-27） */
+.pf-voice { display: flex; flex-direction: column; gap: 16px; }
+.pf-voice-cell > span {
+  display: block; margin-bottom: 5px; font-size: 11.5px; color: var(--text-3);
+}
+.pf-voice-hero .pt-ta { font-size: 13.5px; }
+.pf-voice-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.pf-voice-cell .modal-input { width: 100%; }
+.pf-chips-line {
+  display: flex; align-items: baseline; justify-content: space-between;
+  margin-bottom: 6px; font-size: 11.5px; color: var(--text-3);
+}
+.pf-chips-line em { font-style: normal; font-size: 10.5px; }
+/* 平铺表里的胶囊字段（在乎什么 / 处境）：标签行跟旁边字段标签同字号，不然会矮半号 */
+.pf-edit-grid .pf-chips-line { font-size: 12px; }
+.pf-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 30px; }
+.pf-chip {
+  display: inline-flex; align-items: center; height: 28px; padding: 0 3px 0 9px;
+  border-radius: var(--r-full); background: var(--card); box-shadow: inset 0 0 0 1px var(--outline);
+}
+.pf-chip-input {
+  field-sizing: content; width: auto; min-width: 2ch; max-width: 220px; height: 26px; padding: 0;
+  border: 0; background: none; font: inherit; font-size: 12px; color: var(--text); outline: none;
+}
+.pf-chip-del {
+  width: 18px; height: 18px; padding: 0; border-radius: var(--r-full); background: none;
+  color: var(--text-3); font-size: 12px; line-height: 1;
+}
+.pf-chip-del:hover { background: var(--card-high); color: var(--text); }
+.pf-chip-add {
+  height: 28px; padding: 0 10px; border-radius: var(--r-full); background: none;
+  box-shadow: inset 0 0 0 1px var(--outline); font-size: 11.5px; color: var(--text-3);
+}
+.pf-chip-add:disabled { opacity: .45; cursor: default; }
+.pf-more { border-top: 1px solid var(--divider); padding-top: 2px; }
+.pf-more > summary {
+  display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none;
+  padding: 8px 0; font-size: 12px; color: var(--text-2);
+}
+.pf-more > summary::-webkit-details-marker { display: none; }
+.pf-more-chev { flex: none; width: 10px; height: 10px; color: var(--text-3); }
+.pf-more-body { display: flex; flex-direction: column; gap: 14px; padding: 2px 0 4px; }
+.pf-more-body .modal-field > span { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+
+/* 计数（替代「≤N 字」文案） */
+.pf-count { margin-left: auto; font-style: normal; font-size: 10.5px; color: var(--text-3); }
+
+/* 硬限制列表：一行一条输入，加/删都由控件管，不再写「一行一条」 */
+.pf-rows-field { display: flex; flex-direction: column; gap: 6px; }
+.pf-rows { display: flex; flex-direction: column; gap: 6px; }
+.pf-row { display: flex; align-items: center; gap: 8px; }
+.pf-row .pf-row-input { flex: 1; min-width: 0; }
+.pf-row.is-multi { align-items: flex-start; }
+.pf-row-del {
+  flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px;
+  background: none; color: var(--text-3); font-size: 16px; line-height: 1; cursor: pointer;
+}
+.pf-row-del:hover { background: var(--card-high); color: var(--text); }
+.pf-rows-add { align-self: flex-start; height: 26px; padding: 0 10px; font-size: 12px; }
+.pf-rows-add:disabled { opacity: .45; cursor: default; }
+
+@media (max-width: 900px) { .pf-voice-pair { grid-template-columns: 1fr; } }
 
 /* ── 右栏正文（2026-11-27 三稿）：解释 + 就地渲染的内容 + 动作 ───── */
 .pf-nav-name { flex: 1; }
