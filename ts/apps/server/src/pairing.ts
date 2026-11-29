@@ -1,4 +1,5 @@
-import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { execFile } from "node:child_process";
+import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { dirname } from "node:path";
@@ -330,8 +331,30 @@ export class PairingStore {
 
 	/** 当前是否还有一枚可用码（调试页据此显示"生成/等待扫码"） */
 	hasLiveCode(now = Date.now()): boolean {
+		return this.peekCode(now)?.live ?? false;
+	}
+
+	/**
+	 * **只读**查当前码（2026-11-28 P0 增强：常驻保码循环）。
+	 *
+	 * 三项判定与 `redeem()` / `confirm()` 的前几行逐字同口径（未用过 `usedAt`、没过期
+	 * `expiresAt`、没撞破 `attempts`），只是**不写**：不落盘、不累计 attempts、不动任何字段。
+	 *
+	 * 多给一个 `hash` 是因为盘上只存 sha256：保码循环拿它跟"自己手里那枚的 sha256"比，
+	 * 对上了就是"盘上这枚正是我写进这台手机的"——直接复用，不新发（不把 `/pair` 页与二维码
+	 * 上的码位顶掉）。拿回来的只有摘要，不等于拿到明文。
+	 */
+	peekCode(
+		now = Date.now(),
+	): { hash: string; expiresAt: number; usedAt?: number; live: boolean } | undefined {
 		const code = this.store.code;
-		return !!code && !code.usedAt && code.expiresAt > now && code.attempts < MAX_CODE_ATTEMPTS;
+		if (!code) return undefined;
+		return {
+			hash: code.hash,
+			expiresAt: code.expiresAt,
+			...(code.usedAt !== undefined ? { usedAt: code.usedAt } : {}),
+			live: !code.usedAt && code.expiresAt > now && code.attempts < MAX_CODE_ATTEMPTS,
+		};
 	}
 
 	/**
@@ -671,4 +694,495 @@ export function resolvePairBase(port: number): string {
 		}
 	}
 	return `http://127.0.0.1:${port}`;
+}
+
+// ── USB 自动发码（2026-11-28 P0：全路径无感配对方案 §二）─────────────────
+/**
+ * 开关：`LIFEDIARY_USB_AUTO_PAIRING=false` → 端点业务拒绝（400 带说明，不是 404）。
+ * 默认开，`0` / `off` 也算关（与 `PAIR_TWO_STEP` 等既有开关同口径），一行 env 回滚。
+ */
+export function usbAutoPairingEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.LIFEDIARY_USB_AUTO_PAIRING ?? "").trim().toLowerCase();
+	return raw !== "false" && raw !== "0" && raw !== "off";
+}
+
+/** adb 单步超时（任务书口径 5s）。`adb devices` 要起守护进程时也吃这一档，不另设。 */
+const ADB_TIMEOUT_MS = 5000;
+
+/**
+ * 常驻保码周期（2026-11-28 P0 增强）：30 秒一轮。
+ *
+ * 够快接上"插了线、几秒内就能连"，又不至于让 adb 常驻忙（每轮 `adb devices` 是一次子进程）。
+ * 刻意不上 `adb track-devices` 事件流：那要多养一个常驻子进程，30s 轮询已够用（方案里明确不做）。
+ */
+const USB_PROVISION_INTERVAL_MS = 30_000;
+
+/**
+ * `serial → 本进程上次写进这台手机的那枚码`（**只存内存，进程重启即忘**）。
+ *
+ * 作用只有一个：写入前比对，同一枚码不重复 `settings put`——否则每 30s 都要动一次
+ * `Settings.Global`（无谓 churn，还会把手机侧的写入时机搅乱）。忘掉也无害：最多重写一次。
+ * 明文只在这一处和 adb 命令行里存在，不进日志。
+ */
+const lastWrittenCode = new Map<string, string>();
+
+/**
+ * 出码 + 扫码链接：`POST /api/v1/pair/code` 与 USB 自动发码共用这一处
+ * （2026-11-28 P0 最小提炼：路由里原本内联的 `issueCode` + `buildPairUrl` 搬到这里，行为不变）。
+ */
+export function issuePairCode(
+	store: PairingStore,
+	port: number,
+): { code: string; expiresAt: number; url: string } {
+	const { code, expiresAt } = store.issueCode();
+	return { code, expiresAt, url: buildPairUrl(resolvePairBase(port), code) };
+}
+
+/** 跑一次 adb：argv 数组直传、绝不拼字符串；失败把子进程错误原样抛出，由调用方翻译成人话。 */
+function runAdb(args: string[]): Promise<{ stdout: string; stderr: string }> {
+	return new Promise((resolve, reject) => {
+		execFile(
+			"adb",
+			args,
+			{ timeout: ADB_TIMEOUT_MS, windowsHide: true, encoding: "utf8" },
+			(error, stdout, stderr) => {
+				if (error) reject(error);
+				else resolve({ stdout, stderr });
+			},
+		);
+	});
+}
+
+/**
+ * `adb devices` 的文本 → 设备行（serial + state）。
+ *
+ * 只认「serial<TAB>state」两列：标题行（`List of devices attached`）、空行、
+ * 守护进程提示（`* daemon not running...`，一般走 stderr，出现也不认）一律跳过。
+ * state 原样保留（device / unauthorized / offline / recovery ...），由调用方决定怎么处理。
+ */
+function parseAdbDevices(stdout: string): Array<{ serial: string; state: string }> {
+	const devices: Array<{ serial: string; state: string }> = [];
+	for (const line of stdout.split(/\r?\n/)) {
+		const trimmed = line.trim();
+		if (!trimmed || trimmed.startsWith("*") || trimmed.startsWith("List of devices")) continue;
+		const [serial, state] = trimmed.split(/\s+/);
+		if (!serial || !state) continue;
+		devices.push({ serial, state });
+	}
+	return devices;
+}
+
+/**
+ * 子进程错误的一句话描述：只取「超时 / 退出码 / 错误名」。
+ *
+ * **不搬原始 stderr**：那里可能带着命令行里的参数（`settings put ... <code>` 的码就在里面），
+ * 码一旦进了响应或日志就等于把凭据写在了别人看得见的地方。
+ */
+function execErrorDetail(error: unknown): string {
+	if (!error || typeof error !== "object") return "";
+	const { code, killed } = error as { code?: unknown; killed?: unknown };
+	if (killed) return "超时";
+	if (typeof code === "number") return `退出码 ${code}`;
+	if (typeof code === "string") return code; // ENOENT / EACCES
+	return "";
+}
+
+function adbStepFailure(step: string, error: unknown): string {
+	const detail = execErrorDetail(error);
+	return detail ? `${step}失败（${detail}）` : `${step}失败`;
+}
+
+/**
+ * 探一次 `adb devices`。两种"探测不到"都翻译成一句话回给端点（200 + error，不 500）：
+ * adb 根本没装（ENOENT）→「未检测到 adb」；其它（守护进程起不来 / 超时 / 权限）→「adb 探测失败」。
+ *
+ * `quiet`（2026-11-28 P0 增强的常驻保码用）：失败**不打日志**。30s 一轮的循环里，
+ * 没装 adb 的机器会每 30s 刷一行、一天上千行——常态必须零日志，这里只安静地返回失败。
+ */
+async function probeAdbDevices(options: { quiet?: boolean } = {}): Promise<
+	| { ok: true; devices: Array<{ serial: string; state: string }> }
+	| { ok: false; error: string }
+> {
+	const quiet = options.quiet === true;
+	try {
+		const { stdout } = await runAdb(["devices"]);
+		return { ok: true, devices: parseAdbDevices(stdout) };
+	} catch (error) {
+		if ((error as { code?: unknown } | null)?.code === "ENOENT") {
+			if (!quiet) console.warn("[pair] USB 自动发码：这台机器上没有 adb");
+			return { ok: false, error: "未检测到 adb" };
+		}
+		if (!quiet) {
+			console.warn(`[pair] USB 自动发码：adb devices ${execErrorDetail(error) || "失败"}`);
+		}
+		return { ok: false, error: "adb 探测失败" };
+	}
+}
+
+export interface UsbProvisionDevice {
+	serial: string;
+	state: string;
+	result: "provisioned" | "unauthorized" | "error";
+	message?: string;
+}
+
+export interface UsbProvisionOutcome {
+	devices: UsbProvisionDevice[];
+	error?: string;
+}
+
+/**
+ * 「确保」一枚可用码（2026-11-28 P0 增强）：usb-provision 端点与常驻保码共用。
+ *
+ * 判定顺序：
+ * 1. 盘上有一枚**有效且未用过**的码，并且这枚明文在本进程手里（`peekCode().hash` 与内存映射
+ *    里某枚码的 sha256 相同——多台同插时共用同一枚，单码 store 的边界照旧）→ 直接复用它，
+ *    **不新发**：按钮连点、循环每轮都不该把 `/pair` 页与二维码上那枚码顶掉；
+ * 2. 没有可用码（没有 / 已用过 / 已过期 / 撞破尝试上限）→ `issuePairCode()` 新发一枚；
+ * 3. 盘上有一枚活码但**明文不在手里**（别的入口发的：`/pair` 页、`pair/code`；盘上只有 sha256）。
+ *    - `displaceLive = true`（端点：用户按下按钮，就是要此刻把码送到手机）→ 顶掉它、改发新的，
+ *      与改动前的端点同行为（重载签名保证这条路径一定拿到 string）；
+ *    - `displaceLive = false`（30s 常驻循环）→ `undefined`：这轮**不新发也不写**，宁可晚 ≤5 分钟
+ *      等它过期，也不悄悄把人在屏幕上看的那枚码顶掉（自愈：下一轮自然出新码）。
+ */
+function ensureUsbCode(store: PairingStore, port: number, displaceLive: true): string;
+function ensureUsbCode(
+	store: PairingStore,
+	port: number,
+	displaceLive: false,
+): string | undefined;
+function ensureUsbCode(
+	store: PairingStore,
+	port: number,
+	displaceLive: boolean,
+): string | undefined {
+	const current = store.peekCode();
+	if (current?.live) {
+		// 明文只有"本进程写出去过"时才拿得到：在映射里按 sha256 找那枚码。
+		// 找不到 = 这枚是别的入口发的，盘上只有摘要，明文拿不回来。
+		let known: string | undefined;
+		for (const written of lastWrittenCode.values()) {
+			if (sha256(written) === current.hash) {
+				known = written;
+				break;
+			}
+		}
+		if (known !== undefined) return known;
+		if (!displaceLive) return undefined;
+	}
+	return issuePairCode(store, port).code;
+}
+
+/**
+ * 给**此刻插在这台电脑上**的手机发一次性配对码（2026-11-28 P0，按钮/端点路径）。
+ *
+ * 信任锚是 **adb 授权**（手机上弹过的"允许 USB 调试"）：adb 能做的事（装应用、跑 shell）
+ * 远大于一枚对话令牌，所以经它送码不扩大攻击面。每台已授权设备依次做三步：
+ *   ① `adb -s <serial> reverse tcp:<port> tcp:<port>`，把手机回环端口打到本机；
+ *   ② 确保一枚码（`ensureUsbCode`：盘上已有有效码且是写过的那枚就复用，否则新发——与常驻循环同一处逻辑）；
+ *   ③ `adb -s <serial> shell settings put global lifediary_pair_code <code>`。
+ * 手机端读 `Settings.Global` → 走现有 redeem / 两段式 confirm → 自己 `settings delete` 自清。
+ *
+ * 边界：仍是一次调用探一次（"按钮立即发码"语义不变；常驻保码在 `startUsbProvisionLoop` 里另起，
+ * 由 listen 成功后挂上）；一次只维护一枚码（`pair/code` 的既有一枚码语义，不做多码管理——
+ * 多台同时插线时后发的那枚会顶掉前一枚）；码不回传调用方（前端不需要，少一个人手里有明文）。
+ *
+ * 日志只记台数与 result 计数：serial 是设备标识、码是凭据，两样都不进日志。
+ */
+export async function provisionUsbDevices(
+	store: PairingStore,
+	port: number,
+): Promise<UsbProvisionOutcome> {
+	const probe = await probeAdbDevices();
+	if (!probe.ok) return { devices: [], error: probe.error };
+
+	const devices = probe.devices;
+	const results: UsbProvisionDevice[] = [];
+	const counts = { provisioned: 0, unauthorized: 0, error: 0 };
+
+	for (const device of devices) {
+		if (device.state === "unauthorized") {
+			// 手机上还没点"允许 USB 调试"：连 adb shell 都跑不了，只能如实回一条让页面提示。
+			results.push({ serial: device.serial, state: device.state, result: "unauthorized" });
+			counts.unauthorized += 1;
+			continue;
+		}
+		if (device.state !== "device") {
+			// offline / recovery / sideload 之类：不是"没授权"，而是这个状态发不了码。
+			results.push({
+				serial: device.serial,
+				state: device.state,
+				result: "error",
+				message: `设备状态是 ${device.state}，未发码`,
+			});
+			counts.error += 1;
+			continue;
+		}
+
+		const tunnel = `tcp:${port}`;
+		try {
+			await runAdb(["-s", device.serial, "reverse", tunnel, tunnel]);
+		} catch (error) {
+			results.push({
+				serial: device.serial,
+				state: device.state,
+				result: "error",
+				message: adbStepFailure("反向隧道", error),
+			});
+			counts.error += 1;
+			continue;
+		}
+
+		// 按钮路径：明文不在手里时允许顶掉盘上那枚（用户按下了按钮，就是要此刻拿到码）。
+		const code = ensureUsbCode(store, port, true);
+		try {
+			await runAdb([
+				"-s",
+				device.serial,
+				"shell",
+				"settings",
+				"put",
+				"global",
+				"lifediary_pair_code",
+				code,
+			]);
+		} catch (error) {
+			// 只报"哪一步 + 退出码/超时"，绝不把 code 带回去（它可能出现在原始命令行里）。
+			results.push({
+				serial: device.serial,
+				state: device.state,
+				result: "error",
+				message: adbStepFailure("写入配对码", error),
+			});
+			counts.error += 1;
+			continue;
+		}
+
+		// 端点写成功的码也记进同一份内存映射：常驻循环据此认定"这台手机上已经是这枚了"，不再重写。
+		lastWrittenCode.set(device.serial, code);
+		results.push({ serial: device.serial, state: device.state, result: "provisioned" });
+		counts.provisioned += 1;
+	}
+
+	console.log(
+		`[pair] USB 自动发码：探测 ${devices.length} 台（成功 ${counts.provisioned}，未授权 ${counts.unauthorized}，失败 ${counts.error}）`,
+	);
+	return { devices: results };
+}
+
+/**
+ * 常驻保码循环（2026-11-28 P0 增强）：**每 30s 一轮**，让插着线的手机永远有一枚可用码。
+ *
+ * 现场：发码原本只在浮层「检测 USB 设备」按钮那一处；手机里残留的是已兑换过的旧码，
+ * 于是"清空令牌后想重连"得先进浮层点一下按钮。这里把发码搬到后台常驻：手机一直插着线，
+ * 盘上那枚码一旦被兑掉/过期，30s 内就补一枚并写进 `Settings.Global`——不用插拔、不用进浮层。
+ *
+ * 每轮（安静跑，只有状态变化才打日志）：
+ *   1. `adb devices`（`quiet`：没装 adb / 起不来都只算"这轮没设备"）；
+ *   2. 对每台 `state === "device"` 设备：`adb reverse` 每轮补一次（拔插后映射会随连接消失）→
+ *      `ensureUsbCode(..., displaceLive: false)` → 与内存映射比对，同一枚码**不再写**；
+ *   3. `unauthorized` / `offline` 之类照端点口径跳过：不写码，也不算"有设备接入"。
+ *
+ * 刻意不做（写进注释免得后来者补"优化"）：
+ * - **不做 `adb track-devices` 事件流**：30s 轮询足够，少一个常驻子进程；
+ * - **不做多码管理**：单码 store 语义不变（多台同插后者顶前者，与端点同一边界）；
+ * - **不动手机端**：触发点已够（进连接页 / 检测连接）。**刻意不做"断开后自动重连"**——
+ *   "断开连接"是用户的明确意图，自动接回去等于这个按钮没作用。
+ *
+ * 返回停止函数；开关 `LIFEDIARY_USB_AUTO_PAIRING=false` 时不启动（端点行为也不变）。
+ * 和 `usb-provision` 端点**必须共用同一个 `PairingStore` 实例**（`index.ts` 里的 `pairing`）：
+ * 两实例各持一份内存副本，一边发码另一边兑不出来。
+ */
+export function startUsbProvisionLoop(
+	store: PairingStore,
+	port: number,
+): (() => void) | undefined {
+	if (!usbAutoPairingEnabled()) return undefined;
+
+	/** 上一轮是否还在跑：adb 卡在超时里时，30s 到了也不叠加第二只子进程。 */
+	let inFlight = false;
+	/** 是否处于"有设备接入、正在保码"：日志只在它翻转时打一行，常态零日志。 */
+	let provisioning = false;
+
+	const runRound = async (): Promise<void> => {
+		if (inFlight) return; // 上一轮没跑完：跳过，绝不叠加
+		inFlight = true;
+		try {
+			const probe = await probeAdbDevices({ quiet: true });
+			const eligible = probe.ok
+				? probe.devices.filter((item) => item.state === "device")
+				: [];
+			if (eligible.length === 0) {
+				if (provisioning) {
+					provisioning = false;
+					console.log("[pair] 常驻保码：无可用 USB 设备，保码暂停");
+				}
+				return;
+			}
+			if (!provisioning) {
+				provisioning = true;
+				console.log(
+					`[pair] 常驻保码：检测到 USB 设备，开始每 ${USB_PROVISION_INTERVAL_MS / 1000}s 确保一枚可用码`,
+				);
+			}
+
+			// 拔掉的设备从映射里清掉：同一 serial 回来时重写一次即可（无副作用），映射也不会无限长。
+			const connected = new Set(eligible.map((item) => item.serial));
+			for (const serial of lastWrittenCode.keys()) {
+				if (!connected.has(serial)) lastWrittenCode.delete(serial);
+			}
+
+			for (const device of eligible) {
+				const tunnel = `tcp:${port}`;
+				try {
+					// 每轮都补：拔插会让 adb reverse 随连接一起消失，不补的话手机就走不了数据线。
+					await runAdb(["-s", device.serial, "reverse", tunnel, tunnel]);
+				} catch {
+					continue; // 隧道起不来这轮不写码，下一轮再来
+				}
+				const ensured = ensureUsbCode(store, port, false);
+				// undefined = 盘上那枚活码拿不到明文（不是这轮能复用的那枚）：等它过期，不顶掉。
+				if (!ensured) continue;
+				// 这台手机里已经是这枚码：跳过 settings put，别每 30s 动一次 Settings.Global
+				if (lastWrittenCode.get(device.serial) === ensured) continue;
+				try {
+					await runAdb([
+						"-s",
+						device.serial,
+						"shell",
+						"settings",
+						"put",
+						"global",
+						"lifediary_pair_code",
+						ensured,
+					]);
+				} catch {
+					continue; // 写不进去等下一轮（常态零日志，别为单台设备的失败每 30s 刷一行）
+				}
+				lastWrittenCode.set(device.serial, ensured);
+			}
+		} catch {
+			// 单轮里的意外错误（不该发生）只丢这一轮：定时器不能被一次异常打死。详情不打（命令行参数可能带码）。
+			console.warn("[pair] 常驻保码：这一轮异常，跳过（不影响下一轮）");
+		} finally {
+			inFlight = false;
+		}
+	};
+
+	const timer = setInterval(() => void runRound(), USB_PROVISION_INTERVAL_MS);
+	// 不靠它撑住事件循环：服务本身还有长连接，关停时不该被这个定时器拖住。
+	timer.unref();
+
+	return () => {
+		clearInterval(timer);
+		// 关停即忘：下一次启动重新写一遍，无副作用。
+		lastWrittenCode.clear();
+	};
+}
+
+// ── 同一 WiFi 一键批准（2026-11-28 P1：全路径无感配对方案 §三）──────────────
+/**
+ * 开关：`LIFEDIARY_WIFI_TAP_PAIR=false` → 四个 claim 端点一律 404、mDNS 广告也不起。
+ * 默认开，`0` / `off` 也算关（与 `LIFEDIARY_USB_AUTO_PAIRING` 等既有开关同口径），一行 env 回滚。
+ */
+export function wifiTapPairEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.LIFEDIARY_WIFI_TAP_PAIR ?? "").trim().toLowerCase();
+	return raw !== "false" && raw !== "0" && raw !== "off";
+}
+
+/** claim 有效期（契约 §5 口径：120 秒）；过期惰性清除，不挂定时器。 */
+const CLAIM_TTL_MS = 120_000;
+/** deviceName / model 的长度上限（契约：trim 后 ≤80 字符，超长按坏请求 400）。 */
+const MAX_CLAIM_FIELD_LENGTH = 80;
+
+/**
+ * claim 里的一个文本字段：trim 后 ≤80 字符。
+ *
+ * 缺字段 = 空串（手机少带 `model` 不该被 400）；**非字符串与超长一律 null**（调用方回 400）——
+ * 这两个字段要原样进电脑浮层，不能当字符串倾倒场。
+ */
+export function normalizeClaimField(value: unknown): string | null {
+	if (value === undefined || value === null) return "";
+	if (typeof value !== "string") return null;
+	const trimmed = value.trim();
+	return trimmed.length > MAX_CLAIM_FIELD_LENGTH ? null : trimmed;
+}
+
+export type ClaimStatus = "pending" | "approved";
+
+/** 电脑浮层能看到的 pending claim（不含码：码只在手机侧 `claim/:id` 兑出）。 */
+export interface PendingClaimView {
+	claimId: string;
+	deviceName: string;
+	model: string;
+	expiresAt: number;
+}
+
+interface PendingClaim extends PendingClaimView {
+	status: ClaimStatus;
+	/** 批准时当场出的一次性短码；只在 approved 后存在，手机拿去走既有 redeem 即废。 */
+	code?: string;
+}
+
+/**
+ * 同 WiFi 配对的 pending claim（**内存态、不落盘**：它只活 120 秒、重启即无意义）。
+ *
+ * 语义（契约 §5）：**同刻只留最新一条**——新 claim 直接顶掉旧 claim（不管旧的到没到 approved）；
+ * TTL 120 秒惰性清除。批准是人在电脑上按下的那一下（P1 的信任锚），这里只管"最新一条是谁"。
+ */
+export class PendingClaimStore {
+	private current?: PendingClaim;
+
+	/** 惰性清除：过期就丢；读 / 写都先过一遍。 */
+	private live(now: number): PendingClaim | undefined {
+		if (this.current && this.current.expiresAt <= now) this.current = undefined;
+		return this.current;
+	}
+
+	/** 手机侧发起：新建一条 pending，顶掉旧的（latest-wins 即全部，不做多 claim 队列）。 */
+	create(
+		deviceName: string,
+		model: string,
+		now = Date.now(),
+	): { claimId: string; expiresAt: number } {
+		const claimId = randomUUID();
+		const expiresAt = now + CLAIM_TTL_MS;
+		this.current = { claimId, deviceName, model, expiresAt, status: "pending" };
+		return { claimId, expiresAt };
+	}
+
+	/** 电脑浮层读最新 pending：已经批准过的 claim 不再算"待批"。 */
+	pending(now = Date.now()): PendingClaimView | null {
+		const claim = this.live(now);
+		if (!claim || claim.status !== "pending") return null;
+		return {
+			claimId: claim.claimId,
+			deviceName: claim.deviceName,
+			model: claim.model,
+			expiresAt: claim.expiresAt,
+		};
+	}
+
+	/** 手机轮询：pending / approved（附码）/ 未知或过期一律 expired。 */
+	status(
+		claimId: string,
+		now = Date.now(),
+	): { status: "pending" } | { status: "approved"; code: string } | { status: "expired" } {
+		const claim = this.live(now);
+		if (!claim || claim.claimId !== claimId) return { status: "expired" };
+		if (claim.status === "approved" && claim.code) return { status: "approved", code: claim.code };
+		return { status: "pending" };
+	}
+
+	/**
+	 * 电脑端批准最新 pending：置 approved 并当场出码（码由调用方 `issuePairCode()` 发，
+	 * 与 USB 自动发码共用同一枚码语义）。无 pending（含已批准）→ null（路由回 404 `no_pending_claim`）。
+	 */
+	approve(issue: () => string, now = Date.now()): { claimId: string } | null {
+		const claim = this.live(now);
+		if (!claim || claim.status !== "pending") return null;
+		claim.status = "approved";
+		claim.code = issue();
+		return { claimId: claim.claimId };
+	}
 }

@@ -57,6 +57,7 @@
     "@hono/node-server": "^1.14.0",
     "@lifediary/memory": "workspace:*",
     "@lifediary/shared": "workspace:*",
+    "bonjour-service": "^1.4.4",
     "hono": "^4.7.0",
     "qrcode": "^1.5.4",
     "socks-proxy-agent": "^10.1.0",

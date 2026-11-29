@@ -5,6 +5,7 @@ import { dirname } from "node:path";
 import {
 	normalizeRelayHttpBase,
 	relayCapabilities,
+	relayHttpBase,
 	type RelaySettings,
 } from "./relay-config.ts";
 
@@ -186,4 +187,53 @@ export async function joinRelay(input: {
 	}
 
 	return { base, deviceToken, ownerToken, deviceName };
+}
+
+/** 一枚刚签发的一次性加入码（TTL / 一次性语义都在中继侧，这里不另建存储）。 */
+export interface RelayJoinCode {
+	joinCode: string;
+	expiresAt: number;
+	/** 归一后的中继对外地址（`http(s)://host[:端口]`，不带 `/ws`） */
+	relayBase: string;
+}
+
+/**
+ * 替主人签发一枚一次性加入码（批H H2「添加设备」那条通路，2026-11-28 提成函数）。
+ *
+ * 两个入口共用同一段实现，避免"页面出码"和"手机跟随出码"各写一份：
+ * - 本机页面 `POST /api/v1/relay/join-code`（渲染二维码）
+ * - 已配对手机 `GET /api/v1/relay/config`（P2 配置下发，直接递送码）
+ *
+ * 地址优先级与页面一致：显式入参（弹窗改过的）→ `RELAY_URL` 的对外形态 → 页面里
+ * 接过的 `relay-link.json`；只放行 http(s)。owner 令牌只在本进程读、只往中继发，
+ * 绝不回给调用方、不进日志（密钥纪律同 AGENT_TOKEN）。
+ * 失败抛 `RelayLinkError`，code 沿用批H 的几种，调用方按 code 出话。
+ */
+export async function issueRelayJoinCode(
+	input: { relayUrl?: string } = {},
+	env: NodeJS.ProcessEnv = process.env,
+): Promise<RelayJoinCode> {
+	const requested = typeof input.relayUrl === "string" ? input.relayUrl.trim() : "";
+	const base = normalizeRelayHttpBase(requested || relayHttpBase(env) || relayLinkHttpBase(env));
+	if (!base) throw new RelayLinkError("bad_request", "中继地址需要 http(s)://host[:端口]", 400);
+	// 2026-11-14：主令牌也认页面里接入时填的那份（`relay-link.json`），
+	// 否则从页面接入的用户一签发加入码就被中继回 403，等于修了第一步、断在第二步。
+	const ownerToken = relayOwnerToken(env);
+	const response = await relayFetch(`${base}/api/relay/join-code`, {
+		method: "POST",
+		...(ownerToken ? { headers: { authorization: `Bearer ${ownerToken}` } } : {}),
+	});
+	if (!response) throw new RelayLinkError("relay_unreachable", "连不上中继，检查地址与网络");
+	if (response.status === 403) {
+		throw new RelayLinkError("relay_forbidden", "中继拒绝了 owner 鉴权；在本机 .env 配 RELAY_OWNER_TOKEN 后重启");
+	}
+	if (!response.ok) throw new RelayLinkError("relay_error", `中继返回 HTTP ${response.status}`);
+	const issued = (await response.json().catch(() => null)) as {
+		joinCode?: unknown;
+		expiresAt?: unknown;
+	} | null;
+	const joinCode = typeof issued?.joinCode === "string" ? issued.joinCode : "";
+	const expiresAt = typeof issued?.expiresAt === "number" ? issued.expiresAt : 0;
+	if (!joinCode || !expiresAt) throw new RelayLinkError("relay_error", "中继回包缺少 joinCode / expiresAt");
+	return { joinCode, expiresAt, relayBase: base };
 }

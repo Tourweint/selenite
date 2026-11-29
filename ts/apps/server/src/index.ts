@@ -1,6 +1,7 @@
 import { contentText } from "@earendil-works/pi-ai";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { serve } from "@hono/node-server";
+import Bonjour from "bonjour-service";
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
@@ -100,12 +101,19 @@ import { stallWatchdog } from "./watchdog.ts";
 import { mountOpenAiCompat } from "./openai-compat.ts";
 import {
   PairingStore,
+  PendingClaimStore,
   buildPairUrl,
   hardwareHashForRequest,
   hashToken,
+  issuePairCode,
+  normalizeClaimField,
   pairAdoptEnabled,
   pairTwoStepEnabled,
+  provisionUsbDevices,
   resolvePairBase,
+  startUsbProvisionLoop,
+  usbAutoPairingEnabled,
+  wifiTapPairEnabled,
 } from "./pairing.ts";
 import { pairPage } from "./pair-page.ts";
 import { mountPhoneWorker } from "./phone-worker.ts";
@@ -215,12 +223,14 @@ import {
   deviceAutoDispatchEnabled,
   companionHomeEnabled,
   relayMobileProxyEnabled,
+  relayConfigPushEnabled,
   relayLinkUiEnabled,
   normalizeRelayHttpBase,
   type RelaySettings,
 } from "./relay-config.ts";
 import {
   clearRelayLink,
+  issueRelayJoinCode,
   joinRelay,
   readRelayLink,
   relaySettingsFromLink,
@@ -478,6 +488,8 @@ app.use(
 // 凭据两档（2026-10-29 配对）：共享令牌 `AGENT_TOKEN`（命令行/调试）+ 扫码换来的设备凭据。
 // **配对的两个端点必须免鉴权**——手机在配对之前手里还没有任何凭据。
 const pairing = new PairingStore();
+// 同 WiFi 一键批准（2026-11-28 P1）：最新一条 pending claim，内存态、120 秒 TTL、不落盘。
+const pairingClaims = new PendingClaimStore();
 
 /**
  * 「未配对的外部连接」登记（2026-11-14 连接方式两分）：共享令牌从非本机地址进来的请求。
@@ -653,9 +665,16 @@ const PAIR_OPEN_PATHS = new Set([
   // 两段式 confirm 必须免鉴权：手机此刻还没有任何凭据（与单段 redeem 同口径）。
   // begin 是电脑端调用（要鉴权），故意不在此列。
   "/api/v1/pairing/confirm",
+  // 同 WiFi 一键批准（2026-11-28 P1）：手机此刻还没有任何凭据，所以发起（POST /claim）免鉴权。
+  // 列表（GET /claim）与 approve 是电脑浮层调的，故意不在此列（仍走鉴权）。
+  "/api/v1/pair/claim",
 ]);
+// 手机轮询的 `/pair/claim/<id>` 是动态段，Set 精确匹配够不着：只放行 GET，
+// POST /pair/claim/approve（电脑端批准）仍走鉴权——"只有 phone 会调的两个"才免。
+const PAIR_OPEN_CLAIM_PREFIX = "/api/v1/pair/claim/";
 app.use("/api/v1/*", async (c, next) => {
   if (PAIR_OPEN_PATHS.has(c.req.path)) return next();
+  if (c.req.method === "GET" && c.req.path.startsWith(PAIR_OPEN_CLAIM_PREFIX)) return next();
   return auth(c, next);
 });
 
@@ -946,9 +965,85 @@ app.get("/api/v1/pair/info", (c) =>
 );
 
 /** 出一枚新码（命令行/别的客户端用；调试页走 /pair 页面） */
-app.post("/api/v1/pair/code", (c) => {
-  const { code, expiresAt } = pairing.issueCode();
-  return c.json({ code, expiresAt, url: buildPairUrl(resolvePairBase(currentPort()), code) });
+app.post("/api/v1/pair/code", (c) => c.json(issuePairCode(pairing, currentPort())));
+
+/**
+ * USB 自动发码（2026-11-28 P0：全路径无感配对方案 §二）。
+ *
+ * 手机插线 → 探一次 `adb devices` → 给每台已授权设备建 reverse 隧道、确保一枚一次性码、
+ * 写进 `Settings.Global`；手机端读码后走**现有** redeem / 两段式 confirm 换长期令牌。
+ * 充当信任锚的是 adb 授权本身（能插线跑 shell 的人本来就能装应用），不扩大攻击面。
+ *
+ * 这是「按钮立即发码」那条路：每次调用探一次。后台另有一条常驻保码循环
+ * （`startUsbProvisionLoop`，每 30s 一轮，见 listen 回调），手机一直插着线就永远有码可用。
+ *
+ * 开关 `LIFEDIARY_USB_AUTO_PAIRING=false` → 400 带说明（业务拒绝，不是"路由不存在"），常驻循环也不启动。
+ * 响应不回传码：前端不需要，少一个人手里有明文；日志只记台数与 result 计数。
+ */
+app.post("/api/v1/pair/usb-provision", async (c) => {
+  if (!usbAutoPairingEnabled()) return c.json({ error: "USB 自动配对已关闭" }, 400);
+  return c.json(await provisionUsbDevices(pairing, currentPort()));
+});
+
+// ── 同一 WiFi 一键批准（2026-11-28 P1：全路径无感配对方案 §三，契约 §5）──────────
+/**
+ * 手机 NSD 发现 `_lifediary-pair._tcp` → 点一台电脑 → 起一条 claim → 电脑浮层弹
+ * 「有新设备（型号）想连接」→ 允许 → 手机轮询拿到一次性短码走**既有** redeem。
+ *
+ * **同网 ≠ 可信**：批准那一下是 P1 的信任锚，所以 approve / 列表要鉴权（电脑端调），
+ * 发起与轮询免鉴权（手机此刻还没有凭据）。四个端点整体受 `LIFEDIARY_WIFI_TAP_PAIR=false`
+ * 控制：关掉 = 四端点全 404，mDNS 广告也不起。
+ *
+ * claim 只存在内存（120 秒 TTL、同刻只留最新一条）；日志只记条数，deviceName / model 不进日志。
+ */
+app.post("/api/v1/pair/claim", async (c) => {
+  if (!wifiTapPairEnabled()) return c.json({ error: "not_found" }, 404);
+  const ip = (() => {
+    try {
+      return getConnInfo(c).remote.address ?? "local";
+    } catch {
+      return "local";
+    }
+  })();
+  // 与 redeem 共用 per-IP 限流（10/min）：防同网扫描把电脑浮层当弹窗广告位。
+  if (redeemRateLimited(ip)) return c.json({ error: "too_many_attempts" }, 429);
+
+  const body = (await c.req.json().catch(() => null)) as
+    | { deviceName?: unknown; model?: unknown }
+    | null;
+  const deviceName = normalizeClaimField(body?.deviceName);
+  const model = normalizeClaimField(body?.model);
+  if (deviceName === null || model === null) return c.json({ error: "bad_request" }, 400);
+
+  const { claimId, expiresAt } = pairingClaims.create(deviceName, model);
+  console.log("[pair] WiFi 配对：新增 claim 1 条（等待电脑确认）");
+  return c.json({ claimId, expiresAt });
+});
+
+/** 手机轮询（≥2s 一次）：pending / approved+码 / 未知或过期一律 expired（免鉴权）。 */
+app.get("/api/v1/pair/claim/:id", (c) => {
+  if (!wifiTapPairEnabled()) return c.json({ error: "not_found" }, 404);
+  return c.json(pairingClaims.status(c.req.param("id") ?? ""));
+});
+
+/** 电脑浮层读最新 pending claim（需鉴权；只给 claimId 之外的展示字段，码不在这里）。 */
+app.get("/api/v1/pair/claim", (c) => {
+  if (!wifiTapPairEnabled()) return c.json({ error: "not_found" }, 404);
+  const pending = pairingClaims.pending();
+  if (!pending) return c.json({ status: "none" });
+  return c.json({ status: "pending", ...pending });
+});
+
+/**
+ * 电脑端批准最新 pending claim（需鉴权）：置 approved 并当场出一次性短码。
+ * 码走 `issuePairCode()`（与 `pair/code` / USB 自动发码同一枚码语义），只回给手机侧轮询。
+ */
+app.post("/api/v1/pair/claim/approve", (c) => {
+  if (!wifiTapPairEnabled()) return c.json({ error: "not_found" }, 404);
+  const approved = pairingClaims.approve(() => issuePairCode(pairing, currentPort()).code);
+  if (!approved) return c.json({ error: "no_pending_claim" }, 404);
+  console.log("[pair] WiFi 配对：已批准 1 条 claim（已出码）");
+  return c.json({ ok: true, claimId: approved.claimId });
 });
 
 /**
@@ -3568,6 +3663,71 @@ app.get("/api/v1/relay/status", (c) => {
 });
 
 /**
+ * 电脑「已加入中继」判定（2026-11-28 P2）：与启动选择同一来源——
+ * `.env` 配齐的 `relaySettings()`（RELAY_ENABLED + RELAY_URL + RELAY_TOKEN）优先，
+ * 没有就用页面里接过的 `.data/relay-link.json`；都没有 / 归一失败 → null（不下发）。
+ * 只回对外 http(s) 地址与电脑名，两边的令牌都不出这个函数。
+ */
+function relayPushTarget(): { base: string; name: string } | null {
+  const envSettings = relaySettings();
+  if (envSettings) {
+    // RELAY_ENABLED / RELAY_URL / RELAY_TOKEN 配齐（relaySettings 已判）；归一失败 = 没加入
+    const base = normalizeRelayHttpBase(envSettings.url);
+    return base ? { base, name: hostname() } : null;
+  }
+  const saved = readRelayLink();
+  return saved ? { base: saved.base, name: hostname() } : null;
+}
+
+let relayConfigCalls = 0;
+
+/**
+ * 中继配置自动下发（2026-11-28 P2 全路径无感配对；契约见 `接口-存储工具与配对.md` §5）：
+ * 已配对手机按这里跟随电脑的中继加入状态——电脑加入了就带地址与一次性加入码，
+ * 手机走既有 join 流程自动加入/切换；电脑退出了就 `{enabled:false}`，手机退出跟随。
+ *
+ * 加入码**每次现签**（不缓存不幂等）：TTL 与一次性语义在中继侧，多端各拿各的。
+ * 唯一闸门是 `/api/v1/*` 鉴权（配对凭证）；`LIFEDIARY_RELAY_CONFIG_PUSH=false` → 400。
+ * 日志只记调用次数与 enabled 枚举，joinCode 不进日志（密钥纪律）。
+ */
+app.get("/api/v1/relay/config", async (c) => {
+  const calls = ++relayConfigCalls;
+  if (!relayConfigPushEnabled()) {
+    console.log(`[relay] config #${calls} enabled=off`);
+    return c.json({ error: "中继配置下发已关闭" }, 400);
+  }
+  // 出码通路就是「添加设备」那条：RELAY_MOBILE_PROXY_ENABLED=off 时这面整体 404，
+  // 配置下发同样给不了码——如实说"没有这个能力"，不谎报 enabled:false（电脑其实还连着）。
+  if (!relayMobileProxyEnabled()) {
+    console.log(`[relay] config #${calls} enabled=false`);
+    return c.json({ error: "not_available" }, 404);
+  }
+  const target = relayPushTarget();
+  if (!target) {
+    console.log(`[relay] config #${calls} enabled=false`);
+    return c.json({ enabled: false });
+  }
+  try {
+    const issued = await issueRelayJoinCode({ relayUrl: target.base });
+    console.log(`[relay] config #${calls} enabled=true`);
+    // 加入码一次性：同样别让中间层缓存这条响应
+    c.header("Cache-Control", "no-store");
+    return c.json({
+      enabled: true,
+      relayBase: issued.relayBase,
+      joinCode: issued.joinCode,
+      name: target.name,
+    });
+  } catch (error) {
+    console.log(`[relay] config #${calls} enabled=true`);
+    if (error instanceof RelayLinkError) {
+      return c.json({ error: error.code, message: error.message }, error.status);
+    }
+    return c.json({ error: "internal", message: "签发加入码失败" }, 502);
+  }
+});
+
+/**
  * 连接页「接入中继」（2026-11-14 连接页三步方案）：
  * 地址 + 主令牌 → 换本机设备令牌 → 落 `.data/relay-link.json`（0600）→ 热起客户端。
  *
@@ -3738,6 +3898,59 @@ app.post("/api/v1/relay/home/actors/:id/messages", async (c) => {
 
 const port = Number(process.env.PORT ?? 39847);
 
+/**
+ * 起 mDNS 广告（2026-11-28 P1：方案 §三「发现」）。
+ *
+ * 手机 NSD 扫 `_lifediary-pair._tcp` 就能列出同网电脑（实例名 = `hostname()`，与 `/pair/info`
+ * 同源），不必手输 IP、换 WiFi 也不用改地址。只在 **listen 成功后**广播。
+ * 失败（多播不可用 / 5353 被占 / 权限）只记一行 warning，**服务照常起**——扫码兜底一直在。
+ * 返回停止函数；没起（开关关着 / publish 抛错）返回 undefined。
+ */
+function startPairAdvertiser(servicePort: number): (() => void) | undefined {
+  let warned = false;
+  const warnOnce = (detail: string) => {
+    if (warned) return;
+    warned = true;
+    console.warn(`[pair] mDNS 广告不可用（扫码/手输地址不受影响）: ${detail}`);
+  };
+  try {
+    const bonjour = new Bonjour({}, (error: unknown) => {
+      warnOnce(error instanceof Error ? error.message : String(error));
+    });
+    // bonjour-service 1.4 自己不接管 multicast-dns 的 `error` 事件（errorCallback 只覆盖 respond 回调）：
+    // 5353 被占（EADDRINUSE）/ 无多播权限（EACCES）会变成 uncaughtException，把服务带崩。
+    // 这里补一个 listener，让"广告起不来"退化成一行 warning——任务书口径：广告失败不影响服务起。
+    const mdns = (
+      bonjour as unknown as {
+        server?: { mdns?: { on: (event: string, listener: (error: unknown) => void) => void } };
+      }
+    ).server?.mdns;
+    mdns?.on("error", (error) => warnOnce(error instanceof Error ? error.message : String(error)));
+    const service = bonjour.publish({
+      name: hostname(),
+      type: "lifediary-pair",
+      protocol: "tcp",
+      port: servicePort,
+    });
+    // 实例名冲突时 bonjour-service 自己会停掉这条服务并打一行日志（不抛错），服务不受影响。
+    service.on("up", () =>
+      console.log(`[pair] mDNS 广告已生效：_lifediary-pair._tcp → ${hostname()}:${servicePort}`),
+    );
+    return () => {
+      try {
+        // unpublish 先发 goodbye 再拆组播套接字（比单条 stop 少一次状态判断，只有这一条服务）。
+        bonjour.unpublishAll();
+        bonjour.destroy();
+      } catch {
+        /* 关停阶段尽力而为：goodbye 发不出去最多让对端多等一次 TTL */
+      }
+    };
+  } catch (error) {
+    warnOnce(error instanceof Error ? error.message : String(error));
+    return undefined;
+  }
+}
+
 // 定时任务到点投递（2026-11-17 定时主动轮）：
 // - 默认：installScheduledRunHandler 注入"到点跑一轮模型 + 触发消息隐藏"的实现；
 // - 回滚（SCHEDULED_TASK_MODEL_RUN=false）：下面这个旧 deliverer 写一条写死的 assistant 消息。
@@ -3748,6 +3961,16 @@ setReminderDeliverer(async (conversationId, text) => {
 });
 
 serve({ fetch: app.fetch, port }, (info) => {
+  // mDNS 广告（2026-11-28 P1）：监听成功后才广播，手机才扫得到这台电脑。
+  // 开关 `LIFEDIARY_WIFI_TAP_PAIR=false` 时不广播（与四端点同进同退）；失败只 warn，不挡服务。
+  // 服务关停时 unpublish：跟着现有 process exit 钩子走（本进程没有 gracefulShutdown）。
+  const stopPairAdvertiser = wifiTapPairEnabled() ? startPairAdvertiser(info.port) : undefined;
+  if (stopPairAdvertiser) process.once("exit", stopPairAdvertiser);
+  // 常驻保码（2026-11-28 P0 增强）：每 30s 一轮给插着线的手机确保一枚可用码，手机清空令牌后
+  // 不必插拔、也不必进浮层点按钮就能重连。开关 `LIFEDIARY_USB_AUTO_PAIRING=false` 时不启动（返回 undefined）。
+  // 必须复用同一份 pairing 实例：另起一个 store 会各持一份内存副本，一边发的码另一边兑不出来。
+  const stopUsbProvisionLoop = startUsbProvisionLoop(pairing, info.port);
+  if (stopUsbProvisionLoop) process.once("exit", stopUsbProvisionLoop);
   const mode = readLlmConfig() ? "真实上游" : "mock（未配置 LLM_API_KEY）";
   // 批次D D1：首次启动播种总管（固定 id "chief"，SOUL.md = 旧 PERSONA 原文，幂等）。
   // CHIEF_PARTNER=false / 执事能力关闭时内部旁路；播种失败只 warn，主对话回落 PERSONA。

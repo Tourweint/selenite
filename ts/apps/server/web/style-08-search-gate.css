@@ -397,6 +397,40 @@ mark {
 .phone-when-row { display: flex; gap: 8px; font-size: 11.5px; line-height: 1.55; color: var(--text-2); }
 .phone-when-row b { flex: none; width: 62px; font-weight: 500; color: var(--text); }
 
+/* USB 自动配对（2026-11-28 P0）：本地栏里一小块——一颗按钮 + 一行一台的灰字结果。
+   结果行本身复用 .relay-join-meta（11.5px / --text-3），这里只给按钮与列表排个队。 */
+.phone-usb { display: flex; flex-direction: column; gap: 8px; }
+.phone-usb .ghost { align-self: flex-start; }
+.phone-usb-list { display: flex; flex-direction: column; gap: 4px; }
+.phone-usb-list[hidden] { display: none; }
+
+/* 同网设备（2026-11-28 P1）：紧跟 USB 块的批准卡。组名常驻，有 pending 才多一行；
+   行与 USB 结果行同族（11.5px / --text-3 的灰字），行尾「允许」用主按钮族的可点档，
+   压成行内尺寸（同 .pf-disc-actions 收 .modal-primary 的做法）。没有解释句。
+   一条发丝线把它和上面的 USB 块分开——一块组名浮在按钮下面会读成按钮的注脚。 */
+.phone-claim {
+  display: flex; flex-direction: column; gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--divider);
+}
+.phone-claim[hidden] { display: none; }
+.phone-claim-title { font-size: 11px; letter-spacing: .04em; color: var(--text-3); }
+.phone-claim-list { display: flex; flex-direction: column; gap: 4px; }
+.phone-claim-list[hidden] { display: none; }
+.phone-claim-row {
+  display: flex; align-items: center; gap: 10px;
+  font-size: 11.5px; line-height: 1.5; color: var(--text-3);
+}
+.phone-claim-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-claim .phone-claim-allow {
+  flex: none; margin-left: auto;
+  height: 26px; padding: 0 12px;
+  border-radius: var(--r-md);
+  font-size: 12px; font-weight: 500;
+}
+.phone-claim .phone-claim-allow:disabled { opacity: .5; cursor: default; filter: none; }
+.phone-claim-word { flex: none; margin-left: auto; color: var(--text-3); }
+
 /* 右值：只在真的放不下时才断行（break-all 会把 127.0.0.1 拆成两截） */
 .kv {
   font-family: var(--mono); font-size: 12.5px; color: var(--text-2);

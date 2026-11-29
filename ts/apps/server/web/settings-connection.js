@@ -456,6 +456,9 @@ function openRelayLinkModal() {
   });
 }
 
+/** 「同网设备」轮询的收尾：build 里挂上，浮层关掉时由 openModal 的 onClose 摘掉。 */
+let claimPollStop = () => {};
+
 /**
  * 「添加手机」（2026-11-18 合并）：本地扫码配对与经中继远程加入，做成同一张浮起来的卡。
  *
@@ -489,6 +492,14 @@ function openAddPhoneModal(mode = "local") {
         </div>
         <div class="modal-actions">
           <button class="modal-primary" type="button" id="phone-local-refresh">换新码</button>
+        </div>
+        <div class="phone-usb">
+          <button class="ghost" type="button" id="phone-usb-scan">检测 USB 设备</button>
+          <div class="phone-usb-list" id="phone-usb-rows" hidden></div>
+        </div>
+        <div class="phone-claim" id="phone-claim">
+          <div class="phone-claim-title">同网设备</div>
+          <div class="phone-claim-list" id="phone-claim-rows" hidden></div>
         </div>
       </div>
       <div class="phone-pane" data-phone-pane="remote" ${mode === "remote" ? "" : "hidden"}>
@@ -536,6 +547,192 @@ function openAddPhoneModal(mode = "local") {
     // 本地：进来就取一次码；开着这张卡且停在本地面板时，每 100 秒换一张
     //（和 2026-11-15 的规矩一致：只在真正看着二维码时才换，别把没在看的码悄悄作废）。
     body.querySelector("#phone-local-refresh").addEventListener("click", () => void loadLocalPair(body));
+
+    /* USB 自动配对（2026-11-28 P0）：按钮驱动——进浮层不发任何请求，也不轮询。
+       结果一行一台，只出「序列号 · 状态词」；开关关着、网络断、鉴权失败都各自只落一行词。 */
+    const usbBtn = body.querySelector("#phone-usb-scan");
+    const usbRows = body.querySelector("#phone-usb-rows");
+    const USB_WORD = { provisioned: "已发码", unauthorized: "未授权", error: "失败" };
+    const shortSerial = (serial) => {
+      const text = String(serial || "").trim();
+      if (!text) return "未知设备";
+      return text.length > 14 ? `${text.slice(0, 8)}…${text.slice(-4)}` : text;
+    };
+    const shortWord = (message) => {
+      const text = String(message || "").trim();
+      return text.length > 18 ? `${text.slice(0, 18)}…` : text;
+    };
+    const paintUsb = (lines) => {
+      usbRows.hidden = !lines.length;
+      usbRows.innerHTML = lines.map((line) => `<div class="relay-join-meta">${esc(line)}</div>`).join("");
+    };
+    usbBtn.addEventListener("click", async () => {
+      if (usbBtn.disabled) return;
+      usbBtn.disabled = true;
+      try {
+        const response = await request("/api/v1/pair/usb-provision", { method: "POST" });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          paintUsb([data?.error === "USB 自动配对已关闭" ? "已关闭" : "失败"]);
+          return;
+        }
+        const devices = Array.isArray(data?.devices) ? data.devices : [];
+        paintUsb(
+          devices.length
+            ? devices.map((device) => {
+                const word = USB_WORD[device?.result] || "失败";
+                const tail = word === "失败" ? shortWord(device?.message) : "";
+                return `${shortSerial(device?.serial)} · ${word}${tail ? ` · ${tail}` : ""}`;
+              })
+            : ["未检测到设备"],
+        );
+      } catch {
+        // 鉴权失败（403）由 request 自己弹令牌门，这里同样只留一个词
+        paintUsb(["失败"]);
+      } finally {
+        usbBtn.disabled = false;
+      }
+    });
+
+    /* 同网设备（2026-11-28 P1）：手机自己经 mDNS 找到这台电脑、POST 一条 pending claim 之后，
+       浮层只回答一件事——「有没有人正等着被批准」。浮层一开就轮询，关掉即停，收尾挂两处：
+       ① openModal 的 onClose（关掉就立刻停）；② 每个 tick 自查节点还在不在（localTimer 的老办法，
+       防的是 onClose 被之后打开的弹层顶掉后空转）。服务端 latest-wins，所以这里最多一行，不做队列。
+       「同网不等于可信」：批准只能人点——下面没有自动批的分支。 */
+    const claimBox = body.querySelector("#phone-claim");
+    const claimRows = body.querySelector("#phone-claim-rows");
+    let claimTimer = 0;
+    let claimBusy = false; // 轮询在飞：别让两次 tick 叠着打同一个端点
+    let claimApproving = false;
+    let claimData = null; // { claimId, deviceName, model } | null
+    let claimPhase = ""; // "" = 可批；"failed" = 行尾一个「失败」
+    let claimSig = "";
+
+    const stopClaimPoll = () => {
+      clearInterval(claimTimer);
+      claimTimer = 0;
+      // 只在还归自己管的时候摘钩：连开两张卡时，前一张的收尾别把后一张的钩子清掉
+      if (claimPollStop === stopClaimPoll) claimPollStop = () => {};
+    };
+    claimPollStop = stopClaimPoll;
+
+    /* 行里只有「设备 · 型号」+ 行尾一个动作，没有解释句；none 时整块只剩组名（安静）。 */
+    const paintClaim = () => {
+      const sig = claimData
+        ? `${claimData.claimId}|${claimData.deviceName}|${claimData.model}|${claimPhase}`
+        : "";
+      if (sig === claimSig) return;
+      claimSig = sig;
+      if (!claimData) {
+        claimRows.hidden = true;
+        claimRows.replaceChildren();
+        return;
+      }
+      claimRows.hidden = false;
+      const row = document.createElement("div");
+      row.className = "phone-claim-row";
+      const who = document.createElement("span");
+      who.className = "phone-claim-who";
+      who.textContent = [claimData.deviceName, claimData.model].filter(Boolean).join(" · ") || "未知设备";
+      row.append(who);
+      if (claimPhase === "failed") {
+        const word = document.createElement("span");
+        word.className = "phone-claim-word";
+        word.textContent = "失败";
+        row.append(word);
+      } else {
+        const allow = document.createElement("button");
+        allow.type = "button";
+        allow.className = "modal-primary phone-claim-allow";
+        allow.textContent = "允许";
+        allow.addEventListener("click", () => void approveClaim(allow));
+        row.append(allow);
+      }
+      claimRows.replaceChildren(row);
+    };
+
+    /* 开关关着（端点 404）：整块收起，这一次浮层不再问。 */
+    const hideClaimBlock = () => {
+      stopClaimPoll();
+      claimData = null;
+      claimPhase = "";
+      claimSig = "";
+      claimBox.hidden = true;
+      claimRows.hidden = true;
+      claimRows.replaceChildren();
+    };
+
+    const clearClaim = () => {
+      claimData = null;
+      claimPhase = "";
+      paintClaim();
+    };
+
+    const approveClaim = async (button) => {
+      if (claimApproving || !claimData) return;
+      claimApproving = true;
+      button.disabled = true;
+      try {
+        const response = await request("/api/v1/pair/claim/approve", { method: "POST" });
+        const data = await response.json().catch(() => ({}));
+        // 404 有两副面孔：开关关着 / 这条 claim 已经过期（no_pending_claim）。
+        // 这里不拆——只落一个「失败」，开关真关着的话下一轮 GET 就 404，整块自己会收起。
+        if (!response.ok || data?.ok !== true) {
+          claimPhase = "failed";
+          paintClaim();
+          return;
+        }
+        // 成功：行消失就完——码由手机侧 GET /pair/claim/:id 自己取走，浮层不留后续状态
+        clearClaim();
+      } catch {
+        // 鉴权失败（403）由 request 自己弹令牌门；断网也只落一个词
+        claimPhase = "failed";
+        paintClaim();
+      } finally {
+        claimApproving = false;
+      }
+    };
+
+    const pollClaim = async () => {
+      if (claimBusy) return;
+      claimBusy = true;
+      try {
+        const response = await request("/api/v1/pair/claim", { cache: "no-store" });
+        if (response.status === 404) {
+          hideClaimBlock();
+          return;
+        }
+        if (!response.ok) return; // 其余失败：静默保留上一次状态
+        const data = await response.json().catch(() => ({}));
+        if (data?.status === "none") {
+          if (claimData) clearClaim();
+        } else if (data?.status === "pending" && data.claimId) {
+          // 换了 claim（手机重发会顶掉旧那条）就回到可批；同一个 claimId 不动已画好的行
+          if (claimData?.claimId !== String(data.claimId)) claimPhase = "";
+          claimData = {
+            claimId: String(data.claimId),
+            deviceName: String(data.deviceName || ""),
+            model: String(data.model || ""),
+          };
+          paintClaim();
+        }
+      } catch {
+        // 网络断 / 403：保留上一次状态，不弹东西
+      } finally {
+        claimBusy = false;
+      }
+    };
+
+    claimTimer = setInterval(() => {
+      // 浮层关掉后 body 会被清空：定时器自己收尾，别留着空转
+      if (!claimBox.isConnected) {
+        stopClaimPoll();
+        return;
+      }
+      void pollClaim();
+    }, 2500);
+    void pollClaim();
+
     const localTimer = setInterval(() => {
       // 弹窗关掉后 body 会被清空：定时器自己收尾，别留着空转
       if (!localQr.isConnected) { clearInterval(localTimer); return; }
@@ -665,7 +862,7 @@ function openAddPhoneModal(mode = "local") {
     });
     refresh.addEventListener("click", () => void loadJoin());
     void paintGate();
-  });
+  }, { onClose: () => claimPollStop() });
 }
 
 /* ── 运行时起停（2026-11-07）────────────────────────────────

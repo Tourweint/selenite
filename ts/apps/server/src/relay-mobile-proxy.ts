@@ -20,7 +20,7 @@ import {
 } from "./relay-config.ts";
 import { externalChatIds, sayInConversation } from "./agent.ts";
 import type { ChatIndexEntry } from "./agent.ts";
-import { relayLinkHttpBase, relayOwnerToken } from "./relay-link.ts";
+import { issueRelayJoinCode, relayLinkHttpBase, relayOwnerToken, RelayLinkError } from "./relay-link.ts";
 
 /**
  * 中继的手机代理面（2026-11-05 手机端对接，方案 §四阶段一/二客户端）。
@@ -124,55 +124,34 @@ export function mountRelayMobileProxy(app: Hono, deps: RelayMobileProxyDeps): vo
 	// ── 「添加设备」加入码（2026-11-11 批H H2）────────────────────
 	//
 	// 浏览器**不直连中继**：跨源没开 CORS，owner 令牌也绝不能下发客户端（密钥纪律）。
-	// 这里由 harness 代调中继 `POST /api/relay/join-code`，只把加入码/二维码/地址交给页面。
-	// owner 令牌只从本进程 env 读（RELAY_OWNER_TOKEN，与中继侧同名）；没配就不带——
-	// 中继在"未配 owner 令牌"时按自有口径放行（部署机 loopback 直调那条）。
+	// 出码实现在 relay-link.ts 的 issueRelayJoinCode（2026-11-28 起与手机端配置下发共用），
+	// 这里只负责渲染二维码；owner 令牌只从本进程 env / relay-link.json 读，不回给页面。
 	//
 	// relayUrl 可由弹窗覆盖（内网/域名等对外形态不同）；只放行 http(s)，防被当成任意 SSRF 跳板。
 	app.post("/api/v1/relay/join-code", async (c) => {
 		if (!relayMobileProxyEnabled()) return c.json({ error: "not_available" }, 404);
 		const body = (await c.req.json().catch(() => null)) as { relayUrl?: unknown } | null;
-		const requested = typeof body?.relayUrl === "string" ? body.relayUrl.trim() : "";
-		const base = normalizeRelayHttpBase(requested || relayHttpBase() || relayLinkHttpBase());
-		if (!base) {
-			return c.json({ error: "bad_request", message: "中继地址需要 http(s)://host[:端口]" }, 400);
-		}
-		// 2026-11-14：主令牌也认页面里接入时填的那份（`relay-link.json`），
-		// 否则从页面接入的用户一签发加入码就被中继回 403，等于修了第一步、断在第二步。
-		const ownerToken = relayOwnerToken();
-		let response: Response;
 		try {
-			response = await fetch(`${base}/api/relay/join-code`, {
-				method: "POST",
-				...(ownerToken ? { headers: { authorization: `Bearer ${ownerToken}` } } : {}),
-				signal: AbortSignal.timeout(8_000),
+			const issued = await issueRelayJoinCode({
+				relayUrl: typeof body?.relayUrl === "string" ? body.relayUrl : "",
 			});
-		} catch {
-			return c.json({ error: "relay_unreachable", message: "连不上中继，检查地址与网络" }, 502);
+			// 二维码内容 = 手机端深链；地址做百分号编码，手机侧按查询参数解码（Android Uri 默认解码）。
+			const url = `lifediary://relay/join?u=${encodeURIComponent(issued.relayBase)}&c=${encodeURIComponent(issued.joinCode)}`;
+			const dataUrl = await QRCode.toDataURL(url, { margin: 1, width: 360 });
+			c.header("Cache-Control", "no-store");
+			return c.json({
+				joinCode: issued.joinCode,
+				expiresAt: issued.expiresAt,
+				relayUrl: issued.relayBase,
+				url,
+				dataUrl,
+			});
+		} catch (error) {
+			if (error instanceof RelayLinkError) {
+				return c.json({ error: error.code, message: error.message }, error.status);
+			}
+			return c.json({ error: "internal", message: "签发加入码失败" }, 502);
 		}
-		if (response.status === 403) {
-			return c.json(
-				{ error: "relay_forbidden", message: "中继拒绝了 owner 鉴权；在本机 .env 配 RELAY_OWNER_TOKEN 后重启" },
-				502,
-			);
-		}
-		if (!response.ok) {
-			return c.json({ error: "relay_error", message: `中继返回 HTTP ${response.status}` }, 502);
-		}
-		const issued = (await response.json().catch(() => null)) as {
-			joinCode?: unknown;
-			expiresAt?: unknown;
-		} | null;
-		const joinCode = typeof issued?.joinCode === "string" ? issued.joinCode : "";
-		const expiresAt = typeof issued?.expiresAt === "number" ? issued.expiresAt : 0;
-		if (!joinCode || !expiresAt) {
-			return c.json({ error: "relay_error", message: "中继回包缺少 joinCode / expiresAt" }, 502);
-		}
-		// 二维码内容 = 手机端深链；地址做百分号编码，手机侧按查询参数解码（Android Uri 默认解码）。
-		const url = `lifediary://relay/join?u=${encodeURIComponent(base)}&c=${encodeURIComponent(joinCode)}`;
-		const dataUrl = await QRCode.toDataURL(url, { margin: 1, width: 360 });
-		c.header("Cache-Control", "no-store");
-		return c.json({ joinCode, expiresAt, relayUrl: base, url, dataUrl });
 	});
 
 	// ── 移除经中继进来的设备（2026-11-14）────────────────────────────

@@ -55,6 +55,16 @@ export function relayMobileProxyEnabled(env: NodeJS.ProcessEnv = process.env): b
 }
 
 /**
+ * 中继配置自动下发（2026-11-28 P2 全路径无感配对）：手机经已配对通道跟随电脑的中继加入状态。
+ * 默认**开**；只有显式 `LIFEDIARY_RELAY_CONFIG_PUSH=false` / `0` / `off` 才关
+ * （关 = `GET /api/v1/relay/config` 一律 400，手机回到扫码加入中继）。与 relayMobileProxyEnabled 同口径。
+ */
+export function relayConfigPushEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.LIFEDIARY_RELAY_CONFIG_PUSH ?? "").trim().toLowerCase();
+	return raw !== "off" && raw !== "false" && raw !== "0";
+}
+
+/**
  * 中继的对外 HTTP 形态（2026-11-11 批H H2）：由 `RELAY_URL` 推出来给二维码用。
  *
  * `RELAY_URL` 是本进程连 WS 用的地址（`ws(s)://host:port[/ws]`，见 relaySettings），
