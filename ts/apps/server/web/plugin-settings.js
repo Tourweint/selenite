@@ -326,7 +326,9 @@ function wirePluginSettings(root) {
     // 按钮不在卡体按钮里，但显式截断，确保永远不会连带打开「点卡看详情」。
     event.stopPropagation();
     const key = button.dataset.flagSettings || "";
-    const item = button.closest(".flag-item");
+    // 容器：旧卡片墙是 .flag-item，2026-11-28 左清单右详情后是右栏详情块。
+    // 两者都同时包住「设置钮」与面板，展开状态类挂在它身上。
+    const item = button.closest("[data-flag-detail-key], .flag-item");
     const panel = item?.querySelector("[data-flag-settings-panel]") || null;
     if (!item || !panel) return;
     const open = button.getAttribute("aria-expanded") !== "true";
