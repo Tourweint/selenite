@@ -1,0 +1,951 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>插件页对比稿 · 版E2 分组可切换</title>
+<style>
+  :root{
+    --bg:#faf6ee;
+    --card:#f3ede2;
+    --card-high:#eae2d3;
+    --text:#2c2520;
+    --text-2:#635b52;
+    --text-3:#948c80;
+    --divider:rgba(44,37,32,.12);
+    --card-border:rgba(44,37,32,.08);
+    --accent:#8a6d3b;
+    --accent-soft:color-mix(in srgb, var(--accent) 13%, var(--bg));
+    --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;
+    background:var(--bg);
+    color:var(--text);
+    font-family:"Songti SC","Noto Serif SC","Source Han Serif SC","STSong",serif;
+    letter-spacing:.01em;
+    display:flex;
+    flex-direction:column;
+    overflow:hidden;
+    -webkit-font-smoothing:antialiased;
+  }
+  ::selection{background:color-mix(in srgb, var(--accent) 22%, transparent)}
+  button{font-family:inherit;color:inherit}
+  :focus-visible{outline:2px solid color-mix(in srgb, var(--accent) 55%, transparent);outline-offset:2px}
+
+  .wrap{width:min(1080px, calc(100% - 48px));margin-inline:auto}
+
+  .topbar{flex:none;padding:26px 0 16px}
+  .topbar h1{margin:0;font-size:21px;font-weight:600;letter-spacing:.1em}
+  .thesis{margin:7px 0 0;font-size:13px;color:var(--text-3);letter-spacing:.02em}
+
+  .layout{
+    flex:1;
+    min-height:0;
+    display:grid;
+    grid-template-columns:340px minmax(0,1fr);
+    gap:20px;
+    padding-bottom:28px;
+  }
+
+  /* ---------- 左清单 ---------- */
+  .list-panel{
+    display:flex;
+    flex-direction:column;
+    min-height:0;
+    background:var(--card);
+    border:1px solid var(--card-border);
+    border-radius:18px;
+    overflow:hidden;
+  }
+  .search{padding:14px 14px 10px;flex:none}
+  .search-box{position:relative}
+  .search input{
+    width:100%;
+    height:38px;
+    padding:0 36px 0 13px;
+    border:1px solid var(--card-border);
+    border-radius:11px;
+    background:var(--bg);
+    color:var(--text);
+    font:inherit;
+    font-size:14px;
+    outline:none;
+    transition:border-color .15s, box-shadow .15s;
+  }
+  .search input::placeholder{color:var(--text-3)}
+  .search input:focus{
+    border-color:color-mix(in srgb, var(--accent) 42%, transparent);
+    box-shadow:0 0 0 3px var(--accent-soft);
+  }
+  .clear{
+    position:absolute;
+    right:7px;
+    top:50%;
+    transform:translateY(-50%);
+    width:24px;
+    height:24px;
+    display:grid;
+    place-items:center;
+    border:0;
+    border-radius:8px;
+    background:transparent;
+    color:var(--text-3);
+    font-size:13px;
+    line-height:1;
+    cursor:pointer;
+  }
+  .clear:hover{background:var(--card-high);color:var(--text)}
+  .clear[hidden]{display:none}
+
+  .dims-wrap{flex:none;padding:0 14px 12px;border-bottom:1px solid var(--divider)}
+  .dims{display:flex;gap:2px;padding:3px;border-radius:11px;background:var(--card-high)}
+  .dims button{
+    flex:1;
+    padding:6px 0;
+    border:0;
+    border-radius:9px;
+    background:transparent;
+    color:var(--text-2);
+    font:inherit;
+    font-size:13px;
+    cursor:pointer;
+    transition:background-color .15s, color .15s;
+  }
+  .dims button:hover{color:var(--text)}
+  .dims button.on{
+    background:var(--bg);
+    color:var(--accent);
+    font-weight:600;
+    box-shadow:0 1px 2px rgba(44,37,32,.07);
+  }
+
+  .groups{flex:1;min-height:0;overflow-y:auto;padding:2px 10px 14px}
+
+  .group-head{
+    position:sticky;
+    top:0;
+    z-index:2;
+    width:100%;
+    display:flex;
+    align-items:center;
+    gap:7px;
+    padding:13px 6px 8px;
+    border:0;
+    background:var(--card);
+    font:inherit;
+    font-size:11.5px;
+    letter-spacing:.16em;
+    color:var(--text-3);
+    text-align:left;
+    cursor:pointer;
+  }
+  .group-head .chev{width:12px;height:12px;flex:none;transition:transform .16s}
+  .group.collapsed .chev{transform:rotate(-90deg)}
+  .group-head .note{
+    margin-left:2px;
+    font-size:11px;
+    letter-spacing:.02em;
+    color:color-mix(in srgb, var(--text-3) 72%, transparent);
+    font-weight:400;
+  }
+  .group.collapsed .rows{display:none}
+  .rows{padding-bottom:4px}
+
+  .row{
+    position:relative;
+    display:flex;
+    align-items:center;
+    gap:10px;
+    padding:8px 10px;
+    border-radius:10px;
+    cursor:pointer;
+    transition:background-color .14s;
+  }
+  .row:hover{background:var(--card-high)}
+  .row.sel{background:var(--accent-soft)}
+  .row.sel::before{
+    content:"";
+    position:absolute;
+    left:0;
+    top:8px;
+    bottom:8px;
+    width:3px;
+    border-radius:0 2px 2px 0;
+    background:var(--accent);
+  }
+  .row .name{
+    flex:1;
+    min-width:0;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+    font-size:14px;
+    color:var(--text-2);
+  }
+  .row.sel .name{color:var(--text);font-weight:600}
+
+  .sw{
+    position:relative;
+    flex:none;
+    width:36px;
+    height:21px;
+    padding:0;
+    border:0;
+    border-radius:999px;
+    background:#d9d0c0;
+    cursor:pointer;
+    transition:background-color .18s;
+  }
+  .sw::after{
+    content:"";
+    position:absolute;
+    top:3px;
+    left:3px;
+    width:15px;
+    height:15px;
+    border-radius:50%;
+    background:#fff;
+    box-shadow:0 1px 2px rgba(44,37,32,.22);
+    transition:transform .18s;
+  }
+  .sw.on{background:var(--accent)}
+  .sw.on::after{transform:translateX(15px)}
+
+  .pill{
+    flex:none;
+    max-width:104px;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+    padding:3px 8px;
+    border:1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+    border-radius:999px;
+    background:var(--accent-soft);
+    color:var(--accent);
+    font-size:11px;
+    letter-spacing:.02em;
+  }
+
+  .empty{padding:30px 18px;text-align:center;font-size:13px;color:var(--text-3)}
+
+  /* ---------- 右详情 ---------- */
+  .detail{
+    min-height:0;
+    overflow-y:auto;
+    background:var(--card);
+    border:1px solid var(--card-border);
+    border-radius:18px;
+  }
+  .detail-inner{padding:30px 34px 44px}
+
+  .crumb{display:flex;align-items:center;gap:8px;font-size:12px;letter-spacing:.12em;color:var(--text-3)}
+  .crumb .dot{width:5px;height:5px;border-radius:50%;background:var(--accent);opacity:.75}
+  .detail h2{margin:10px 0 12px;font-size:26px;line-height:1.4;font-weight:600;letter-spacing:.02em}
+  .summary{margin:0 0 24px;max-width:66ch;font-size:15px;line-height:1.95;color:var(--text-2)}
+
+  .meta{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:15px 24px;
+    margin:0;
+    padding:17px 0;
+    border-top:1px solid var(--divider);
+    border-bottom:1px solid var(--divider);
+  }
+  .kv.full{grid-column:1 / -1}
+  .kv dt{margin:0 0 5px;font-size:11.5px;letter-spacing:.08em;color:var(--text-3)}
+  .kv dd{margin:0;font-size:14px;color:var(--text);word-break:break-word}
+  .kv code{
+    display:inline-block;
+    padding:2px 8px;
+    border:1px solid var(--card-border);
+    border-radius:6px;
+    background:var(--bg);
+    color:var(--text-2);
+    font-family:var(--mono);
+    font-size:12.5px;
+    word-break:break-all;
+  }
+
+  .control{display:flex;align-items:center;gap:18px;padding:17px 0;border-bottom:1px solid var(--divider)}
+  .ctl-label,.landing-label{flex:none;width:64px;font-size:12px;letter-spacing:.08em;color:var(--text-3)}
+  .ctl-body{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-width:0}
+
+  .big-sw{
+    position:relative;
+    width:46px;
+    height:27px;
+    padding:0;
+    border:0;
+    border-radius:999px;
+    background:#d9d0c0;
+    cursor:pointer;
+    transition:background-color .18s;
+  }
+  .big-sw::after{
+    content:"";
+    position:absolute;
+    top:3px;
+    left:3px;
+    width:21px;
+    height:21px;
+    border-radius:50%;
+    background:#fff;
+    box-shadow:0 1px 2px rgba(44,37,32,.22);
+    transition:transform .18s;
+  }
+  .big-sw.on{background:var(--accent)}
+  .big-sw.on::after{transform:translateX(19px)}
+  .ctl-state{font-size:14px;color:var(--text-3)}
+  .ctl-state.on{color:var(--accent)}
+
+  .seg{display:inline-flex;gap:2px;padding:3px;border-radius:11px;background:var(--card-high)}
+  .seg button{
+    padding:6px 13px;
+    border:0;
+    border-radius:9px;
+    background:transparent;
+    color:var(--text-2);
+    font:inherit;
+    font-size:13px;
+    cursor:pointer;
+    transition:background-color .15s, color .15s;
+  }
+  .seg button:hover{color:var(--text)}
+  .seg button.on{
+    background:var(--bg);
+    color:var(--accent);
+    font-weight:600;
+    box-shadow:0 1px 2px rgba(44,37,32,.07);
+  }
+
+  .stepper{display:inline-flex;align-items:center;padding:3px;border-radius:11px;background:var(--card-high)}
+  .stepper button{
+    width:30px;
+    height:30px;
+    border:0;
+    border-radius:8px;
+    background:transparent;
+    color:var(--text-2);
+    font:inherit;
+    font-size:16px;
+    cursor:pointer;
+  }
+  .stepper button:hover{background:var(--bg);color:var(--accent)}
+  .stepper .val{min-width:62px;text-align:center;font-size:14px;font-variant-numeric:tabular-nums}
+  .range{font-size:12px;color:var(--text-3)}
+
+  .landing{display:flex;align-items:center;gap:18px;padding:16px 0 0}
+  .landing a{
+    color:var(--accent);
+    font-size:14px;
+    text-decoration:none;
+    border-bottom:1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+    padding-bottom:1px;
+  }
+  .landing a:hover{border-bottom-color:var(--accent)}
+  .landing .muted{font-size:14px;color:var(--text-3)}
+
+  .groups::-webkit-scrollbar,.detail::-webkit-scrollbar{width:8px}
+  .groups::-webkit-scrollbar-thumb,.detail::-webkit-scrollbar-thumb{
+    background:rgba(44,37,32,.14);
+    border-radius:8px;
+    border:2px solid var(--card);
+  }
+  .groups::-webkit-scrollbar-track,.detail::-webkit-scrollbar-track{background:transparent}
+
+  @media (max-width:900px){
+    html,body{height:auto;overflow:auto}
+    body{display:block}
+    .wrap{width:calc(100% - 32px)}
+    .layout{display:block;padding-bottom:24px}
+    .list-panel{margin-bottom:16px}
+    .groups{max-height:52vh}
+    .detail{overflow:visible}
+    .detail-inner{padding:24px 20px 34px}
+    .meta{grid-template-columns:1fr 1fr}
+  }
+  @media (max-width:560px){
+    .meta{grid-template-columns:1fr}
+    .control,.landing{align-items:flex-start}
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap">
+    <h1>插件</h1>
+    <p class="thesis">本版思路：左清单右详情，分组可按功能 / 频率 / 场景切换，点一行就地看全部信息，整页零浮层。</p>
+  </div>
+</header>
+
+<main class="wrap layout">
+  <aside class="list-panel" aria-label="插件清单">
+    <div class="search">
+      <div class="search-box">
+        <input id="q" type="text" placeholder="搜名字 / key / 简介 / 组" autocomplete="off" aria-label="搜索插件">
+        <button class="clear" id="clear" type="button" aria-label="清空搜索" hidden>&#10005;</button>
+      </div>
+    </div>
+    <div class="dims-wrap">
+      <div class="dims" role="group" aria-label="分组维度">
+        <button type="button" class="on" data-dim="func" aria-pressed="true">功能</button>
+        <button type="button" data-dim="freq" aria-pressed="false">频率</button>
+        <button type="button" data-dim="scene" aria-pressed="false">场景</button>
+      </div>
+    </div>
+    <div class="groups" id="groups"></div>
+    <div class="empty" id="empty" hidden>没有匹配的插件</div>
+  </aside>
+
+  <section class="detail" id="detail" aria-live="polite"></section>
+</main>
+
+<script>
+(function(){
+  "use strict";
+
+  var GROUPS = {
+    chat:'对话基本能力',
+    memory:'记忆',
+    persona:'一生记忆库',
+    autonomy:'自主与执事',
+    worker:'工人',
+    skills:'技能',
+    ui:'界面',
+    archive:'归档',
+    compaction:'压缩'
+  };
+  var FREQ = [['常用','平时最常动'],['偶尔','想调时才来'],['低频','很少碰的边角']];
+  var NUM_CN = {2:'两档',3:'三档',4:'四档'};
+
+  var FUNC_GROUPS = [
+    {key:'chat', title:'对话基本能力'},
+    {key:'memory', title:'记忆'},
+    {key:'persona', title:'一生记忆库'},
+    {key:'autonomy', title:'自主与执事'},
+    {key:'worker', title:'工人'},
+    {key:'skills', title:'技能'},
+    {key:'ui', title:'界面'}
+  ];
+  var FREQ_GROUPS = [
+    {key:'f0', f:0, title:'常用', note:'平时最常动'},
+    {key:'f1', f:1, title:'偶尔', note:'想调时才来'},
+    {key:'f2', f:2, title:'低频', note:'很少碰的边角'}
+  ];
+  var SCENE_GROUPS = [
+    {key:'s0', title:'聊天怎么聊', keys:[
+      'AGENT_ATTACHMENTS','AGENT_EDIT_RESEND','CURRENT_PROJECT','AGENT_ASK_USER',
+      'AGENT_FILE_ATTACHMENTS','CHAT_PROJECT_LABEL','AGENT_STEER_DEFAULT',
+      'PROJECT_OUTSIDE_WORKSPACE','PROJECT_MERGE','PROJECT_ARCHIVE_CHATS',
+      'CHAT_BRANCH_ENABLED','CHAT_EXPORT_HANDOFF','USER_PROFILE_ENABLED',
+      'CHAT_STREAM_REVEAL','CHAT_HTML_CARDS','UI_SELECT_MENU','EXPORT_BUNDLE',
+      'CHAT_CONTEXT_LOOKUP','TOOL_CHIP_PAGING','CHAT_CONTEXT_INSPECT','CHAT_CACHE_STATS'
+    ]},
+    {key:'s1', title:'记忆怎么记', keys:[
+      'MEMORY_ENABLED','MEMORY_EXTRACT','MEMORY_EXTERNAL','MEMORY_INJECT_DEDUPE',
+      'MEMORY_RECALL_KEYWORD_GATE','MEMORY_RECALL_SKIP_INJECTED','PARTNER_MEMORY_RECALL',
+      'AGENT_RECALL_SESSIONS','AGENT_SESSIONS_SEARCH','MEMORY_NIGHTLY_REVIEW',
+      'MEMORY_NIGHTLY_SPLIT','MEMORY_PROACTIVE','MEMORY_SPLIT','MEMORY_IMPORT',
+      'MEMORY_IMPORT_SOURCES','AGENT_VERIFIED_ANSWER','REMINDER_DISTILL_ENABLED',
+      'PERSONA_MEMORY_ENABLED','PERSONA_MEMORY_INJECT','PERSONA_EXPORT_ENABLED',
+      'PERSONA_WRITE_ENABLED'
+    ]},
+    {key:'s2', title:'活怎么派', keys:[
+      'CHANCELLOR_ENABLED','MINISTER_DISPATCH_AUTHORITY','DEVICE_AUTO_DISPATCH',
+      'DEVICE_MATRIX_ENABLED','COMPANION_HOME_ENABLED','EXECUTOR_PROBE','EXECUTOR_DOCTOR',
+      'EXECUTOR_MODEL_CACHE','CHANCELLOR_CLI_STREAM_EVENTS','CHANCELLOR_DOMAIN_DISPATCH',
+      'AGENT_PROGRESS_REPORT','WORKER_CHAT_ENABLED','WORKER_PERSONA_EDIT',
+      'WORKER_PERSONA_DISPATCH','WORKER_TOOLS_DISPATCH','PARTNER_WORK_RECORD'
+    ]},
+    {key:'s3', title:'助手什么样', keys:[
+      'AUTONOMY_ENABLED','COMPANIONS_ENABLED','GROUPS_ENABLED','PARTNER_SIDE_SESSIONS',
+      'PARTNER_PERSONA_MODULES','PARTNER_CONTRACT','PARTNER_DISCIPLINE_EDIT',
+      'PARTNER_LEARNING_FREQUENCY','PARTNER_GREETING_ENABLED','GOAL_MODE','GOAL_MAX_ROUNDS',
+      'ROUTINE_SELF_SERVICE','SCHEDULED_TASK_MODEL_RUN'
+    ]},
+    {key:'s4', title:'界面与归档', keys:[
+      'AGENT_APPEARANCE_WALLPAPER','DEV_LAYOUT_INSPECT','CHAT_MAP_ENABLED',
+      'CHAT_HARD_DELETE','FILE_BROWSE','ARCHIVE_AUTO_ENABLED','ARCHIVE_AUTO_DAYS',
+      'AGENT_COMPACT_ENABLED','AGENT_COMPACT_TRIGGER_MODE','AGENT_COMPACT_TRIGGER_PERCENT',
+      'AGENT_COMPACT_TRIGGER_K'
+    ]},
+    {key:'s5', title:'技能与工具', keys:[
+      'SKILLS_ADMIN','SKILLS_INDEX_CLIP','SKILL_ADVICE','SKILL_USAGE','SKILL_STATE',
+      'AGENT_TOOL_POLICY','TOOL_TIMEOUT_POLICY','TOOL_PROJECTION',
+      'TOOL_PROJECTION_WORKER','TOOL_USAGE'
+    ]}
+  ];
+  var SCENE_OF = {};
+  SCENE_GROUPS.forEach(function(g){
+    g.keys.forEach(function(k){ SCENE_OF[k] = g.key; });
+  });
+  function funcKey(d){
+    return (d.g === 'archive' || d.g === 'compaction') ? 'ui' : d.g;
+  }
+  var CHEV = '<svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  var DATA = [
+    /* ---------- chat 对话基本能力 ---------- */
+    {k:'AGENT_ATTACHMENTS',n:'附件',g:'chat',f:0,t:'bool',d:'true',h:true,
+      s:'对话里能发图片附件；关掉后分段发送会被拒。默认开，即时生效。'},
+    {k:'AGENT_EDIT_RESEND',n:'编辑重发',g:'chat',f:0,t:'bool',d:'true',h:true,
+      s:'自己发过的消息可以改完再重发；关掉就只剩重新发一条。默认开，即时生效。'},
+    {k:'CURRENT_PROJECT',n:'当前项目',g:'chat',f:1,t:'bool',d:'true',h:true,
+      s:'派活按当前项目归属走；关掉 = 只剩主工作区，不再区分项目。默认开，即时生效。'},
+    {k:'AGENT_ASK_USER',n:'结构化提问',g:'chat',f:0,t:'bool',d:'true',h:false,
+      s:'助手拿不准时能直接弹选项 / 表单让你点，而不是自己猜；关掉 = 不再提供这个工具。默认开，重启服务后生效。'},
+    {k:'AGENT_FILE_ATTACHMENTS',n:'文件附件',g:'chat',f:1,t:'bool',d:'true',h:true,
+      s:'对话里除了图片还能发任意文件：上传落在服务端 .data/attachments，消息里带绝对路径，durable 只存路径。关 = 上传端点 404、前端不渲染「任意文件」入口。默认开，即时生效。'},
+    {k:'CHAT_PROJECT_LABEL',n:'显示对话所属项目',g:'chat',f:1,t:'bool',d:'true',h:true,
+      s:'普通 worker 对话在输入框左下角常显创建时的工作归属（项目名 / 工作区 / 目录，只读）。关 = 服务端不下发 chatWorkdir，前端收起这个标签（不恢复旧的输入框选项目菜单）。默认开，即时生效。'},
+    {k:'AGENT_STEER_DEFAULT',n:'忙时消息',g:'chat',f:0,t:'bool',d:'true',h:true,
+      s:'这一轮还在跑时，你新发的消息怎么投：开 = 插话（默认）——直接插进当前轮，消息带「插话」标记，没赶上边界会如实回执；关 = 排队——等这一轮收尾再开始（旧行为）。Ctrl/⌘+Enter 始终是插话。即时生效。'},
+    {k:'PROJECT_OUTSIDE_WORKSPACE',n:'项目任意位置',g:'chat',f:1,t:'bool',d:'true',h:true,
+      s:'项目可以登记在工作区之外的任意位置，所有登记根共同构成 Agent 的读写边界；关 = 项目必须在工作区内。默认开，即时生效。'},
+    {k:'PROJECT_MERGE',n:'项目合并',g:'chat',f:1,t:'bool',d:'true',h:true,
+      s:'把一个项目并进另一个项目：会话跟过去、记忆 scope 原地搬迁不重抓；关 = 合并端点 404、项目菜单不渲染。默认开，即时生效。'},
+    {k:'PROJECT_ARCHIVE_CHATS',n:'项目归档并会话',g:'chat',f:1,t:'bool',d:'true',h:true,
+      s:'归档项目时把项目里的会话一起归档；关 = 只归档项目本体，会话留在原处。默认开，即时生效。'},
+    {k:'CHAT_BRANCH_ENABLED',n:'会话分叉',g:'chat',f:1,t:'bool',d:'true',h:true,
+      s:'从一个回答另开一支：复制到那一刻为止的历史开新会话，来源行挂回分叉点（画板能画车道）。关 = 分支端点 404、回答脚注不挂「从这里分支」。默认开，即时生效。'},
+    {k:'CHAT_EXPORT_HANDOFF',n:'导出接续文件',g:'chat',f:1,t:'bool',d:'true',h:true,
+      s:'把当前会话整理成「接续文件」：角色说明 + 记忆摘要 + 最近 N 轮原文，粘给任何 AI 都能接着聊（服务端不落盘）。关 = 端点 404。默认开，即时生效。'},
+    {k:'USER_PROFILE_ENABLED',n:'偏好',g:'chat',f:0,t:'bool',d:'true',h:true,
+      s:'全局一份的长期背景（原「关于我」，.data/user-profile.md）每轮作为系统提示词注入给会读它的 Agent；关 = 整段不注、设置页只读。普通 worker 与派活工人固定不读。默认开，即时生效。'},
+
+    /* ---------- memory 记忆 ---------- */
+    {k:'MEMORY_ENABLED',n:'记忆总闸',g:'memory',f:0,t:'bool',d:'true',h:true,
+      s:'记忆引擎的总开关。关掉后新记忆停写、召回与记忆页接口立即停；已经加载进内存的库要重启服务才彻底卸下。启动时本来是关的，再打开要重启才上架。默认开。'},
+    {k:'MEMORY_EXTRACT',n:'记忆提取方式',g:'memory',f:1,t:'enum',
+      c:[['off','关'],['auto','自动'],['llm','模型'],['rule','规则']],d:'auto',h:false,
+      s:'每一轮聊完，怎么从对话里抓「经历」；关 = 不自动抽取新记忆。开 = 自动 / 模型 / 规则：自动 = 先按规则抓、拿不准才叫模型（默认）；模型 = 每句都让模型判断，准但费额度；规则 = 只按句长 / 关键词抓，免费但粗。关掉只停自动抽取，召回 / 记忆页 / 手动 remember / 导入不受影响。抽取器在记忆引擎装配时取一次，改完重启服务后生效。'},
+    {k:'MEMORY_EXTERNAL',n:'外部记忆库入口',g:'memory',f:1,t:'bool',d:'true',h:true,
+      s:'记忆页底部显示外部记忆库的库边界；关掉整块不显示。默认开，即时生效。'},
+    {k:'MEMORY_INJECT_DEDUPE',n:'记忆召回去重',g:'memory',f:0,t:'bool',d:'true',h:true,
+      s:'每轮挑出来的记忆先合并「同一件事的多种说法」，只注入一条（保留分数最高的）；关 = 召回几条就注入几条。只影响本轮注入，不改记忆库。默认开，下一轮生效。'},
+    {k:'MEMORY_RECALL_KEYWORD_GATE',n:'召回关键词闸门',g:'memory',f:0,t:'bool',d:'true',h:true,
+      s:'它主动查记忆（recall 工具）时，只回和这次问题字面相关的条目；查不到就如实说没查到，不拿最近的旧事凑数。前置：记忆总闸。关 = 回到「怎么查都查得出东西」。默认开，即时生效。'},
+    {k:'MEMORY_RECALL_SKIP_INJECTED',n:'召回跳过已注入',g:'memory',f:0,t:'bool',d:'true',h:true,
+      s:'它主动查记忆（recall）时，本轮已经自动带进上下文的条目不再重复返回；查到的全在上下文里就直说，不拿同一批凑数。前置：记忆总闸。关 = 回到旧行为（recall 会再回一遍同一批）。默认开，即时生效。'},
+    {k:'PARTNER_MEMORY_RECALL',n:'记忆召回（总闸）',g:'memory',f:0,t:'bool',d:'true',h:true,
+      s:'每轮对话自动带的记忆（经历 / 事实 / 偏好 / 人和物 + 挂载项目的记忆）。这是总闸：关 = 所有会话都不再自动带，只留 recall 工具主动查。它和「记忆」分组里那些不一样——那些管的是记忆库本身（怎么记、怎么整理），这个只管「每轮自动注入」这一半。每位执事/总管的人设页里还有自己的子开关（按相关度召回），父子都开才带。默认开，即时生效。'},
+    {k:'AGENT_RECALL_SESSIONS',n:'旧事检索工具',g:'memory',f:1,t:'bool',d:'true',h:true,
+      s:'把「找旧会话原文」作为工具上架给模型（问到很久以前的事时它自己查）；关 = 工具不上架，模型侧 tool_unavailable。默认开，即时生效。'},
+    {k:'AGENT_SESSIONS_SEARCH',n:'会话搜索端点',g:'memory',f:1,t:'bool',d:'true',h:true,
+      s:'会话页「找旧事」的只读搜索端点；关 = 整组 404。刻意与上一项分开：关模型工具不等于关界面找旧事。默认开，即时生效。'},
+    {k:'MEMORY_NIGHTLY_REVIEW',n:'每晚整理',g:'memory',f:1,t:'bool',d:'true',h:true,p:'人设页',
+      s:'每晚（默认 03:30）自动跑一轮记忆整理：拆分建议 + 审计，只写建议不自动应用，早上到记忆页看。关 = 夜间任务不跑。默认开，即时生效。'},
+    {k:'MEMORY_NIGHTLY_SPLIT',n:'每晚自动拆分',g:'memory',f:1,t:'bool',d:'true',h:true,p:'人设页',
+      s:'每晚整理里带「长记忆拆分」：长条按句/按描述拆成原子短条（建议制，预览后应用）；关 = 只对账、不拆。默认开，即时生效。'},
+    {k:'MEMORY_PROACTIVE',n:'记忆主动提起',g:'memory',f:1,t:'bool',d:'false',h:true,
+      s:'聊到相关话题时把一条旧记忆主动端上来（观望型能力，开了每轮多一次召回判定）。前置：记忆总闸。默认关，下一轮生效。'},
+    {k:'MEMORY_SPLIT',n:'长记忆拆分',g:'memory',f:1,t:'bool',d:'true',h:true,p:'记忆页',
+      s:'记忆页「拆分」按钮：把长条记忆按句 / 按描述拆成原子短条，原文完整保留（预览后应用）。关 = 拆分端点 404。前置：记忆总闸。默认开，即时生效。'},
+    {k:'MEMORY_IMPORT',n:'记忆导入总闸',g:'memory',f:1,t:'bool',d:'true',h:true,p:'记忆页',
+      s:'记忆导入的总开关：关 = 手工导入与来源导入端点全部 404。前置：记忆总闸。默认开，即时生效。'},
+    {k:'MEMORY_IMPORT_SOURCES',n:'记忆导入来源',g:'memory',f:1,t:'bool',d:'true',h:true,p:'记忆页',
+      s:'记忆页的导入弹窗：从多来源扫描、批量勾选导入。关 = 导入端点 404、按钮不渲染。前置：记忆总闸。默认开，即时生效。'},
+    {k:'AGENT_VERIFIED_ANSWER',n:'答案沉淀',g:'memory',f:1,t:'bool',d:'true',h:true,
+      s:'结构化提问的答复是人亲口确认过的事实：写一条 fact 记忆，同一个问题下次不再问（群会话不落）。关 = 一条都不写。前置：记忆总闸。默认开，即时生效。'},
+    {k:'REMINDER_DISTILL_ENABLED',n:'提醒沉淀',g:'memory',f:1,t:'bool',d:'true',h:false,p:'记忆页',
+      s:'记忆页「沉淀提醒」：代码从最近 30 天确定性收集你反复说的提醒（0 token），跳总管蒸馏成教诲建议，你逐条采纳才写进偏好。关 = 入口与候选/建议端点 404、save_reminder_advice 不上架。重启服务后生效。'},
+
+    /* ---------- persona 一生记忆库（对外） ---------- */
+    {k:'PERSONA_MEMORY_ENABLED',n:'一生记忆库（查）',g:'persona',f:1,t:'bool',d:'true',h:true,
+      s:'问到很久以前的事、或要原文出处时，去当前外接记忆库检索证据。默认开；关掉 = recall 的外部槽直接回「已关闭」，轻召回与库目录也不跑。槽位与接入在 设置 → 注入 → 索引 → 记忆索引。'},
+    {k:'PERSONA_MEMORY_INJECT',n:'记忆自动带上（查）',g:'persona',f:1,t:'bool',d:'true',h:true,
+      s:'每轮自动从当前外接记忆库带一点背景：固定一段「库的边界」目录 + 聊到旧事时消息尾部最多 3 条早年的记录。前置条件：当前槽位 = 外部接入（设置 → 注入 → 索引 → 记忆索引）。默认开；关掉只停自动注入，recall / remember 工具仍可用。'},
+    {k:'PERSONA_EXPORT_ENABLED',n:'对话归档（送）',g:'persona',f:1,t:'bool',d:'true',h:true,
+      s:'每轮主对话聊完，把你和助手的原话追加到导出目录，由记忆库那边定期收走归档。默认开（2026-11-16 拍板：小记每天一问的答案要往记忆库回流）；不想往外送就在这里关。'},
+    {k:'PERSONA_WRITE_ENABLED',n:'口述落库（写）',g:'persona',f:1,t:'bool',d:'false',h:true,
+      s:'主人明确要求时（比如纠正库里记错的旧事），执事经固定脚本把你亲口说的那句话写进一生记忆库的最高优先事实表；每次写都会弹审批，自动提取的记忆绝不往里送。默认关。'},
+
+    /* ---------- autonomy 自主与派活 ---------- */
+    {k:'AUTONOMY_ENABLED',n:'自主轮',g:'autonomy',f:0,t:'enum',
+      c:[['false','关'],['observe','只观察'],['true','开']],d:'true',h:true,
+      s:'定时任务 / 事件唤醒、没人盯着跑的那一轮；关 = 完全不动。只观察 = 照常判定但只记账、不真的做；开 = 真起轮，卡住 / 等你批 / 出错会提醒你，写文件 / 跑命令 / 派活一律先问你。默认开。'},
+    {k:'CHANCELLOR_ENABLED',n:'派活（宰相）',g:'autonomy',f:0,t:'bool',d:'true',h:false,
+      s:'派活链路的总闸；关掉 = 回到 8 个基础工具，不能把活分出去。默认开，重启服务后生效。'},
+    {k:'CHANCELLOR_DOMAIN_DISPATCH',n:'领域派活',g:'autonomy',f:2,t:'bool',d:'false',h:true,
+      s:'关（默认）= delegate 不再有 domain 参数，派活一律直派 worker，旧调用带的 domain 也忽略；开 = 恢复领域负责人（分管宰相）路径。代码全保留，回滚就是这一条。工具参数面在服务重开后刷新，派单执行立即生效。'},
+    {k:'CHANCELLOR_CLI_STREAM_EVENTS',n:'外部 CLI 步骤事件',g:'autonomy',f:2,t:'bool',d:'true',h:true,
+      s:'Claude Code / Codex / OpenCode / 豆包派活时采集「大概干了啥」（工具名 + 成败）进任务中心与任务目录 steps.jsonl；结果回写最多加一行统计。关 = 回到只有最终结果的形态，过程不进任何模型上下文。默认开，即时生效。'},
+    {k:'SCHEDULED_TASK_MODEL_RUN',n:'定时主动轮跑模型',g:'autonomy',f:2,t:'bool',d:'true',h:true,
+      s:'定时任务到点让目标执事真跑一轮模型、主动说一句，触发指令对你隐藏（看起来像它自己开口）。关 = 回到旧闹钟：到点只写一条写死的提醒消息、不调模型（改动前的旧行为）。默认开。'},
+    {k:'MINISTER_DISPATCH_AUTHORITY',n:'执事派发权',g:'autonomy',f:1,t:'bool',d:'true',h:true,
+      s:'执事在自己的领域内可以直派活；关 = 所有活都绕回总管。默认开（2026-11-15 用户口径），改完即时生效。'},
+    {k:'ROUTINE_SELF_SERVICE',n:'执事自建巡逻',g:'autonomy',f:1,t:'bool',d:'true',h:false,
+      s:'执事能给自己建 / 停例行规则（高危档，第一次要你点头）。默认开，重启服务后生效。'},
+    {k:'DEVICE_AUTO_DISPATCH',n:'设备自动派活',g:'autonomy',f:1,t:'bool',d:'true',h:true,
+      s:'派活时设备选「自动」就替你挑一台（主机优先）。默认开，即时生效。'},
+    {k:'COMPANIONS_ENABLED',n:'执事体系',g:'autonomy',f:0,t:'bool',d:'true',h:false,p:'人设页',
+      s:'执事（伙伴）体系总闸：关掉后不再有执事列表、执事对话与执事派活。默认开，重启服务后生效。'},
+    {k:'GROUPS_ENABLED',n:'群组',g:'autonomy',f:1,t:'bool',d:'true',h:false,
+      s:'群聊与值日制的总闸。默认开，重启服务后生效。'},
+    {k:'PARTNER_SIDE_SESSIONS',n:'副会话（一人多聊）',g:'autonomy',f:1,t:'bool',d:'true',h:true,
+      s:'每个执事/总管除了主对话，还能另开多条副会话：人设、记忆、项目照旧共用，但派活唤醒、定时提醒、人格结算仍然只落主对话。默认开，即时生效。'},
+    {k:'PARTNER_PERSONA_MODULES',n:'人格模块',g:'autonomy',f:1,t:'bool',d:'true',h:true,p:'人设页',
+      s:'执事/总管档案页的人格模块卡（心情·温度·印象·学习·主动性·内心等）：开着按人勾选、勾了才进提示词；关 = 模块字段全部回默认（work 预设）、档案接口 400，回到全开旧行为。默认开，即时生效。'},
+    {k:'PARTNER_CONTRACT',n:'岗位契约注入',g:'autonomy',f:1,t:'bool',d:'true',h:true,p:'人设页',
+      s:'执事人设里「岗位契约」小节每轮固定注入（干什么/不干什么）；关 = 契约小节不进提示词，其余注入不动。默认开，即时生效。'},
+    {k:'PARTNER_DISCIPLINE_EDIT',n:'纪律覆盖',g:'autonomy',f:1,t:'bool',d:'true',h:true,p:'人设页',
+      s:'宿主默认纪律之外，允许给单个执事人工覆盖纪律（档案页写 DISCIPLINE.md）；关 = 不读不写覆盖文件，纪律回到纯宿主常量。覆盖只由人经档案页写，模型工具不碰这个文件。默认开，即时生效。'},
+    {k:'PARTNER_LEARNING_FREQUENCY',n:'学习反思频率',g:'autonomy',f:1,t:'enum',
+      c:[['off','关'],['weekly','每周盘点时'],['settle','结算时抽查']],d:'weekly',h:true,p:'人设页',
+      s:'执事「学习」模块的反思频率；关 = 不做模型反思提炼。开 = 每周盘点后提炼（省额度）/ 结算时每 N 轮抽查（勤，费模型）。关掉只停模型反思，句长 / 称呼等确定性统计照常记录，已有规则照常注入。拼错 / 空值按每周。默认每周，下一轮生效。'},
+    {k:'PARTNER_GREETING_ENABLED',n:'执事主动问候',g:'autonomy',f:1,t:'bool',d:'true',h:true,
+      s:'新建执事（或该执事首次开口）时主动写一句开场问候；关 = 不写，会话空着开始。默认开，即时生效。'},
+    {k:'DEVICE_MATRIX_ENABLED',n:'设备矩阵派活',g:'autonomy',f:2,t:'bool',d:'false',h:true,
+      s:'delegate 可以点名远端设备派活（依赖中继）；关 = 远端设备不接单（remote_disabled）。默认关，即时生效。'},
+    {k:'COMPANION_HOME_ENABLED',n:'执事认主机',g:'autonomy',f:2,t:'bool',d:'false',h:true,
+      s:'执事在多设备间登记/领取归属主机（依赖中继）；关 = 不挂这层，执事不认主机。默认关，即时生效。'},
+    {k:'EXECUTOR_MODEL_CACHE',n:'执行器模型清单缓存',g:'autonomy',f:1,t:'bool',d:'true',h:true,
+      s:'外接 CLI 的模型清单拉一次缓存 24 小时，补刀文件不缓存、改了立即生效；关 = 每次真拉（慢，几秒），但永远新鲜。默认开，即时生效。'},
+    {k:'AGENT_TOOL_POLICY',n:'工具权限限制',g:'autonomy',f:1,t:'enum',
+      c:[['full','全部工具'],['no-shell','禁命令行'],['read-only','只读']],d:'full',h:false,p:'工具页 / 派活页',
+      s:'工具闸门的权限限制；关 = 完全访问（不限）。开 = 选一档限制：禁命令行 = bash / PowerShell 不可用；只读 = 会写文件 / 起进程 / 派活的工具全拦。工具注册在启动时冻结——改完重启服务后生效。'},
+    {k:'TOOL_TIMEOUT_POLICY',n:'工具异常处理',g:'autonomy',f:1,t:'bool',d:'false',h:true,p:'工具页 / 派活页',
+      s:'按工具配置「多久算超时」和「超时后怎么办」（失败 / 转后台 / 取消），落 .data/tool-policy.json（TOOL_POLICY_PATH 可换落点）。总开关默认关 = 今天的行为一个字不变；开 = 现读策略，下一轮生效。策略内容走 GET/PUT /api/v1/agent/tool-policy（插件页「工具与命令」组）。只有 bash / PowerShell 能转后台。'},
+    {k:'EXECUTOR_PROBE',n:'执行器检测',g:'autonomy',f:1,t:'bool',d:'true',h:true,p:'派活页',
+      s:'设置 → Agent → 派活 的「检测」按钮：真 spawn 一次外接 CLI 验证模型清单（显式人工点击，耗少量额度）。关 = 检测端点 400，不 spawn 任何 CLI。前置：派活总闸。默认开，即时生效。'},
+    {k:'EXECUTOR_DOCTOR',n:'本机 CLI 体检',g:'autonomy',f:1,t:'bool',d:'true',h:true,p:'派活页',
+      s:'设置 → Agent → 派活 的「检测本机」按钮：逐个执行器跑一次 --version，回状态 / 版本 / 解析到的真实路径（只读，不写配置、不调模型）。关 = 体检端点 400。默认开，即时生效。'},
+    {k:'AGENT_PROGRESS_REPORT',n:'进度汇报工具',g:'autonomy',f:1,t:'bool',d:'true',h:true,
+      s:'给跑长活的 Agent 上架 report_progress：干到节点中途播报一句（同一轮最多 3 条，超限给引导话术不算错）。关 = 工具不上架。默认开，即时生效。'},
+    {k:'GOAL_MODE',n:'目标模式',g:'autonomy',f:1,t:'bool',d:'false',h:true,
+      s:'给执事设目标后可以「开始推进」：每轮收尾结算，没完成就自动续跑一轮；有轮数上限，连续几轮没动手自动暂停。默认关；关 = 目标只是一行文字，每轮带进对话而已。'},
+    {k:'GOAL_MAX_ROUNDS',n:'目标续跑轮数',g:'autonomy',f:1,t:'num',d:'10',u:'轮',min:1,max:200,step:1,r:'1–200',h:true,
+      s:'一个目标最多结算多少轮（1–200），默认 10；只对之后新建的目标生效。'},
+
+    /* ---------- worker 普通助手（工人） ---------- */
+    {k:'WORKER_CHAT_ENABLED',n:'普通助手会话（已退役）',g:'worker',f:2,t:'bool',d:'false',h:true,
+      s:'2026-11-23 起普通助手会话退役：默认关 = 新建不再产生 worker 会话（前端也没有新建入口）；已经落盘的 worker 会话保持原身份、照旧可读可续。只在要临时恢复旧入口时开成 true。'},
+    {k:'WORKER_PERSONA_EDIT',n:'工人人设可编辑',g:'worker',f:1,t:'bool',d:'true',h:true,p:'人设页',
+      s:'设置 → 人设顶部「普通助手」卡可以编辑全局一份的共享人设（.data/worker-persona.md，每轮现读）；关 = 保存端点 400，人设只读。默认开，即时生效。'},
+    {k:'WORKER_PERSONA_DISPATCH',n:'派活带工人人设',g:'worker',f:1,t:'bool',d:'true',h:false,
+      s:'派活任务书（TASK.md）带上共享人设的「你是谁」段；关 = 不推来源，TASK.md 不出人设段。重启服务后生效。'},
+    {k:'WORKER_TOOLS_DISPATCH',n:'派活下发工具面',g:'worker',f:1,t:'bool',d:'true',h:false,
+      s:'派活时按 worker 页勾选的工具面给执行器下发 --tools；关 = 不推，外部 CLI 全开、native 用自己的默认面。重启服务后生效。'},
+
+    /* ---------- skills 技能与履历 ---------- */
+    {k:'SKILLS_ADMIN',n:'技能管理',g:'skills',f:1,t:'bool',d:'true',h:false,p:'技能页',
+      s:'设置 → 技能 里增删改技能手册的端点；关掉只能看不能改。默认开，重启服务后生效。'},
+    {k:'SKILLS_INDEX_CLIP',n:'技能索引截断',g:'skills',f:1,t:'bool',d:'true',h:true,p:'技能页',
+      s:'技能索引每行只显示摘要前 120 字（省上下文，实测能省一半）；关 = 显示完整摘要。只影响索引，真调用时读到的仍是完整手册。默认开，只影响新开的会话。'},
+    {k:'PARTNER_WORK_RECORD',n:'工作履历',g:'skills',f:1,t:'bool',d:'true',h:true,
+      s:'每单结算给执事落一条履历记录（只增不改的台账），用来判断谁靠谱。默认开，即时生效。'},
+    {k:'SKILL_ADVICE',n:'技能分类建议',g:'skills',f:1,t:'bool',d:'true',h:false,p:'技能页',
+      s:'技能页有「让 Agent 评估」入口：跳总管预填提示词，评估结果经工具落盘待采纳；关 = 路由不挂，回到纯手工启停。重启服务后生效。'},
+    {k:'SKILL_USAGE',n:'技能用量记账',g:'skills',f:1,t:'bool',d:'true',h:true,
+      s:'技能被调用时记一笔用量账（90 天没用标 stale 就靠它）；关 = 不计数。默认开，即时生效。'},
+    {k:'SKILL_STATE',n:'技能启停位',g:'skills',f:0,t:'bool',d:'true',h:true,p:'技能页',
+      s:'技能页的启停开关真正生效：关掉的技能不进索引。关掉本开关 = 回到「全部进索引、不过滤」的旧行为（逃生门）。只影响新开的会话。'},
+
+    /* ---------- ui 任务与界面 ---------- */
+    {k:'CHAT_STREAM_REVEAL',n:'对话逐字浮现',g:'ui',f:0,t:'bool',d:'true',h:true,
+      s:'流式回答按字 / 词淡入，而不是整块蹦出；关 = 退回旧的整块渲染。系统开了「减少动态效果」时会自动关。默认开，下一轮生效。'},
+    {k:'TOOL_CHIP_PAGING',n:'工具块分页展开',g:'ui',f:1,t:'bool',d:'true',h:true,
+      s:'每组一次铺 30 步，行尾 +N 再要下一批；关 = 回到展开全部、无 +N 的旧形态。默认开，即时生效。'},
+    {k:'CHAT_HARD_DELETE',n:'永久删除',g:'ui',f:1,t:'bool',d:'true',h:true,
+      s:'归档页里「永久删除」的总闸；关掉后预检和删除都返回 400，归档 / 恢复不受影响。默认开，即时生效。'},
+    {k:'TOOL_PROJECTION',n:'工具结果整理',g:'ui',f:1,t:'bool',d:'true',h:true,
+      s:'命令行（bash / PowerShell）的结果会被读懂一点：grep 没匹配不算失败、超时统一标记、大输出提示落盘路径。总闸，关 = 所有会话一律原样透传（打手、执事、显式开过的执事都关，回滚用）。默认开，即时生效。默认只对打手生效：执事与总管默认不整理，需要时在执事个人页开。'},
+    {k:'TOOL_PROJECTION_WORKER',n:'打手工具结果整理',g:'ui',f:1,t:'bool',d:'true',h:true,
+      s:'打手的命令行结果默认整理成上面那样（只管子任务 / 派单执行者这类本机内核打手）。执事与总管默认不整理——这是「默认只管打手」的落点，执事要用就在自己的个人页显式开。外接 CLI 打手（CodeBuddy / Qoder / Claude Code / Codex / OpenCode）跑自己的工具、不经过这层，不受开关影响。默认开，即时生效。'},
+    {k:'CHAT_MAP_ENABLED',n:'会话画板',g:'ui',f:1,t:'bool',d:'true',h:true,
+      s:'会话详情里的画板：一条会话的回合卡 + 分支车道，点卡看单条消息原文（只读投影）；关 = 端点 404、入口按钮不挂。默认开，即时生效。'},
+    {k:'TOOL_USAGE',n:'工具调用记账',g:'ui',f:1,t:'bool',d:'true',h:true,p:'用量页',
+      s:'每个工具调用记一笔用量账（次数/错误/按需加载/最近使用），设置 → 用量 第四张卡看；关 = 不记账、端点 404、整卡隐藏。默认开，即时生效。'},
+    {k:'CHAT_CONTEXT_INSPECT',n:'注入视图（上下文页）',g:'ui',f:1,t:'bool',d:'true',h:true,p:'上下文页',
+      s:'设置 → 上下文按「实际注入」看原文与 token（和真实装配同一个函数）；关 = 检查端点 404，页面只剩估算。默认开，即时生效。'},
+    {k:'CHAT_CACHE_STATS',n:'请求缓存统计（上下文页）',g:'ui',f:1,t:'bool',d:'true',h:true,p:'上下文页',
+      s:'设置 → 上下文列出该会话最近 500 条模型请求的缓存命中率（每页 100 条），点开看当时的固定前缀与消息；关 = 两个端点 404、页面不画这一块。默认开，即时生效。'},
+    {k:'CHAT_CONTEXT_LOOKUP',n:'对话内回看',g:'ui',f:1,t:'bool',d:'true',h:true,
+      s:'会话里可以回看某条消息前后的原文（默认前后各 5 条，一次最多 50）；关 = 端点 404。默认开，即时生效。'},
+    {k:'CHAT_HTML_CARDS',n:'回复里的交互卡片',g:'ui',f:1,t:'bool',d:'true',h:true,
+      s:'助手回复里 ```html 围栏的页面片段渲染成内联沙箱卡，能跑动画与交互；跑在无 same-origin 的 iframe 里，拿不到会话凭据。关 = 退回普通代码块（已挂出的卡刷新后消失）。默认开，下一轮生效。'},
+    {k:'UI_SELECT_MENU',n:'统一下拉框',g:'ui',f:0,t:'bool',d:'true',h:true,
+      s:'全站原生下拉换成自绘面板：圆角浮层、主题色选中行 + 右侧对勾，和派活页的模型面板一套语言；关 = 退回浏览器原生下拉。刷新页面生效。'},
+    {k:'AGENT_APPEARANCE_WALLPAPER',n:'壁纸',g:'ui',f:0,t:'bool',d:'true',h:false,p:'外观页',
+      s:'外观页可以设置壁纸（服务端落盘 .data/appearance）；关 = 整组路由不挂，界面那块自己藏掉。重启服务后生效。'},
+    {k:'EXPORT_BUNDLE',n:'会话打包导出',g:'ui',f:2,t:'bool',d:'true',h:true,
+      s:'把会话按部件（正文 / 记忆 / 团队 / 配置等）打成一个 zip 包导出（上限 256MB）。关 = 打包端点 404。默认开，即时生效。'},
+    {k:'FILE_BROWSE',n:'文件浏览',g:'ui',f:1,t:'bool',d:'true',h:true,
+      s:'工作区内文件列表与正文读取的浏览端点（桌面 / 手机端的文件浏览入口走这里）。关 = files 两个端点 404。默认开，即时生效。'},
+    {k:'DEV_LAYOUT_INSPECT',n:'布局调试描边',g:'ui',f:2,t:'bool',d:'false',h:true,
+      s:'给页面上每个盒子画 1px 细线，鼠标悬停高亮当前盒，看清容器嵌套与内边距；页面里还可调用 window.__boxTree() 打印盒树表。默认关，切换后刷新页面生效。'},
+
+    /* ---------- archive 归档 ---------- */
+    {k:'ARCHIVE_AUTO_ENABLED',n:'自动归档',g:'archive',f:1,t:'bool',d:'true',h:true,p:'会话设置页',
+      s:'没动静的普通对话与已结束的任务专线到天数自动归档；总管、执事 / 群、置顶与运行中的不动。设置 → 会话 有专属卡。默认开（2026-11-15 用户口径）。'},
+    {k:'ARCHIVE_AUTO_DAYS',n:'自动归档天数',g:'archive',f:1,t:'num',d:'30',u:'天',min:1,max:365,step:1,r:'1–365',h:true,p:'会话设置页',
+      s:'多少天没动静算旧会话（1–365），默认 30。'},
+
+    /* ---------- compaction 压缩 ---------- */
+    {k:'AGENT_COMPACT_ENABLED',n:'自动压缩',g:'compaction',f:0,t:'bool',d:'true',h:true,p:'会话设置页',
+      s:'上下文快满时自动压缩旧对话；关 = 不自动压。设置 → 会话 有专属卡。默认开，即时生效。'},
+    {k:'AGENT_COMPACT_TRIGGER_MODE',n:'压缩触发方式',g:'compaction',f:1,t:'enum',
+      c:[['percent','按百分比'],['tokens','按 token 数']],d:'percent',h:true,p:'会话设置页',
+      s:'按上下文百分比或按 token 数触发自动压缩。设置 → 会话 有专属卡。'},
+    {k:'AGENT_COMPACT_TRIGGER_PERCENT',n:'压缩触发百分比',g:'compaction',f:1,t:'num',d:'70',u:'%',min:5,max:95,step:5,r:'5–95',h:true,p:'会话设置页',
+      s:'上下文用到多少百分比时触发自动压缩（5–95），默认 70。设置 → 会话 有专属卡。'},
+    {k:'AGENT_COMPACT_TRIGGER_K',n:'压缩触发 K',g:'compaction',f:1,t:'num',d:'',u:'K',min:10,max:1000,step:10,empty:true,r:'留空 = 该档不生效',h:true,p:'会话设置页',
+      s:'按 token 数触发时，到多少 K 压一次；留空 = 该档不生效，回落内核默认。设置 → 会话 有专属卡。'}
+  ];
+
+  var byKey = {};
+  var FUNC_TITLE = {}, SCENE_TITLE = {};
+  FUNC_GROUPS.forEach(function(g){ FUNC_TITLE[g.key] = g.title; });
+  SCENE_GROUPS.forEach(function(g){ SCENE_TITLE[g.key] = g.title; });
+  DATA.forEach(function(d, i){
+    byKey[d.k] = d;
+    d.cur = d.d;
+    d._i = i;
+    d._hay = (d.n + ' ' + d.k + ' ' + d.s + ' ' + GROUPS[d.g] + ' ' +
+      FUNC_TITLE[funcKey(d)] + ' ' + SCENE_TITLE[SCENE_OF[d.k]]).toLowerCase();
+  });
+
+  var groupsEl = document.getElementById('groups');
+  var detailEl = document.getElementById('detail');
+  var emptyEl = document.getElementById('empty');
+  var input = document.getElementById('q');
+  var clearBtn = document.getElementById('clear');
+
+  var DIM_KEY = 'plugin-e2-dim';
+  var selected = 'AGENT_ATTACHMENTS';
+  var dim = 'func';
+  try {
+    var savedDim = localStorage.getItem(DIM_KEY);
+    if(savedDim === 'func' || savedDim === 'freq' || savedDim === 'scene') dim = savedDim;
+  } catch(e) {}
+  var collapsed = {func:{}, freq:{}, scene:{}};
+  var dimBtns = [].slice.call(document.querySelectorAll('.dims button'));
+
+  function typeText(d){
+    if(d.t === 'bool') return '开关';
+    if(d.t === 'num') return '数字';
+    return NUM_CN[d.c.length] || '多档';
+  }
+  function fmt(d, v){
+    if(d.t === 'bool') return v === 'true' ? '开' : '关';
+    if(d.t === 'enum'){
+      for(var i=0;i<d.c.length;i++){ if(d.c[i][0] === v) return d.c[i][1]; }
+      return v;
+    }
+    if(v === '') return '留空';
+    return v + (d.u === '%' || d.u === 'K' ? d.u : ' ' + (d.u || ''));
+  }
+
+  function tailHtml(d){
+    if(d.t === 'bool'){
+      var on = d.cur === 'true';
+      return '<button class="sw' + (on ? ' on' : '') + '" data-toggle="' + d.k + '" role="switch" aria-checked="' + on + '" aria-label="' + d.n + '"></button>';
+    }
+    return '<span class="pill">' + fmt(d, d.cur) + '</span>';
+  }
+
+  function rowHtml(d){
+    var sel = d.k === selected ? ' sel' : '';
+    return '<div class="row' + sel + '" data-key="' + d.k + '" tabindex="0">' +
+      '<span class="name" title="' + d.n + '">' + d.n + '</span>' + tailHtml(d) + '</div>';
+  }
+
+  function matches(d, q){
+    return d._hay.indexOf(q) !== -1;
+  }
+
+  function buildGroups(q){
+    var defs, hit;
+    if(dim === 'func'){
+      defs = FUNC_GROUPS;
+      hit = function(d, g){ return funcKey(d) === g.key; };
+    } else if(dim === 'freq'){
+      defs = FREQ_GROUPS;
+      hit = function(d, g){ return d.f === g.f; };
+    } else {
+      defs = SCENE_GROUPS;
+      hit = function(d, g){ return SCENE_OF[d.k] === g.key; };
+    }
+    var out = [];
+    defs.forEach(function(g){
+      var items = [];
+      for(var i=0;i<DATA.length;i++){
+        if(hit(DATA[i], g) && (!q || matches(DATA[i], q))) items.push(DATA[i]);
+      }
+      if(items.length === 0) return;
+      items.sort(function(a,b){ return (a.f - b.f) || (a._i - b._i); });
+      out.push({key:g.key, title:g.title, note:g.note || '', items:items});
+    });
+    return out;
+  }
+
+  function renderList(resetScroll){
+    var st = groupsEl.scrollTop;
+    var q = input.value.trim().toLowerCase();
+    var groups = buildGroups(q);
+    var html = '';
+    groups.forEach(function(g){
+      var isCollapsed = !q && !!collapsed[dim][g.key];
+      html += '<section class="group' + (isCollapsed ? ' collapsed' : '') + '">' +
+        '<button class="group-head" type="button" data-dim="' + dim + '" data-g="' + g.key + '" aria-expanded="' + (!isCollapsed) + '">' +
+          CHEV + g.title + (g.note ? '<span class="note">' + g.note + '</span>' : '') +
+        '</button><div class="rows">';
+      for(var j=0;j<g.items.length;j++) html += rowHtml(g.items[j]);
+      html += '</div></section>';
+    });
+    groupsEl.innerHTML = html;
+    emptyEl.hidden = !(q && html === '');
+    if(resetScroll) groupsEl.scrollTop = 0; else groupsEl.scrollTop = st;
+  }
+
+  function detailHtml(d){
+    var landing = d.p
+      ? '<a href="#" data-noop>' + d.p + ' →</a>'
+      : '<span class="muted">仅本页</span>';
+
+    var control;
+    if(d.t === 'bool'){
+      var on = d.cur === 'true';
+      control = '<button class="big-sw' + (on ? ' on' : '') + '" data-act="flip" role="switch" aria-checked="' + on + '" aria-label="开关"></button>' +
+        '<span class="ctl-state' + (on ? ' on' : '') + '">' + (on ? '开' : '关') + '</span>';
+    } else if(d.t === 'enum'){
+      var seg = '';
+      for(var i=0;i<d.c.length;i++){
+        var v = d.c[i][0], l = d.c[i][1];
+        seg += '<button type="button" data-act="set" data-v="' + v + '" class="' + (v === d.cur ? 'on' : '') + '">' + l + '</button>';
+      }
+      control = '<div class="seg" role="group" aria-label="档位">' + seg + '</div>';
+    } else {
+      control = '<div class="stepper">' +
+        '<button type="button" data-act="step" data-dir="-1" aria-label="减小">−</button>' +
+        '<span class="val">' + fmt(d, d.cur) + '</span>' +
+        '<button type="button" data-act="step" data-dir="1" aria-label="增大">+</button></div>' +
+        (d.r ? '<span class="range">' + d.r + '</span>' : '');
+    }
+
+    return '<div class="detail-inner">' +
+      '<div class="crumb"><span class="dot"></span>' + FREQ[d.f][0] + ' · ' + GROUPS[d.g] + '</div>' +
+      '<h2>' + d.n + '</h2>' +
+      '<p class="summary">' + d.s + '</p>' +
+      '<dl class="meta">' +
+        '<div class="kv full"><dt>key</dt><dd><code>' + d.k + '</code></dd></div>' +
+        '<div class="kv"><dt>所属组</dt><dd>' + GROUPS[d.g] + '</dd></div>' +
+        '<div class="kv"><dt>类型</dt><dd>' + typeText(d) + '</dd></div>' +
+        '<div class="kv"><dt>默认值</dt><dd>' + fmt(d, d.d) + '</dd></div>' +
+        '<div class="kv"><dt>生效方式</dt><dd>' + (d.h ? '即时生效' : '重启服务后生效') + '</dd></div>' +
+      '</dl>' +
+      '<div class="control"><span class="ctl-label">当前值</span><div class="ctl-body">' + control + '</div></div>' +
+      '<div class="landing"><span class="landing-label">调参落点</span><span class="landing-value">' + landing + '</span></div>' +
+    '</div>';
+  }
+
+  function renderDetail(resetScroll){
+    var st = detailEl.scrollTop;
+    detailEl.innerHTML = detailHtml(byKey[selected]);
+    if(resetScroll) detailEl.scrollTop = 0; else detailEl.scrollTop = st;
+  }
+
+  function select(key, resetDetail){
+    selected = key;
+    renderList(false);
+    renderDetail(resetDetail !== false);
+  }
+
+  function stepValue(d, dir){
+    var v = d.cur === '' ? null : Number(d.cur);
+    if(dir > 0){
+      v = v === null ? (d.min || 1) : Math.min(d.max, v + d.step);
+    } else {
+      if(v === null) return;
+      v -= d.step;
+      if(v < d.min) v = d.empty ? null : d.min;
+    }
+    d.cur = v === null ? '' : String(v);
+  }
+
+  groupsEl.addEventListener('click', function(e){
+    var sw = e.target.closest('[data-toggle]');
+    if(sw){
+      var d = byKey[sw.getAttribute('data-toggle')];
+      d.cur = d.cur === 'true' ? 'false' : 'true';
+      select(d.k, false);
+      return;
+    }
+    var head = e.target.closest('.group-head');
+    if(head){
+      var hd = head.getAttribute('data-dim');
+      var hg = head.getAttribute('data-g');
+      collapsed[hd][hg] = !collapsed[hd][hg];
+      renderList(false);
+      return;
+    }
+    var row = e.target.closest('.row');
+    if(row) select(row.getAttribute('data-key'), true);
+  });
+
+  groupsEl.addEventListener('keydown', function(e){
+    if(e.key !== 'Enter' && e.key !== ' ') return;
+    if(e.target.closest('[data-toggle]')) return;
+    var row = e.target.closest('.row');
+    if(row){ e.preventDefault(); select(row.getAttribute('data-key'), true); }
+  });
+
+  detailEl.addEventListener('click', function(e){
+    var a = e.target.closest('a[data-noop]');
+    if(a){ e.preventDefault(); return; }
+    var el = e.target.closest('[data-act]');
+    if(!el) return;
+    var d = byKey[selected];
+    var act = el.getAttribute('data-act');
+    if(act === 'flip'){
+      d.cur = d.cur === 'true' ? 'false' : 'true';
+    } else if(act === 'set'){
+      d.cur = el.getAttribute('data-v');
+    } else if(act === 'step'){
+      stepValue(d, Number(el.getAttribute('data-dir')));
+    }
+    renderList(false);
+    renderDetail(false);
+  });
+
+  input.addEventListener('input', function(){
+    clearBtn.hidden = !input.value;
+    renderList(true);
+  });
+  clearBtn.addEventListener('click', function(){
+    input.value = '';
+    clearBtn.hidden = true;
+    renderList(true);
+    input.focus();
+  });
+
+  function syncDimButtons(){
+    dimBtns.forEach(function(b){
+      var on = b.getAttribute('data-dim') === dim;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+
+  dimBtns.forEach(function(b){
+    b.addEventListener('click', function(){
+      var next = b.getAttribute('data-dim');
+      if(next === dim) return;
+      dim = next;
+      try { localStorage.setItem(DIM_KEY, dim); } catch(e) {}
+      syncDimButtons();
+      renderList(true);
+    });
+  });
+
+  syncDimButtons();
+  renderList(true);
+  renderDetail(true);
+})();
+</script>
+</body>
+</html>

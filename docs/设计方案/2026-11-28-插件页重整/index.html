@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>插件页重整 · 六版对比稿切换器</title>
+<style>
+  :root {
+    --bg: #faf6ee; --card: #f3ede2; --card-high: #eae2d3;
+    --text: #2c2520; --text-2: #635b52; --text-3: #948c80;
+    --divider: rgba(44,37,32,.12); --card-border: rgba(44,37,32,.08);
+    --accent: #8a6d3b;
+    --accent-soft: color-mix(in srgb, var(--accent) 13%, var(--bg));
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", serif;
+    background: var(--bg); color: var(--text);
+    display: flex; flex-direction: column;
+  }
+  header {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 18px; border-bottom: 1px solid var(--divider);
+    background: var(--card); flex: 0 0 auto; flex-wrap: wrap;
+  }
+  header h1 { font-size: 16px; font-weight: 700; margin-right: 6px; white-space: nowrap; }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tab {
+    border: 1px solid var(--card-border); background: var(--bg);
+    color: var(--text-2); border-radius: 999px; padding: 6px 14px;
+    font: inherit; font-size: 13.5px; cursor: pointer; white-space: nowrap;
+    transition: background .15s, color .15s;
+  }
+  .tab:hover { background: var(--card-high); }
+  .tab.on {
+    background: var(--accent); border-color: var(--accent);
+    color: #faf6ee; font-weight: 700;
+  }
+  .hint { margin-left: auto; font-size: 12.5px; color: var(--text-3); white-space: nowrap; }
+  .hint kbd {
+    font-family: inherit; border: 1px solid var(--divider); border-radius: 4px;
+    padding: 0 5px; font-size: 11px; background: var(--bg);
+  }
+  main { flex: 1 1 auto; min-height: 0; }
+  iframe { width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
+</style>
+</head>
+<body>
+<header>
+  <h1>插件页重整</h1>
+  <nav class="tabs" id="tabs"></nav>
+  <span class="hint"><kbd>←</kbd><kbd>→</kbd> 换版 · 当前 <b id="cur"></b></span>
+</header>
+<main><iframe id="frame" title="对比稿"></iframe></main>
+<script>
+  const VERSIONS = [
+    { id: 'A', file: '版A-频率优先.html',   name: 'A · 频率优先',   tip: '常用/偶尔/低频三档大 tab，常用 18 项一眼全见' },
+    { id: 'B', file: '版B-域分组筛选.html', name: 'B · 域分组筛选', tip: '现状 7 组骨架 + 域×频率×生效三段筛选条' },
+    { id: 'C', file: '版C-调参落点.html',   name: 'C · 调参落点',   tip: '按「拨完去哪调参」分档，卡带 → 设置页落点徽标' },
+    { id: 'D', file: '版D-场景分组.html',   name: 'D · 场景分组',   tip: '按「聊天怎么聊/记忆怎么记…」6 个场景重组' },
+    { id: 'E', file: '版E-左清单右详情.html', name: 'E · 左清单右详情', tip: '人设页 B 版同款：左列名字+开关，右栏详情就地拨' },
+    { id: 'E2', file: '版E2-分组可切换.html', name: 'E2 · 分组可切换', tip: '★ 用户拍板方向：E 骨架 + 左列功能/频率/场景三档分组切换，默认功能分组' },
+    { id: 'F', file: '版F-置顶收藏.html',   name: 'F · 置顶收藏',   tip: '☆ 置顶常用收顶部 + 卡片/紧凑行密度切换' },
+  ];
+  const tabs = document.getElementById('tabs');
+  const frame = document.getElementById('frame');
+  const cur = document.getElementById('cur');
+  let idx = 0;
+  const saved = localStorage.getItem('plugin-rework-tab');
+  if (saved) { const i = VERSIONS.findIndex(v => v.id === saved); if (i >= 0) idx = i; }
+  VERSIONS.forEach((v, i) => {
+    const b = document.createElement('button');
+    b.className = 'tab'; b.textContent = v.name; b.title = v.tip;
+    b.onclick = () => show(i);
+    tabs.appendChild(b);
+  });
+  function show(i) {
+    idx = i;
+    frame.src = encodeURI(VERSIONS[i].file);
+    cur.textContent = VERSIONS[i].name;
+    [...tabs.children].forEach((b, j) => b.classList.toggle('on', j === i));
+    localStorage.setItem('plugin-rework-tab', VERSIONS[i].id);
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight') show((idx + 1) % VERSIONS.length);
+    if (e.key === 'ArrowLeft') show((idx + VERSIONS.length - 1) % VERSIONS.length);
+  });
+  show(idx);
+</script>
+</body>
+</html>

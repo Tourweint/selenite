@@ -491,47 +491,97 @@
 .proposal-actions { flex: none; display: flex; gap: 6px; }
 
 
-/* 插件页（原「行为开关」，2026-11-16 从服务页拆出）：照插件中心的卡片墙排。
-   2026-11-25 晚卡片 v2.1：卡面只留名字 + 状态徽标（靠右）+ 说明全文 + 卡尾控件；
-   KEY / 分组 / 类型·当前·默认·生效·存储 / 前置与被依赖明细全部收进详情弹层（点卡就开）。
-   页面不再套一层大卡，卡片直接铺在设置页背景上——嵌套卡片会糊成一片。
-   搜索、组标题、卡片统一贴同一条左缘（2026-11-25 晚去掉各自的 2px 内缩；2026-11-26 去掉统计行与页脚说明）。 */
-/* 插件页搜索（2026-11-24）：复用记忆页的 .mem-a-search 胶囊，只加一条摆放宽度 */
-.flag-search { max-width: 420px; margin: 0 0 14px; }
-.flag-search-empty { padding: 0 0 14px; }
+/* 插件页（2026-11-28 版E2 落地）：从「分组卡片墙 + 点卡弹层」改成「左清单 + 右详情」。
+   左 ≈340px：搜索 + 功能/频率/场景三档 + 可收起分组（组头 chevron + 组名 + 一句组说明）+ 行（名字 + 开关 / 档位短标签）；
+   右 = 其余宽：点行就地显示详情，不开弹层；只有「打开前置」与连带关确认仍走弹层。
+   左列底部专用槽位挂「工具与命令」特殊组（settings-tool-policy.js 自己画）。
+   维度与组收起存 localStorage；搜索命中时无视收起平铺（见 settings-switches.js）。
+   页面不套一层大卡：左右两块各自是卡，直接铺在设置页背景上。 */
+/* 插件页搜索：复用记忆页的 .mem-a-search 胶囊，在左列顶栏里铺满一行 */
+.flag-search { margin: 0; }
+.flag-search .mem-a-search { width: 100%; }
+.flag-search-empty { padding: 12px 10px; }
 
-.flag-section + .flag-section { margin-top: 22px; }
-.flag-group-head { display: flex; align-items: center; gap: 8px; margin: 0 0 9px; }
-.flag-group-title { font-size: 12px; font-weight: 500; color: var(--text-2); }
-.flag-group-count { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
-.flag-group-head::after { content: ""; flex: 1; height: 1px; background: var(--divider); }
-
-/* 列宽（2026-11-25 晚卡片 v2.1）：最小 380px。内容列内宽 992px（.set-page 1000 − 左右各 4）→ 两列；
-   三列要 1160px、两列要 770px，所以窗口窄到内容列不足 770px 时自动折成一列。
-   align-items:stretch + 卡 height:100%：同排卡一律等高，卡尾控件贴同一底线；
-   .flag-item-main 吃满剩余高度、卡尾 margin-top:auto，说明长短只影响卡内留白，不影响卡尾位置。 */
-.flag-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 10px; align-items: stretch; }
-.flag-item { display: flex; flex-direction: column; gap: 8px; height: 100%; padding: 14px 15px 13px; }
-/* 卡体是按钮：整块可点开详情；控件与「设置」在按钮外（避免嵌套交互元素）。 */
-.flag-item-main {
-  flex: 1 1 auto; min-height: 0; width: 100%;
-  display: flex; flex-direction: column; gap: 8px;
-  padding: 0; border: 0; border-radius: 7px; background: none;
-  font: inherit; color: inherit; text-align: left;
-  cursor: pointer;
+/* ── 左右骨架 ─────────────────────────────────────────────── */
+/* 左列定宽 340px，右列吃掉剩余宽。高度按视口算：两列各自内部滚动，页面不回顶。
+   内容列顶上是「插件」节标题；100dvh 减去设置页上下留白与标题，留一点余量给不同字号。
+   窄屏（<900px）改成上下堆叠（见文末媒体查询）。 */
+.flag-workbench {
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr);
+  gap: 18px;
+  align-items: stretch;
+  height: clamp(520px, calc(100dvh - 220px), 2000px);
 }
-.flag-item-main:hover .flag-item-name { color: var(--accent); }
-.flag-item-main:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 3px; }
-/* 头部一行：名字吃满左半边、徽标整组靠右（状态永远在最右）、› 收尾。
-   名字放不下就省略，不把徽标挤到第二行——同排卡的状态徽标因此能对齐。 */
-.flag-item-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.flag-item-name {
+
+/* ── 左清单 ─────────────────────────────────────────────── */
+.flag-list-panel {
+  display: flex; flex-direction: column; min-height: 0;
+  background: var(--card); border: 1px solid var(--card-border);
+  border-radius: 18px; overflow: hidden;
+}
+.flag-list-top {
+  flex: none; display: flex; flex-direction: column; gap: 10px;
+  padding: 14px 14px 12px; border-bottom: 1px solid var(--divider);
+}
+.flag-dim { width: 100%; }
+/* 五档均分整行：按钮自己撑开，滑行胶囊按实测宽度走，不用另写特例。 */
+.flag-dim button { flex: 1 1 0; min-width: 0; padding: 0 4px; }
+.flag-list-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 10px 14px; }
+
+/* 组：组头吸顶（左列自己滚），chevron 旋转统一由 style-27 管；
+   组体沿用 partner-profile 的 grid-template-rows 1fr ↔ 0fr 收起。 */
+.flag-list-head {
+  position: sticky; top: 0; z-index: 2;
+  width: 100%; display: flex; align-items: center; gap: 7px;
+  padding: 12px 6px 7px; border: 0; background: var(--card);
+  font: inherit; font-size: 12px; letter-spacing: .03em;
+  color: var(--text-3); text-align: left; cursor: pointer;
+}
+.flag-list-head:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+.flag-list-chev { width: 12px; height: 12px; flex: none; }
+.flag-list-title { flex: none; font-weight: 500; color: var(--text-2); }
+/* 组说明不上卡面：整颗组头挂 data-tip，悬停由全站 hover-tip 小黑卡解释。 */
+.flag-list-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .2s ease; }
+.flag-list-body.is-collapsed { grid-template-rows: 0fr; }
+.flag-list-inner { min-height: 0; overflow: hidden; padding-bottom: 4px; }
+/* 收起后内层 padding 不算进 0fr：否则组体残留 4px 空档，组头之间像漏了一行。 */
+.flag-list-body.is-collapsed .flag-list-inner { padding-bottom: 0; }
+
+/* 行 = 名字 + 行尾开关 / 档位短标签；整行可点开右栏详情，开关只拨值。 */
+.flag-list-row {
+  position: relative;
+  display: flex; align-items: center; gap: 10px;
+  padding: 7px 10px; border-radius: 10px;
+  cursor: pointer;
+  transition: background-color .14s ease;
+}
+.flag-list-row:hover { background: var(--card-high); }
+.flag-list-row:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+.flag-list-row.is-selected { background: var(--accent-soft); }
+.flag-list-row.is-selected::before {
+  content: ""; position: absolute; left: 0; top: 7px; bottom: 7px;
+  width: 3px; border-radius: 0 2px 2px 0; background: var(--accent);
+}
+.flag-list-row.is-flash-hit { box-shadow: 0 0 0 2px var(--accent-line); }
+.flag-list-name {
   flex: 1 1 auto; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 13px; font-weight: 500; color: var(--text);
-  transition: color .16s ease;
+  font-size: 13px; color: var(--text-2);
 }
-.flag-item-more { flex: none; margin-left: 0; font-size: 14px; line-height: 1; color: var(--text-3); }
+.flag-list-row.is-selected .flag-list-name { color: var(--text); font-weight: 500; }
+.flag-list-row.is-locked .flag-list-name { color: var(--text-3); }
+.flag-list-row .switch { flex: none; }
+.flag-list-pill {
+  flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 7px;
+  border-radius: 6px; background: var(--surface-low);
+  font-size: 11px; color: var(--text-2); font-variant-numeric: tabular-nums;
+}
+.flag-list-pill.is-locked { background: transparent; border: 1px dashed var(--divider); color: var(--text-3); }
+.flag-list-pill.is-always { background: var(--accent-soft); color: var(--accent); }
+.flag-list-more { flex: none; font-size: 14px; line-height: 1; color: var(--text-3); }
+.flag-list-row.is-static { cursor: default; }
+.flag-list-tool:empty { display: none; }
 .flag-tags { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
 .flag-tags.is-empty { display: none; }
 .flag-tag {
@@ -550,13 +600,9 @@
 .flag-tag.is-status.locked { color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
 .flag-tag.is-status.number { color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-line); }
 .flag-tag.is-status.always { color: var(--accent); }
-.flag-item-brief {
-  flex: 0 0 auto;
-  font-size: 12px; line-height: 1.6; color: var(--text-2); overflow-wrap: anywhere;
-}
-/* 依赖 chips（2026-11-25 晚）：只在详情弹层里出现——卡面不铺会换行的依赖明细。
+/* 依赖 chips（2026-11-25 晚）：只在右栏详情里出现——清单行不铺会换行的依赖明细。
    「前置」实底、「被依赖」透明；圆点三态，锁住自己的那枚父 chip 用警示色。 */
-.flag-detail-deps {
+.flag-inline-deps {
   display: flex; flex-direction: column; gap: 8px;
   padding-top: 10px; border-top: 1px solid var(--divider);
 }
@@ -581,17 +627,7 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
 .flag-chip-state { font-size: 10.5px; color: var(--text-3); }
 .flag-chip.is-locker { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 .flag-chip.is-locker .flag-chip-state { color: var(--warn); }
-.flag-item-foot {
-  flex: none; display: flex; align-items: center; justify-content: flex-end;
-  gap: 8px; min-height: 22px; margin-top: auto;
-}
-/* 卡尾的「被 N 项依赖」（2026-11-25 晚）：只给有子插件的卡，一行灰字，不换行。
-   明细（谁依赖它、各自开没开）在详情弹层的 chips 里。 */
-.flag-dep-count {
-  flex: none; font-size: 11px; color: var(--text-3);
-  font-variant-numeric: tabular-nums; white-space: nowrap;
-}
-/* 多档插件：开关固定在右下角，档位往左放（2026-11-18 用户口径）。 */
+/* 多档插件：开关固定在右侧，档位往左放（2026-11-18 用户口径）。 */
 .flag-mode-control { display: flex; align-items: center; gap: 8px; width: 100%; }
 .flag-mode-control .segmented { flex: 1 1 auto; min-width: 0; }
 .flag-mode-control .switch { flex: none; margin-left: auto; }
@@ -601,11 +637,7 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 11px; color: var(--text-3);
 }
-/* 三档开关（自主轮 / 记忆提取）在卡里占满整行，中文标签不许被挤成竖排 */
-.flag-item-foot .segmented { flex: 1 1 auto; }
-.flag-item-foot .segmented button { flex: 1 1 0; padding: 0 6px; white-space: nowrap; }
-.flag-always { font-size: 11px; color: var(--text-3); }
-/* 数字型控件（2026-11-25 返工）：卡尾靠右一个数字框 + 灰字默认值；回车 / 失焦提交，留空回到默认。 */
+/* 数字型控件（2026-11-25 返工）：右栏控件位靠右一个数字框 + 灰字默认值；回车 / 失焦提交，留空回到默认。 */
 .flag-number-control { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
 .flag-number-input {
   flex: none; width: 92px; height: 26px; padding: 0 8px;
@@ -614,8 +646,8 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
 .flag-number-default { flex: none; font-size: 11px; color: var(--text-3); }
 .flag-empty { padding: 14px 16px; }
 
-/* 插件卡内设置（2026-11-25）：卡尾左侧一个「设置」，点开在卡内长出小面板，不新开模态。
-   登记表在 plugin-settings.js；只有登记了的卡才画按钮（.has-settings）。
+/* 右栏详情里的卡内设置（2026-11-25）：详情「调参落点」一行里一个「设置」，
+   点开在详情卡内长出小面板，不新开模态。登记表在 plugin-settings.js。
    面板用 grid-template-rows 0fr → 1fr 长高；收起后 visibility 藏掉，链接 / 输入不进 Tab 序。 */
 .flag-settings-toggle {
   flex: none; margin-right: auto;
@@ -630,9 +662,9 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
 .flag-settings-toggle:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
 
 .flag-settings { flex: none; display: grid; grid-template-rows: 0fr; transition: grid-template-rows .2s ease; }
-.flag-item.is-settings-open .flag-settings { grid-template-rows: 1fr; }
+.flag-detail-pane-inner.is-settings-open .flag-settings { grid-template-rows: 1fr; }
 .flag-settings-inner { min-height: 0; overflow: hidden; visibility: hidden; transition: visibility 0s linear .2s; }
-.flag-item.is-settings-open .flag-settings-inner { visibility: visible; transition-delay: 0s; }
+.flag-detail-pane-inner.is-settings-open .flag-settings-inner { visibility: visible; transition-delay: 0s; }
 .flag-settings-body {
   display: flex; flex-direction: column; gap: 8px;
   margin-top: 7px; padding-top: 9px; border-top: 1px solid var(--divider);
@@ -664,15 +696,45 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
   .flag-settings, .flag-settings-inner, .flag-settings-toggle, .flag-settings-link { transition: none; }
 }
 
-/* 插件详情弹层（2026-11-18）：全文 + 当前 / 默认 / 生效 / 总闸 + 同一套控件。
-   卡面放不下的解释全在这里，不再靠悬停黑块承载长文。 */
-.flag-detail { display: flex; flex-direction: column; gap: 14px; }
-.flag-detail-tags { display: flex; flex-wrap: wrap; gap: 6px; }
-.flag-detail-tags .flag-tags { flex-wrap: wrap; }
-.flag-detail-summary {
-  margin: 0; font-size: 13px; line-height: 1.7; color: var(--text);
-  overflow-wrap: anywhere;
+/* 右栏就地详情（2026-11-28）：版E2 骨架去弹层外壳。
+   内容结构 = 原详情弹层：crumb / 名字+徽标 / summary / meta（含 data-flag-current）/ 依赖 chips /
+   控件 / 调参落点 / 说明 / 打开前置。整块自己滚，不跟左清单抢滚动条。 */
+.flag-detail-pane {
+  min-height: 0; overflow-y: auto;
+  background: var(--card); border: 1px solid var(--card-border);
+  border-radius: 18px;
 }
+.flag-detail-pane-inner { display: flex; flex-direction: column; gap: 16px; padding: 26px 30px 36px; }
+.flag-inline-crumb { display: flex; align-items: center; gap: 8px; font-size: 11.5px; letter-spacing: .1em; color: var(--text-3); }
+.flag-inline-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); opacity: .75; }
+.flag-inline-head { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.flag-inline-name { margin: 0; font-size: 23px; line-height: 1.35; font-weight: 600; color: var(--text); }
+.flag-inline-head .flag-tags { margin-left: auto; margin-top: 5px; }
+.flag-inline-summary { margin: 0; max-width: 66ch; font-size: 13.5px; line-height: 1.9; color: var(--text-2); overflow-wrap: anywhere; }
+.flag-inline-meta {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 13px 24px;
+  padding: 15px 0; border-top: 1px solid var(--divider); border-bottom: 1px solid var(--divider);
+}
+.flag-inline-row { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.flag-inline-label { flex: none; font-size: 11.5px; letter-spacing: .04em; color: var(--text-3); }
+.flag-inline-value { min-width: 0; font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+.flag-inline-control { display: flex; align-items: center; gap: 14px; padding: 15px 0; border-bottom: 1px solid var(--divider); }
+.flag-inline-control > .flag-inline-label { width: 64px; }
+.flag-inline-control .switch { flex: none; }
+.flag-inline-control .flag-mode-control { flex: 1 1 auto; width: auto; }
+.flag-inline-control .segmented { flex: 1 1 auto; }
+.flag-inline-control .segmented button { flex: 1 1 0; padding: 0 8px; white-space: nowrap; }
+.flag-inline-landing { display: flex; align-items: center; gap: 14px; }
+.flag-inline-landing > .flag-inline-label { flex: none; width: 64px; }
+.flag-inline-landing-body { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.flag-inline-muted { font-size: 12px; color: var(--text-3); }
+.flag-inline-note { margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--text-3); }
+.flag-inline-enable-plan { align-self: flex-start; }
+.flag-inline-tool-policy:empty { display: none; }
+.flag-inline-empty { padding: 22px 30px; }
+
+/* 「打开前置」/ 连带关确认弹层（只剩这两处仍用弹层）：沿用原详情弹层的内层节律 */
+.flag-detail { display: flex; flex-direction: column; gap: 14px; }
 .flag-detail-meta { border-top: 1px solid var(--divider); }
 .flag-detail-row {
   display: flex; align-items: baseline; justify-content: space-between; gap: 16px;
@@ -681,15 +743,8 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
 }
 .flag-detail-label { flex: none; color: var(--text-3); }
 .flag-detail-value { min-width: 0; color: var(--text-2); text-align: right; overflow-wrap: anywhere; }
-.flag-detail-control { display: flex; align-items: center; gap: 10px; }
-.flag-detail-control .switch { flex: none; }
-.flag-detail-control .flag-mode-control { flex: 1 1 auto; width: auto; }
-.flag-detail-control .segmented { flex: 1 1 auto; }
-.flag-detail-control .segmented button { flex: 1 1 0; padding: 0 8px; white-space: nowrap; }
-.flag-detail-note { margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--text-3); }
 
 /* 工具异常处理浮层里的内嵌快捷面板（2026-11-24）：与插件页共用数据与弹层，只换一行紧凑版式 */
-.flag-detail-tool-policy:empty { display: none; }
 .tool-policy-inline { display: flex; flex-direction: column; border-top: 1px solid var(--divider); }
 .tool-policy-inline-row {
   display: flex; align-items: baseline; gap: 10px;
@@ -710,56 +765,13 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
 }
 .tool-policy-inline-more { flex: none; font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
 
-/* 「工具与命令」组（2026-11-24 M4 工具异常处理）：插件页里唯一不是开关的一组卡片。
-   复用 .flag-section / .flag-grid / .card 的节律；说明卡 + 可配工具卡 + 锁定卡。
-   卡面只给「900s · 转后台」和锁定原因，编辑全在同一个弹层（settings-tool-policy.js）。 */
-.tool-policy-note {
-  justify-content: center; gap: 5px; padding: 13px 15px; min-height: 64px;
-}
-.tool-policy-note-title { font-size: 13px; font-weight: 500; color: var(--text); }
-.tool-policy-note-text { font-size: 12px; line-height: 1.55; color: var(--text-2); }
-.tool-policy-note-text.is-error { color: var(--c-error); }
-
-.tool-policy-item { padding: 0; }
-.tool-policy-item-main,
-.tool-policy-item-body {
-  display: flex; flex-direction: column; gap: 5px;
-  width: 100%; min-height: 64px; padding: 12px 15px;
-  border: 0; border-radius: inherit; background: none;
-  font: inherit; color: inherit; text-align: left;
-}
-.tool-policy-item-main { cursor: pointer; }
-.tool-policy-item-main:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 3px; }
-.tool-policy-item-main:hover .tool-policy-name { color: var(--accent); }
-.tool-policy-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.tool-policy-head .flag-tag { flex: none; align-self: center; }
-.tool-policy-name {
-  flex: none; font-family: var(--mono); font-size: 12.5px; color: var(--text);
-  transition: color .16s ease;
-}
-.tool-policy-label {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 11px; color: var(--text-3);
-}
-.tool-policy-summary {
-  margin-left: auto; flex: none;
-  font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums;
-}
-.tool-policy-more { flex: none; font-size: 14px; line-height: 1; color: var(--text-3); }
-.tool-policy-reason {
-  font-size: 11.5px; line-height: 1.55; color: var(--text-3); overflow-wrap: anywhere;
-}
-/* 锁定卡压一档底色：它只是解释，不是可点开的入口；未启用占位卡同理 */
-.tool-policy-item.is-locked,
-.tool-policy-item.is-off { background: var(--surface-low); border-color: var(--divider); }
-/* 注入卡（每轮记忆轻召回）/ 占位卡：中文 label 当标题，不套等宽字体；长 label 自己截断 */
-.tool-policy-item.is-injection .tool-policy-name,
-.tool-policy-item.is-off .tool-policy-name {
-  flex: 1 1 auto; min-width: 0; font-family: inherit;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-/* 占位卡点开 → 目标开关卡闪一下（只指路，不改值） */
-.flag-item.is-flash-hit { box-shadow: 0 0 0 2px var(--accent-line); }
+/* 「工具与命令」组（2026-11-24 M4；2026-11-28 改成左列底部特殊组）：
+   行用通用 .flag-list-row，只写工具名（可配在前、锁定在后），点开仍是同一个弹层。
+   锁定行压灰、不可拨；错误 / 空清单行放一句 set-hint。
+   占位行点开 → 目标开关行闪一下（只指路，不改值）。 */
+.tool-policy-row.is-locked .flag-list-name { color: var(--text-3); }
+.tool-policy-row.is-static { cursor: default; }
+.tool-policy-row .set-hint { margin: 0; font-size: 11.5px; line-height: 1.55; }
 
 /* 异常处理弹层：三字段 + 一句后果说明；两个页面共用 */
 .tool-policy-form { display: flex; flex-direction: column; gap: 14px; }
@@ -774,6 +786,19 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
 }
 .tool-policy-meta { margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--text-3); }
 .tool-policy-lockbox { display: flex; flex-direction: column; gap: 8px; }
+
+/* 窄屏（<900px）：简单上下堆叠——左清单限高自己滚，右详情跟着页面走；不做专门设计。 */
+@media (max-width: 900px) {
+  .flag-workbench { grid-template-columns: minmax(0, 1fr); height: auto; gap: 14px; }
+  .flag-list-panel { max-height: 60vh; }
+  .flag-detail-pane { overflow: visible; }
+  .flag-detail-pane-inner { padding: 22px 20px 30px; }
+  .flag-inline-meta { grid-template-columns: 1fr; }
+  .flag-inline-control, .flag-inline-landing { align-items: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flag-list-body, .flag-list-row { transition: none; }
+}
 
 /* 派活页（2026-11-16 多 CLI 打手适配；同日二改）：
    卡面只留名字 + 控件 + 状态行，解释全收进标签的 data-tip（全局 hover-tip 小黑块）。

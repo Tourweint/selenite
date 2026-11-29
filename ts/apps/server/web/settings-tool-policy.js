@@ -11,12 +11,14 @@
  *
  * 本模块是工具策略在前端的唯一编辑入口：
  * - 插件页：`renderToolPolicySection(container)` 由 settings-switches.js 在 flags 画完后调一次；
- *   `refreshToolPolicySection({enabled})` 由 toggleFlag 在总开关拨动后调（开 → 就地画，关 → 换占位卡）；
- *   组内顺序：说明卡 → 可配工具卡 → 锁定卡 → 注入卡（每轮记忆轻召回，只有预算一个字段）；
+ *   `refreshToolPolicySection({enabled})` 由 toggleFlag 在总开关拨动后调（开 → 就地画，关 → 换占位）；
+ *   2026-11-28 左清单右详情后本组挂在左列底部专用槽位，是一个可收起的特殊组：
+ *   行只写工具名（可配在前、锁定在后），点开看当前值 / 锁定原因；注入项（每轮记忆轻召回）同样一行。
  * - 总开关浮层：`renderInlinePolicyPanel(container)` 列四个可配工具 + 轻召回，点「调整」复用同一弹层；
  * - 注入 → 工具：`toolPolicyLine(name)` 只读回显 + `openToolPolicyModal(name)` 打开同一个弹层。
  */
 
+import { chevSvg } from "./icons.js";
 import { attr, esc } from "./markdown.js";
 import { request } from "./net.js";
 import { mountSegmented, switchMarkup, syncSegmented } from "./settings-atoms.js";
@@ -155,172 +157,177 @@ let renderToken = 0;
 /** 浮层内嵌面板的代际：浮层里连拨总开关时，旧请求不能覆盖新状态。 */
 let inlineToken = 0;
 
-function policyGroupTitle(title) {
-  return `<div class="flag-group-head">
-    <div class="flag-group-title" data-tip="${attr(
-      "按工具逐个设「等多久、超时后怎么办、完成要不要通知」。只有真有等待面、且能中止的工具可配；其余逐条写清为什么不给——填了不生效的开关比没有更糟。",
-    )}">${esc(title)}</div>
-    <div class="flag-group-count" data-policy-count></div>
-  </div>`;
+/* 左列特殊组（2026-11-28 左清单右详情）：本组挂在左列底部专用槽位，行只写名字，
+ * 摘要与原因都在点开的弹层里（硬规矩 2：解释性文字不上清单）。收起状态自己记。 */
+const TOOL_COLLAPSE_KEY = "lifediary.flagsToolCollapsed";
+// 首次进页默认收起（与左清单其它组一致）；记过 0 / 1 就以存储为准。
+let toolCollapsed = true;
+try {
+  const stored = localStorage.getItem(TOOL_COLLAPSE_KEY);
+  if (stored === "0" || stored === "1") toolCollapsed = stored === "1";
+} catch {
+  /* 隐私模式：本次页面内可收起，只是不记住。 */
 }
 
-function toolCardMarkup(entry) {
+function saveToolCollapsed(value) {
+  toolCollapsed = value;
+  try {
+    localStorage.setItem(TOOL_COLLAPSE_KEY, value ? "1" : "0");
+  } catch {
+    /* 存储不可用：照常工作。 */
+  }
+}
+
+function toolGroupHeadMarkup(title, collapsed) {
+  return `<button class="flag-list-head" type="button" data-tool-policy-toggle aria-expanded="${!collapsed}"
+    data-tip="${attr(
+      "按工具逐个设「等多久、超时后怎么办、完成要不要通知」。只有真有等待面、且能中止的工具可配；其余点开看为什么不给——填了不生效的开关比没有更糟。",
+    )}">
+    ${chevSvg("chev flag-list-chev")}
+    <span class="flag-list-title">${esc(title)}</span>
+  </button>`;
+}
+
+/** 工具行：只写名字，点开弹层看当前值与原因。 */
+function toolRowMarkup(entry) {
   const name = String(entry.name || "");
-  const label = entry.label && entry.label !== name ? String(entry.label) : "";
-  return `<div class="card tool-policy-item">
-    <button class="tool-policy-item-main" type="button" data-tool-policy-detail="${attr(name)}"
-      aria-haspopup="dialog" aria-label="调整 ${attr(label || name)} 的异常处理">
-      <span class="tool-policy-head">
-        <span class="tool-policy-name">${esc(name)}</span>
-        ${label ? `<span class="tool-policy-label">${esc(label)}</span>` : ""}
-        <span class="tool-policy-summary" data-tool-policy-summary="${attr(name)}">${esc(summaryOf(entry))}</span>
-        <span class="tool-policy-more" aria-hidden="true">›</span>
-      </span>
-    </button>
+  const label = entry.label && entry.label !== name ? String(entry.label) : name;
+  const configurable = entry?.capabilities?.configurable === true;
+  const reason = String(entry.lockedReason || "这个工具没有可中止的等待面，不提供超时。");
+  return `<div class="flag-list-row tool-policy-row${configurable ? "" : " is-locked"}" data-tool-policy-detail="${attr(name)}"
+    role="button" tabindex="0" title="${attr(configurable ? label : reason)}" aria-haspopup="dialog"
+    aria-label="调整 ${attr(label)} 的异常处理">
+    <span class="flag-list-name">${esc(label)}</span>
+    <span class="flag-list-more" aria-hidden="true">›</span>
   </div>`;
 }
 
-function lockedCardMarkup(entry) {
-  const name = String(entry.name || "");
-  const label = entry.label && entry.label !== name ? String(entry.label) : "";
-  return `<div class="card tool-policy-item is-locked">
-    <div class="tool-policy-item-body">
-      <span class="tool-policy-head">
-        <span class="tool-policy-name">${esc(name)}</span>
-        ${label ? `<span class="tool-policy-label">${esc(label)}</span>` : ""}
-        <span class="flag-tag">锁定</span>
-      </span>
-      <span class="tool-policy-reason">${esc(String(entry.lockedReason || "这个工具没有可中止的等待面，不提供超时。"))}</span>
-    </div>
-  </div>`;
-}
-
-/** 注入项卡（当前只有「每轮记忆轻召回」）：不是工具调用，卡面只有一个预算数字。 */
-function injectionCardMarkup(entry) {
+/** 注入行（当前只有「每轮记忆轻召回」）：同样只写名字，预算在弹层里。 */
+function injectionRowMarkup(entry) {
   const name = String(entry.name || "");
   const label = String(entry.label || name);
-  const desc = String(entry.desc || "");
-  return `<div class="card tool-policy-item is-injection">
-    <button class="tool-policy-item-main" type="button" data-tool-policy-injection="${attr(name)}"
-      aria-haspopup="dialog" aria-label="调整 ${attr(label)} 的预算">
-      <span class="tool-policy-head">
-        <span class="tool-policy-name">${esc(label)}</span>
-        <span class="tool-policy-summary" data-tool-policy-injection-summary="${attr(name)}">${esc(
-          injectionSummaryOf(entry),
-        )}</span>
-        <span class="tool-policy-more" aria-hidden="true">›</span>
-      </span>
-      ${desc ? `<span class="tool-policy-reason">${esc(desc)}</span>` : ""}
-    </button>
+  return `<div class="flag-list-row tool-policy-row is-injection" data-tool-policy-injection="${attr(name)}"
+    role="button" tabindex="0" aria-haspopup="dialog" aria-label="调整 ${attr(label)} 的预算">
+    <span class="flag-list-name">${esc(label)}</span>
+    <span class="flag-list-more" aria-hidden="true">›</span>
   </div>`;
 }
 
 function sectionHtml(payload, error) {
   const tools = Array.isArray(payload?.tools) ? payload.tools : [];
-  const configurable = tools.filter((entry) => entry?.capabilities?.configurable === true);
-  const locked = tools.filter((entry) => entry?.capabilities?.configurable !== true);
+  // 可配的排前面，锁定的排在后面：同一组里先能动手的、后只读的。
+  const ordered = [
+    ...tools.filter((entry) => entry?.capabilities?.configurable === true),
+    ...tools.filter((entry) => entry?.capabilities?.configurable !== true),
+  ];
   const injections = Array.isArray(payload?.injections) ? payload.injections : [];
-  const cards = error
-    ? `<div class="card tool-policy-note">
-        <span class="tool-policy-note-title">工具异常处理</span>
-        <span class="tool-policy-note-text is-error">读不到工具策略：${esc(error)}</span>
-      </div>`
+  const rows = error
+    ? `<div class="flag-list-row tool-policy-row is-static"><span class="set-hint is-error">读不到工具策略：${esc(error)}</span></div>`
     : [
-        `<div class="card tool-policy-note">
-          <span class="tool-policy-note-title">工具异常处理</span>
-          <span class="tool-policy-note-text">超时后失败 / 转后台 / 取消，按工具分别设。</span>
-        </div>`,
-        ...configurable.map(toolCardMarkup),
-        ...locked.map(lockedCardMarkup),
-        ...injections.map(injectionCardMarkup),
-        tools.length ? "" : `<div class="card tool-policy-note">
-          <span class="tool-policy-note-text">服务端没有回工具清单。</span>
-        </div>`,
+        ...ordered.map(toolRowMarkup),
+        ...injections.map(injectionRowMarkup),
+        tools.length || injections.length
+          ? ""
+          : '<div class="flag-list-row tool-policy-row is-static"><span class="set-hint">服务端没有回工具清单。</span></div>',
       ].join("");
-  return `<section class="flag-section tool-policy-section" id="tool-policy-section">
-    ${policyGroupTitle("工具与命令")}
-    <div class="flag-grid">${cards}</div>
+  return `<section class="flag-section tool-policy-section flag-list-group" id="tool-policy-section" data-tool-collapsed="${toolCollapsed ? "1" : "0"}">
+    ${toolGroupHeadMarkup("工具与命令", toolCollapsed)}
+    <div class="flag-list-body${toolCollapsed ? " is-collapsed" : ""}">
+      <div class="flag-list-inner">${rows}</div>
+    </div>
   </section>`;
 }
 
-/** 「始终开启」组是既有渲染器画的；新组插在它前面（方案 §4.2 的位置口径）。 */
-function alwaysOnSection(container) {
-  for (const section of container.querySelectorAll("section.flag-section")) {
-    const title = section.querySelector(".flag-group-title")?.textContent?.trim();
-    if (title === "始终开启") return section;
-  }
-  return null;
-}
-
-/** 把一段 section HTML 插在「始终开启」之前（没有就追加），并接上事件。 */
-function insertPolicySection(container, html) {
-  const wrapper = document.createElement("div");
-  wrapper.innerHTML = html.trim();
-  const section = wrapper.firstElementChild;
-  if (!section) return null;
-  const anchor = alwaysOnSection(container);
-  if (anchor) container.insertBefore(section, anchor);
-  else container.append(section);
-  wirePolicySection(section);
-  return section;
-}
-
-/** 总开关关（GET 404）时的占位组：入口不消失。点卡滚到「自主与派活」里的总开关，只指路、不改值。 */
+/** 总开关关（GET 404）时的占位组：入口不消失。点行滚到「自主与派活」里的总开关，只指路、不改值。 */
 function disabledSectionHtml() {
-  return `<section class="flag-section tool-policy-section" id="tool-policy-section">
-    ${policyGroupTitle("工具与命令")}
-    <div class="flag-grid">
-      <div class="card tool-policy-item is-off">
-        <button class="tool-policy-item-main" type="button" data-tool-policy-enable
+  return `<section class="flag-section tool-policy-section flag-list-group" id="tool-policy-section" data-tool-collapsed="${toolCollapsed ? "1" : "0"}">
+    ${toolGroupHeadMarkup("工具与命令", toolCollapsed)}
+    <div class="flag-list-body${toolCollapsed ? " is-collapsed" : ""}">
+      <div class="flag-list-inner">
+        <div class="flag-list-row tool-policy-row is-off" data-tool-policy-enable role="button" tabindex="0"
           aria-label="去打开「工具异常处理」总开关">
-          <span class="tool-policy-head">
-            <span class="tool-policy-name">工具异常处理 · 未启用</span>
-            <span class="tool-policy-more" aria-hidden="true">›</span>
-          </span>
-          <span class="tool-policy-reason">先在插件页打开「工具异常处理」，再回来这里按工具配置</span>
-        </button>
+          <span class="flag-list-name">工具异常处理 · 未启用</span>
+          <span class="flag-list-more" aria-hidden="true">›</span>
+        </div>
       </div>
     </div>
   </section>`;
 }
 
-/** 占位卡点开：滚到总开关卡并闪一下；搜索藏着它时先临时显出来（下次输入会重新过滤）。 */
+/** 占位行点开：切到该开关所在组并选中它（新左清单里就是一行，不再有卡片）。 */
 function revealToolPolicyFlag() {
-  const main = document.querySelector('[data-flag-detail="TOOL_TIMEOUT_POLICY"]');
-  const card = main instanceof Element ? main.closest(".flag-item") : null;
-  if (!card) {
+  const row = document.querySelector('[data-flag-row="TOOL_TIMEOUT_POLICY"]');
+  if (!(row instanceof HTMLElement)) {
     toast("先到「自主与派活」组打开「工具异常处理」");
     return;
   }
-  card.hidden = false;
-  const section = card.closest("section.flag-section");
-  if (section) section.hidden = false;
-  card.scrollIntoView({ block: "center" });
-  card.classList.add("is-flash-hit");
-  window.setTimeout(() => card.classList.remove("is-flash-hit"), 1800);
-  if (main instanceof HTMLElement) main.focus({ preventScroll: true });
+  // 搜索过滤 / 组收起都可能把它藏着：先临时显出来再滚过去（下次输入会重新过滤）。
+  const group = row.closest(".flag-list-group");
+  if (group instanceof HTMLElement) {
+    group.hidden = false;
+    const body = group.querySelector(".flag-list-body");
+    if (body) body.classList.remove("is-collapsed");
+    group.querySelector("[data-flag-group-toggle]")?.setAttribute("aria-expanded", "true");
+  }
+  row.hidden = false;
+  row.scrollIntoView({ block: "center" });
+  row.classList.add("is-flash-hit");
+  window.setTimeout(() => row.classList.remove("is-flash-hit"), 1800);
+  row.click();
+  row.focus({ preventScroll: true });
+}
+
+/** 把一段 section HTML 插进左列底部的工具槽位（旧卡片墙没有槽位时退回容器末尾）。 */
+function insertPolicySection(container, html) {
+  const wrapper = document.createElement("div");
+  wrapper.innerHTML = html.trim();
+  const section = wrapper.firstElementChild;
+  if (!section) return null;
+  const slot = container.querySelector("[data-flag-tool-slot]");
+  if (slot) slot.append(section);
+  else container.append(section);
+  wirePolicySection(section);
+  return section;
 }
 
 function wirePolicySection(section) {
-  const count = section.querySelector("[data-policy-count]");
-  if (count) count.textContent = String(section.querySelectorAll(".tool-policy-item").length);
   section.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest("[data-tool-policy-toggle]")) {
+      const body = section.querySelector(".flag-list-body");
+      const head = section.querySelector("[data-tool-policy-toggle]");
+      const collapsed = !(body?.classList.contains("is-collapsed") ?? false);
+      body?.classList.toggle("is-collapsed", collapsed);
+      head?.setAttribute("aria-expanded", String(!collapsed));
+      section.dataset.toolCollapsed = collapsed ? "1" : "0";
+      saveToolCollapsed(collapsed);
+      return;
+    }
     if (target?.closest("[data-tool-policy-enable]")) {
       revealToolPolicyFlag();
       return;
     }
-    const injectionButton = target?.closest("[data-tool-policy-injection]");
-    if (injectionButton) {
-      const name = injectionButton.getAttribute("data-tool-policy-injection");
+    const injectionRow = target?.closest("[data-tool-policy-injection]");
+    if (injectionRow) {
+      const name = injectionRow.getAttribute("data-tool-policy-injection");
       const entry = name ? injectionEntry(name) : null;
       if (entry) openInjectionModal(entry);
       return;
     }
-    const button = target?.closest("[data-tool-policy-detail]");
-    if (!button) return;
-    const name = button.getAttribute("data-tool-policy-detail");
+    const row = target?.closest("[data-tool-policy-detail]");
+    if (!row) return;
+    const name = row.getAttribute("data-tool-policy-detail");
     if (name) void openToolPolicyModal(name);
+  });
+  section.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const target = event.target instanceof Element ? event.target : null;
+    const row = target?.closest(
+      "[data-tool-policy-detail], [data-tool-policy-injection], [data-tool-policy-enable]",
+    );
+    if (!(row instanceof HTMLElement)) return;
+    event.preventDefault();
+    row.click();
   });
 }
 
@@ -366,18 +373,9 @@ async function refreshToolPolicySection({ enabled } = {}) {
   await renderToolPolicySection(container);
 }
 
-/** 保存 / 恢复默认后，原地刷新卡面摘要（工具与注入）与工具页只读行（不整页重画）。 */
+/** 保存 / 恢复默认后，原地刷新工具页只读行（不整页重画）。
+ *  左清单行只写名字、不挂摘要，所以这里不再同步卡面数字。 */
 function refreshPolicyViews() {
-  for (const node of document.querySelectorAll("[data-tool-policy-summary]")) {
-    if (!(node instanceof HTMLElement)) continue;
-    const entry = toolPolicyEntry(node.dataset.toolPolicySummary);
-    if (entry) node.textContent = summaryOf(entry);
-  }
-  for (const node of document.querySelectorAll("[data-tool-policy-injection-summary]")) {
-    if (!(node instanceof HTMLElement)) continue;
-    const entry = injectionEntry(node.dataset.toolPolicyInjectionSummary);
-    if (entry) node.textContent = injectionSummaryOf(entry);
-  }
   for (const node of document.querySelectorAll("[data-tool-policy-line]")) {
     if (!(node instanceof HTMLElement)) continue;
     node.textContent = toolPolicyLine(node.dataset.toolPolicyLine);

@@ -38,6 +38,8 @@ export interface FlagGroupDef {
 }
 interface FlagManifest {
 	groups: FlagGroupDef[];
+	/** 场景维度（插件页 2026-11-28）：结构同 groups，只用于左清单按「场景」分组。 */
+	sceneGroups?: FlagGroupDef[];
 	flags: FlagDef[];
 }
 
@@ -88,6 +90,10 @@ export interface FlagDef {
 	min?: number;
 	/** 数值型开关的上界（2026-11-14 压缩百分比）：给了就按「min–max 的整数」校验。 */
 	max?: number;
+	/** 插件页「频率」维度（2026-11-28）：常用 / 偶尔 / 低频。 */
+	freq?: string;
+	/** 插件页「场景」维度（2026-11-28）：对应 sceneGroups 的 id。 */
+	scene?: string;
 }
 
 /** 取值校验收口：枚举表命中，或数值型开关按整数 ≥min（≤max）校验（loadFlagOverrides / setFlag 共用）。 */
@@ -107,6 +113,8 @@ function flagValueAllowed(def: FlagDef, value: string): boolean {
  *  下面是可热更新的运行时视图；`FLAG_DEFS` / `FLAG_GROUPS` 仍导出，测试与旧调用方无感。 */
 export const FLAG_DEFS: FlagDef[] = [];
 export const FLAG_GROUPS: FlagGroupDef[] = [];
+/** 场景维度分组（插件页 2026-11-28）；清单缺省时为空数组。 */
+export const FLAG_SCENE_GROUPS: FlagGroupDef[] = [];
 const FLAG_BY_KEY = new Map<string, FlagDef>();
 const DEFAULT_PLUGIN_MANIFEST_PATH = fileURLToPath(new URL("./plugins.json", import.meta.url));
 
@@ -226,6 +234,7 @@ function loadManifestFile(path: string, initial: boolean): LoadedManifest {
 function applyManifest(loaded: LoadedManifest, path: string): void {
 	FLAG_DEFS.splice(0, FLAG_DEFS.length, ...loaded.manifest.flags);
 	FLAG_GROUPS.splice(0, FLAG_GROUPS.length, ...loaded.manifest.groups);
+	FLAG_SCENE_GROUPS.splice(0, FLAG_SCENE_GROUPS.length, ...(loaded.manifest.sceneGroups ?? []));
 	FLAG_BY_KEY.clear();
 	for (const [key, def] of loaded.byKey) FLAG_BY_KEY.set(key, def);
 	manifestSnapshot = { path, mtimeMs: loaded.mtimeMs, size: loaded.size };
@@ -259,6 +268,7 @@ function refreshManifest(env: NodeJS.ProcessEnv = process.env): void {
 const initialManifest = loadManifestFile(DEFAULT_PLUGIN_MANIFEST_PATH, true);
 FLAG_DEFS.push(...initialManifest.manifest.flags);
 FLAG_GROUPS.push(...initialManifest.manifest.groups);
+FLAG_SCENE_GROUPS.push(...(initialManifest.manifest.sceneGroups ?? []));
 for (const [key, def] of initialManifest.byKey) FLAG_BY_KEY.set(key, def);
 manifestSnapshot = { path: DEFAULT_PLUGIN_MANIFEST_PATH, mtimeMs: initialManifest.mtimeMs, size: initialManifest.size };
 
@@ -484,13 +494,17 @@ export function listFlags(env: NodeJS.ProcessEnv = process.env): {
 		hot: boolean;
 		overridden: boolean;
 		pendingRestart: boolean;
+		freq?: string;
+		scene?: string;
 	}[];
 	groups: FlagGroupDef[];
+	sceneGroups: FlagGroupDef[];
 } {
 	refreshManifest(env);
 	const map = pluginStoreApplies(env) ? readOverrideMap(flagsPath(env)) : {};
 	return {
 		groups: FLAG_GROUPS,
+		sceneGroups: FLAG_SCENE_GROUPS,
 		flags: FLAG_DEFS.map((def) => {
 			const lockedBy = lockingFlag(def, env);
 			const current = storedFlagValue(def, env);
@@ -511,6 +525,8 @@ export function listFlags(env: NodeJS.ProcessEnv = process.env): {
 				scope: def.scope ?? "plugin",
 				defaultValue: def.defaultValue,
 				hot: def.hot,
+				...(def.freq ? { freq: def.freq } : {}),
+				...(def.scene ? { scene: def.scene } : {}),
 				overridden: Boolean(map[def.key]),
 				pendingRestart:
 					env === process.env &&

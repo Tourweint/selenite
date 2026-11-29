@@ -83,7 +83,9 @@
 				"TOOL_TIMEOUT_POLICY",
 				"EXECUTOR_PROBE",
 				"EXECUTOR_DOCTOR",
-				"AGENT_PROGRESS_REPORT"
+				"AGENT_PROGRESS_REPORT",
+				"GOAL_MODE",
+				"GOAL_MAX_ROUNDS"
 			]
 		},
 		{
@@ -130,7 +132,13 @@
 				"AGENT_APPEARANCE_WALLPAPER",
 				"EXPORT_BUNDLE",
 				"FILE_BROWSE",
-				"DEV_LAYOUT_INSPECT"
+				"DEV_LAYOUT_INSPECT",
+				"ARCHIVE_AUTO_ENABLED",
+				"ARCHIVE_AUTO_DAYS",
+				"AGENT_COMPACT_ENABLED",
+				"AGENT_COMPACT_TRIGGER_MODE",
+				"AGENT_COMPACT_TRIGGER_PERCENT",
+				"AGENT_COMPACT_TRIGGER_K"
 			]
 		}
 	],
@@ -163,7 +171,9 @@
 			],
 			"offValue": "false",
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "常用",
+			"scene": "scene-persona"
 		},
 		{
 			"key": "AGENT_ATTACHMENTS",
@@ -176,7 +186,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "常用",
+			"scene": "scene-chat"
 		},
 		{
 			"key": "AGENT_EDIT_RESEND",
@@ -189,7 +201,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "常用",
+			"scene": "scene-chat"
 		},
 		{
 			"key": "CURRENT_PROJECT",
@@ -202,7 +216,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-chat"
 		},
 		{
 			"key": "MEMORY_ENABLED",
@@ -216,7 +232,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "常用",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "MEMORY_EXTRACT",
@@ -253,7 +271,9 @@
 			"hot": false,
 			"requires": [
 				"MEMORY_ENABLED"
-			]
+			],
+			"freq": "偶尔",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "MEMORY_EXTERNAL",
@@ -269,7 +289,9 @@
 			"hot": true,
 			"requires": [
 				"MEMORY_ENABLED"
-			]
+			],
+			"freq": "偶尔",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "PERSONA_MEMORY_ENABLED",
@@ -282,7 +304,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "PERSONA_MEMORY_INJECT",
@@ -298,7 +322,9 @@
 			"hot": true,
 			"requires": [
 				"PERSONA_MEMORY_ENABLED"
-			]
+			],
+			"freq": "偶尔",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "PERSONA_EXPORT_ENABLED",
@@ -311,7 +337,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "PERSONA_WRITE_ENABLED",
@@ -324,7 +352,9 @@
 				"false"
 			],
 			"defaultValue": "false",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "MINISTER_DISPATCH_AUTHORITY",
@@ -341,7 +371,9 @@
 			"requires": [
 				"COMPANIONS_ENABLED",
 				"CHANCELLOR_ENABLED"
-			]
+			],
+			"freq": "偶尔",
+			"scene": "scene-dispatch"
 		},
 		{
 			"key": "DEVICE_AUTO_DISPATCH",
@@ -357,7 +389,9 @@
 			"hot": true,
 			"requires": [
 				"CHANCELLOR_ENABLED"
-			]
+			],
+			"freq": "偶尔",
+			"scene": "scene-dispatch"
 		},
 		{
 			"key": "PARTNER_WORK_RECORD",
@@ -374,7 +408,9 @@
 			"requires": [
 				"MEMORY_ENABLED",
 				"COMPANIONS_ENABLED"
-			]
+			],
+			"freq": "偶尔",
+			"scene": "scene-dispatch"
 		},
 		{
 			"key": "SKILLS_ADMIN",
@@ -387,7 +423,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": false
+			"hot": false,
+			"freq": "偶尔",
+			"scene": "scene-skills"
 		},
 		{
 			"key": "ROUTINE_SELF_SERVICE",
@@ -403,7 +441,9 @@
 			"hot": false,
 			"requires": [
 				"COMPANIONS_ENABLED"
-			]
+			],
+			"freq": "偶尔",
+			"scene": "scene-persona"
 		},
 		{
 			"key": "COMPANIONS_ENABLED",
@@ -417,7 +457,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": false
+			"hot": false,
+			"freq": "常用",
+			"scene": "scene-persona"
 		},
 		{
 			"key": "GROUPS_ENABLED",
@@ -433,7 +475,9 @@
 			"hot": false,
 			"requires": [
 				"COMPANIONS_ENABLED"
-			]
+			],
+			"freq": "偶尔",
+			"scene": "scene-persona"
 		},
 		{
 			"key": "CHANCELLOR_ENABLED",
@@ -447,7 +491,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": false
+			"hot": false,
+			"freq": "常用",
+			"scene": "scene-dispatch"
 		},
 		{
 			"key": "CHANCELLOR_DOMAIN_DISPATCH",
@@ -464,7 +510,9 @@
 				"CHANCELLOR_ENABLED"
 			],
 			"defaultValue": "false",
-			"hot": true
+			"hot": true,
+			"freq": "低频",
+			"scene": "scene-dispatch"
 		},
 		{
 			"key": "CHANCELLOR_CLI_STREAM_EVENTS",
@@ -481,7 +529,9 @@
 				"CHANCELLOR_ENABLED"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "低频",
+			"scene": "scene-dispatch"
 		},
 		{
 			"key": "SCHEDULED_TASK_MODEL_RUN",
@@ -497,7 +547,9 @@
 			"hot": true,
 			"requires": [
 				"COMPANIONS_ENABLED"
-			]
+			],
+			"freq": "低频",
+			"scene": "scene-persona"
 		},
 		{
 			"key": "TOOL_PROJECTION",
@@ -510,7 +562,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-skills"
 		},
 		{
 			"key": "TOOL_PROJECTION_WORKER",
@@ -526,7 +580,9 @@
 			"hot": true,
 			"requires": [
 				"TOOL_PROJECTION"
-			]
+			],
+			"freq": "偶尔",
+			"scene": "scene-skills"
 		},
 		{
 			"key": "PARTNER_MEMORY_RECALL",
@@ -542,7 +598,9 @@
 			"hot": true,
 			"requires": [
 				"MEMORY_ENABLED"
-			]
+			],
+			"freq": "常用",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "AGENT_ASK_USER",
@@ -555,7 +613,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": false
+			"hot": false,
+			"freq": "常用",
+			"scene": "scene-chat"
 		},
 		{
 			"key": "CHAT_HARD_DELETE",
@@ -568,7 +628,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-ui"
 		},
 		{
 			"key": "CHAT_STREAM_REVEAL",
@@ -581,7 +643,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "常用",
+			"scene": "scene-chat"
 		},
 		{
 			"key": "TOOL_CHIP_PAGING",
@@ -594,13 +658,15 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-chat"
 		},
 		{
 			"key": "ARCHIVE_AUTO_ENABLED",
 			"label": "自动归档",
 			"summary": "没动静的普通对话与已结束的任务专线到天数自动归档；总管、执事 / 群、置顶与运行中的不动。设置 → 会话 有专属卡。默认开（2026-11-15 用户口径）。",
-			"group": "archive",
+			"group": "ui",
 			"type": "boolean",
 			"values": [
 				"true",
@@ -608,13 +674,15 @@
 			],
 			"surface": "settings",
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-ui"
 		},
 		{
 			"key": "ARCHIVE_AUTO_DAYS",
 			"label": "自动归档天数",
 			"summary": "多少天没动静算旧会话（1–365），默认 30。",
-			"group": "archive",
+			"group": "ui",
 			"type": "number",
 			"values": [],
 			"surface": "settings",
@@ -623,13 +691,15 @@
 			"hot": true,
 			"requires": [
 				"ARCHIVE_AUTO_ENABLED"
-			]
+			],
+			"freq": "偶尔",
+			"scene": "scene-ui"
 		},
 		{
 			"key": "AGENT_COMPACT_ENABLED",
 			"label": "自动压缩",
 			"summary": "上下文快满时自动压缩旧对话；关 = 不自动压。设置 → 会话 有专属卡。默认开，即时生效。",
-			"group": "compaction",
+			"group": "ui",
 			"type": "boolean",
 			"values": [
 				"true",
@@ -637,13 +707,15 @@
 			],
 			"surface": "settings",
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "常用",
+			"scene": "scene-ui"
 		},
 		{
 			"key": "AGENT_COMPACT_TRIGGER_MODE",
 			"label": "压缩触发方式",
 			"summary": "按上下文百分比或按 token 数触发自动压缩。设置 → 会话 有专属卡。",
-			"group": "compaction",
+			"group": "ui",
 			"type": "enum",
 			"values": [
 				"percent",
@@ -664,13 +736,15 @@
 			"hot": true,
 			"requires": [
 				"AGENT_COMPACT_ENABLED"
-			]
+			],
+			"freq": "偶尔",
+			"scene": "scene-ui"
 		},
 		{
 			"key": "AGENT_COMPACT_TRIGGER_PERCENT",
 			"label": "压缩触发百分比",
 			"summary": "上下文用到多少百分比时触发自动压缩（5–95），默认 70。设置 → 会话 有专属卡。",
-			"group": "compaction",
+			"group": "ui",
 			"type": "number",
 			"values": [],
 			"surface": "settings",
@@ -680,13 +754,15 @@
 			"hot": true,
 			"requires": [
 				"AGENT_COMPACT_ENABLED"
-			]
+			],
+			"freq": "偶尔",
+			"scene": "scene-ui"
 		},
 		{
 			"key": "AGENT_COMPACT_TRIGGER_K",
 			"label": "压缩触发 K",
 			"summary": "按 token 数触发时，到多少 K 压一次；留空 = 该档不生效，回落内核默认。设置 → 会话 有专属卡。",
-			"group": "compaction",
+			"group": "ui",
 			"type": "number",
 			"values": [],
 			"surface": "settings",
@@ -695,7 +771,9 @@
 			"hot": true,
 			"requires": [
 				"AGENT_COMPACT_ENABLED"
-			]
+			],
+			"freq": "偶尔",
+			"scene": "scene-ui"
 		},
 		{
 			"key": "SKILLS_INDEX_CLIP",
@@ -708,7 +786,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-skills"
 		},
 		{
 			"key": "MEMORY_INJECT_DEDUPE",
@@ -725,7 +805,9 @@
 			"requires": [
 				"MEMORY_ENABLED",
 				"PARTNER_MEMORY_RECALL"
-			]
+			],
+			"freq": "常用",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "MEMORY_RECALL_KEYWORD_GATE",
@@ -741,7 +823,9 @@
 			"hot": true,
 			"requires": [
 				"MEMORY_ENABLED"
-			]
+			],
+			"freq": "常用",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "MEMORY_RECALL_SKIP_INJECTED",
@@ -757,7 +841,9 @@
 			"hot": true,
 			"requires": [
 				"MEMORY_ENABLED"
-			]
+			],
+			"freq": "常用",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "PARTNER_SIDE_SESSIONS",
@@ -773,7 +859,9 @@
 			"hot": true,
 			"requires": [
 				"COMPANIONS_ENABLED"
-			]
+			],
+			"freq": "偶尔",
+			"scene": "scene-persona"
 		},
 		{
 			"key": "AGENT_FILE_ATTACHMENTS",
@@ -786,7 +874,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-chat"
 		},
 		{
 			"key": "CHAT_PROJECT_LABEL",
@@ -799,7 +889,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-chat"
 		},
 		{
 			"key": "AGENT_STEER_DEFAULT",
@@ -813,7 +905,9 @@
 			],
 			"offValue": "false",
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "常用",
+			"scene": "scene-chat"
 		},
 		{
 			"key": "PROJECT_OUTSIDE_WORKSPACE",
@@ -829,7 +923,9 @@
 				"CURRENT_PROJECT"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-chat"
 		},
 		{
 			"key": "PROJECT_MERGE",
@@ -845,7 +941,9 @@
 				"CURRENT_PROJECT"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-chat"
 		},
 		{
 			"key": "PROJECT_ARCHIVE_CHATS",
@@ -861,7 +959,9 @@
 				"CURRENT_PROJECT"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-chat"
 		},
 		{
 			"key": "AGENT_RECALL_SESSIONS",
@@ -874,7 +974,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "AGENT_SESSIONS_SEARCH",
@@ -887,7 +989,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "MEMORY_NIGHTLY_REVIEW",
@@ -903,7 +1007,9 @@
 				"MEMORY_ENABLED"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "MEMORY_NIGHTLY_SPLIT",
@@ -920,7 +1026,9 @@
 				"MEMORY_SPLIT"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "WORKER_CHAT_ENABLED",
@@ -933,7 +1041,9 @@
 				"false"
 			],
 			"defaultValue": "false",
-			"hot": true
+			"hot": true,
+			"freq": "低频",
+			"scene": "scene-dispatch"
 		},
 		{
 			"key": "WORKER_PERSONA_EDIT",
@@ -946,7 +1056,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-dispatch"
 		},
 		{
 			"key": "WORKER_PERSONA_DISPATCH",
@@ -962,7 +1074,9 @@
 				"CHANCELLOR_ENABLED"
 			],
 			"defaultValue": "true",
-			"hot": false
+			"hot": false,
+			"freq": "偶尔",
+			"scene": "scene-dispatch"
 		},
 		{
 			"key": "WORKER_TOOLS_DISPATCH",
@@ -978,7 +1092,9 @@
 				"CHANCELLOR_ENABLED"
 			],
 			"defaultValue": "true",
-			"hot": false
+			"hot": false,
+			"freq": "偶尔",
+			"scene": "scene-dispatch"
 		},
 		{
 			"key": "PARTNER_PERSONA_MODULES",
@@ -994,7 +1110,9 @@
 				"COMPANIONS_ENABLED"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-persona"
 		},
 		{
 			"key": "PARTNER_CONTRACT",
@@ -1010,7 +1128,9 @@
 				"COMPANIONS_ENABLED"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-persona"
 		},
 		{
 			"key": "PARTNER_DISCIPLINE_EDIT",
@@ -1026,7 +1146,9 @@
 				"COMPANIONS_ENABLED"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-persona"
 		},
 		{
 			"key": "PARTNER_LEARNING_FREQUENCY",
@@ -1059,7 +1181,9 @@
 				"PARTNER_PERSONA_MODULES"
 			],
 			"defaultValue": "weekly",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-persona"
 		},
 		{
 			"key": "PARTNER_GREETING_ENABLED",
@@ -1075,7 +1199,9 @@
 				"COMPANIONS_ENABLED"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-persona"
 		},
 		{
 			"key": "GOAL_MODE",
@@ -1092,7 +1218,9 @@
 			],
 			"defaultValue": "false",
 			"hot": true,
-			"scope": "core"
+			"scope": "core",
+			"freq": "偶尔",
+			"scene": "scene-persona"
 		},
 		{
 			"key": "GOAL_MAX_ROUNDS",
@@ -1107,7 +1235,9 @@
 			"hot": true,
 			"requires": [
 				"GOAL_MODE"
-			]
+			],
+			"freq": "偶尔",
+			"scene": "scene-persona"
 		},
 		{
 			"key": "DEVICE_MATRIX_ENABLED",
@@ -1123,7 +1253,9 @@
 				"CHANCELLOR_ENABLED"
 			],
 			"defaultValue": "false",
-			"hot": true
+			"hot": true,
+			"freq": "低频",
+			"scene": "scene-dispatch"
 		},
 		{
 			"key": "COMPANION_HOME_ENABLED",
@@ -1139,7 +1271,9 @@
 				"COMPANIONS_ENABLED"
 			],
 			"defaultValue": "false",
-			"hot": true
+			"hot": true,
+			"freq": "低频",
+			"scene": "scene-dispatch"
 		},
 		{
 			"key": "EXECUTOR_MODEL_CACHE",
@@ -1155,7 +1289,9 @@
 				"CHANCELLOR_ENABLED"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-dispatch"
 		},
 		{
 			"key": "AGENT_TOOL_POLICY",
@@ -1185,7 +1321,9 @@
 			"offValue": "full",
 			"scope": "core",
 			"defaultValue": "full",
-			"hot": false
+			"hot": false,
+			"freq": "偶尔",
+			"scene": "scene-skills"
 		},
 		{
 			"key": "TOOL_TIMEOUT_POLICY",
@@ -1198,7 +1336,9 @@
 				"false"
 			],
 			"defaultValue": "false",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-skills"
 		},
 		{
 			"key": "CHAT_MAP_ENABLED",
@@ -1211,34 +1351,40 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-ui"
 		},
-			{
-				"key": "CHAT_HTML_CARDS",
-				"label": "回复里的交互卡片",
-				"summary": "助手回复里 ```html 围栏的页面片段渲染成内联沙箱卡，能跑动画与交互；跑在无 same-origin 的 iframe 里，拿不到会话凭据。关 = 退回普通代码块（已挂出的卡刷新后消失）。默认开，下一轮生效。",
-				"group": "ui",
-				"type": "boolean",
-				"values": [
-					"true",
-					"false"
-				],
-				"defaultValue": "true",
-				"hot": true
-			},
-			{
-				"key": "UI_SELECT_MENU",
-				"label": "统一下拉框",
-				"summary": "全站原生下拉换成自绘面板：圆角浮层、主题色选中行 + 右侧对勾，和派活页的模型面板一套语言；关 = 退回浏览器原生下拉。刷新页面生效。",
-				"group": "ui",
-				"type": "boolean",
-				"values": [
-					"true",
-					"false"
-				],
-				"defaultValue": "true",
-				"hot": true
-			},
+		{
+			"key": "CHAT_HTML_CARDS",
+			"label": "回复里的交互卡片",
+			"summary": "助手回复里 ```html 围栏的页面片段渲染成内联沙箱卡，能跑动画与交互；跑在无 same-origin 的 iframe 里，拿不到会话凭据。关 = 退回普通代码块（已挂出的卡刷新后消失）。默认开，下一轮生效。",
+			"group": "ui",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"defaultValue": "true",
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-chat"
+		},
+		{
+			"key": "UI_SELECT_MENU",
+			"label": "统一下拉框",
+			"summary": "全站原生下拉换成自绘面板：圆角浮层、主题色选中行 + 右侧对勾，和派活页的模型面板一套语言；关 = 退回浏览器原生下拉。刷新页面生效。",
+			"group": "ui",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"defaultValue": "true",
+			"hot": true,
+			"freq": "常用",
+			"scene": "scene-chat"
+		},
 		{
 			"key": "TOOL_USAGE",
 			"label": "工具调用记账",
@@ -1250,7 +1396,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-skills"
 		},
 		{
 			"key": "CHAT_CONTEXT_INSPECT",
@@ -1263,7 +1411,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-chat"
 		},
 		{
 			"key": "CHAT_CACHE_STATS",
@@ -1279,7 +1429,9 @@
 			"hot": true,
 			"requires": [
 				"CHAT_CONTEXT_INSPECT"
-			]
+			],
+			"freq": "偶尔",
+			"scene": "scene-chat"
 		},
 		{
 			"key": "CHAT_CONTEXT_LOOKUP",
@@ -1292,7 +1444,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-chat"
 		},
 		{
 			"key": "AGENT_APPEARANCE_WALLPAPER",
@@ -1305,7 +1459,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": false
+			"hot": false,
+			"freq": "常用",
+			"scene": "scene-ui"
 		},
 		{
 			"key": "SKILL_ADVICE",
@@ -1321,7 +1477,9 @@
 			"hot": false,
 			"requires": [
 				"SKILLS_ADMIN"
-			]
+			],
+			"freq": "偶尔",
+			"scene": "scene-skills"
 		},
 		{
 			"key": "SKILL_USAGE",
@@ -1334,7 +1492,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-skills"
 		},
 		{
 			"key": "CHAT_BRANCH_ENABLED",
@@ -1347,7 +1507,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-chat"
 		},
 		{
 			"key": "CHAT_EXPORT_HANDOFF",
@@ -1360,7 +1522,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-chat"
 		},
 		{
 			"key": "EXPORT_BUNDLE",
@@ -1373,7 +1537,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "低频",
+			"scene": "scene-chat"
 		},
 		{
 			"key": "FILE_BROWSE",
@@ -1386,7 +1552,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-ui"
 		},
 		{
 			"key": "MEMORY_PROACTIVE",
@@ -1403,7 +1571,9 @@
 				"PARTNER_MEMORY_RECALL"
 			],
 			"defaultValue": "false",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "MEMORY_SPLIT",
@@ -1419,7 +1589,9 @@
 				"MEMORY_ENABLED"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "MEMORY_IMPORT",
@@ -1435,7 +1607,9 @@
 				"MEMORY_ENABLED"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "MEMORY_IMPORT_SOURCES",
@@ -1452,7 +1626,9 @@
 				"MEMORY_IMPORT"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "AGENT_VERIFIED_ANSWER",
@@ -1469,7 +1645,9 @@
 				"AGENT_ASK_USER"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "REMINDER_DISTILL_ENABLED",
@@ -1482,7 +1660,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": false
+			"hot": false,
+			"freq": "偶尔",
+			"scene": "scene-memory"
 		},
 		{
 			"key": "EXECUTOR_PROBE",
@@ -1498,7 +1678,9 @@
 				"CHANCELLOR_ENABLED"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-dispatch"
 		},
 		{
 			"key": "EXECUTOR_DOCTOR",
@@ -1511,7 +1693,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-dispatch"
 		},
 		{
 			"key": "AGENT_PROGRESS_REPORT",
@@ -1524,7 +1708,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-dispatch"
 		},
 		{
 			"key": "SKILL_STATE",
@@ -1537,7 +1723,9 @@
 				"false"
 			],
 			"defaultValue": "true",
-			"hot": true
+			"hot": true,
+			"freq": "常用",
+			"scene": "scene-skills"
 		},
 		{
 			"key": "USER_PROFILE_ENABLED",
@@ -1549,9 +1737,11 @@
 				"true",
 				"false"
 			],
-				"defaultValue": "true",
-				"hot": true
-			},
+			"defaultValue": "true",
+			"hot": true,
+			"freq": "常用",
+			"scene": "scene-chat"
+		},
 		{
 			"key": "DEV_LAYOUT_INSPECT",
 			"label": "布局调试描边",
@@ -1563,7 +1753,145 @@
 				"false"
 			],
 			"defaultValue": "false",
-			"hot": true
+			"hot": true,
+			"freq": "低频",
+			"scene": "scene-ui"
 		}
-		]
-	}
+	],
+	"sceneGroups": [
+		{
+			"id": "scene-chat",
+			"title": "聊天怎么聊",
+			"desc": "",
+			"keys": [
+				"AGENT_ATTACHMENTS",
+				"AGENT_EDIT_RESEND",
+				"CURRENT_PROJECT",
+				"AGENT_ASK_USER",
+				"AGENT_FILE_ATTACHMENTS",
+				"CHAT_PROJECT_LABEL",
+				"AGENT_STEER_DEFAULT",
+				"PROJECT_OUTSIDE_WORKSPACE",
+				"PROJECT_MERGE",
+				"PROJECT_ARCHIVE_CHATS",
+				"CHAT_BRANCH_ENABLED",
+				"CHAT_EXPORT_HANDOFF",
+				"USER_PROFILE_ENABLED",
+				"CHAT_STREAM_REVEAL",
+				"TOOL_CHIP_PAGING",
+				"CHAT_CONTEXT_INSPECT",
+				"CHAT_CACHE_STATS",
+				"CHAT_CONTEXT_LOOKUP",
+				"CHAT_HTML_CARDS",
+				"UI_SELECT_MENU",
+				"EXPORT_BUNDLE"
+			]
+		},
+		{
+			"id": "scene-memory",
+			"title": "记忆怎么记",
+			"desc": "",
+			"keys": [
+				"MEMORY_ENABLED",
+				"MEMORY_EXTRACT",
+				"MEMORY_EXTERNAL",
+				"MEMORY_INJECT_DEDUPE",
+				"MEMORY_RECALL_KEYWORD_GATE",
+				"MEMORY_RECALL_SKIP_INJECTED",
+				"PARTNER_MEMORY_RECALL",
+				"AGENT_RECALL_SESSIONS",
+				"AGENT_SESSIONS_SEARCH",
+				"MEMORY_NIGHTLY_REVIEW",
+				"MEMORY_NIGHTLY_SPLIT",
+				"MEMORY_PROACTIVE",
+				"MEMORY_SPLIT",
+				"MEMORY_IMPORT",
+				"MEMORY_IMPORT_SOURCES",
+				"AGENT_VERIFIED_ANSWER",
+				"REMINDER_DISTILL_ENABLED",
+				"PERSONA_MEMORY_ENABLED",
+				"PERSONA_MEMORY_INJECT",
+				"PERSONA_EXPORT_ENABLED",
+				"PERSONA_WRITE_ENABLED"
+			]
+		},
+		{
+			"id": "scene-dispatch",
+			"title": "活怎么派",
+			"desc": "",
+			"keys": [
+				"CHANCELLOR_ENABLED",
+				"CHANCELLOR_DOMAIN_DISPATCH",
+				"CHANCELLOR_CLI_STREAM_EVENTS",
+				"MINISTER_DISPATCH_AUTHORITY",
+				"DEVICE_AUTO_DISPATCH",
+				"DEVICE_MATRIX_ENABLED",
+				"COMPANION_HOME_ENABLED",
+				"EXECUTOR_MODEL_CACHE",
+				"EXECUTOR_PROBE",
+				"EXECUTOR_DOCTOR",
+				"AGENT_PROGRESS_REPORT",
+				"WORKER_CHAT_ENABLED",
+				"WORKER_PERSONA_EDIT",
+				"WORKER_PERSONA_DISPATCH",
+				"WORKER_TOOLS_DISPATCH",
+				"PARTNER_WORK_RECORD"
+			]
+		},
+		{
+			"id": "scene-persona",
+			"title": "助手什么样",
+			"desc": "",
+			"keys": [
+				"AUTONOMY_ENABLED",
+				"SCHEDULED_TASK_MODEL_RUN",
+				"ROUTINE_SELF_SERVICE",
+				"COMPANIONS_ENABLED",
+				"GROUPS_ENABLED",
+				"PARTNER_SIDE_SESSIONS",
+				"PARTNER_PERSONA_MODULES",
+				"PARTNER_CONTRACT",
+				"PARTNER_DISCIPLINE_EDIT",
+				"PARTNER_LEARNING_FREQUENCY",
+				"PARTNER_GREETING_ENABLED",
+				"GOAL_MODE",
+				"GOAL_MAX_ROUNDS"
+			]
+		},
+		{
+			"id": "scene-ui",
+			"title": "界面与归档",
+			"desc": "",
+			"keys": [
+				"CHAT_HARD_DELETE",
+				"CHAT_MAP_ENABLED",
+				"AGENT_APPEARANCE_WALLPAPER",
+				"FILE_BROWSE",
+				"DEV_LAYOUT_INSPECT",
+				"ARCHIVE_AUTO_ENABLED",
+				"ARCHIVE_AUTO_DAYS",
+				"AGENT_COMPACT_ENABLED",
+				"AGENT_COMPACT_TRIGGER_MODE",
+				"AGENT_COMPACT_TRIGGER_PERCENT",
+				"AGENT_COMPACT_TRIGGER_K"
+			]
+		},
+		{
+			"id": "scene-skills",
+			"title": "技能与工具",
+			"desc": "",
+			"keys": [
+				"AGENT_TOOL_POLICY",
+				"TOOL_TIMEOUT_POLICY",
+				"SKILLS_ADMIN",
+				"SKILLS_INDEX_CLIP",
+				"SKILL_ADVICE",
+				"SKILL_USAGE",
+				"SKILL_STATE",
+				"TOOL_PROJECTION",
+				"TOOL_PROJECTION_WORKER",
+				"TOOL_USAGE"
+			]
+		}
+	]
+}

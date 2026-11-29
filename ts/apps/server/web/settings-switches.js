@@ -10,6 +10,7 @@
  * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
  */
 
+import { chevSvg } from "./icons.js";
 import { attr, esc } from "./markdown.js";
 import {
   pluginSettingsButtonMarkup,
@@ -49,6 +50,7 @@ async function loadFlagsSettings() {
       card,
       Array.isArray(data.flags) ? data.flags : [],
       Array.isArray(data.groups) ? data.groups : [],
+      Array.isArray(data.sceneGroups) ? data.sceneGroups : [],
     );
     // 界面显隐注册表（2026-11-25）：renderFlagRows 刚把整份行写进 state.flagsCache，
     // 这里就着同一份缓存把注册表重铺一次（不再发第二次请求）。
@@ -251,19 +253,117 @@ function flagStorageText(flag) {
   return "默认";
 }
 
-/* ── 依赖（2026-11-25 晚卡片 v2.1）────────────────────────────
- * 卡面不再铺 chips：前置 / 被依赖的明细、每项开没开，全部收进详情弹层（点卡就开）。
- * 卡面只留两件能一眼用上的事：
- * - 状态徽标「被父关」= 有前置没开（服务端 lockedBy，不自己推）；
- * - 有子插件的卡在卡尾写「被 N 项依赖」——关它之前值得知道会连带多少。
- * 这样 12 个子项的总闸也不会把卡撑成一面墙，所有卡等高后卡尾自然对齐。 */
-function flagChildrenNote(children) {
-  if (!Array.isArray(children) || !children.length) return "";
-  const names = children.map((key) => flagParentLabel(key)).join("、");
-  return `<span class="flag-dep-count" data-tip="${attr(names)}">被 ${children.length} 项依赖</span>`;
+/* ── 左清单右详情（2026-11-28 版E2 落地）──────────────────────
+ * 左列：搜索 + 功能 / 频率 / 场景 / 生效 / 类型五维度切换 + 可收起分组 + 行（名字 + 开关 / 档位短标签）。
+ * 右列：点行就地显示全部详情，不开弹层；只有「打开这些前置」与确认类动作仍用弹层。
+ * 维度与各维度组收起存 localStorage；查询串仍只在本次页面内存里，不持久化。
+ * 组说明只进悬停 data-tip（全站 hover-tip 小黑卡），不上卡面。 */
+const FLAG_DIM_KEY = "lifediary.flagsDim";
+const FLAG_COLLAPSE_KEY = "lifediary.flagsCollapsed";
+const FLAG_DIM_VALUES = ["func", "freq", "scene", "hot", "type"];
+const FLAG_COLLAPSE_DIMS = ["func", "freq", "scene", "hot", "type", "special"];
+const FLAG_FREQ_GROUPS = [
+  { key: "freq-common", title: "常用", desc: "平时最常动", freq: "常用" },
+  { key: "freq-sometimes", title: "偶尔", desc: "想调时才来", freq: "偶尔" },
+  { key: "freq-rare", title: "低频", desc: "很少碰的边角", freq: "低频" },
+];
+/** 生效维度：按清单的 hot 分——即时生效 / 要重启。 */
+const FLAG_HOT_GROUPS = [
+  { key: "hot-now", title: "即时生效", desc: "改完刷新页面就生效", hot: true },
+  { key: "hot-restart", title: "要重启", desc: "改完要重启服务端才生效", hot: false },
+];
+/** 类型维度：按清单的 type 分；没有项的组不画。 */
+const FLAG_TYPE_GROUPS = [
+  { key: "type-switch", title: "开关", desc: "一拨就开或关", type: "boolean" },
+  { key: "type-mode", title: "多档", desc: "在几个档位里选一个", type: "enum" },
+  { key: "type-number", title: "数值", desc: "填一个数字，按数值生效", type: "number" },
+];
+
+function readStored(value, fallback) {
+  try {
+    return localStorage.getItem(value) ?? fallback;
+  } catch {
+    return fallback;
+  }
 }
 
-/* ── 依赖 chips（2026-11-25 卡片 v2.1，只在详情弹层用）────────────
+function writeStored(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* 隐私模式 / 存储满：本次页面内照常工作，只是不记住。 */
+  }
+}
+
+let flagDim = FLAG_DIM_VALUES.includes(readStored(FLAG_DIM_KEY, "func")) ? readStored(FLAG_DIM_KEY, "func") : "func";
+
+function readFlagCollapsed() {
+  const empty = Object.fromEntries(FLAG_COLLAPSE_DIMS.map((dim) => [dim, {}]));
+  try {
+    const parsed = JSON.parse(readStored(FLAG_COLLAPSE_KEY, "{}"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return empty;
+    for (const dim of FLAG_COLLAPSE_DIMS) {
+      if (parsed[dim] && typeof parsed[dim] === "object" && !Array.isArray(parsed[dim])) {
+        empty[dim] = { ...parsed[dim] };
+      }
+    }
+  } catch {
+    /* 坏 JSON 当没存过，别让一次手改 localStorage 把页面打空。 */
+  }
+  return empty;
+}
+
+const flagCollapsed = readFlagCollapsed();
+
+function saveFlagDim() {
+  writeStored(FLAG_DIM_KEY, flagDim);
+}
+
+function saveFlagCollapsed() {
+  writeStored(FLAG_COLLAPSE_KEY, JSON.stringify(flagCollapsed));
+}
+
+function setFlagCollapsed(dim, groupKey, collapsed) {
+  if (!flagCollapsed[dim] || !groupKey) return;
+  // 展开也落一个 false：缺省值是「收起」，只删键会让下一次重画又收回去。
+  flagCollapsed[dim][groupKey] = collapsed === true;
+  saveFlagCollapsed();
+}
+
+/** 首次进页 / 清空存储后所有组默认收起；localStorage 里记过什么就以什么为准。 */
+function groupCollapsed(dim, groupKey) {
+  const stored = flagCollapsed[dim]?.[groupKey];
+  return typeof stored === "boolean" ? stored : true;
+}
+
+/** 本次选中项：重画 / 父开关回读后保持；没有就落到清单第一项。 */
+let selectedFlagKey = "";
+
+/** 本轮渲染的分组定义：功能组来自 groups，场景组来自 sceneGroups。 */
+let flagGroupDefs = [];
+let flagSceneGroupDefs = [];
+
+function visibleFlags() {
+  if (!(state.flagsCache instanceof Map)) return [];
+  return [...state.flagsCache.values()].filter((flag) => flag && flag.surface !== "settings");
+}
+
+/** 功能维度下这个 key 属于哪组（含「其他」兜底）；jumpToFlag 用它展开。 */
+function functionGroupOf(key) {
+  for (const group of flagGroupDefs) {
+    if (Array.isArray(group.keys) && group.keys.includes(key)) return { key: group.id, title: group.title };
+  }
+  return { key: "other", title: "其他" };
+}
+
+function sceneGroupOf(key) {
+  const flag = flagByKey(key);
+  const scene = String(flag?.scene || "");
+  if (!scene) return { key: "other", title: "其他" };
+  return flagSceneGroupDefs.find((group) => group.id === scene) || { key: "other", title: "其他" };
+}
+
+/* ── 依赖 chips（2026-11-25 卡片 v2.1，只在右栏详情用）────────────
  * 「前置」= 自己的 requires；「被依赖」= requires 里带自己的那些插件（renderFlagRows 现算）。
  * 名字与开 / 关从 state.flagsCache 取；不认识的 key 原样显示 key、不能点。
  * 圆点三态：开（--ok）/ 关（灰）/ 被锁（--warn）；锁住自己的那个父插件整枚 chip 用警示色。 */
@@ -302,50 +402,170 @@ function flagDetailDepsMarkup(flag, children) {
       `<span class="flag-deps-group"><span class="flag-deps-label">被依赖</span>${children.map((key) => flagChipMarkup(key, "child", false)).join("")}</span>`,
     );
   }
-  return groups.length ? `<div class="flag-detail-deps">${groups.join("")}</div>` : "";
+  return groups.length ? `<div class="flag-inline-deps">${groups.join("")}</div>` : "";
 }
 
-/** 点 chip：滚到对应卡并闪一下边。目标被搜索过滤掉时先清空搜索再滚（不清就滚不到一张看不见的卡）。 */
+/** 点依赖 chip：切到「功能」维度、展开它所在组、选中该行并滚过去。
+ *  目标被搜索过滤掉时先清空搜索（不清就滚不到一张看不见的行）。 */
 function jumpToFlag(key) {
   const card = document.getElementById("flags-card");
-  if (!card) return;
-  const target = card.querySelector(`[data-flag-detail="${key}"]`)?.closest(".flag-item");
-  if (!target) return;
-  const section = target.closest("section.flag-section");
-  if (target.hidden || section?.hidden) {
+  if (!card || !flagByKey(key)) return;
+  flagDim = "func";
+  saveFlagDim();
+  if (flagQuery) {
     flagQuery = "";
     const search = card.querySelector("#flags-search");
     if (search) search.value = "";
-    applyFlagFilter(card);
   }
-  target.scrollIntoView?.({ block: "center", behavior: "smooth" });
-  target.classList.add("is-flash-hit");
-  window.setTimeout(() => {
-    if (target.isConnected) target.classList.remove("is-flash-hit");
-  }, 1800);
+  const group = functionGroupOf(key);
+  if (group) setFlagCollapsed("func", group.key, false);
+  syncFlagDimButtons(card);
+  paintFlagList(card, { resetScroll: true });
+  selectFlag(card, key, { scroll: true });
 }
 
-/** 一张卡（2026-11-25 晚卡片 v2.1）：头部（名 + 状态徽标，靠右）+ 说明全文 + 卡尾（设置 / 被依赖计数 / 控件）。
- *  KEY、分组、类型 / 当前 / 默认 / 生效 / 存储、前置与被依赖明细都不在卡面——全在点卡打开的详情弹层里。
- *  同排卡等高、卡尾贴底（.flag-grid 的 align-items:stretch），卡面不铺会换行的文字，卡尾控件自然对齐。 */
-function flagCardMarkup(flag, children) {
+/** 清单行尾的档位短标签（只有非开关型才用）：数字显示值，纯档位显示当前档名。
+ *  被父关时不再假装一个档位，直接写「被父关」。 */
+function flagRowPillText(flag) {
+  if (flag.alwaysOn) return "常开";
+  if (flag.lockedBy) return "被父关";
+  if (isNumberFlag(flag)) {
+    return String(flag.effectiveValue ?? flag.value ?? "") || String(flag.defaultValue ?? "") || "未设";
+  }
+  return flagValueText(flag, String(flag.effectiveValue ?? flag.value ?? ""));
+}
+
+/** 行尾：布尔 / 带关档的多档画开关（关掉了也还是开关）；数字与纯档位画一枚短标签。
+ *  行本身可点开详情，开关只负责拨值，不触发选中。 */
+function flagRowTailMarkup(flag) {
   const label = flag.label || flag.key;
   const locked = Boolean(flag.lockedBy);
-  const alwaysOn = Boolean(flag.alwaysOn);
-  // 卡内设置（2026-11-25）：登记在 plugin-settings.js 的插件才有「设置」按钮，放在卡尾最左。
-  const settingsButton = alwaysOn ? "" : pluginSettingsButtonMarkup(flag.key);
-  return `<div class="card flag-item${locked ? " is-locked" : ""}${flag.scope === "core" ? " is-core" : ""}${alwaysOn ? " is-always" : ""}${settingsButton ? " has-settings" : ""}">
-    <button class="flag-item-main" type="button" data-flag-detail="${attr(flag.key)}" aria-haspopup="dialog" aria-label="查看「${attr(label)}」说明">
-      <span class="flag-item-head">
-        <span class="flag-item-name">${esc(label)}</span>
-        ${flagBadges(flag)}
-        <span class="flag-item-more" aria-hidden="true">›</span>
-      </span>
-      <span class="flag-item-brief">${esc(flag.summary || "")}</span>
-    </button>
-    <div class="flag-item-foot">${settingsButton}${alwaysOn ? '<span class="flag-always">常开 · 无开关</span>' : `${flagChildrenNote(children)}${flagControlMarkup(flag)}`}</div>
-    ${settingsButton ? pluginSettingsPanelMarkup(flag.key) : ""}
+  const choices = Array.isArray(flag.choices) ? flag.choices : [];
+  if (flag.alwaysOn) return `<span class="flag-list-pill is-always">常开</span>`;
+  if (isNumberFlag(flag) || (choices.length && !flagOffChoice(flag))) {
+    return `<span class="flag-list-pill${locked ? " is-locked" : ""}" data-flag-row-pill="${attr(flag.key)}">${esc(flagRowPillText(flag))}</span>`;
+  }
+  const on = !locked && !flagIsOff(flag, String(flag.effectiveValue ?? flag.value ?? ""));
+  return switchMarkup(on, {
+    label,
+    attrs: `data-flag-switch="${attr(flag.key)}"${locked ? ' disabled aria-disabled="true"' : ""}`,
+  });
+}
+
+function flagRowMarkup(flag) {
+  const label = flag.label || flag.key;
+  const selected = flag.key === selectedFlagKey;
+  return `<div class="flag-list-row${selected ? " is-selected" : ""}${flag.lockedBy ? " is-locked" : ""}" data-flag-row="${attr(flag.key)}" role="button" tabindex="0" aria-pressed="${selected}">
+    <span class="flag-list-name" title="${attr(label)}">${esc(label)}</span>
+    ${flagRowTailMarkup(flag)}
   </div>`;
+}
+
+function flagGroupMarkup(group) {
+  const collapsed = !flagQuery.trim() && groupCollapsed(group.collapsedDim, group.key);
+  return `<section class="flag-list-group" data-flag-group="${attr(group.key)}" data-flag-group-dim="${attr(group.collapsedDim)}">
+    <button class="flag-list-head" type="button" data-flag-group-toggle="${attr(group.key)}" data-flag-group-dim="${attr(group.collapsedDim)}" aria-expanded="${!collapsed}"${group.desc ? ` data-tip="${attr(group.desc)}"` : ""}>
+      ${chevSvg("chev flag-list-chev")}
+      <span class="flag-list-title">${esc(group.title)}</span>
+    </button>
+    <div class="flag-list-body${collapsed ? " is-collapsed" : ""}">
+      <div class="flag-list-inner">${group.items.map(flagRowMarkup).join("")}</div>
+    </div>
+  </section>`;
+}
+
+/** 当前维度下的分组。功能 / 场景按清单 keys 顺序；频率按三档归并（清单顺序）；
+ *  生效按 hot、类型按 type（空组不画）。
+ *  「始终开启」是特殊组（常开卡，不参与切换但可收起），五个维度下都挂在组尾。 */
+function flagGroupsModel() {
+  const flags = visibleFlags();
+  const byKey = new Map(flags.map((flag) => [flag.key, flag]));
+  const groups = [];
+  if (flagDim === "freq") {
+    for (const def of FLAG_FREQ_GROUPS) {
+      const items = flags.filter((flag) => String(flag.freq || "") === def.freq);
+      groups.push({ key: def.key, title: def.title, desc: def.desc, items, collapsedDim: "freq" });
+    }
+    const known = new Set(FLAG_FREQ_GROUPS.map((def) => def.freq));
+    const rest = flags.filter((flag) => !known.has(String(flag.freq || "")));
+    if (rest.length) groups.push({ key: "other", title: "其他", desc: "清单还没标频率的项。", items: rest, collapsedDim: "freq" });
+  } else if (flagDim === "scene") {
+    const seen = new Set();
+    for (const def of flagSceneGroupDefs) {
+      const items = (Array.isArray(def.keys) ? def.keys : []).map((key) => byKey.get(key)).filter(Boolean);
+      for (const key of Array.isArray(def.keys) ? def.keys : []) seen.add(key);
+      if (items.length) groups.push({ key: def.id, title: def.title, desc: def.desc, items, collapsedDim: "scene" });
+    }
+    const rest = flags.filter((flag) => !seen.has(flag.key));
+    if (rest.length) groups.push({ key: "other", title: "其他", desc: "还没归场景的开关。", items: rest, collapsedDim: "scene" });
+  } else if (flagDim === "hot") {
+    for (const def of FLAG_HOT_GROUPS) {
+      const items = flags.filter((flag) => (flag.hot === true) === def.hot);
+      if (items.length) groups.push({ key: def.key, title: def.title, desc: def.desc, items, collapsedDim: "hot" });
+    }
+  } else if (flagDim === "type") {
+    for (const def of FLAG_TYPE_GROUPS) {
+      const items = flags.filter((flag) => String(flag.type || "boolean") === def.type);
+      // 某组 0 项就整组不画（不出现空组头）。
+      if (items.length) groups.push({ key: def.key, title: def.title, desc: def.desc, items, collapsedDim: "type" });
+    }
+  } else {
+    const seen = new Set();
+    for (const def of flagGroupDefs) {
+      const items = (Array.isArray(def.keys) ? def.keys : []).map((key) => byKey.get(key)).filter(Boolean);
+      for (const key of Array.isArray(def.keys) ? def.keys : []) seen.add(key);
+      if (items.length) groups.push({ key: def.id, title: def.title, desc: def.desc, items, collapsedDim: "func" });
+    }
+    const rest = flags.filter((flag) => !seen.has(flag.key));
+    if (rest.length) groups.push({ key: "other", title: "其他", desc: "还没归组的开关；先按原样列出来，等下次整理。", items: rest, collapsedDim: "func" });
+  }
+  groups.push({
+    key: "always",
+    title: "始终开启",
+    desc: "不是开关，是固定行为；只解释它是什么、为什么不给关。",
+    items: ALWAYS_ON_PLUGINS,
+    collapsedDim: "special",
+  });
+  return groups;
+}
+
+function paintFlagList(card, { resetScroll = false } = {}) {
+  const list = card.querySelector("[data-flag-list]");
+  const scroll = card.querySelector(".flag-list-scroll");
+  if (!list) return;
+  const keepTop = scroll ? scroll.scrollTop : 0;
+  list.innerHTML = flagGroupsModel().map(flagGroupMarkup).join("");
+  if (scroll) scroll.scrollTop = resetScroll ? 0 : keepTop;
+  wireFlagControls(card);
+  applyFlagFilter(card);
+}
+
+function syncFlagDimButtons(card) {
+  const seg = card.querySelector("[data-flag-dim]");
+  if (!seg) return;
+  for (const button of seg.querySelectorAll("button")) {
+    button.setAttribute("aria-checked", String(button.dataset.flagDimValue === flagDim));
+  }
+  syncSegmented(seg);
+}
+
+function selectFlag(card, key, { scroll = false } = {}) {
+  if (!flagByKey(key)) return;
+  selectedFlagKey = key;
+  for (const row of card.querySelectorAll("[data-flag-row]")) {
+    const selected = row.dataset.flagRow === key;
+    row.classList.toggle("is-selected", selected);
+    row.setAttribute("aria-pressed", String(selected));
+  }
+  paintFlagDetail(card);
+  if (!scroll) return;
+  const row = card.querySelector(`[data-flag-row="${key}"]`);
+  if (!row) return;
+  row.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  row.classList.add("is-flash-hit");
+  window.setTimeout(() => {
+    if (row.isConnected) row.classList.remove("is-flash-hit");
+  }, 1800);
 }
 
 /** 一张卡的控件（2026-11-18 四版）：开关固定在右下角，档位往左放。
@@ -404,9 +624,10 @@ function flagControlMarkup(flag) {
   });
 }
 
-/** 点卡弹层：全文 + 状态徽标 + 当前 / 默认 / 生效方式 / 存储 / 前置与被依赖（chips） + 同一套控件。
- *  卡面上不展示的 KEY 与依赖明细都在这里；纯档位插件（没有关档）写明「没有单独开关、由谁控制」，不硬造假开关。 */
-function openFlagDetail(flag) {
+/** 右栏详情：原弹层的全部信息就地重排（不开弹层）。
+ *  tags / summary / 当前·默认·生效·存储·标识 / 前置与被依赖 chips / 控件 / 调参落点 / 说明。
+ *  纯档位插件（没有关档）写明「没有单独开关、由谁控制」，不硬造假开关。 */
+function flagDetailMarkup(flag) {
   const alwaysOn = Boolean(flag.alwaysOn);
   const locked = Boolean(flag.lockedBy);
   const label = flag.label || flag.key;
@@ -416,8 +637,9 @@ function openFlagDetail(flag) {
   const modeOnly = !alwaysOn && choices.length > 0 && !offChoice;
   const parents = Array.isArray(flag.requires) ? flag.requires : [];
   const parentText = parents.map((key) => flagParentLabel(key)).join("、");
-  // 被依赖：插件页上 requires 带自己的那些卡（会话页的 6 项不上插件页，不列）。
   const childKeys = flagChildrenKeys(flag.key);
+  const group = alwaysOn ? { title: "始终开启" } : functionGroupOf(flag.key);
+  const crumb = [flag.freq, group.title].filter(Boolean).map(esc).join(" · ");
   const rows = [
     ["当前", flagCurrentText(flag)],
     ["默认", alwaysOn ? "常开" : flagValueText(flag, flag.defaultValue)],
@@ -434,8 +656,6 @@ function openFlagDetail(flag) {
       ? `这是档位选择，没有单独的「关」：功能本身随「${parentText}」关闭。`
       : "这是档位选择，没有单独的「关」：它决定的是做法，不是这个功能开不开。";
   } else if (offChoice) {
-    // offValue 可能指向某个既有档（内部质检的 qoder、工具权限的 full）：这时「关」不是功能停，
-    // 而是换到那一档；只有标签是「关」的才是真正关停。
     note =
       String(offChoice.label) === "关"
         ? "开关决定这个插件开不开；打开后可以在下面选档位。"
@@ -451,51 +671,60 @@ function openFlagDetail(flag) {
         : "档位"
       : "开关";
   const detailTags = flagBadges(flag);
-  let modalBody = null;
-  openModal(label, (body) => {
-    modalBody = body;
-    body.innerHTML = `<div class="flag-detail">
-      ${detailTags ? `<div class="flag-detail-tags">${detailTags}</div>` : ""}
-      <p class="flag-detail-summary">${esc(flag.summary || "")}</p>
-      <div class="flag-detail-meta">
-        ${rows.map(([name, value], index) => `<div class="flag-detail-row"><span class="flag-detail-label">${esc(name)}</span><span class="flag-detail-value"${index === 0 && !alwaysOn ? ` data-flag-current="${attr(flag.key)}"` : ""}>${esc(value)}</span></div>`).join("")}
+  const settingsButton = alwaysOn ? "" : pluginSettingsButtonMarkup(flag.key);
+  const settingsPanel = settingsButton ? pluginSettingsPanelMarkup(flag.key) : "";
+  const landing = alwaysOn
+    ? ""
+    : `<div class="flag-inline-landing">
+        <span class="flag-inline-label">调参落点</span>
+        <span class="flag-inline-landing-body">${settingsButton || '<span class="flag-inline-muted">仅本页</span>'}</span>
       </div>
-      ${depsBlock}
-      ${alwaysOn ? "" : `<div class="flag-detail-control"><span class="flag-detail-label">${esc(controlLabel)}</span>${flagControlMarkup(flag)}</div>`}
-      ${flag.key === "TOOL_TIMEOUT_POLICY" ? `<div class="flag-detail-tool-policy" data-tool-policy-inline></div>` : ""}
-      ${note ? `<p class="flag-detail-note">${esc(note)}</p>` : ""}
+      ${settingsPanel}`;
+  const inlinePolicy =
+    !alwaysOn && flag.key === "TOOL_TIMEOUT_POLICY" && !settingsButton
+      ? '<div class="flag-inline-tool-policy" data-tool-policy-inline></div>'
+      : "";
+  return `<div class="flag-detail-pane-inner" data-flag-detail-key="${attr(flag.key)}">
+    <div class="flag-inline-crumb"><span class="flag-inline-dot" aria-hidden="true"></span>${crumb}</div>
+    <div class="flag-inline-head">
+      <h2 class="flag-inline-name">${esc(label)}</h2>
+      ${detailTags}
     </div>
-    <div class="modal-actions">${
-      locked && cascadeAvailable !== false
-        ? '<button class="btn-primary" type="button" data-flag-enable-plan>打开这些前置</button>'
-        : ""
-    }<button class="ghost" type="button" data-flag-close>关闭</button></div>`;
-    body.querySelector("[data-flag-close]")?.addEventListener("click", closeModal);
-    body.querySelector("[data-flag-enable-plan]")?.addEventListener("click", () => void openEnablePlan(flag.key));
-    // 依赖 chips（2026-11-25 晚）：点一下先关弹层，再滚到那张卡并闪边。
-    for (const chip of body.querySelectorAll("[data-flag-jump]")) {
-      chip.addEventListener("click", () => {
-        const targetKey = chip.dataset.flagJump || "";
-        closeModal();
-        window.setTimeout(() => jumpToFlag(targetKey), 0);
-      });
-    }
-    // 还没探测过级联层：先按「在」把按钮画出来，policy 回话说关就当场摘掉。
-    if (locked && cascadeAvailable === null) {
-      void ensureCascadeAvailable().then((ok) => {
-        if (!ok) body.querySelector("[data-flag-enable-plan]")?.remove();
-      });
-    }
-    if (!alwaysOn) wireFlagControls(body);
-    // 工具异常处理：浮层里直接列出可调工具（同一个弹层入口；master 关时是一行提示）。
-    const inlinePolicy = body.querySelector("[data-tool-policy-inline]");
-    if (inlinePolicy) void renderInlinePolicyPanel(inlinePolicy);
-  });
-  // 档位弹层里第一个获得焦点的分段按钮会被焦点环画成"像已选中"；锁态下禁用的拨杆也接不住焦点。
-  // 有多个开档的分段弹层、以及这两种情况，把初始焦点放到关闭，让当前值的唯一视觉标记仍是控件本身。
-  if ((modeOnly || locked || onChoices.length > 1) && modalBody) {
-    modalBody.querySelector("[data-flag-close]")?.focus();
+    <p class="flag-inline-summary">${esc(flag.summary || "")}</p>
+    <div class="flag-inline-meta">
+      ${rows.map(([name, value], index) => `<div class="flag-inline-row"><span class="flag-inline-label">${esc(name)}</span><span class="flag-inline-value"${index === 0 && !alwaysOn ? ` data-flag-current="${attr(flag.key)}"` : ""}>${esc(value)}</span></div>`).join("")}
+    </div>
+    ${depsBlock}
+    ${alwaysOn ? "" : `<div class="flag-inline-control"><span class="flag-inline-label">${esc(controlLabel)}</span>${flagControlMarkup(flag)}</div>`}
+    ${landing}
+    ${inlinePolicy}
+    ${note ? `<p class="flag-inline-note">${esc(note)}</p>` : ""}
+    ${locked && cascadeAvailable !== false ? '<button class="btn-primary flag-inline-enable-plan" type="button" data-flag-enable-plan>打开这些前置</button>' : ""}
+  </div>`;
+}
+
+function paintFlagDetail(card) {
+  const pane = card.querySelector("[data-flag-detail-panel]");
+  if (!pane) return;
+  const flag = selectedFlagKey ? flagByKey(selectedFlagKey) : null;
+  if (!flag) {
+    pane.innerHTML = '<p class="set-hint flag-inline-empty">从左边选一项看详情。</p>';
+    return;
   }
+  pane.innerHTML = flagDetailMarkup(flag);
+  if (!flag.alwaysOn) wireFlagControls(pane);
+  for (const chip of pane.querySelectorAll("[data-flag-jump]")) {
+    chip.addEventListener("click", () => jumpToFlag(chip.dataset.flagJump || ""));
+  }
+  pane.querySelector("[data-flag-enable-plan]")?.addEventListener("click", () => void openEnablePlan(flag.key));
+  // 还没探测过级联层：先按「在」把按钮画出来，policy 回话说关就当场摘掉。
+  if (flag.lockedBy && cascadeAvailable === null) {
+    void ensureCascadeAvailable().then((ok) => {
+      if (!ok) pane.querySelector("[data-flag-enable-plan]")?.remove();
+    });
+  }
+  const inlinePolicy = pane.querySelector("[data-tool-policy-inline]");
+  if (inlinePolicy) void renderInlinePolicyPanel(inlinePolicy);
 }
 
 /** 这次会写几项：missing 里真要写值的 + 目标自身（目标自己是关的也得写开）。 */
@@ -716,6 +945,13 @@ function applyFlagControlValue(key, value) {
   for (const node of document.querySelectorAll(`[data-flag-current="${key}"]`)) {
     node.textContent = flag ? flagValueText(flag, String(value)) : String(value);
   }
+  // 左清单行的档位标签也跟着同一份数据重画（数字 / 纯档位行没有开关可拨）。
+  if (flag) {
+    for (const node of document.querySelectorAll(`[data-flag-row-pill="${key}"]`)) {
+      node.textContent = flagRowPillText(flag);
+      node.classList.toggle("is-locked", Boolean(flag.lockedBy));
+    }
+  }
   // 只有一档开态的多档（内部质检）在开关左边显示当前模式文字，关掉时要变成关档的标签。
   for (const node of document.querySelectorAll(`[data-flag-mode-current="${key}"]`)) {
     node.textContent = flag ? flagValueText(flag, String(value)) : String(value);
@@ -748,44 +984,49 @@ function flagChildrenKeys(key) {
     .map((row) => row.key);
 }
 
-function flagSearchHaystack(flag, groupTitle) {
+function flagSearchHaystack(flag, groupTitles) {
   const parents = Array.isArray(flag.requires) ? flag.requires : [];
   const related = [...parents, ...flagChildrenKeys(flag.key)].map((key) => `${key} ${flagParentLabel(key)}`);
-  return [flag.label, flag.key, flag.summary, groupTitle, ...related]
+  const titles = Array.isArray(groupTitles) ? groupTitles : [groupTitles];
+  return [flag.label, flag.key, flag.summary, flag.freq, ...titles, ...related]
     .filter((part) => typeof part === "string" && part)
     .join(" ")
     .toLowerCase();
 }
 
+/** 搜索命中时忽略收起：行按检索串显隐，整组无命中连组头一起藏。
+ *  「工具与命令」是异步插入的特殊组，现读整组文字判命中（不拿静态索引）。 */
 function applyFlagFilter(card) {
   const query = flagQuery.trim().toLowerCase();
-  let matchedSections = 0;
-  for (const section of card.querySelectorAll("section.flag-section")) {
-    if (section.classList.contains("tool-policy-section")) {
-      // 工具组是异步插入的，不能用静态索引：现读整组可见文字（组标题 / 说明卡 /
-      // 工具卡名与摘要 / 锁定原因都算）。命中 = 整组显示，否则整组含标题一起藏。
-      const hit = !query || (section.textContent || "").toLowerCase().includes(query);
-      section.hidden = !hit;
-      if (hit) matchedSections += 1;
-      continue;
+  let matched = 0;
+  for (const group of card.querySelectorAll("[data-flag-list] > .flag-list-group")) {
+    let shown = 0;
+    for (const row of group.querySelectorAll("[data-flag-row]")) {
+      const hit = !query || (flagSearchIndex.get(row.dataset.flagRow || "") || "").includes(query);
+      row.hidden = !hit;
+      if (hit) shown += 1;
     }
-    let sectionShown = 0;
-    for (const item of section.querySelectorAll(".flag-item")) {
-      const key = item.querySelector("[data-flag-detail]")?.getAttribute("data-flag-detail") || "";
-      const hit = !query || (flagSearchIndex.get(key) || "").includes(query);
-      item.hidden = !hit;
-      if (hit) sectionShown += 1;
-    }
-    // 组内一张都不剩，组标题也不留；查询为空时所有组恢复。
-    section.hidden = sectionShown === 0;
-    if (sectionShown > 0) matchedSections += 1;
+    group.hidden = shown === 0;
+    if (shown) matched += 1;
   }
-  // 所有组（含工具组）都无命中才显示空态。
+  const toolSection = card.querySelector("#tool-policy-section");
+  if (toolSection) {
+    const hit = !query || (toolSection.textContent || "").toLowerCase().includes(query);
+    toolSection.hidden = !hit;
+    if (hit) matched += 1;
+    // 组是独立模块画的：搜索时无视它自己的收起平铺，清空后回到它记住的收起态。
+    const body = toolSection.querySelector(".flag-list-body");
+    if (body) {
+      const collapsed = !query && toolSection.dataset.toolCollapsed === "1";
+      body.classList.toggle("is-collapsed", collapsed);
+      toolSection.querySelector("[data-tool-policy-toggle]")?.setAttribute("aria-expanded", String(!collapsed));
+    }
+  }
   const empty = card.querySelector("[data-flags-empty]");
-  if (empty) empty.hidden = matchedSections > 0;
+  if (empty) empty.hidden = !query || matched > 0;
 }
 
-function renderFlagRows(card, flags, groups) {
+function renderFlagRows(card, flags, groups, sceneGroups = []) {
   card.replaceChildren();
   if (!flags.length) {
     card.innerHTML = `<div class="card flag-empty"><p class="set-hint">这台服务端没开放开关（AGENT_FLAGS_UI=false）。</p></div>`;
@@ -800,101 +1041,124 @@ function renderFlagRows(card, flags, groups) {
   );
   const visible = flags.filter((flag) => flag.surface !== "settings");
   // 本次进页的值基线只在第一次成功渲染时记一次：父开关拨动触发的整页回读不能重置基线，
-  // 否则刚拨的那张卡会立刻被当成"没改过"，「已改」闪一下就没。
+  // 否则刚拨的那一行会立刻被当成"没改过"，「已改」闪一下就没。
   if (!flagBaseline.size) {
     for (const flag of visible) flagBaseline.set(flag.key, String(flag.value ?? ""));
   }
-  const byKey = new Map(visible.map((flag) => [flag.key, flag]));
-  // 反向依赖（2026-11-25 卡片 v2）：key → 依赖它的那些插件，按清单顺序；只算上插件页的卡。
-  const childrenByKey = new Map();
-  for (const row of visible) {
-    for (const parent of Array.isArray(row.requires) ? row.requires : []) {
-      if (!childrenByKey.has(parent)) childrenByKey.set(parent, []);
-      childrenByKey.get(parent).push(row.key);
-    }
-  }
-  // 点卡时按 key 找完整行：服务端开关走 state.flagsCache，常开卡只有这份静态表。
+  // 点行时按 key 找完整行：服务端开关走 state.flagsCache，常开卡只有这份静态表。
   flagDetailByKey = new Map([
     ...visible.map((flag) => [flag.key, flag]),
     ...ALWAYS_ON_PLUGINS.map((flag) => [flag.key, flag]),
   ]);
   for (const flag of visible) rememberOnChoice(flag.key, flag.effectiveValue ?? flag.value, flag);
-  // 页首只留搜索框（2026-11-26 去掉统计行）。搜索只过滤开关卡、输入即筛选，
-  // 查询串不持久化；「工具与命令」由独立模块异步画，插好后会再跑一次同一套过滤。
-  card.insertAdjacentHTML(
-    "beforeend",
-    `<div class="flag-search">
-      <label class="mem-a-search">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-        <input id="flags-search" type="search" spellcheck="false"
-          placeholder="搜索插件 / 开关" aria-label="搜索插件与开关"
-          value="${attr(flagQuery)}" />
-      </label>
-    </div>
-    <div class="set-hint flag-search-empty" data-flags-empty hidden>没有匹配的插件</div>`,
-  );
-  // 工具活动从卡尾一句话改成「始终开启」分组里的一张卡（2026-11-18 用户口径）：
-  // 它不是可配置项，但确实是一个能力，值得有自己的位置和说明；不参与上面的开关计数。
-  const groupDefs = Array.isArray(groups) ? groups : [];
-  // 搜索索引（显式 haystack）：名字 / key / 说明 / 组名 / 父与子的 key 和名字。没归组的按「其他」，清单缺 groups 时按「插件」。
-  const groupTitleByKey = new Map();
-  for (const group of groupDefs) {
-    for (const key of Array.isArray(group.keys) ? group.keys : []) groupTitleByKey.set(key, group.title);
+  flagGroupDefs = Array.isArray(groups) ? groups : [];
+  flagSceneGroupDefs = Array.isArray(sceneGroups) ? sceneGroups : [];
+  // 搜索索引（显式 haystack）：三个维度的组名都收进来，切维度后同一个词仍能命中。
+  const funcTitleByKey = new Map();
+  for (const group of flagGroupDefs) {
+    for (const key of Array.isArray(group.keys) ? group.keys : []) funcTitleByKey.set(key, group.title);
   }
-  const fallbackGroupTitle = groupDefs.length ? "其他" : "插件";
+  const sceneTitleByKey = new Map();
+  for (const group of flagSceneGroupDefs) {
+    for (const key of Array.isArray(group.keys) ? group.keys : []) sceneTitleByKey.set(key, group.title);
+  }
   flagSearchIndex = new Map();
   for (const flag of visible) {
-    flagSearchIndex.set(flag.key, flagSearchHaystack(flag, groupTitleByKey.get(flag.key) || fallbackGroupTitle));
+    flagSearchIndex.set(
+      flag.key,
+      flagSearchHaystack(flag, [funcTitleByKey.get(flag.key), sceneTitleByKey.get(flag.key)].filter(Boolean)),
+    );
   }
-  for (const flag of ALWAYS_ON_PLUGINS) {
-    flagSearchIndex.set(flag.key, flagSearchHaystack(flag, "始终开启"));
+  for (const flag of ALWAYS_ON_PLUGINS) flagSearchIndex.set(flag.key, flagSearchHaystack(flag, "始终开启"));
+  if (!selectedFlagKey || !flagByKey(selectedFlagKey)) {
+    selectedFlagKey = visible[0]?.key || ALWAYS_ON_PLUGINS[0].key;
   }
-  const paintGroup = (title, desc, items) => {
-    const section = document.createElement("section");
-    section.className = "flag-section";
-    section.innerHTML = `<div class="flag-group-head">
-        <div class="flag-group-title" data-tip="${attr(desc)}">${esc(title)}</div>
-        <div class="flag-group-count">${items.length}</div>
-      </div>
-      <div class="flag-grid"></div>`;
-    const grid = section.querySelector(".flag-grid");
-    for (const flag of items) grid.insertAdjacentHTML("beforeend", flagCardMarkup(flag, childrenByKey.get(flag.key) || []));
-    card.append(section);
-  };
-  if (!groupDefs.length) {
-    // 清单缺 groups 时也不能让开关消失：按一整个兜底组列出来。
-    paintGroup("插件", "服务端清单没有返回分组。", visible);
-  } else {
-    const grouped = new Set(groupDefs.flatMap((group) => (Array.isArray(group.keys) ? group.keys : [])));
-    for (const group of groupDefs) {
-      const groupKeys = Array.isArray(group.keys) ? group.keys : [];
-      const items = groupKeys.map((key) => byKey.get(key)).filter(Boolean);
-      if (items.length) paintGroup(group.title, group.desc, items);
-    }
-    // 兜底分组：清单里新增的键哪怕还没归组，也必须出现在界面上（不能变成「拨不到」）。
-    const rest = visible.filter((flag) => !grouped.has(flag.key));
-    if (rest.length) paintGroup("其他", "还没归组的开关；先按原样列出来，等下次整理。", rest);
-  }
-  paintGroup("始终开启", "这些不是开关，是固定行为；卡片只解释它是什么、为什么不给关。", ALWAYS_ON_PLUGINS);
-  wireFlagControls(card);
-  // 卡内设置（2026-11-25）：事件委托挂在容器上，只挂一次；展开 / 收起都在 plugin-settings.js。
-  wirePluginSettings(card);
-  for (const main of card.querySelectorAll("[data-flag-detail]")) {
-    main.addEventListener("click", () => {
-      const flag = flagByKey(main.dataset.flagDetail);
-      if (flag) openFlagDetail(flag);
+  // 骨架：左列（搜索 + 维度切换 + 可滚动清单 + 工具组槽位）右栏（就地详情）。
+  // 页面仍不套大卡：左右两块自己铺在设置页背景上。
+  card.insertAdjacentHTML(
+    "beforeend",
+    `<div class="flag-workbench">
+      <aside class="flag-list-panel" aria-label="插件清单">
+        <div class="flag-list-top">
+          <div class="flag-search">
+            <label class="mem-a-search">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input id="flags-search" type="search" spellcheck="false"
+                placeholder="搜索插件 / 开关" aria-label="搜索插件与开关"
+                value="${attr(flagQuery)}" />
+            </label>
+          </div>
+          <div class="segmented slide flag-dim" role="radiogroup" aria-label="分组维度" data-flag-dim>
+            ${[["func", "功能"], ["freq", "频率"], ["scene", "场景"], ["hot", "生效"], ["type", "类型"]]
+              .map(([value, label]) => `<button type="button" data-flag-dim-value="${value}" aria-checked="${flagDim === value}">${label}</button>`)
+              .join("")}
+          </div>
+        </div>
+        <div class="flag-list-scroll">
+          <div data-flag-list></div>
+          <div class="set-hint flag-search-empty" data-flags-empty hidden>没有匹配的插件</div>
+          <div class="flag-list-tool" data-flag-tool-slot></div>
+        </div>
+      </aside>
+      <section class="flag-detail-pane" data-flag-detail-panel data-flag-detail-root aria-live="polite"></section>
+    </div>`,
+  );
+  // 维度切换：记住所选，左列重排，右栏跟随当前选中项。
+  const dimSeg = card.querySelector("[data-flag-dim]");
+  for (const button of dimSeg?.querySelectorAll("button") || []) {
+    button.addEventListener("click", () => {
+      const next = button.dataset.flagDimValue || "";
+      if (!FLAG_DIM_VALUES.includes(next) || next === flagDim) return;
+      flagDim = next;
+      saveFlagDim();
+      syncFlagDimButtons(card);
+      paintFlagList(card, { resetScroll: true });
+      paintFlagDetail(card);
     });
   }
+  if (dimSeg) mountSegmented(dimSeg);
+  // 左列事件委托：组头收起 / 行选中；开关与档位自己处理，不连带选中。
+  const scroll = card.querySelector(".flag-list-scroll");
+  scroll?.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const head = target.closest("[data-flag-group-toggle]");
+    if (head) {
+      const dim = head.dataset.flagGroupDim || "";
+      const key = head.dataset.flagGroupToggle || "";
+      const body = head.parentElement?.querySelector(".flag-list-body");
+      const collapsed = body?.classList.contains("is-collapsed") ?? false;
+      setFlagCollapsed(dim, key, !collapsed);
+      paintFlagList(card);
+      return;
+    }
+    if (target.closest("[data-flag-switch], [data-flag-select], [data-flag-settings]")) return;
+    const row = target.closest("[data-flag-row]");
+    if (row) selectFlag(card, row.dataset.flagRow || "");
+  });
+  scroll?.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target || target.closest("[data-flag-switch], [data-flag-select], [data-flag-settings]")) return;
+    const row = target.closest("[data-flag-row]");
+    if (!row) return;
+    event.preventDefault();
+    selectFlag(card, row.dataset.flagRow || "");
+  });
   // 搜索：输入即筛选；flags 重画后按模块里的查询串恢复（不持久化、不动加载 / 保存）。
   const flagsSearch = card.querySelector("#flags-search");
   flagsSearch?.addEventListener("input", () => {
     flagQuery = flagsSearch.value;
-    applyFlagFilter(card);
+    paintFlagList(card, { resetScroll: true });
   });
-  applyFlagFilter(card);
-  // 工具异常处理（2026-11-24）：独立模块自己查位置，插在「始终开启」之前；
-  // 端点 404（总开关关）时整组不出现，旧界面原样。逻辑不在本文件里长。
-  // 该组是异步插入的：插好 / 没插成都重跑一次过滤，让它在当前搜索词下按同一套规则显示。
+  // 卡内设置（2026-11-25）：事件委托挂在右栏容器上，只挂一次；展开 / 收起都在 plugin-settings.js。
+  const detailPane = card.querySelector("[data-flag-detail-panel]");
+  if (detailPane) wirePluginSettings(detailPane);
+  syncFlagDimButtons(card);
+  paintFlagList(card, { resetScroll: true });
+  paintFlagDetail(card);
+  // 工具异常处理（2026-11-24）：独立模块自己找位置，插进左列底部专用槽位；
+  // 端点 404（总开关关）时画未启用占位卡。该组异步插入，插好后再跑一次过滤。
   void renderToolPolicySection(card).then(() => {
     if (card.isConnected) applyFlagFilter(card);
   });
