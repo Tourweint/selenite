@@ -411,28 +411,24 @@ function openProviderModelDialog(host, index) {
         <span>模型 ID</span>
         <div class="modal-row">
           <input class="modal-input is-mono" id="pm-id" type="text" spellcheck="false"
-                 placeholder="例如 deepseek-v4.1-flash" value="${attr(model.id)}" />
+                 value="${attr(model.id)}" />
           <button class="ghost" type="button" id="pm-detect"${provider ? "" : " disabled"}>检测</button>
         </div>
-        <p class="modal-hint" id="pm-detect-hint">${
-          provider
-            ? "填模型 ID 后点「检测」：会真打一次上游，顺便拉上下文与思考档"
-            : "先保存供应商基础信息，再回来检测；现在可以先手填"
-        }</p>
+        ${provider ? "" : `<p class="modal-hint" id="pm-detect-hint">先保存供应商基础信息，再回来检测；现在可以先手填</p>`}
       </div>
       <div class="modal-field">
         <span>上下文窗口（tokens）</span>
         <input class="modal-input" id="pm-ctx" type="text" inputmode="numeric" spellcheck="false"
-               placeholder="${DEFAULT_CONTEXT_WINDOW}" value="${model.contextWindow ?? ""}" />
+               value="${model.contextWindow ?? ""}" />
       </div>
       <div class="modal-field">
         <span>最大输出（tokens）</span>
         <input class="modal-input" id="pm-max" type="text" inputmode="numeric" spellcheck="false"
-               placeholder="${DEFAULT_MAX_TOKENS}" value="${model.maxTokens ?? ""}" />
+               value="${model.maxTokens ?? ""}" />
       </div>
       <div class="modal-field">
         <span>思考强度</span>
-        <div class="pm-levels">
+        <div class="pm-levels is-tight">
           ${THINKING_LEVELS.map(
             (level) => `<label class="pm-level-opt">
               <input class="pm-level" type="checkbox" value="${level}"${levelsFor.includes(level) ? " checked" : ""} />
@@ -453,7 +449,6 @@ function openProviderModelDialog(host, index) {
             <span>Responses</span>
           </label>
         </div>
-        <p class="modal-hint">只有上游支持 Responses 时才选；不确定就保持默认，选错会在对话时直接报错</p>
       </div>
       <p class="modal-hint" id="pm-hint"></p>
       <div class="modal-actions">

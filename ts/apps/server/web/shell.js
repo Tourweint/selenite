@@ -325,10 +325,10 @@ const KEY_MODEL_PROVIDER = "lifediary.modelProvider";
 // 旧档是用户显式选过的：迁移时同样记"碰过"，别把老用户的档丢给全局默认。
 const LEGACY_KEY_MODE = "lifediary.mode";
 // 等级序即数组序（off 最低，max 最高）：clampThinking 的「≤ 目标档」按这个序算。
-// 2026-11-26 补 max：上游真实档位 deepseek = low/high/max、glm = low/high（可以没有 off），
-// 契约侧 ThinkingLevel 同步加了 max，这边的枚举与标签必须同口径。
-const THINKING_LEVELS = ["off", "low", "medium", "high", "max"];
-const THINKING_LABELS = { off: "关", low: "低", medium: "中", high: "高", max: "最多" };
+// 2026-11-28 补 minimal / xhigh：七档与内核 pi-ai 的 ModelThinkingLevel、
+// shared 的 ThinkingLevel 同口径；标签与枚举必须一起改。
+const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const THINKING_LABELS = { off: "关", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最多" };
 
 (function migrateLegacyMode() {
   const legacy = localStorage.getItem(LEGACY_KEY_MODE);

@@ -17,15 +17,15 @@ export type Role = z.infer<typeof RoleSchema>;
 export const PROACTIVE_HIDDEN_MARKER = "[lifediary.proactive]";
 
 /**
- * 思考强度档（2026-11-04 思考档位方案 D1；2026-11-26 增 `max`）。
+ * 思考强度档（2026-11-04 思考档位方案 D1；2026-11-26 增 `max`；2026-11-28 增 `minimal` / `xhigh`）。
  *
- * 等级序 `off < low < medium < high < max`。`minimal/xhigh/none` 仍然不做：
- * 本机上游只在 DeepSeek 系给到 `max`（`reasoning_levels: low/high/max`），
- * 没有 `minimal/xhigh` 的实证，多一个值就等于多一条要验的上游路径。
- * `off` 是"关思考变体"，其余四档走 `reasoning_effort`（见 `接口文档.md` §2.4.1）。
- * 前端标签：off=关、low=低、medium=中、high=高、max=最多。
+ * 等级序 `off < minimal < low < medium < high < xhigh < max`，与内核 pi-ai 的
+ * `ModelThinkingLevel` 逐字对齐（七档原生枚举，不是本仓自造）。
+ * `off` 是"关思考变体"，其余六档走 `reasoning_effort`（见 `接口文档.md` §2.4.1）；
+ * 上游开放的 `none` 仍不做（与 `off` 语义重复，方案 2026-11-28 §2.2）。
+ * 前端标签：off=关、minimal=极低、low=低、medium=中、high=高、xhigh=极高、max=最多。
  */
-export const ThinkingLevelSchema = z.enum(["off", "low", "medium", "high", "max"]);
+export const ThinkingLevelSchema = z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 export type ThinkingLevel = z.infer<typeof ThinkingLevelSchema>;
 
 /**
@@ -1307,7 +1307,7 @@ export const ModelChainItemSchema = z.object({
 	providerId: z.string(),
 	modelId: z.string(),
 	keyEnv: z.string(),
-	thinkingLevel: z.enum(["off", "low", "medium", "high", "max"]).optional(),
+	thinkingLevel: ThinkingLevelSchema.optional(),
 });
 export type ModelChainItem = z.infer<typeof ModelChainItemSchema>;
 

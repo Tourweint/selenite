@@ -689,8 +689,8 @@ test("单模型检测：思考档优先上游元数据，其次探测 / 已声�
 		const r1 = await detectProviderModel("meta", "m1");
 		assert.equal(r1.ok, true);
 		if (!r1.ok) return;
-		// 上游元数据优先；none / xhigh 过滤掉；不补 off
-		assert.deepEqual(r1.detection.thinkingLevels, ["low", "high", "max"]);
+		// 上游元数据优先；none 过滤掉、xhigh 保留；不补 off
+		assert.deepEqual(r1.detection.thinkingLevels, ["low", "high", "xhigh", "max"]);
 		assert.equal(r1.detection.levels.max, "rejected", "探测结论仍逐档返回");
 
 		const r2 = await detectProviderModel("meta", "m2");
@@ -702,7 +702,7 @@ test("单模型检测：思考档优先上游元数据，其次探测 / 已声�
 		assert.equal(r3.ok, true);
 		if (!r3.ok) return;
 		// 元数据没有 → 只留探测 ok 的档（medium/max rejected），不补 off
-		assert.deepEqual(r3.detection.thinkingLevels, ["low", "high"]);
+		assert.deepEqual(r3.detection.thinkingLevels, ["minimal", "low", "high", "xhigh"]);
 		assert.equal(r3.detection.levels.medium, "rejected");
 		assert.equal(r3.detection.levels.max, "rejected");
 
@@ -797,9 +797,9 @@ test("自动探活落盘：元数据优先不补 off；无元数据保持旧行�
 		await probeAndPersist("probe", "p1");
 		assert.deepEqual(readLevels()?.p1, ["low", "high", "max"]);
 
-		// 元数据缺失：探测 low/high ok、medium/max rejected → 旧行为 off + 探测 ok
+		// 元数据缺失：探测 minimal/low/high/xhigh ok、medium/max rejected → 旧行为 off + 探测 ok
 		await probeAndPersist("probe", "p2");
-		assert.deepEqual(readLevels()?.p2, ["off", "low", "high"]);
+		assert.deepEqual(readLevels()?.p2, ["off", "minimal", "low", "high", "xhigh"]);
 
 		// 元数据缺失且探测有 unknown：不写
 		await probeAndPersist("probe", "p3");

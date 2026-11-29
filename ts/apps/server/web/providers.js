@@ -20,9 +20,10 @@ import { state } from "./state.js";
 
 /* 预置模板（G1）：只给 baseUrl / 常见模型 id，不含任何密钥值。
    keyEnv 不再写进模板：H1 起由前端按 LIFEDIARY_KEY_<ID大写> 自动生成，界面不出现。 */
-/* 模型元数据默认值（与服务端 provider.ts 保持一致；只用于显示"没填时的生效值"） */
-const DEFAULT_CONTEXT_WINDOW = 131072;
-const DEFAULT_MAX_TOKENS = 4096;
+/* 模型元数据默认值（与服务端 provider.ts 保持一致；只用于显示"没填时的生效值"）
+   2026-11-28：用户口径默认 200K / 10K（没检测就不知道模型真实大小） */
+const DEFAULT_CONTEXT_WINDOW = 200000;
+const DEFAULT_MAX_TOKENS = 10000;
 
 /** 128K / 1M 这类短写；不精确到个位，免得表单里一长串数字 */
 function formatTokenCount(value) {

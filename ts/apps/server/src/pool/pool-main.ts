@@ -73,7 +73,7 @@ async function main(): Promise<void> {
 	const { models, armFaux } = createPoolModels(process.env);
 
 	let currentModel = { provider: "pool-bailian", modelId: "" };
-	let currentContextWindow = 131_072;
+	let currentContextWindow = 200_000;
 
 	const registry = buildPoolRegistry({
 		currentDirs: () =>
@@ -130,8 +130,8 @@ async function main(): Promise<void> {
 		};
 		try {
 			// 跨供应商：route 只带 baseUrl + keyEnv，密钥从本进程 env 现读（值不过 HTTP）。
-			// 上下文窗口按**这一票的模型**取供应商目录元数据（写死 131072 会让小窗口模型
-			// 永远压不到、最后撞 400）。目录读不到才回落 131072。
+			// 上下文窗口按**这一票的模型**取供应商目录元数据（写死一个值会让小窗口模型
+			// 永远压不到、最后撞 400）。目录读不到才回落 200000（宿主缺省同值）。
 			const windowModelId =
 				(run.model ?? "").trim() ||
 				(process.env.CHANCELLOR_LLM_MODEL ?? process.env.LLM_MODEL ?? "deepseek-v4.1-flash").trim();
@@ -360,7 +360,7 @@ async function main(): Promise<void> {
  * 这一票模型的上下文窗口（读 `.data/providers.json` 的 `modelMeta`）。
  *
  * 池进程 cwd 可能是 `apps/server`（桌面壳）也可能是 `ts/`（手工起），三种落点都试。
- * 读不到 / 模型未登记 → 回落 131072（与宿主 `CUSTOM_CONTEXT_WINDOW` 同值）。
+ * 读不到 / 模型未登记 → 回落 200000（与宿主 `CUSTOM_CONTEXT_WINDOW` 同值）。
  * 缓存一次：同一池进程里 providers.json 不会每票变。
  */
 let contextCatalog: Array<Record<string, unknown>> | null = null;
@@ -392,7 +392,7 @@ function contextWindowOf(modelId: string): number {
 		const window = metas?.[modelId]?.contextWindow;
 		if (typeof window === "number" && Number.isFinite(window) && window > 0) return window;
 	}
-	return 131_072;
+	return 200_000;
 }
 
 async function readFileOrNull(file: string): Promise<string | null> {

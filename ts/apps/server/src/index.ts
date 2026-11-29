@@ -1395,7 +1395,7 @@ app.post("/api/v1/agent/chat/:conversationId/mode", async (c) => {
     return c.json(
       {
         error: "bad_request",
-        message: "thinking 只能是 off / low / medium / high / max（旧 mode 兼容 fast / deep）",
+        message: "thinking 只能是 off / minimal / low / medium / high / xhigh / max（旧 mode 兼容 fast / deep）",
       },
       400,
     );
@@ -1607,7 +1607,7 @@ app.post("/api/v1/agent/model", async (c) => {
   const level = wantsThinking ? parseThinkingLevel(body) : null;
   if (wantsThinking && !level) {
     return c.json(
-      { error: "bad_request", message: "thinking 只能是 off / low / medium / high / max（旧 mode 兼容 fast / deep）" },
+      { error: "bad_request", message: "thinking 只能是 off / minimal / low / medium / high / xhigh / max（旧 mode 兼容 fast / deep）" },
       400,
     );
   }

@@ -40,9 +40,11 @@ const DEFAULT_PROVIDER_ID = "bailian";
 const DEFAULT_MODEL = "deepseek-v4.1-flash";
 const DEFAULT_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1";
 
-/** 逐模型元数据的缺省值：沿用现状硬编码（接口文档 §2.10，2026-11-05 起可被 modelMeta 覆盖） */
-const CUSTOM_CONTEXT_WINDOW = 131_072;
-const CUSTOM_MAX_TOKENS = 4096;
+/** 逐模型元数据的缺省值：沿用现状硬编码（接口文档 §2.10，2026-11-05 起可被 modelMeta 覆盖）。
+ *  2026-11-28 用户口径：所有模型默认 200K / 10K——没检测之前不知道哪个模型大哪个小，
+ *  先用同一组兜底；检测到的上游值优先。 */
+const CUSTOM_CONTEXT_WINDOW = 200_000;
+const CUSTOM_MAX_TOKENS = 10_000;
 /** 元数据上限：挡住手滑多写几个 0，也挡住把窗口写成天文数字 */
 const MODEL_META_MAX = 10_000_000;
 
@@ -64,12 +66,13 @@ const MODEL_API_SET = new Set<string>(MODEL_API_VALUES);
 const DEFAULT_MODEL_API: ModelApi = "openai-completions";
 
 /**
- * 思考档位（2026-11-04 思考档位方案 D2；2026-11-26 增 `max`）：
- * - 缺省支持域 = `["off","low","high"]`，**刻意不含 medium / max**（未声明模型的保守缺省）；
- * - 序是 `off < low < medium < high < max`，换模型回退按这个序取"≤ 当前档的最高档"。
+ * 思考档位（2026-11-04 思考档位方案 D2；2026-11-26 增 `max`；2026-11-28 增 `minimal` / `xhigh`）：
+ * - 缺省支持域 = `["off","low","high"]`，**刻意不含 minimal / medium / xhigh / max**（未声明模型的保守缺省）；
+ * - 序是 `off < minimal < low < medium < high < xhigh < max`（与内核 pi-ai 的 ModelThinkingLevel 对齐），
+ *   换模型回退按这个序取"≤ 当前档的最高档"。
  */
 const DEFAULT_THINKING_LEVELS: ThinkingLevel[] = ["off", "low", "high"];
-const THINKING_LEVEL_ORDER: ThinkingLevel[] = ["off", "low", "medium", "high", "max"];
+const THINKING_LEVEL_ORDER: ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const THINKING_LEVEL_SET = new Set<string>(THINKING_LEVEL_ORDER);
 
 // ── 类型 ─────────────────────────────────────────────────
@@ -1211,7 +1214,7 @@ export function clampThinkingLevel(level: ThinkingLevel, domain: ThinkingLevel[]
  * `off` 不探：`enable_thinking:false` 是兼容基线，一律视为支持。
  * 探活只读 providers.json 里的 baseUrl / keyEnv，密钥现读 env，绝不落盘、绝不进日志。
  */
-const PROBE_LEVELS: ThinkingLevel[] = ["low", "medium", "high", "max"];
+const PROBE_LEVELS: ThinkingLevel[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 const PROBE_TIMEOUT_MS = 8_000;
 /** 同一时刻最多两个模型的探活（串行跑档位）；超出的排队，避免上游限流连坐 */
 const PROBE_MAX_CONCURRENT = 2;
@@ -1538,7 +1541,7 @@ const SUPPORTED_REASONING_LEVEL_KEYS = ["supported_reasoning_levels", "supported
  *
  * 认两种形状：`reasoning_levels: ["low","high","max"]` 与
  * `supported_reasoning_levels: [{ "effort": "low" }]`。只留本仓已知档位
- * （`none` / `xhigh` 等一律过滤），按本仓等级序去重；上游顺序不作为契约。
+ * （`none` 等一律过滤），按本仓等级序去重；上游顺序不作为契约。
  * 顶层没有再看一层嵌套（与上下文字段同口径）。
  */
 function reasoningLevelsFromRecord(record: Record<string, unknown>): ThinkingLevel[] {
@@ -1676,7 +1679,7 @@ async function fetchModelLimits(
  * 检测一个模型（只读，不写配置）：
  *   - 真打一次 /chat/completions 看连通；
  *   - 从 /models 找上下文 / 输出上限与上游声明的思考档（`reasoning_levels`）；
- *   - 并行探 low/medium/high/max 思考档（off 视为兼容基线，不探）。
+ *   - 并行探 minimal/low/medium/high/xhigh/max 思考档（off 视为兼容基线，不探）。
  * 允许检测尚未加入 models[] 的 ID——添加模型本来就是"先检测再添加"。
  */
 export async function detectProviderModel(
@@ -1701,7 +1704,7 @@ export async function detectProviderModel(
 		return { ok: false, status: 400, error: "bad_request", message: "需要 modelId" };
 	}
 
-	// 四路并行：ping / 元数据 / 四个思考档；任何一路慢都不拖住其它
+	// 八路并行：ping / 元数据 / 六个思考档；任何一路慢都不拖住其它
 	const levelProbes = Promise.all(PROBE_LEVELS.map((level) => probeLevel(entry, modelId, level)));
 	const [ping, limits] = await Promise.all([
 		pingModel(entry, modelId),

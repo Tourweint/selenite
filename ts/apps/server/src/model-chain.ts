@@ -121,9 +121,9 @@ export function validateModelChain(items: unknown): string | null {
 				return `链项不许带 ${forbidden}（只允许 keyEnv 名，密钥纪律）`;
 			}
 		}
-		// 白名单跟 shared 契约同源，避免两处枚举漂移（2026-11-26 增 max）
+		// 白名单跟 shared 契约同源，避免两处枚举漂移（2026-11-26 增 max；2026-11-28 增 minimal/xhigh）
 		if (item.thinkingLevel !== undefined && !ThinkingLevelSchema.safeParse(String(item.thinkingLevel)).success) {
-			return "thinkingLevel 只能是 off / low / medium / high / max";
+			return "thinkingLevel 只能是 off / minimal / low / medium / high / xhigh / max";
 		}
 	}
 	return null;

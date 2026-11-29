@@ -271,6 +271,9 @@
 
 /* 模型弹窗的思考档多选 */
 .pm-levels { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+/* 思考档七项（2026-11-28）：420px 弹窗里 16px 间距会把「最多」挤到第二行，
+   收紧到 10px 一行放得下；协议那组仍走 16px */
+.pm-levels.is-tight { column-gap: 10px; }
 .pm-level-opt {
   display: inline-flex; align-items: center; gap: 6px;
   font-size: 12.5px; color: var(--text-2); cursor: pointer;

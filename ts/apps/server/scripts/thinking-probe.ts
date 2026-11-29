@@ -5,9 +5,9 @@
  * 这里起一个**假上游**，按模型/档位回不同状态，再断言 providers.json 的落盘结果。
  *
  * 覆盖（任务书 §2.7 / §2.8）：
- *   1. 未声明模型切过去 → 后台发 low/medium/high 三个请求（≤16 tokens、串行），
- *      medium 400 invalid_parameter → 落盘 ["off","low","high"]，且响应里不带探活结果；
- *   2. 同模型并发切换只探一次（3 个请求，不是 6 个）；
+ *   1. 未声明模型切过去 → 后台发 minimal/low/medium/high/xhigh/max 六个请求（≤16 tokens、串行），
+ *      medium 400 invalid_parameter → 落盘 ["off","minimal","low","high","xhigh","max"]，且响应里不带探活结果；
+ *   2. 同模型并发切换只探一次（6 个请求，不是 12 个）；
  *   3. 已声明模型永不重探（请求计数 0，声明原样保留）；
  *   4. 未知（5xx）不写声明（UI 走缺省域）；
  *   5. 同时探活的模型数 ≤ 2（第三个排队）；
@@ -280,7 +280,7 @@ let server = startServer();
 try {
 	await waitForReady();
 
-	// ── 1. 未声明模型：探三个档，medium 被拒 → 写 ["off","low","high"] ──
+	// ── 1. 未声明模型：探六个档，medium 被拒 → 写 ["off","minimal","low","high","xhigh","max"] ──
 	console.log("\n· 1. 未声明模型（glm-5.3）：自动探活并落盘");
 	const [first, second] = await Promise.all([switchModel("glm-5.3"), switchModel("glm-5.3")]);
 	check(first.status === 200 && second.status === 200, "POST /agent/model 返回 200（两次并发）");
@@ -290,8 +290,8 @@ try {
 		Object.keys(first.json).join(","),
 	);
 	check(
-		await waitFor(() => probeCount("glm-5.3") >= 3),
-		"三个档都问过上游",
+		await waitFor(() => probeCount("glm-5.3") >= 6),
+		"六个档都问过上游",
 		String(probeCount("glm-5.3")),
 	);
 	// 等落盘完成再读文件：Windows 上并发 rename 与外部读同一文件会撞 EPERM
@@ -302,15 +302,15 @@ try {
 		JSON.stringify(declaredLevels("glm-5.3")),
 	);
 	check(
-		JSON.stringify(declaredLevels("glm-5.3")) === JSON.stringify(["off", "low", "high"]),
-		"落盘 = [off, low, high]（medium 被判不支持）",
+		JSON.stringify(declaredLevels("glm-5.3")) === JSON.stringify(["off", "minimal", "low", "high", "xhigh", "max"]),
+		"落盘 = [off, minimal, low, high, xhigh, max]（medium 被判不支持）",
 		JSON.stringify(declaredLevels("glm-5.3")),
 	);
-	check(probeCount("glm-5.3") === 3, "同模型并发切换只探一次（3 个请求）", String(probeCount("glm-5.3")));
+	check(probeCount("glm-5.3") === 6, "同模型并发切换只探一次（6 个请求）", String(probeCount("glm-5.3")));
 	const glmProbes = probes.filter((probe) => probe.model === "glm-5.3");
 	check(
-		glmProbes.map((probe) => probe.level).join(",") === "low,medium,high",
-		"探活顺序 low → medium → high（串行）",
+		glmProbes.map((probe) => probe.level).join(",") === "minimal,low,medium,high,xhigh,max",
+		"探活顺序 minimal → low → medium → high → xhigh → max（串行）",
 		glmProbes.map((probe) => probe.level).join(","),
 	);
 	check(
@@ -337,8 +337,8 @@ try {
 	const unknownSwitch = await switchModel("unknown-model");
 	check(unknownSwitch.status === 200, "切换成功", String(unknownSwitch.status));
 	check(
-		await waitFor(() => probeCount("unknown-model") === 3),
-		"三个档都试过",
+		await waitFor(() => probeCount("unknown-model") === 6),
+		"六个档都试过",
 		String(probeCount("unknown-model")),
 	);
 	await sleep(200);
@@ -356,9 +356,9 @@ try {
 	check(
 		await waitFor(
 			() =>
-				probeCount("conc-a") === 3 &&
-				probeCount("conc-b") === 3 &&
-				probeCount("same-model") === 3,
+				probeCount("conc-a") === 6 &&
+				probeCount("conc-b") === 6 &&
+				probeCount("same-model") === 6,
 		),
 		"三个模型都探过上游",
 		`${probeCount("same-model")} / ${probeCount("conc-a")} / ${probeCount("conc-b")}`,
@@ -373,21 +373,21 @@ try {
 	);
 	check(maxProbeInFlight <= 2, "假上游观测到的并发 ≤ 2", String(maxProbeInFlight));
 	check(
-		probeCount("same-model") === 3,
+		probeCount("same-model") === 6,
 		"同模型并发切换仍只探一次",
 		String(probeCount("same-model")),
 	);
 	check(
-		probeCount("conc-a") === 3 && probeCount("conc-b") === 3,
-		"排队不等于跳过：另两个模型各探 3 次",
+		probeCount("conc-a") === 6 && probeCount("conc-b") === 6,
+		"排队不等于跳过：另两个模型各探 6 次",
 		`${probeCount("conc-a")} / ${probeCount("conc-b")}`,
 	);
 
 	// ── 5. 日志：枚举 + 状态码，不含内容/密钥 ───────────────
 	console.log("\n· 5. 日志口径");
 	check(
-		serverLog.includes("[probe] bailian/glm-5.3 low=ok medium=rejected(400 invalid_parameter) high=ok"),
-		"日志形如 low=ok medium=rejected(400 invalid_parameter) high=ok",
+		serverLog.includes("[probe] bailian/glm-5.3 minimal=ok low=ok medium=rejected(400 invalid_parameter) high=ok xhigh=ok max=ok"),
+		"日志形如 minimal=ok low=ok medium=rejected(400 invalid_parameter) high=ok xhigh=ok max=ok",
 		serverLog.split("\n").find((line) => line.includes("[probe] bailian/glm-5.3")) ?? "",
 	);
 	check(!serverLog.includes(KEY), "日志不含密钥值");

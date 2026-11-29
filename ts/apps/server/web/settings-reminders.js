@@ -1526,7 +1526,7 @@ async function loadPolicy() {
  * - `mdl-think` 思考强度滑块（行中段）；
  * - 右侧「更换」。
  * 可切时右侧出「更换」，弹层复用对话 pill 的 model-menu（供应商分段 + 模型行），
- * 弹层里选完由 modelchange 收回并重填本卡；不可切（faux / 只有一个模型）不出按钮。
+ * 弹层里选完由 modelchange 收回并重填本卡；不可切（faux / 零模型）不出按钮。
  * 2026-11-05 G1 热修：models 自思考档位起是对象行 {id, thinkingLevels}（兼容裸字符串），
  * 统一走 normalizeModelRow（与模型菜单同一份归一化）。
  */
@@ -1545,7 +1545,6 @@ function renderDefaultModelRow(catalog) {
         .filter(Boolean),
     }))
     .filter((provider) => provider.models.length > 0);
-  const total = providers.reduce((count, provider) => count + provider.models.length, 0);
   const providerName =
     providers.find((provider) => provider.id === current?.providerId)?.name ||
     current?.providerId ||
@@ -1618,12 +1617,9 @@ function renderDefaultModelRow(catalog) {
     think.replaceChildren(label, sliderApi.slider);
   }
 
-  if (total < 2) {
-    hint.textContent = `${providerName} · 在下面多填几个模型就能换`;
-    return;
-  }
-
-  // 可切：出「更换」。onclick 直接赋值（不是 addEventListener），
+  // 可切：出「更换」。2026-11-28 起只有一个模型也出（原来 total<2 直接 return，
+  // 用户看到控件凭空消失会当成坏了；菜单里就一行当前模型，至少路径还在）。
+  // onclick 直接赋值（不是 addEventListener），
   // 卡片会随 modelchange / 重进页重绘，避免监听叠加成"点一次开两次"。
   change.hidden = false;
   change.onclick = async () => {

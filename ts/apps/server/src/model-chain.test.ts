@@ -71,13 +71,17 @@ test("候选链：结构校验 —— 只许引用（keyEnv 名），不许带�
 		validateModelChain([{ providerId: "p", modelId: "m", keyEnv: "KEY", thinkingLevel: "ultra" }]) ?? "",
 		/thinkingLevel/,
 	);
-	// 2026-11-26：max 进白名单
+	// 2026-11-26：max 进白名单；2026-11-28：minimal / xhigh 进白名单
 	assert.equal(
 		validateModelChain([{ providerId: "p", modelId: "m", keyEnv: "KEY", thinkingLevel: "max" }]),
 		null,
 	);
-	assert.match(
-		validateModelChain([{ providerId: "p", modelId: "m", keyEnv: "KEY", thinkingLevel: "xhigh" }]) ?? "",
-		/thinkingLevel/,
+	assert.equal(
+		validateModelChain([{ providerId: "p", modelId: "m", keyEnv: "KEY", thinkingLevel: "xhigh" }]),
+		null,
+	);
+	assert.equal(
+		validateModelChain([{ providerId: "p", modelId: "m", keyEnv: "KEY", thinkingLevel: "minimal" }]),
+		null,
 	);
 });

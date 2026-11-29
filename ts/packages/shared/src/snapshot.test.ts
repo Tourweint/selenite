@@ -257,7 +257,7 @@ const EXPECTED: Record<string, unknown> = {
 						providerId: { kind: "string" },
 						thinking: {
 							kind: "optional",
-							of: { kind: "enum", values: ["off", "low", "medium", "high", "max"] },
+							of: { kind: "enum", values: ["off", "minimal", "low", "medium", "high", "xhigh", "max"] },
 						},
 					},
 				},
@@ -265,7 +265,7 @@ const EXPECTED: Record<string, unknown> = {
 			// 2026-11-21 新会话初始思考档（纯增量）：拨盘 > model.thinking > 全局默认档 > off
 			thinking: {
 				kind: "optional",
-				of: { kind: "enum", values: ["off", "low", "medium", "high", "max"] },
+				of: { kind: "enum", values: ["off", "minimal", "low", "medium", "high", "xhigh", "max"] },
 			},
 		},
 	},
