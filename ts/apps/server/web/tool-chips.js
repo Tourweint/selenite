@@ -19,6 +19,11 @@
  * （铺完时改写「收起」），右格一角向上箭头收起；两段合成一块，不并排两个方块。
  * 位置永远在行尾不动；行尾「+N」不再承担唯一的开合入口。
  *
+ * 2026-11-28 用户口径：**收起只在工作过程中有用**。整轮跑完（turn.finished）后
+ * 是静态历史，行尾操作块退役——没得翻就整块不出现，「+N」还留着时只留翻页、
+ * 收起箭头不给；要收回去点行首折叠条即可（它就在点开的那里，不滚走）。
+ * 跑动中的收起入口不变。
+ *
  * 分页展开（2026-11-24 用户拍板）：行尾「+N」以分页形式回归——展开态一次只铺
  * CHIP_PAGE（30）枚，点「+N」再要下一批，到顶消失；跑动中那一行装不下的块也数进「+N」。
  * 2026-11-21 退役的是固定枚数（以前最多 8 枚）与行尾独立的「收起」按钮；
@@ -1014,8 +1019,16 @@ export function createToolChips(host, options = {}) {
         if (!chipPagingEnabled) {
           cleanupPagerGhost();
           for (const chip of chips) chip.hidden = false;
-          setPagerCollapse();
-          collapse.hidden = true;
+          if (turn.finished) {
+            // 完成后静态展开：不给收起入口（2026-11-28 用户口径）。
+            tail.hidden = true;
+            pager.hidden = true;
+            pagerCount = 0;
+            pager.dataset.mode = "";
+          } else {
+            setPagerCollapse();
+            collapse.hidden = true;
+          }
           fold.hidden = !isMaster;
           syncFold(true);
           if (opening) playDeal();
@@ -1031,7 +1044,16 @@ export function createToolChips(host, options = {}) {
         if (remaining > 0) {
           // 还有下一批：左格「+N」翻页，右格一角箭头收起。
           setPagerCount(remaining);
-          collapse.hidden = false;
+          // 完成后静态展开：只留「+N」翻页，收起入口退场（2026-11-28 用户口径）。
+          collapse.hidden = Boolean(turn.finished);
+        } else if (turn.finished) {
+          // 完成后静态展开：这一组铺完了就整块退场，不再写「收起」。
+          // 收起只在工作过程中有用；要收回去点行首折叠条就是。
+          tail.hidden = true;
+          pager.hidden = true;
+          pagerCount = 0;
+          pager.dataset.mode = "";
+          collapse.hidden = true;
         } else {
           // 这一组已经铺完：左格改写成「收起」，整块就是一个收起入口。
           setPagerCollapse();
@@ -1169,7 +1191,15 @@ export function createToolChips(host, options = {}) {
     const remaining = chips.length - revealed;
     if (remaining > 0) {
       setPagerCount(remaining);
-      collapse.hidden = false;
+      // 完成后静态展开只有翻页，没有收起（2026-11-28 用户口径）。
+      collapse.hidden = Boolean(turn.finished);
+    } else if (turn.finished) {
+      // 铺完最后一批：完成态整块退场（+N 与收起都不再需要）。
+      tail.hidden = true;
+      pager.hidden = true;
+      pagerCount = 0;
+      pager.dataset.mode = "";
+      collapse.hidden = true;
     } else {
       // 这一组已经铺完：行尾左格变成「收起」，右格箭头退场（整块一个入口）。
       setPagerCollapse();
@@ -1372,6 +1402,8 @@ export function createToolChips(host, options = {}) {
      *
      * `collapse` 默认 true（2026-11-19）：整轮跑完后整轮收成一枚折叠条。
      * 2026-11-25 起一轮一份：任何一个组调都作用于整轮（tool-flow 只调一次）。
+     * 2026-11-28：finished 之后点开看历史，行尾不再有「收起」小卡片——
+     * 收起只在工作过程中有用（用户口径），收回去点行首折叠条。
      */
     finish(options = {}) {
       const collapse = options.collapse !== false;
