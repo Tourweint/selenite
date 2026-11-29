@@ -89,6 +89,7 @@ function projectFromRow(row: Row): Omit<Project, "roots"> {
 		head: row.head === null || row.head === undefined ? null : text(row.head),
 		createdAt: text(row.created_at),
 		archived: Number(row.archived ?? 0) !== 0,
+		position: Number(row.position ?? 0),
 	};
 }
 

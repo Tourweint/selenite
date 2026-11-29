@@ -10,6 +10,7 @@
 import { loadChats } from "./chats-list.js";
 import { syncChatProjectPill } from "./chat-project.js";
 import { el } from "./dom.js";
+import { makeSortable } from "./drag-sort.js";
 import { request } from "./net.js";
 import { popAnimateIn, popAnimateOut } from "./pop-anim.js";
 import { openFileBrowser } from "./project-browser.js";
@@ -71,6 +72,25 @@ function applyProjectData(data) {
   syncProjectPill();
   // 新建对话的只读归属标签跟着侧栏数据走（2026-11-18）
   syncChatProjectPill();
+}
+
+/**
+ * 保存项目顺序（2026-11-29 拖动排序）：只送活跃项目的 id，服务端按数组先后写 position。
+ * 存完重拉一遍列表（侧栏 / 弹层 / 手机端读的是同一份顺序）；失败也重拉，
+ * 界面回到服务端的真实顺序，不让一次没存上的拖动留在屏幕上。
+ */
+async function persistProjectOrder(ids) {
+  try {
+    const response = await request("/api/v1/projects/order", {
+      method: "PUT",
+      body: JSON.stringify({ ids }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.message || `排序没保存（HTTP ${response.status}）`);
+  } catch (error) {
+    if (error.message !== "forbidden") toast(`排序没保存：${error.message}`);
+  }
+  await refreshProjectPill();
 }
 
 /**
@@ -149,6 +169,15 @@ function syncProjectRows(items) {
   for (const project of items || []) {
     box.append(projectRowNode(project, project.id === currentId));
   }
+
+  // 拖动排序（2026-11-29）：只有项目行参与，工作区行与空白提示不动。
+  // 顺序落服务端 position 列，所以刷新 / 重开 / 手机端看到的都是同一份。
+  makeSortable(box, {
+    item: ".proj-row.is-project",
+    ignore: ".proj-act",
+    idOf: (node) => node.dataset.projectId,
+    onDrop: (ids) => void persistProjectOrder(ids),
+  });
 
   if (!items || !items.length) {
     const empty = document.createElement("div");
@@ -484,4 +513,4 @@ const SERVICE_TOO_OLD_HINT = "服务还是旧版本（没有文件/资源管理�
  *  （2026-11-12 多根：项目可以在工作区外，不再用工作区相对路径套）。
  */
 
-export { PROJECT_ICONS, PROJECT_UNAVAILABLE_HINT, SERVICE_TOO_OLD_HINT, applyProjectData, closeProjectFlyout, fetchProjectSwitchData, openExplorerInOs, projActionButton, projectFlyout, projectFlyoutState, projectIcon, projectRowNode, selectProject, syncProjectPill, syncProjectRows, syncRailProject, toggleProjectFlyout };
+export { PROJECT_ICONS, PROJECT_UNAVAILABLE_HINT, SERVICE_TOO_OLD_HINT, applyProjectData, closeProjectFlyout, fetchProjectSwitchData, openExplorerInOs, persistProjectOrder, projActionButton, projectFlyout, projectFlyoutState, projectIcon, projectRowNode, selectProject, syncProjectPill, syncProjectRows, syncRailProject, toggleProjectFlyout };

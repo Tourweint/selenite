@@ -8,9 +8,10 @@
  */
 
 import { el } from "./dom.js";
+import { makeSortable } from "./drag-sort.js";
 import { request } from "./net.js";
 import { baseNameOf, closeProjectMenu, openAddProjectModal, openAddWorkspaceModal } from "./project-modal.js";
-import { SERVICE_TOO_OLD_HINT, openExplorerInOs, projActionButton, projectIcon, selectProject } from "./project-switch.js";
+import { SERVICE_TOO_OLD_HINT, openExplorerInOs, persistProjectOrder, projActionButton, projectIcon, selectProject } from "./project-switch.js";
 import { isResearchProject, researchTagNode } from "./research-tag.js";
 import { state } from "./state.js";
 import { openModal } from "./ui-atoms.js";
@@ -208,6 +209,7 @@ function renderProjectMenu(items) {
     if (!hasWorkspace) break;
     const row = document.createElement("div");
     row.className = "proj-item is-sub";
+    row.dataset.projectId = project.id;
     // 2026-11-28 需求方：项目行不再设原生 title——悬停会弹黑底 tooltip（需求方当成 bug），
     // 主工作区行没有，两边不一致；路径信息弹层里本就不展示，删掉即两边同效。
     if (project.id === currentId) row.setAttribute("aria-current", "true");
@@ -293,6 +295,17 @@ function renderProjectMenu(items) {
   addMain.addEventListener("click", () => {
     closeProjectMenu();
     openAddWorkspaceModal();
+  });
+
+  // 拖动排序（2026-11-29）：弹层里也能直接拖——收起轨时这是最常见的入口。
+  // 松手存完再重取列表、重建弹层；排序与展开态侧栏读的是同一份 position。
+  makeSortable(menu, {
+    item: ".proj-item",
+    ignore: ".proj-act",
+    idOf: (node) => node.dataset.projectId,
+    onDrop: (ids) => {
+      void persistProjectOrder(ids).then(() => renderProjectMenu(state.switcher.items || []));
+    },
   });
 
   foot.append(addSub, addMain);

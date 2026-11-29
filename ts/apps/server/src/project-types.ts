@@ -78,6 +78,11 @@ export interface Project {
 	head: string | null;
 	createdAt: string;
 	archived: boolean;
+	/**
+	 * 列表顺序（2026-11-29 拖动排序）：0 起连续整数，越小越靠前。
+	 * 老库迁移时按 `created_at` 播种，与加这个功能之前的顺序完全一致。
+	 */
+	position: number;
 	/** 全部文件夹，主文件夹排第一 */
 	roots: ProjectRoot[];
 }
@@ -137,7 +142,8 @@ CREATE TABLE IF NOT EXISTS projects (
 	vcs           TEXT NOT NULL DEFAULT 'none',
 	head          TEXT,
 	created_at    TEXT NOT NULL,
-	archived      INTEGER NOT NULL DEFAULT 0
+	archived      INTEGER NOT NULL DEFAULT 0,
+	position      INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_projects_root ON projects(root_path);
 -- 2026-11-13 项目容器：一个项目多个文件夹。projects.root_path 退化为 primary 的缓存列，

@@ -281,6 +281,24 @@ export function mountProjects(app: Hono): void {
 	 * 助理发起新建项目（方案 §5.5）：
 	 * 只提交待确认请求，不建目录、不写项目登记表。确认走下面的 /confirm。
 	 */
+	/**
+	 * 拖动排序（2026-11-29）：`{ids:[项目 id…]}` → 按数组先后重写 position。
+	 * 只改登记顺序，不动目录、不碰会话；返回重排后的完整列表，界面拿它直接重绘。
+	 * 重复 / 不认识的 id 忽略（另一端刚删过项目时不该卡住整次排序）。
+	 */
+	app.put("/api/v1/projects/order", async (c) => {
+		const body = (await c.req.json().catch(() => null)) as { ids?: unknown } | null;
+		if (!Array.isArray(body?.ids) || body!.ids.some((id) => typeof id !== "string")) {
+			return c.json({ error: "bad_request", message: "ids 必须是项目 id 的数组" }, 400);
+		}
+		try {
+			const projects = projectsStore().reorderProjects(body!.ids as string[]);
+			return c.json({ ok: true, projects });
+		} catch (error) {
+			return projectError(c, error);
+		}
+	});
+
 	app.post("/api/v1/projects", async (c) => {
 		const body = (await c.req.json().catch(() => null)) as
 			| { name?: string; path?: string; primaryPath?: string; folders?: unknown }

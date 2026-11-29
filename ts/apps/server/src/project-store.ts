@@ -33,6 +33,17 @@ export class ProjectsStore {
 	 *    **只补缺失**：用户已经加过文件夹的项目一条都不动。
 	 */
 	private migrate(): void {
+		// 列表顺序（2026-11-29 拖动排序）：补列 + 按创建时间播种初始顺序，
+		// 让老库升级后的排列与加这个功能之前完全一致（只补一次，之后以 position 为准）。
+		const projectCols = (
+			this.db.prepare("PRAGMA table_info(projects)").all() as Row[]
+		).map((row) => text(row.name));
+		if (!projectCols.includes("position")) {
+			this.db.exec("ALTER TABLE projects ADD COLUMN position INTEGER NOT NULL DEFAULT 0");
+			const seeded = this.db.prepare("SELECT id FROM projects ORDER BY created_at ASC").all() as Row[];
+			const write = this.db.prepare("UPDATE projects SET position = ? WHERE id = ?");
+			seeded.forEach((row, index) => write.run(index, text(row.id)));
+		}
 		const proposalCols = (
 			this.db.prepare("PRAGMA table_info(project_proposals)").all() as Row[]
 		).map((row) => text(row.name));
@@ -158,8 +169,8 @@ export class ProjectsStore {
 		const rows = this.db
 			.prepare(
 				includeArchived
-					? "SELECT * FROM projects ORDER BY created_at ASC"
-					: "SELECT * FROM projects WHERE archived = 0 ORDER BY created_at ASC",
+					? "SELECT * FROM projects ORDER BY position ASC, created_at ASC"
+					: "SELECT * FROM projects WHERE archived = 0 ORDER BY position ASC, created_at ASC",
 			)
 			.all() as Row[];
 		return rows.map((row) => this.toProject(row));
@@ -536,6 +547,41 @@ export class ProjectsStore {
 		return { rootsMoved: moving.length, rootsSkipped: skipped.length };
 	}
 
+	/**
+	 * 拖动排序（2026-11-29）：按 `ids` 的先后写 position（0 起连续）。
+	 *
+	 * 口径：
+	 * - 只认已存在的 id；重复、空串、不认识的 id 一律忽略——另一端刚删过项目时，
+	 *   不该因为一次排序把整张表卡住。
+	 * - 没出现在 `ids` 里的项目保持原有相对顺序，排在后面（多设备并发改列表时不丢条目）。
+	 * - 归档项目也一起重编号，但界面一般只送活跃项目，它们自然落到最后。
+	 * 返回重排后的完整列表（含 archived），调用方拿它直接重绘。
+	 */
+	reorderProjects(ids: string[]): Project[] {
+		const known = new Set(this.listProjects(true).map((project) => project.id));
+		const ordered: string[] = [];
+		const seen = new Set<string>();
+		for (const raw of ids) {
+			const id = raw.trim();
+			if (!id || seen.has(id) || !known.has(id)) continue;
+			seen.add(id);
+			ordered.push(id);
+		}
+		for (const project of this.listProjects(true)) {
+			if (!seen.has(project.id)) ordered.push(project.id);
+		}
+		this.db.exec("BEGIN IMMEDIATE");
+		try {
+			const write = this.db.prepare("UPDATE projects SET position = ? WHERE id = ?");
+			ordered.forEach((id, index) => write.run(index, id));
+			this.db.exec("COMMIT");
+		} catch (error) {
+			this.db.exec("ROLLBACK");
+			throw error;
+		}
+		return this.listProjects(true);
+	}
+
 	findProject(ref: string): Project | null {
 		const value = ref.trim();
 		if (!value) return null;
@@ -859,8 +905,8 @@ export class ProjectsStore {
 		this.db
 			.prepare(
 				`INSERT INTO projects
-				 (id, workspace_id, name, root_path, vcs, head, created_at, archived)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, 0)`,
+				 (id, workspace_id, name, root_path, vcs, head, created_at, archived, position)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, 0, (SELECT COALESCE(MAX(position), -1) + 1 FROM projects))`,
 			)
 			.run(projectId, workspace.id, proposal.name, realRoot, vcs, head, now);
 		// 建项目行之后再插根；任何一步失败都撤干净，回到"确认前什么都没发生"。
