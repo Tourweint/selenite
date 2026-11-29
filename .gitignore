@@ -38,3 +38,9 @@ ws.json
 
 # Windows 快捷方式产物（机器专属，2026-11-18 开源前移除跟踪）
 desktop/*.lnk
+
+# 设计方案目录下跑对比稿时留下的截图 / 浏览器 profile / 日志（2026-11-28）：当次用完即弃
+/docs/设计方案/*/_logs/
+
+# 手机端 bugreport 包（体积大、含设备信息），不入库
+bugreport-*.zip
