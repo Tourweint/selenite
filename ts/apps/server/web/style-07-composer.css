@@ -132,18 +132,24 @@ html[data-wallpaper] .main[data-home]::after { content: none; }
 /* 左组只剩附件占位，保持 space-between 的两端对齐 */
 .composer-tools { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
 
-/* 附件占位（2026-11-04）：静息全裸，hover/focus 才浮现描边与淡底 */
+/* 附件占位（2026-11-04）：静息全裸，hover/focus 才浮现描边与淡底。
+   2026-11-28 用户口径「先变模糊、再对齐小圆」：钮 30 → 26、图标 14 → 12.5，
+   静息色淡到 text-3 的 82%（不跟占位字抢视线）；margin-left -2 把钮心从
+   角内 (27,21) 收到 (23,21)——48px 超椭圆角的曲率中心在 (21,21)，首页态
+   基本同心；对话态（32px 角）不追到 (14,14)，但缩钮后也不像挂着一颗外来的圆。 */
 .composer-add {
   flex: none;
-  width: 30px; height: 30px;
+  width: 26px; height: 26px;
+  margin-left: -2px;
   display: grid; place-content: center;
   padding: 0;
   border: 1px solid transparent; border-radius: var(--r-full);
-  background: transparent; color: var(--text-3);
+  background: transparent;
+  color: color-mix(in srgb, var(--text-3) 82%, transparent);
   cursor: pointer;
   transition: color .15s ease, border-color .15s ease, background-color .15s ease;
 }
-.composer-add svg { width: 14px; height: 14px; }
+.composer-add svg { width: 12.5px; height: 12.5px; }
 .composer-add[hidden] { display: none; }
 .composer-add:hover,
 .composer-add:focus-visible {
@@ -235,7 +241,10 @@ html[data-wallpaper] .main[data-home]::after { content: none; }
 }
 
 .send {
-  flex: none; width: 28px; height: 28px;
+  /* 2026-11-28：跟加号一起小一档（28 → 26，图标 14 → 13），
+     并镜像加号的 2px 外探（右缘 1286），两颗钮在卡片两角的留白才对称。 */
+  flex: none; width: 26px; height: 26px;
+  margin-right: -2px;
   display: grid; place-content: center;
   border: 0;
   border-radius: var(--r-full);
@@ -245,7 +254,7 @@ html[data-wallpaper] .main[data-home]::after { content: none; }
               transform var(--dur-fast) ease,
               background-color .18s ease, color .18s ease;
 }
-.send svg { width: 14px; height: 14px; }
+.send svg { width: 13px; height: 13px; }
 /* 发送/停止同槽（cindy SendButton 的做法）：流式时图标换成停止方块，点击 = 停止这一轮 */
 .send .ico-stop { display: none; }
 .send.streaming .ico-send { display: none; }
