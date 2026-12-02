@@ -11,10 +11,10 @@
  *
  * 2026-11-10 批两个池都跑（任务书 §3.2），但用途按上面的口径标清楚。
  *
- * 2026-11-12 扩容（总账 #34"其余函数待补"）：新增三个池，照同款 12 条 6/6 分法——
+ * 2026-11-12 扩容（总账 #34"其余函数待补"）：新增两个池，照同款 12 条 6/6 分法——
  *   - `resolveDelegateRouting`（执事直派四象限 + 总闸回滚，`delegate-routing.ts`）；
- *   - `autonomyEscalationBlockReason`（自主轮结构性拒绝：扩权表 / 遥控设备 / project，`autonomy-risk.ts`）；
  *   - `delegationRunSource`（派单来源优先级：测试 > 设备 > 例行轮 > 人，`run-source.ts`）。
+ * 2026-11-30 取消自主轮第二套规则：`autonomyEscalationBlockReason` 池整体删除。
  * 入选口径：同输入同输出、无 IO、无时钟；env / 开关一律显式传，不读开发机环境。
  * 调查过但**没有**入池的：`LoopGuard`（状态类且读 `Date.now()`，不是纯函数）、
  * `readOnlyBlockReason`（读模块级可变 `policy`，import 时读盘 / env）。

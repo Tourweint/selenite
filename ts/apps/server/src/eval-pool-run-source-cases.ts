@@ -8,8 +8,8 @@
 import { delegationRunSource } from "./run-source.ts";
 import { APPROVAL_CASES, UNATTENDED_CASES, runApprovalCase, runUnattendedCase } from "./eval-pool-approval-cases.ts";
 import type { ApprovalEvalInput, DelegateRoutingEvalInput, EvalCase, EvalOutcome, EvalPoolName, UnattendedEvalInput } from "./eval-pool-approval-cases.ts";
-import { DELEGATE_ROUTING_CASES, ESCALATION_CASES, runDelegateRoutingCase, runEscalationCase } from "./eval-pool-delegate-routing-cases.ts";
-import type { EscalationEvalInput, RunSourceEvalInput } from "./eval-pool-delegate-routing-cases.ts";
+import { DELEGATE_ROUTING_CASES, runDelegateRoutingCase } from "./eval-pool-delegate-routing-cases.ts";
+import type { RunSourceEvalInput } from "./eval-pool-delegate-routing-cases.ts";
 
 const RUN_SOURCE_CASES: EvalCase<RunSourceEvalInput>[] = [
 	// tune：优先级链主干（测试 > 设备 > 例行轮 > 人）
@@ -121,10 +121,6 @@ export function runDelegateRoutingPool(pool?: EvalPoolName): EvalOutcome[] {
 	return runCases(DELEGATE_ROUTING_CASES, pool, runDelegateRoutingCase);
 }
 
-export function runAutonomyEscalationPool(pool?: EvalPoolName): EvalOutcome[] {
-	return runCases(ESCALATION_CASES, pool, runEscalationCase);
-}
-
 export function runRunSourcePool(pool?: EvalPoolName): EvalOutcome[] {
 	return runCases(RUN_SOURCE_CASES, pool, runRunSourceCase);
 }
@@ -133,14 +129,12 @@ export function evalCases(): {
 	approval: readonly EvalCase<ApprovalEvalInput>[];
 	unattended: readonly EvalCase<UnattendedEvalInput>[];
 	delegateRouting: readonly EvalCase<DelegateRoutingEvalInput>[];
-	escalation: readonly EvalCase<EscalationEvalInput>[];
 	runSource: readonly EvalCase<RunSourceEvalInput>[];
 } {
 	return {
 		approval: APPROVAL_CASES,
 		unattended: UNATTENDED_CASES,
 		delegateRouting: DELEGATE_ROUTING_CASES,
-		escalation: ESCALATION_CASES,
 		runSource: RUN_SOURCE_CASES,
 	};
 }

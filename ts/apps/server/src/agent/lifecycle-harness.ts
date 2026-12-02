@@ -8,7 +8,7 @@ import type { ApprovalVerdict } from "../approval-policy.ts";
 import { approvalTimeoutSeconds, denialReason, externalRememberApproval, needsApproval } from "../approval-policy.ts";
 import { approvalStore } from "../approvals.ts";
 import { ASK_USER_TOOL_NAME, ASK_USER_WAITING_MESSAGE, askUserEnabled, createAskUserPending } from "../ask-user.ts";
-import { autonomyEscalationBlockReason, autonomyRiskVerdict } from "../autonomy-risk.ts";
+
 import { isAutonomyTurn } from "../autonomy-state.ts";
 import { bgJobWakePayload, canceledResult, moveToBackground, replacedResult, timeoutSecondsFromResult } from "../bash-background.ts";
 import { setApprovalLevelSource } from "../delegation-authority.ts";
@@ -22,7 +22,8 @@ import { loopGuardEnabled, loopGuardFor, resetLoopGuard } from "../loop-guard.ts
 import type { RelayDeliverResult, RelaySenderContext } from "../partner-relay.ts";
 import { RELAY_AUTONOMY_BLOCK_MESSAGE, RELAY_CALLER_BLOCK_MESSAGE, RELAY_CHIEF_BLOCK_MESSAGE, RELAY_GROUP_BLOCK_MESSAGE, RELAY_HOP_BLOCK_MESSAGE, RELAY_TOOL_NAME, beginRelayRun, claimRelayTarget, clearRelayTarget, currentRelayRunKey, emitRelayReceipt, isRelayRun, markRelayRun, markRelayTarget, partnerRelayEnabled, partnerRelayReceiptEnabled, partnerRelayWhenBusy, relayEntryOf, relayOutcomeEntry, relaySettledText } from "../partner-relay.ts";
 import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED, partnersStore } from "../partners.ts";
-import { ensurePartnerSession } from "../partner-runtime.ts";
+import { createPartnerSideSession, ensurePartnerSession } from "../partner-runtime.ts";
+import { partnerSelfSessionEnabled } from "../partner-session-role.ts";
 import { pathGuardBlockReason } from "../path-guard.ts";
 // 记忆库槽位（2026-11-23 外部记忆库接入；2026-11-24 旧形态退役）：recall / remember 恒按槽位分发。
 import {
@@ -62,6 +63,8 @@ import { recordToolUse } from "../tool-usage.ts";
 import { recordTimelineEvent } from "../turn-timeline.ts";
 import { disabledToolsOfConversation } from "../tool-visibility.ts";
 import { createTools } from "../tools.ts";
+// 本地 MCP（2026-11-30 方案 §5.1）：空配置 / MCP_ENABLED=false 时返回 []，既有工具面逐字节不变。
+import { loadMcpTools } from "../mcp-tools.ts";
 import { UNATTENDED_SKIP_MESSAGE, isUnattended, noteTurnToolError, noteUnattendedSkip, resolveUnattendedVerdict, unattendedDenyReason, unattendedPolicyEnabled } from "../unattended.ts";
 import { WORLD_STATE_TOOLS, confirmWorldStateEnabled, verifyWorldState, worldStateTarget } from "../world-state.ts";
 import { approvalArgsHash } from "./approval-key.ts";
@@ -397,6 +400,54 @@ async function deliverPartnerRelay(
 	}
 }
 
+/**
+ * 执事自开新线（2026-11-30）：建 side + 可选标题 + 可选交接话。
+ *
+ * tools 的 `partner_self_session` 与单测共用这一份实现（不在测试里另写替身，
+ * 否则"真投递进新线"这条路径永远没人验证过）。三件事按顺序：
+ *   1. 建线（复用 `createPartnerSideSession`，链接行 / 身份对齐 / 工作目录都在里面）；
+ *   2. 标题走 `renameChat`（80 字口径），没给就用工具层算的首行；
+ *   3. 交接话**立刻**投递进新线（一条 user 输入，带来源标记；`whenBusy:followUp` 保证
+ *      目标不在跑也能排队，durable 落盘）。投递失败只回 `messageError`——线已经开好了，
+ *      两件事分开报，别把"开好"说成"失败"。
+ */
+export async function openPartnerSelfSessionLine(input: {
+	partnerId: string;
+	title?: string;
+	message?: string;
+}): Promise<{ conversationId: string; messageError?: { code: string; message: string } } | null> {
+	const chat = await createPartnerSideSession(input.partnerId);
+	if (!chat) return null;
+	if (input.title) {
+		const { renameChat } = await import("./session-meta.ts");
+		renameChat(chat.externalId, input.title);
+	}
+	if (!input.message) return { conversationId: chat.externalId };
+	try {
+		const harness = await getHarness();
+		const conversation = await harness.conversation(chat.internalId as never, CTX);
+		if (!conversation) {
+			return {
+				conversationId: chat.externalId,
+				messageError: { code: "message_failed", message: "新线的会话记录没读到（可能刚建好就被删了）。" },
+			};
+		}
+		await conversation.submit(
+			{ type: "input", content: input.message, whenBusy: "followUp" },
+			CTX,
+		);
+		return { conversationId: chat.externalId };
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error);
+		// 原始错误只进服务端日志（可能带上游地址），回给模型的是一句摘要。
+		console.warn(`[partner-self-session] 交接话投递失败（新线已开好）: ${detail.slice(0, 120)}`);
+		return {
+			conversationId: chat.externalId,
+			messageError: { code: "message_failed", message: `投递失败：${detail.slice(0, 120)}` },
+		};
+	}
+}
+
 function relayToolBlockReason(conversationId: number): string | undefined {
 	if (!COMPANIONS_ENABLED) return RELAY_CALLER_BLOCK_MESSAGE;
 	if (isAutonomyTurn(conversationId)) return RELAY_AUTONOMY_BLOCK_MESSAGE;
@@ -674,6 +725,9 @@ async function openHarness(): Promise<Harness> {
 		scheduleRoutine: (routineId) => routineEngine().ensureScheduled(routineId),
 		// 自建规则的首轮来源标记（2026-11-10 批 15 §三）：routine_manage 建规则时落一笔。
 		markSelfRoutine: (routineId) => routineEngine().markSelfCreated(routineId),
+		// 执事自开新线（2026-11-30）：开关开才传（关 → partner_self_session 不上架）。
+		// 建线 / 标题 / 交接话都在 openPartnerSelfSessionLine 里（与单测同一份实现）。
+		partnerSelfSession: partnerSelfSessionEnabled() ? openPartnerSelfSessionLine : null,
 		// agent 中途播报（2026-11-10 批 13 §三）：默认开；AGENT_PROGRESS_REPORT=false → 不上架。
 		// 任务专线镜像只在"当前会话正好是 task- 专线"时写一条，没有则什么也不做。
 		progressReport: progressReportEnabled(),
@@ -703,9 +757,13 @@ async function openHarness(): Promise<Harness> {
 			writable: () => bankWritable(),
 		},
 	});
+	// 本地 MCP（2026-11-30 方案 §5.5）：连接 + 注册工具**追加在现有工具之后**
+	//（tool_search 之后），不插入、不重排既有工具；空配置时 mcpTools = []，
+	// 下面 markDeferred 的输入与改动前逐字节相同。
+	const mcpTools = await loadMcpTools();
 	// 低频工具索引（C 段）：只在清单内工具上补 deferred，浅拷贝、不改原对象、不动注册顺序。
 	// tool_search 是 createTools 末尾追加的，名字不在清单里，原样通过。
-	const lifediaryTools = markDeferred(raw);
+	const lifediaryTools = markDeferred([...raw, ...mcpTools]);
 	// 低频工具索引（2026-11-25 移出 system）：beforeRequest 用的延迟候选。
 	// hook API 拿不到 resolved `agent.deferred`，这里用注册期属性（markDeferred 打上的 deferred）
 	// 与 AgentDoc 的 tools / modelTools 现算同一份口径；名单为空时就是空数组、索引段不出现。
@@ -856,19 +914,10 @@ async function openHarness(): Promise<Harness> {
 							});
 							return { block: created.ok ? ASK_USER_WAITING_MESSAGE : created.message };
 						}
-						// 自动化永不扩权（2026-11-09 T2 §4）：自主轮里结构性拒绝
-						// routine_manage / partner_manage / group_manage / send_to_agent，
-						// 以及带 targetDevice 或缺 project 的 delegate。**不是 ask，是 block**。
-						// 放在递话通道闸之前：自主轮的 send_to_agent 统一回"不能扩权"的理由。
+						// 2026-11-30 取消自主轮第二套规则：结构性拒绝（扩权表 / 遥控设备 /
+						// 缺 project）整套删除，审批统一交给下面的 needsApproval。
+						// `origin=autonomous` 只保留审计标记。
 						const autonomous = isAutonomyTurn(api.conversationId);
-						if (autonomous) {
-							const escalation = autonomyEscalationBlockReason(
-								call.name,
-								call.arguments,
-								autonomous,
-							);
-							if (escalation) return { block: escalation };
-						}
 						// 执事间递话的通道闸（2026-11-08 扫尾批 8d）：先于通用闸门。
 						// 防乒乓是结构保证 —— 递话触发的轮次里工具在这里被摘掉（方案 §一.5），
 						// 与模型说了什么无关。主人对话 / 群会话 / 自主轮同样在这条拦下。
@@ -888,9 +937,8 @@ async function openHarness(): Promise<Harness> {
 						if (!readOnly && externalRemember) {
 							readOnly = externalRememberBlockReason(policy.access);
 						}
-						// 自主轮高危审批（批次C C2）：例行轮（autonomyTurns 事实源）里
-						// RISK_TOOLS 一律强制 ask——普通轮行为完全不变（D6 口径不动）。
-						const risk = autonomyRiskVerdict(call.name, autonomous);
+						// 2026-11-30 取消自主轮第二套规则：不再有 risk.forceAsk / strict 档，
+						// 自主轮与普通轮一样只走 needsApproval（origin 仅作审计）。
 						let verdict: ApprovalVerdict;
 						if (externalRemember) {
 							// 按 critical 档（契约 §1.4）：ask-all / ask-critical 都弹审批；
@@ -901,10 +949,7 @@ async function openHarness(): Promise<Harness> {
 									? ({ kind: "ask" } as const)
 									: ({ kind: "allow" } as const);
 						} else {
-							verdict =
-								risk.forceAsk && !unattendedAllow
-									? ({ kind: "ask" } as const)
-									: needsApproval(policy, call.name, readOnly);
+							verdict = needsApproval(policy, call.name, readOnly);
 						}
 						// 无人值守 allow：执行但不再问。显式 block（黑名单 / 只读档）仍然优先——
 						// 那是用户写死的边界，不是"要不要人点头"。
@@ -956,10 +1001,9 @@ async function openHarness(): Promise<Harness> {
 						}
 						// 只读白名单（2026-11-09 任务书 T3 §2，默认关）：只降噪，不放宽封锁。
 						// 位置刻意在 block / pathBlock / loop-guard 之后：那些判定已经把该拦的拦了，
-						// 这里只把剩下的 `ask` 降成 `allow`。自主轮的强制问（risk.forceAsk）不在此列。
+						// 这里只把剩下的 `ask` 降成 `allow`。2026-11-30 起自主轮不再有强制问。
 						if (
 							verdict.kind === "ask" &&
-							!risk.forceAsk &&
 							readAllowlistEnabled() &&
 							isReadOnlyShellCommand(call.name, call.arguments, workspaceRootsReal(), sessionCwd(api.conversationId))
 						) {
@@ -971,10 +1015,11 @@ async function openHarness(): Promise<Harness> {
 						//   - 没命中 → 落 pending：blocking 形态挂起等答复（旧行为），
 						//     async 形态回拒绝性答复、本轮照常收尾，答复后由服务端 followUp 续跑。
 						// 本会话记住过的工具直接放行（进程内，重启失效）。
-						// 自主轮禁"记住"绕过（批次C C2）：例行轮的每次写/派都必须真人答复。
+						// 2026-11-30 取消自主轮第二套规则：自主轮不再禁"记住"绕过，
+						// 与普通轮同一条审批口径；origin=autonomous 只做审计。
 						// 外部记忆库的 remember 是「每写必弹」：不复用内置 remember 的「本会话记住该工具」
 						// 一次性放行——同一个名字在内置模式下不弹审批，不能让它顺手把外部写也放掉。
-						if (verdict.kind === "ask" && (autonomous || externalRemember || !approvalStore().isRemembered(api.conversationId, call.name))) {
+						if (verdict.kind === "ask" && (externalRemember || !approvalStore().isRemembered(api.conversationId, call.name))) {
 							const mode = approvalMode();
 							const timeoutS = approvalTimeoutSeconds(process.env);
 							// 指纹拿**原始 arguments** 算（不能拿截断后的 args 摘要，否则长参数永远对不上）

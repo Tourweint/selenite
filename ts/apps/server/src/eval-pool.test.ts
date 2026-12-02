@@ -3,7 +3,6 @@ import { test } from "node:test";
 import {
 	evalCases,
 	runApprovalPool,
-	runAutonomyEscalationPool,
 	runDelegateRoutingPool,
 	runRunSourcePool,
 	runUnattendedPool,
@@ -67,10 +66,6 @@ test("执事直派四象限：案例表 10–15 条，tune / holdout 各半", ()
 	assertPoolShape(evalCases().delegateRouting as EvalCase<unknown>[], "resolveDelegateRouting");
 });
 
-test("自主轮结构性拒绝：案例表 10–15 条，tune / holdout 各半", () => {
-	assertPoolShape(evalCases().escalation as EvalCase<unknown>[], "autonomyEscalationBlockReason");
-});
-
 test("派单来源优先级：案例表 10–15 条，tune / holdout 各半", () => {
 	assertPoolShape(evalCases().runSource as EvalCase<unknown>[], "delegationRunSource");
 });
@@ -80,13 +75,6 @@ test("执事直派四象限：两个池全过", () => {
 		assertAllPass(runDelegateRoutingPool(pool), `resolveDelegateRouting/${pool}`);
 	}
 	assert.equal(runDelegateRoutingPool().length, evalCases().delegateRouting.length, "不传池 = 两池都跑");
-});
-
-test("自主轮结构性拒绝：两个池全过", () => {
-	for (const pool of POOLS) {
-		assertAllPass(runAutonomyEscalationPool(pool), `autonomyEscalationBlockReason/${pool}`);
-	}
-	assert.equal(runAutonomyEscalationPool().length, evalCases().escalation.length);
 });
 
 test("派单来源优先级：两个池全过", () => {

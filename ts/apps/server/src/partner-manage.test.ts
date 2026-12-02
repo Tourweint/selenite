@@ -16,7 +16,7 @@ import {
  * 不碰真实 .data/：每个用例用临时目录建 PartnersStore + chancellor 工作根，
  * 通过 ToolDeps.ministerContext 注入，端点/工具共用同一份核心实现。
  * 覆盖任务书 §3：create 成功/非法 domain/重复 domain/非总管会话拒、
- * stop 正常/拒 chief、list 投影。自主轮 verdict 断言在 autonomy-risk.test.ts。
+ * stop 正常/拒 chief、list 投影。自主轮第二套规则已于 2026-11-30 删除，审批走 needsApproval。
  */
 
 function tempRoot() {

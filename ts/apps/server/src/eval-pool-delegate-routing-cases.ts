@@ -2,10 +2,9 @@
  * eval-pool-delegate-routing-cases
  *
  * 2026-11-14 从 eval-pool.ts 的 L227–L446 整段切出；正文原文搬运，未改一行实现。
- * 内含：DELEGATE_ROUTING_CASES / runDelegateRoutingCase / EscalationEvalInput / ESCALATION_CASES …
+ * 内含：DELEGATE_ROUTING_CASES / runDelegateRoutingCase / RunSourceEvalInput。
  */
 
-import { autonomyEscalationBlockReason } from "./autonomy-risk.ts";
 import { resolveDelegateRouting } from "./delegate-routing.ts";
 import type { DelegateRoutingEvalInput, EvalCase } from "./eval-pool-approval-cases.ts";
 
@@ -112,113 +111,6 @@ function runDelegateRoutingCase(input: DelegateRoutingEvalInput): string {
 	return routing.identityDomain ? `managed:identity=${routing.identityDomain}` : "managed:bare";
 }
 
-export interface EscalationEvalInput {
-	tool: string;
-	args?: unknown;
-	autonomous: boolean;
-	/** 回滚开关；缺省 true = 开（测试里不读开发机 env） */
-	enabled?: boolean;
-}
-
-const ESCALATION_CASES: EvalCase<EscalationEvalInput>[] = [
-	// tune：主干——非自主轮不看表；扩权表整条拒；delegate 带 project 放行
-	{
-		id: "escalation-read-allow",
-		pool: "tune",
-		input: { tool: "read", autonomous: true },
-		expected: "allow",
-	},
-	{
-		id: "escalation-routine-manage-block",
-		pool: "tune",
-		input: { tool: "routine_manage", args: {}, autonomous: true },
-		expected: "block",
-	},
-	{
-		id: "escalation-send-to-agent-block",
-		pool: "tune",
-		input: { tool: "send_to_agent", args: {}, autonomous: true },
-		expected: "block",
-	},
-	{
-		id: "escalation-delegate-with-project-allow",
-		pool: "tune",
-		// 派活是本分：带 project 的本机新派放行
-		input: { tool: "delegate", args: { requirement: "x", project: "proj-1" }, autonomous: true },
-		expected: "allow",
-	},
-	{
-		id: "escalation-delegate-no-project-block",
-		pool: "tune",
-		input: { tool: "delegate", args: { requirement: "x" }, autonomous: true },
-		expected: "block",
-	},
-	{
-		id: "escalation-normal-turn-allow",
-		pool: "tune",
-		// 非自主轮完全不看这张表，行为逐字节不变
-		input: { tool: "routine_manage", args: {}, autonomous: false },
-		expected: "allow",
-	},
-
-	// holdout：边界与回滚（发布前跑，平时不改）
-	{
-		id: "escalation-delegate-target-device-block",
-		pool: "holdout",
-		input: {
-			tool: "delegate",
-			args: { requirement: "x", project: "p", targetDevice: "device-b" },
-			autonomous: true,
-		},
-		expected: "block",
-	},
-	{
-		id: "escalation-delegate-resume-allow",
-		pool: "holdout",
-		// 续跑沿用原单项目，可以不带 project
-		input: { tool: "delegate", args: { requirement: "x", resume: true }, autonomous: true },
-		expected: "allow",
-	},
-	{
-		id: "escalation-delegate-resume-device-block",
-		pool: "holdout",
-		// 设备检查先于续跑豁免：遥控别的设备不因 resume 放行
-		input: { tool: "delegate", args: { resume: true, targetDevice: "pad" }, autonomous: true },
-		expected: "block",
-	},
-	{
-		id: "escalation-delegate-blank-project-block",
-		pool: "holdout",
-		// project trim 后为空 = 算没带
-		input: { tool: "delegate", args: { project: "   " }, autonomous: true },
-		expected: "block",
-	},
-	{
-		id: "escalation-delegate-args-undefined-block",
-		pool: "holdout",
-		// args 缺省按空对象处理，新派照样要求 project
-		input: { tool: "delegate", autonomous: true },
-		expected: "block",
-	},
-	{
-		id: "escalation-rollback-disabled-allow",
-		pool: "holdout",
-		// AUTONOMY_NO_ESCALATION=false 回滚到本批前行为
-		input: { tool: "routine_manage", args: {}, autonomous: true, enabled: false },
-		expected: "allow",
-	},
-];
-
-function runEscalationCase(input: EscalationEvalInput): string {
-	const reason = autonomyEscalationBlockReason(
-		input.tool,
-		input.args,
-		input.autonomous,
-		input.enabled ?? true,
-	);
-	return reason === undefined ? "allow" : "block";
-}
-
 export interface RunSourceEvalInput {
 	device?: boolean;
 	routineTurn?: boolean;
@@ -226,4 +118,4 @@ export interface RunSourceEvalInput {
 	env: NodeJS.ProcessEnv;
 }
 
-export { DELEGATE_ROUTING_CASES, ESCALATION_CASES, runDelegateRoutingCase, runEscalationCase };
+export { DELEGATE_ROUTING_CASES, runDelegateRoutingCase };
