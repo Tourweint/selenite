@@ -269,21 +269,34 @@ export interface ChatStats {
  */
 const ZERO_CHAT_STATS: ChatStats = { firstText: "", turns: 0, createdAt: 0, lastAt: 0 };
 
-export async function readChatStats(
+/** 重放一份会话条目的原始计数（三种口径共用一次遍历）。 */
+interface RawChatCounts {
+	firstText: string;
+	/** `pi.user` 条数（"主人说了几句"这个原有口径） */
+	turns: number;
+	/** `pi.user` + `pi.assistant` 条数（任务专线的"有过动静"口径） */
+	entries: number;
+	createdAt: number;
+	lastAt: number;
+}
+
+async function countChatEntries(
 	harness: HarnessHandle,
 	internalId: number,
-): Promise<ChatStats | null> {
+): Promise<RawChatCounts | null> {
 	const conversation = await harness.conversation(internalId as never, CTX);
 	if (!conversation) return null;
 	const view = await conversation.context(CTX);
 	let firstText = "";
 	let turns = 0;
+	let entries = 0;
 	let createdAt = 0;
 	let lastAt = 0;
 	for (const entry of view.entries) {
 		if (entry.kind !== "pi.user" && entry.kind !== "pi.assistant") continue;
 		const message = entry.model?.[0];
 		if (!message) continue;
+		entries += 1;
 		const at = typeof message.timestamp === "number" ? message.timestamp : 0;
 		if (entry.kind === "pi.user") {
 			turns += 1;
@@ -302,8 +315,44 @@ export async function readChatStats(
 		if (!createdAt && at) createdAt = at;
 		if (at > lastAt) lastAt = at;
 	}
-	if (turns === 0) return null;
-	return { firstText, turns, createdAt, lastAt };
+	return { firstText, turns, entries, createdAt, lastAt };
+}
+
+export async function readChatStats(
+	harness: HarnessHandle,
+	internalId: number,
+): Promise<ChatStats | null> {
+	const counts = await countChatEntries(harness, internalId);
+	if (!counts || counts.turns === 0) return null;
+	return {
+		firstText: counts.firstText,
+		turns: counts.turns,
+		createdAt: counts.createdAt,
+		lastAt: counts.lastAt,
+	};
+}
+
+/** 会话的活动时间口径（2026-11-30）：只关心"这条会话有没有过动静、最后一条在什么时候"。 */
+export interface ChatActivity {
+	createdAt: number;
+	lastAt: number;
+}
+
+/**
+ * 任务专线的活动口径（2026-11-30 修「派单进不了侧栏」）。
+ *
+ * 任务专线里进度 / 汇报是**系统写的 `pi.assistant`**，主人往往一句没说（由执事派出去的单，
+ * 需求原文只在执事那条线里）。`readChatStats` 只数 `pi.user`，于是整条专线被判成"空壳"
+ * 跳过——会话明明存在于 durable `Chats.byExternal`，侧栏「任务」区却一条都没有。
+ * 这里把 user / assistant 都算作活动，只有一条条目都没有的新壳才判缺席。
+ */
+export async function readConversationActivity(
+	harness: HarnessHandle,
+	internalId: number,
+): Promise<ChatActivity | null> {
+	const counts = await countChatEntries(harness, internalId);
+	if (!counts || counts.entries === 0) return null;
+	return { createdAt: counts.createdAt, lastAt: counts.lastAt };
 }
 
 type SessionLinkHint = {

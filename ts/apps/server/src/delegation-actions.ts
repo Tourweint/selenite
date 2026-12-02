@@ -15,14 +15,16 @@ import { DelegationReceipts, TERMINAL_TICKET_STATUS, requestFingerprint } from "
 import type { DelegationRuntime } from "./delegation.ts";
 import { chancellorWorkRoot, emitDelegation, startDelegation } from "./delegation.ts";
 import { ProjectRef } from "./projects.ts";
-import { ensureTaskConversation, taskConversationMirror, taskTicketIdOfConversation } from "./task-conversation.ts";
+import { ensureTaskConversation, submitTaskReply, taskConversationMirror, taskTicketIdOfConversation } from "./task-conversation.ts";
 import { recordWorkSettlement } from "./work-record.ts";
 import fs from "node:fs";
+import path from "node:path";
 import { CANCEL_TERMINAL_STATUSES, RETRYABLE_STATUSES } from "./delegation-checks.ts";
 import type { TicketActionResult } from "./delegation-checks.ts";
 import { readTicketJson } from "./delegation-summary.ts";
 import { findTicket } from "./delegation-mount.ts";
 import { abortPoolTicket, abortTicket, sayWorker } from "./worker-control.ts";
+import { flagEnabled } from "./flags.ts";
 
 function internalConversationId(
 	ticket: Ticket,
@@ -329,6 +331,131 @@ export async function forwardWorkerMessageAction(
 			`[ticket] 插话 ticket=${ticketIdFound.slice(0, 12)} chars=${input.text.length} mode=${input.mode}`,
 		);
 		return { status: 202, body: { ok: true, ticketId: ticketIdFound, mode: input.mode, status: "accepted" } };
+	} finally {
+		found.store.close();
+	}
+}
+
+/**
+ * 任务线程回话 / 返工（2026-12-02）：把一句话写进专线，再走 resume 链路。
+ *
+ * `continueDone=true` 时 chancellor 不再要求 blocked 任务，取最后一个 task 用同一个
+ * worker 会话跑一轮；这就是"完成它不代表完成了，还要能返工"的入口。
+ * 路由（delegation-mount 的 `/say`）与总管工具（task_control continue）共用这一份。
+ */
+export async function continueTaskReplyAction(
+	workRoot: string,
+	ticketId: string,
+	text: string,
+	runtime?: DelegationRuntime,
+): Promise<{ status: 202 | 400 | 404 | 503; body: Record<string, unknown> }> {
+	const found = findTicket(workRoot, ticketId);
+	if (!found) return { status: 404, body: { ok: false, error: "not_found" } };
+	try {
+		const ticket = found.ticket;
+		const status = String(ticket.status ?? "");
+		const continueDone = CANCEL_TERMINAL_STATUSES.has(status);
+		// 回滚开关：关掉后终态单一律回到旧的「已终态，不能再回话」。
+		if (continueDone && !flagEnabled("TASK_CONTINUE_ENABLED")) {
+			return {
+				status: 400,
+				body: {
+					ok: false,
+					error: "ticket_terminal",
+					message: `任务已终态（${status}），不能再回话`,
+				},
+			};
+		}
+		let canceled = false;
+		try {
+			canceled = deadLetterStore().isCanceled(ticket.id);
+		} catch {
+			/* 簿记库挂了不挡回话 */
+		}
+		if (canceled) {
+			return {
+				status: 400,
+				body: { ok: false, error: "ticket_canceled", message: "这张单已作废，回话不会送到执行端" },
+			};
+		}
+		// 没有 plan.json 的单没有可续跑的任务：先判掉，别去建专线 / 等模型。
+		let hasPlan = false;
+		try {
+			const plan = JSON.parse(
+				fs.readFileSync(path.join(found.store.ticketDir(ticket.id), "plan.json"), "utf8"),
+			) as { tasks?: unknown };
+			hasPlan = Array.isArray(plan.tasks) && plan.tasks.length > 0;
+		} catch {
+			hasPlan = false;
+		}
+		if (!hasPlan) {
+			return {
+				status: 400,
+				body: {
+					ok: false,
+					error: continueDone ? "continue_rejected" : "missing_conversation",
+					message: continueDone ? "这单没有可续跑的任务计划" : "原单没有来源会话信息，无法确定回写目标",
+				},
+			};
+		}
+		let host = internalConversationId(ticket, ticket.id, deadLetterStore());
+		if (host === null) {
+			const direct = await ensureTaskConversation(ticket.id);
+			host = direct?.internalId ?? null;
+		}
+		if (host === null) {
+			return {
+				status: 400,
+				body: {
+					ok: false,
+					error: "missing_conversation",
+					message: "原单没有来源会话信息，无法确定回写目标",
+				},
+			};
+		}
+		const chat = await submitTaskReply(ticket.id, text);
+		if (!chat) {
+			return {
+				status: 503,
+				body: {
+					ok: false,
+					error: "conversation_unavailable",
+					message: "专线会话建不出来（模型未配置或存储不可用）",
+				},
+			};
+		}
+		const { fellBack } = startDelegation(
+			{
+				conversationId: host,
+				domain: String(ticket.options?.domain ?? ""),
+				requirement: text,
+				resumeTicketId: ticket.id,
+				...(continueDone ? { continueDone: true } : {}),
+				resumeOnly: true,
+				skipMessageMirror: true,
+				sender: { kind: "chief", name: "主人" },
+			},
+			runtime ?? defaultRetryRuntime(deadLetterStore()),
+		);
+		if (fellBack) {
+			return {
+				status: 400,
+				body: {
+					ok: false,
+					error: continueDone ? "continue_rejected" : "ticket_not_waiting",
+					message: continueDone
+						? "这单没能续跑：原单没有可用的工人会话或任务计划"
+						: "这单已经不在等回答，回话没有送到执行端",
+				},
+			};
+		}
+		console.log(
+			`[ticket] 回话 ticket=${ticket.id.slice(0, 12)} chars=${text.length} continue=${continueDone}`,
+		);
+		return {
+			status: 202,
+			body: { ok: true, ticketId: ticket.id, conversationId: chat.externalId, status: "accepted" },
+		};
 	} finally {
 		found.store.close();
 	}

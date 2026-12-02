@@ -18,6 +18,7 @@ import {
 	readChatMeta,
 	readChatStats,
 } from "./session.ts";
+import { readConversationActivity } from "./session-index.ts";
 
 /**
  * 自动归档调度器（2026-11-13 归档管理对齐 ZCode 批A，方案 §3）。
@@ -61,6 +62,21 @@ export function archiveAutoEnabled(env: NodeJS.ProcessEnv = process.env): boolea
 export function archiveAutoDays(env: NodeJS.ProcessEnv = process.env): number {
 	const parsed = Number(flagValue("ARCHIVE_AUTO_DAYS", env).trim());
 	return Number.isInteger(parsed) && parsed >= 1 ? parsed : 30;
+}
+
+/**
+ * 任务专线的保留下限（2026-11-30 用户口径「至少保存一阵子」）。
+ *
+ * 普通对话跟着 `ARCHIVE_AUTO_DAYS` 走（可以调到 1 天）；**任务专线不许短于 30 天**：
+ * 一张单的经过（进度 / 汇报 / 主人回话）全在专线里，收早了就查不回。
+ * 所以任务专线的 cutoff 取 `max(ARCHIVE_AUTO_DAYS, 30)`，其余口径（终态才收 / 忙不收 /
+ * 置顶不收）不变。
+ */
+export const TASK_ARCHIVE_MIN_DAYS = 30;
+
+/** 任务专线实际用的天数：用户设得比 30 天更短也不生效（只有更长才算数）。 */
+export function taskArchiveDays(env: NodeJS.ProcessEnv = process.env): number {
+	return Math.max(archiveAutoDays(env), TASK_ARCHIVE_MIN_DAYS);
 }
 
 // ── 派活单是否"已经翻不了身"（任务专线专用）──────────────
@@ -158,6 +174,8 @@ export interface AutoArchiveSelection {
 export function selectAutoArchiveCandidates(
 	entries: readonly AutoArchiveCandidateInput[],
 	cutoff: number,
+	/** 任务专线的 cutoff（2026-11-30：至少 30 天）；不传 = 与普通对话同一条线（旧调用方零改动） */
+	taskCutoff: number = cutoff,
 ): AutoArchiveSelection {
 	const skipped: AutoArchiveSkipCounts = { kind: 0, openTicket: 0, archived: 0, pinned: 0, empty: 0, fresh: 0, busy: 0 };
 	const hits: { externalId: string; lastAt: number }[] = [];
@@ -182,7 +200,8 @@ export function selectAutoArchiveCandidates(
 			skipped.empty += 1;
 			continue;
 		}
-		if (entry.lastAt >= cutoff) {
+		// 任务专线用更保守的那道门槛（30 天下限），普通对话用用户设置的天数。
+		if (entry.lastAt >= (entry.task ? taskCutoff : cutoff)) {
 			skipped.fresh += 1;
 			continue;
 		}
@@ -279,6 +298,8 @@ export class AutoArchiveScheduler {
 		const harnessToUse = harness ?? (await getHarness());
 		const days = archiveAutoDays();
 		const cutoff = Date.now() - days * 86_400_000;
+		// 任务专线的门槛单独算（2026-11-30）：保底 30 天，用户设得更短也不生效。
+		const taskCutoff = Date.now() - Math.max(days, TASK_ARCHIVE_MIN_DAYS) * 86_400_000;
 		const meta = readChatMeta();
 		const archived = new Set(meta.archived);
 		const pins = new Set(meta.pins);
@@ -306,9 +327,14 @@ export class AutoArchiveScheduler {
 			if ((worker || task) && !archived.has(externalId) && !pins.has(externalId)) {
 				// 贵的判定（重放 context、开 live、读 ticket.json）只对还没被便宜关卡挡掉的算
 				try {
-					const stats = await readChatStats(harnessToUse, internalId);
-					lastAt = stats ? stats.lastAt : null;
-					if (stats && stats.lastAt < cutoff) {
+					// 任务专线的活动口径含系统写的 assistant（2026-11-30）：只用 readChatStats
+					// 会把"主人一句没说"的专线判成空会话，永远不收也永远算不进日志。
+					const activity = task
+						? await readConversationActivity(harnessToUse, internalId)
+						: await readChatStats(harnessToUse, internalId);
+					lastAt = activity ? activity.lastAt : null;
+					const gateway = task ? taskCutoff : cutoff;
+					if (activity && activity.lastAt < gateway) {
 						// 任务专线：单还在办就不收（在等 / 跑着的单随时会有新的进度写进来）
 						if (task) settled = settledOf(externalId.slice(TASK_CONVERSATION_PREFIX.length));
 						if (settled) {
@@ -333,7 +359,7 @@ export class AutoArchiveScheduler {
 			});
 		}
 
-		const { hits, skipped } = selectAutoArchiveCandidates(entries, cutoff);
+		const { hits, skipped } = selectAutoArchiveCandidates(entries, cutoff, taskCutoff);
 		const batch = hits.slice(0, AUTO_ARCHIVE_BATCH_LIMIT);
 		const at = Date.now();
 		for (const hit of batch) archiveChat(hit.externalId, at);

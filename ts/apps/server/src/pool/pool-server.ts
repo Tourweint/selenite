@@ -222,6 +222,24 @@ function parseRun(
 	}
 	const roots = parsePoolRoots(raw.roots);
 	if (!roots.ok) return { ok: false, message: roots.message };
+	// 续跑同一个池会话（2026-12-02）：conversation id / 首条输入 / 原池槽位。
+	const resumeConversationId = raw.resumeConversationId;
+	if (
+		resumeConversationId !== undefined &&
+		(typeof resumeConversationId !== "number" ||
+			!Number.isInteger(resumeConversationId) ||
+			resumeConversationId <= 0)
+	) {
+		return { ok: false, message: "resumeConversationId 必须是正整数" };
+	}
+	const resumeText = raw.resumeText;
+	if (resumeText !== undefined && typeof resumeText !== "string") {
+		return { ok: false, message: "resumeText 必须是字符串" };
+	}
+	const poolIndex = raw.poolIndex;
+	if (poolIndex !== undefined && (typeof poolIndex !== "number" || !Number.isInteger(poolIndex) || poolIndex < 0)) {
+		return { ok: false, message: "poolIndex 必须是非负整数" };
+	}
 	// 供应商 route：只收 baseUrl + keyEnv 两个字符串。**密钥值不走这条路**——
 	// keyEnv 是变量名，池进程从自己的 env 里取。
 	let modelRoute: { baseUrl: string; keyEnv: string } | undefined;
@@ -263,6 +281,9 @@ function parseRun(
 			...(Array.isArray(tools) ? { tools: tools as string[] } : {}),
 			...(Array.isArray(writes) ? { writes: writes as string[] } : {}),
 			...(roots.roots ? { roots: roots.roots } : {}),
+			...(typeof resumeConversationId === "number" ? { resumeConversationId } : {}),
+			...(typeof resumeText === "string" ? { resumeText } : {}),
+			...(typeof poolIndex === "number" ? { poolIndex } : {}),
 		},
 	};
 }

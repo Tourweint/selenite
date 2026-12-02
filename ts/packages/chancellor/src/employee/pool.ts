@@ -3,6 +3,7 @@ import path from "node:path";
 import process from "node:process";
 import type { EmployeeCapabilities, WorkerEscalation } from "../types.ts";
 import { effectiveWorkerTools, workerAllowedTools } from "../worker-tools-source.ts";
+import type { CliStepEvent } from "./steps.ts";
 import type { Employee, EmployeeOutcome, EmployeeTask } from "./index.ts";
 
 /**
@@ -48,6 +49,12 @@ export interface PoolClient {
        * 隔离形态下不含 primary（primary 以 workDir 副本呈现）。
        */
       projectRoots?: { label: string; path: string; role: "primary" | "extra" }[];
+      /** 续跑同一个池会话（2026-12-02）：上一轮落盘的 conversation id。 */
+      resumeConversationId?: number;
+      /** 续跑时第一条输入（主人的返工说明）；缺省 = "开始"。 */
+      resumeText?: string;
+      /** 上一轮的池槽位：supervisor 优先等它，保证读到同一个 sqlite。 */
+      poolIndex?: number;
     },
     onEvent: (event: PoolClientEvent) => void,
     signal?: AbortSignal,
@@ -108,8 +115,8 @@ export function poolAvailable(): boolean {
 function selectedPoolTools(): string[] | undefined {
   const allowed = workerAllowedTools();
   if (allowed === null) return undefined;
-  // canonical 四件按勾选过滤；escalate 是池工人的通信手段，恒开（不能被勾掉）。
-  return [...effectiveWorkerTools(allowed), "escalate"];
+  // canonical 四件按勾选过滤；escalate / write_plan 是池工人的通信与目标卡通道，恒开。
+  return [...effectiveWorkerTools(allowed), "write_plan", "escalate"];
 }
 
 function routeFromEnv(): { baseUrl: string; keyEnv: string } | undefined {
@@ -131,11 +138,39 @@ export function reportRawOf(task: EmployeeTask): string | null {
   }
 }
 
+/** 池会话落盘：上一轮跑完时给下一轮续跑用的 conversation id 与槽位。 */
+interface PoolWorkerSession {
+  conversationId?: number;
+  poolIndex?: number;
+}
+
+function readPoolSession(dir: string): PoolWorkerSession | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(dir, "session.json"), "utf8")) as {
+      conversationId?: unknown;
+      poolIndex?: unknown;
+    };
+    const conversationId =
+      typeof raw.conversationId === "number" && Number.isInteger(raw.conversationId) && raw.conversationId > 0
+        ? raw.conversationId
+        : undefined;
+    const poolIndex =
+      typeof raw.poolIndex === "number" && Number.isInteger(raw.poolIndex) && raw.poolIndex >= 0
+        ? raw.poolIndex
+        : undefined;
+    if (conversationId === undefined && poolIndex === undefined) return null;
+    return { ...(conversationId !== undefined ? { conversationId } : {}), ...(poolIndex !== undefined ? { poolIndex } : {}) };
+  } catch {
+    return null;
+  }
+}
+
 export function createPoolEmployee(): Employee {
-  return {
-    kind: "pool",
-    capabilities: POOL_CAPABILITIES,
-    async run(task: EmployeeTask, signal?: AbortSignal): Promise<EmployeeOutcome> {
+  const execute = async (
+    task: EmployeeTask,
+    signal?: AbortSignal,
+    resume?: { answer: string; session: PoolWorkerSession | null },
+  ): Promise<EmployeeOutcome> => {
       const active = client ?? bridgeClientFromEnv();
       if (!active) {
         return {
@@ -175,11 +210,25 @@ export function createPoolEmployee(): Employee {
                   })),
                 }
               : {}),
+            // 续跑：只带上一轮真的落下来的会话号与槽位；没有就是新会话（重派语义）。
+            ...(resume?.session?.conversationId !== undefined
+              ? { resumeConversationId: resume.session.conversationId }
+              : {}),
+            ...(resume ? { resumeText: resume.answer } : {}),
+            ...(resume?.session?.poolIndex !== undefined ? { poolIndex: resume.session.poolIndex } : {}),
           },
           (event) => {
-            if (event.type !== "escalation") return;
-            const escalation = (event as { escalation?: WorkerEscalation }).escalation;
-            if (escalation) task.onEscalation?.(escalation);
+            if (event.type === "escalation") {
+              const escalation = (event as { escalation?: WorkerEscalation }).escalation;
+              if (escalation) task.onEscalation?.(escalation);
+              return;
+            }
+            // 工人的真实工作过程（2026-12-01）：池进程的 work 事件统一映射成 CliStepEvent，
+            // 沿用外部 CLI 的 onStep 通道；宿主决定落盘与展示，chancellor 不进模型上下文。
+            if (event.type === "work") {
+              const step = (event as { work?: CliStepEvent }).work;
+              if (step) task.onStep?.(step);
+            }
           },
           signal,
         );
@@ -208,7 +257,15 @@ export function createPoolEmployee(): Employee {
           error: error instanceof Error ? error.message : String(error),
         };
       }
-    },
+  };
+  return {
+    kind: "pool",
+    capabilities: POOL_CAPABILITIES,
+    run: (task, signal) => execute(task, signal),
+    // 续跑同一个工人（2026-12-02）：读上一轮落盘的 conversation id + 槽位；
+    // 没落盘（老单 / 池重启丢了会话）就按新会话跑，首条输入仍是主人的返工说明。
+    resume: (task, answer, signal) =>
+      execute(task, signal, { answer, session: readPoolSession(task.dir) }),
   };
 }
 

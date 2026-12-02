@@ -40,6 +40,7 @@ import type {
   ChancellorRequest,
   ChancellorTaskResult,
   DependencyReport,
+  EmployeePermission,
   EmployeeProfile,
   EventSink,
   ManagerRunRecord,
@@ -179,6 +180,24 @@ export async function runChancellor(
       ...(useManager ? { domain } : {}),
       ...(project ? { project } : {}),
       ...(storedProfile ? { employeeProfile: storedProfile } : {}),
+      // 派给谁（2026-11-30）：只落盘给人看，不参与路由；不传 = 旧 ticket 形状。
+      ...(req.worker && typeof req.worker.kind === "string" && req.worker.kind.trim() !== ""
+        ? {
+            worker: {
+              kind: req.worker.kind.trim(),
+              label:
+                typeof req.worker.label === "string" && req.worker.label.trim() !== ""
+                  ? req.worker.label.trim()
+                  : req.worker.kind.trim(),
+              ...(typeof req.worker.model === "string" && req.worker.model.trim() !== ""
+                ? { model: req.worker.model.trim() }
+                : {}),
+              ...(ticketPermissionOf(req.worker.permission)
+                ? { permission: ticketPermissionOf(req.worker.permission) }
+                : {}),
+            },
+          }
+        : {}),
       // 工作目录（2026-11-17）：宿主已校验；空串 / 非字符串一律当没传，旧 ticket 形状不变
       ...(typeof req.workDir === "string" && req.workDir.trim() !== ""
         ? { workDir: req.workDir.trim() }
@@ -1081,9 +1100,25 @@ async function resumeTicket(
     runFromDisk(ticket, task, index + 1, ticketDir, kind),
   );
 
-  const blockedIndex = runs.findIndex((run) => run.report?.status === "blocked");
+  let blockedIndex = runs.findIndex((run) => run.report?.status === "blocked");
+  if (blockedIndex < 0 && req.continueDone === true && runs.length > 0) {
+    // 返工（2026-12-02）：done / failed / aborted 的单没有 blocked 任务，取最后一轮。
+    // 先清掉上一轮的 REPORT：池 / 外部 CLI 结束时都按 task 目录里的 REPORT.md 认结果，
+    // 不删的话这一轮可能把旧结论再交一遍。
+    blockedIndex = runs.length - 1;
+    const previous = runs[blockedIndex];
+    if (previous) {
+      fs.rmSync(path.join(previous.dir, "REPORT.md"), { force: true });
+      runs[blockedIndex] = {
+        ...previous,
+        report: null,
+        reportExists: false,
+        reportError: "返工中（等待本轮 REPORT）",
+      };
+    }
+  }
   if (blockedIndex < 0) {
-    throw new Error(`这单没有在等回答的任务：${resumeTicketId}（当前 ${ticket.status}）`);
+    throw new Error(`这单没有可续跑的任务：${resumeTicketId}（当前 ${ticket.status}）`);
   }
   const task = tasks[blockedIndex]!;
   const row = taskRows[blockedIndex]!;
@@ -1551,6 +1586,11 @@ function clamp(value: number, min: number, max: number): number {
 /** 按单隔离只认落到快照的两个值；auto / 非法值一律当没传（走全局缺省）。 */
 function ticketIsolationOf(raw: unknown): TaskIsolation | undefined {
   return raw === "worktree" || raw === "direct" ? raw : undefined;
+}
+
+/** 派单目标里的权限档只收三档；其它值当没给（不把拼错的值写进票据）。 */
+function ticketPermissionOf(raw: unknown): EmployeePermission | undefined {
+  return raw === "read" || raw === "edit" || raw === "full" ? raw : undefined;
 }
 
 /** 总管下发的项目只收敛形状：id/rootPath 缺一不可，其余字段能省就省。 */

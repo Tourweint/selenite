@@ -648,6 +648,11 @@ export type ChatEvent =
 			message?: string;
 			/** 项目名（2026-11-04 方案 §5.9）；老链路没有 */
 			project?: string;
+			/**
+			 * 派给谁（2026-11-30）：这张单的执行器 id 与展示名（`pool` / `执行器池`）。
+			 * 灰块文案优先用它；老宿主 / 老链路没有这个键，客户端按 domain 兜底。
+			 */
+			worker?: { kind: string; label: string };
 			/** 最近一次动作，与 current 同源 */
 			lastAction?: string;
 			/** 事件心跳（ISO 时间），客户端判断「还活着」 */

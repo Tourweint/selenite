@@ -5,11 +5,18 @@ import {
 	defineExtension,
 	defineTool,
 	hook,
+	GenerationTask,
 	ToolTask,
 	type ToolHookCall,
 	type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
+import {
+	makeStep,
+	toolDetail,
+	type CliStepEvent,
+	type PlanStep,
+} from "../../../../packages/chancellor/src/employee/steps.ts";
 import { LOOP_GUARD_BLOCK_MESSAGE } from "../agent/turn-gate.ts";
 import { loopGuardEnabled, loopGuardFor } from "../loop-guard.ts";
 import { POOL_MAX_TURNS } from "./pool-settings.ts";
@@ -63,6 +70,11 @@ export interface PoolToolDeps {
 	 * 设计的，池进程与宿主之间已经有 HTTP + SSE，另开一条 stderr 协议就是第二条通道。
 	 */
 	submitEscalation: (input: EscalationInput) => { ok: true } | { ok: false; message: string };
+	/**
+	 * 工人的工作过程出口（2026-12-01）：思考 / 工具 / 正文 / 目标卡。
+	 * 装配层接 SSE，宿主落 `work.jsonl` 并给任务线程看；**不进模型上下文**。
+	 */
+	emitWork: (step: CliStepEvent) => void;
 	/**
 	 * 单轮工具调用上限（宿主 `AGENT_MAX_TURNS` 同口径，默认 `POOL_MAX_TURNS`）。
 	 * 池内一票 = 一次提交 = 一轮，所以"每会话累计"就等于"每轮"。
@@ -174,6 +186,86 @@ function buildEscalateTool(submitEscalation: PoolToolDeps["submitEscalation"]) {
 	});
 }
 
+/** 单条工作文本上限：思考/正文可能很长，任务线程只留一段可读的。 */
+const WORK_TEXT_MAX = 4000;
+
+function clipWorkText(value: unknown): string {
+	if (typeof value !== "string") return "";
+	const text = value.trim();
+	if (!text) return "";
+	return text.length <= WORK_TEXT_MAX ? text : `${text.slice(0, WORK_TEXT_MAX)}…`;
+}
+
+/**
+ * 目标卡（2026-12-01）：工人一次调用写完整步骤清单，之后每完成一步再调用一次改状态。
+ *
+ * 为什么整份覆盖而不是逐条改：模型手里永远只有一份"当前计划"，整份覆盖不会出现
+ * "旧步骤还在、新步骤又加一份"的分叉；UI 也只需要渲染最后一份快照。
+ */
+function buildWritePlanTool(emitWork: PoolToolDeps["emitWork"]) {
+	return defineTool({
+		name: "write_plan",
+		description:
+			"给这次任务建目标卡：一次写出完整步骤清单（按执行顺序，最多 30 步），之后每完成一步，" +
+			"再调用本工具传整份清单并把那一步改成 done。步骤写**要交出的结果**，不要写「分析一下」这种动作；" +
+			"只做一件事的小任务可以不调用。清单只给人看，不改文件、不影响执行。",
+		parameters: Type.Object({
+			steps: Type.Array(
+				Type.Object({
+					text: Type.String({ description: "这一步要交出的结果，1–200 字" }),
+					status: Type.Optional(
+						Type.Union([Type.Literal("todo"), Type.Literal("doing"), Type.Literal("done")], {
+							description: "todo / doing / done，缺省 todo",
+						}),
+					),
+				}),
+				{ description: "完整步骤清单；更新状态时也传整份，不是只传改动的那一步" },
+			),
+		}),
+		async execute(args) {
+			const raw = Array.isArray(args.steps) ? args.steps : [];
+			if (raw.length === 0) {
+				return {
+					output: [{ type: "text" as const, text: "steps 不能为空：至少给一步。" }],
+					isError: true,
+				};
+			}
+			if (raw.length > 30) {
+				return {
+					output: [{ type: "text" as const, text: `steps 最多 30 步，这次给了 ${raw.length} 步。` }],
+					isError: true,
+				};
+			}
+			const steps: PlanStep[] = [];
+			for (const item of raw) {
+				const text = String((item as { text?: unknown })?.text ?? "").trim();
+				if (!text) {
+					return {
+						output: [{ type: "text" as const, text: "每一步都要有非空的 text。" }],
+						isError: true,
+					};
+				}
+				const rawStatus = (item as { status?: unknown })?.status;
+				const status: PlanStep["status"] =
+					rawStatus === "doing" || rawStatus === "done" ? rawStatus : "todo";
+				steps.push({ text: text.length <= 200 ? text : `${text.slice(0, 200)}…`, status });
+			}
+			emitWork(makeStep({ type: "plan", steps }));
+			const done = steps.filter((step) => step.status === "done").length;
+			return {
+				output: [
+					{
+						type: "text" as const,
+						text:
+							`计划已记录（${steps.length} 步，完成 ${done} 步）。继续干活；` +
+							"每完成一步再调用 write_plan 把该步改成 done。",
+					},
+				],
+			};
+		},
+	});
+}
+
 /** 装配层的形状：`Harness.open(..., { registry: buildPoolRegistry(deps), ... }, CTX)`。 */
 export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createRegistry> {
 	const registry = createRegistry();
@@ -184,7 +276,7 @@ export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createR
 	registry.install(
 		defineExtension({
 			name: "lifediary-worker-pool",
-			tools: [buildEscalateTool(deps.submitEscalation)],
+			tools: [buildEscalateTool(deps.submitEscalation), buildWritePlanTool(deps.emitWork)],
 			hooks: [
 				hook(ToolTask, {
 					beforeTool: (call: ToolHookCall, api) => {
@@ -232,6 +324,23 @@ export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createR
 					// 只挂在 beforeTool 上等于装了个永远不 tick 的计数器（2026-11-22 探针实测踩到：
 					// 同一 bash 连发 40 次全执行，一次都没拦）。
 					afterTool: (call: ToolHookCall, result, api) => {
+						// 工作过程（2026-12-01）：只报顶层调用，nested 是工具内部的实现细节；
+						// write_plan / escalate 各有自己的事件/上报，不再重复占一行。
+						if (
+							call.parent === undefined &&
+							call.name !== "write_plan" &&
+							call.name !== "escalate"
+						) {
+							const detail = toolDetail(call.name, call.arguments);
+							deps.emitWork(
+								makeStep({
+									type: "tool",
+									name: call.name,
+									...(detail ? { detail } : {}),
+									...(result.isError === true ? { failed: true } : {}),
+								}),
+							);
+						}
 						if (!loopGuardEnabled() || call.parent !== undefined) return undefined;
 						const conversationId = (api as { conversationId?: number } | undefined)?.conversationId;
 						if (conversationId === undefined) return undefined;
@@ -245,6 +354,23 @@ export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createR
 							);
 						}
 						return undefined;
+					},
+				}),
+				hook(GenerationTask, {
+					// 思考与正文（2026-12-01）：一次响应结束后把已经定稿的块整段送出去。
+					// 不在 delta 上做：池与宿主之间是 SSE，逐 token 推送会把任务线程写成流式日志；
+					// 人要看的是「这一段想了什么、说了什么」，整段足够。
+					afterResponse: (message) => {
+						if (!Array.isArray(message.content)) return;
+						for (const block of message.content) {
+							if (block.type === "thinking") {
+								const text = clipWorkText(block.thinking);
+								if (text) deps.emitWork(makeStep({ type: "thinking", detail: text }));
+							} else if (block.type === "text") {
+								const text = clipWorkText(block.text);
+								if (text) deps.emitWork(makeStep({ type: "text", detail: text }));
+							}
+						}
 					},
 				}),
 			],
@@ -262,9 +388,11 @@ export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createR
 export function poolToolCatalog(): ToolRegistration[] {
 	const coding = new Map((CodingTools.tools ?? []).map((tool) => [tool.name, tool]));
 	const escalate = buildEscalateTool(() => ({ ok: false, message: "preview only" }));
+	const writePlan = buildWritePlanTool(() => undefined);
 	const byName = new Map<string, ToolRegistration>();
 	for (const name of POOL_TOOL_NAMES) {
-		const tool = name === "escalate" ? escalate : coding.get(name);
+		const tool =
+			name === "escalate" ? escalate : name === "write_plan" ? writePlan : coding.get(name);
 		if (tool) byName.set(name, tool);
 	}
 	return [...byName.values()];

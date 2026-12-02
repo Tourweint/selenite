@@ -8,7 +8,13 @@ import fs from "node:fs";
  * 任何一层都不许把这里的事件拼进总管 / 执事 / 用户的模型上下文。
  */
 
-export type CliStepType = "tool" | "status" | "text";
+export type CliStepType = "tool" | "status" | "text" | "thinking" | "plan";
+
+/** 工人目标卡的一步（2026-12-01）：text 是结果，不是动作；status 只三档。 */
+export interface PlanStep {
+  text: string;
+  status: "todo" | "doing" | "done";
+}
 
 export interface CliStepEvent {
   type: CliStepType;
@@ -18,6 +24,8 @@ export interface CliStepEvent {
   detail?: string;
   /** 工具失败或状态失败。 */
   failed?: boolean;
+  /** type=plan 时带：整份步骤快照（后到的覆盖先到的）。 */
+  steps?: PlanStep[];
   /** ISO 时间；由 `makeStep` 统一填。 */
   at: string;
 }
@@ -156,6 +164,15 @@ export function stepLineOf(step: CliStepEvent): string {
   const name = compact(step.name ?? "", 40);
   const detail = compact(step.detail ?? "", 100);
   if (step.type === "text") return detail || name || "输出";
+  if (step.type === "thinking") return detail ? `思考：${detail}` : "思考";
+  if (step.type === "plan") {
+    const steps = Array.isArray(step.steps) ? step.steps : [];
+    const done = steps.filter((item) => item.status === "done").length;
+    const doing = steps.find((item) => item.status === "doing");
+    return doing
+      ? `计划 ${done}/${steps.length}：${compact(doing.text, 60)}`
+      : `计划 ${done}/${steps.length}`;
+  }
   if (step.type === "status") {
     const base = detail || name || "状态更新";
     return step.failed ? `${base}（失败）` : base;

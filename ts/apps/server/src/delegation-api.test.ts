@@ -11,6 +11,7 @@ import {
 import { ensureManager } from "../../../packages/chancellor/src/manager/registry.ts";
 import { Store } from "../../../packages/chancellor/src/store.ts";
 import type { Ticket } from "../../../packages/chancellor/src/types.ts";
+import { appendTaskWork, resetTaskWorkSeq } from "./task-work-log.ts";
 
 function temp(prefix: string): string {
 	return mkdtempSync(join(tmpdir(), `lifediary-${prefix}-`));
@@ -319,7 +320,7 @@ test("任务回话：缺 text / 未知单 / 终态 / 无来源会话都如实拒
 			});
 			const terminalBody = (await terminal.json()) as { error?: string };
 			assert.equal(terminal.status, 400);
-			assert.equal(terminalBody.error, "ticket_terminal");
+			assert.equal(terminalBody.error, "continue_rejected");
 
 			const orphan = await app.request("/api/v1/tickets/T-orphan-say/say", {
 				method: "POST",
@@ -329,7 +330,7 @@ test("任务回话：缺 text / 未知单 / 终态 / 无来源会话都如实拒
 			const orphanBody = (await orphan.json()) as { error?: string };
 			assert.equal(orphan.status, 400);
 			assert.equal(orphanBody.error, "missing_conversation");
-		});
+		})();
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -645,6 +646,65 @@ test("后台任务：详情带 bgJobs；开关关掉不带这个键", async () =
 	} finally {
 		if (previousDir === undefined) delete process.env.AGENT_BG_JOBS_DIR;
 		else process.env.AGENT_BG_JOBS_DIR = previousDir;
+		rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+	}
+});
+
+test("工人工作过程：/tickets/:id/work 按 after 增量返回，并带最新目标卡", async () => {
+	const root = temp("api-work-view");
+	const previousDir = process.env.TASK_WORK_DIR;
+	const previousFlag = process.env.WORKER_WORK_VIEW;
+	try {
+		process.env.TASK_WORK_DIR = join(root, "task-work");
+		process.env.WORKER_WORK_VIEW = "true";
+		const workRoot = join(root, "runs");
+		const store = new Store(workRoot);
+		store.saveTicket(makeTicket("T-work", workRoot, { status: "done" }));
+		store.close();
+
+		resetTaskWorkSeq();
+		appendTaskWork("T-work", {
+			type: "plan",
+			at: "2026-12-01T10:00:00.000Z",
+			steps: [{ text: "改去重键", status: "done" }],
+		});
+		appendTaskWork("T-work", {
+			type: "tool",
+			name: "read",
+			detail: "a.ts",
+			at: "2026-12-01T10:00:01.000Z",
+		});
+
+		const app = new Hono();
+		mountDelegationApi(app, { workRoot });
+		const first = await app.request("/api/v1/tickets/T-work/work?after=0");
+		assert.equal(first.status, 200);
+		const body = (await first.json()) as {
+			ok?: boolean;
+			items: Array<{ type: string }>;
+			plan?: { steps?: Array<{ text: string }> };
+			lastN?: number;
+		};
+		assert.equal(body.ok, true);
+		assert.deepEqual(body.items.map((item) => item.type), ["plan", "tool"]);
+		assert.equal(body.plan?.steps?.[0]?.text, "改去重键");
+		assert.equal(body.lastN, 2);
+
+		const tail = await app.request("/api/v1/tickets/T-work/work?after=1");
+		const tailBody = (await tail.json()) as {
+			items: Array<{ type: string }>;
+			plan?: { steps?: Array<{ text: string }> };
+		};
+		assert.deepEqual(tailBody.items.map((item) => item.type), ["tool"]);
+		assert.equal(tailBody.plan?.steps?.[0]?.text, "改去重键", "增量也要带 plan 快照");
+
+		const missing = await app.request("/api/v1/tickets/T-none/work");
+		assert.equal(missing.status, 404);
+	} finally {
+		if (previousDir === undefined) delete process.env.TASK_WORK_DIR;
+		else process.env.TASK_WORK_DIR = previousDir;
+		if (previousFlag === undefined) delete process.env.WORKER_WORK_VIEW;
+		else process.env.WORKER_WORK_VIEW = previousFlag;
 		rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 	}
 });

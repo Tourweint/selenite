@@ -332,11 +332,20 @@ export class WorkerPoolSupervisor implements PoolClient {
 	): Promise<PoolRunResult> {
 		await this.start();
 		const deadline = this.now() + IDLE_WAIT_LIMIT_MS;
+		// 续跑同一个池会话：只等上一轮那个槽位。池数缩了 / 槽位号越界才回落任意空闲槽，
+		// 那种情况原会话读不到，池进程会按新会话跑（降级但不断活）。
+		const preferred =
+			typeof run.poolIndex === "number" &&
+			Number.isInteger(run.poolIndex) &&
+			run.poolIndex >= 0 &&
+			run.poolIndex < this.slots.length
+				? run.poolIndex
+				: null;
 		for (;;) {
 			if (this.stopping) return { ok: false, reason: "supervisor_stopped", poolIndex: null };
 			if (signal?.aborted) return { ok: false, reason: "aborted", poolIndex: null };
 
-			const slot = pickIdleSlot(this.slots, this.config) as SlotRuntime | null;
+			const slot = pickIdleSlot(this.slots, this.config, preferred) as SlotRuntime | null;
 			if (slot === null) {
 				if (this.now() >= deadline) return { ok: false, reason: "no_idle_slot", poolIndex: null };
 				await sleep(IDLE_POLL_MS);

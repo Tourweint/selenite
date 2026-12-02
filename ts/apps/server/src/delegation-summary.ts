@@ -15,6 +15,7 @@ import path from "node:path";
 import { fanoutGroupEnabled } from "./delegation-gates.ts";
 import { applyCancelProjection, deadLetterStore } from "./delegation-jobs.ts";
 import type { TicketSummary } from "./delegation-jobs.ts";
+import { ticketWorkerView } from "./ticket-worker.ts";
 
 function externalChatIdsLoader(): () => Promise<Map<number, string>> {
 	let pending: Promise<Map<number, string>> | null = null;
@@ -159,30 +160,36 @@ async function summarizeTickets(
 			ticket: readTicketJson(runsDir, row.id),
 		}));
 		const summaries = await Promise.all(
-			rows.map(async ({ row, ticket }) => ({
-				id: row.id,
-				prompt: row.prompt,
-				status: row.status,
-				domain,
-				project: ticket?.options.project?.name ?? null,
-				total: row.total,
-				passed: row.passed,
-				employee: row.employee,
-				updated_at: ticket?.updated_at ?? ticket?.created_at ?? "",
-				error: ticket?.error ?? null,
-				parentTicketId: ticket?.parentTicketId ?? null,
-				// 2026-11-04：近况字段落盘在 ticket.json，列表与详情都必须能直接看到。
-				lastAction: ticket?.lastAction ?? null,
-				lastHeartbeat: ticket?.lastHeartbeat ?? null,
-				waitingOn: ticket?.waitingOn ?? null,
-				conversationId: ticket ? await conversationIdOf(ticket, loadExternal) : null,
-				chiefName: chiefNameOf(ticket?.options.domain),
-				dispatcher: dispatcherOf(ticket),
-				// 多副本归并（批 19 §五）：requestId 就是 groupId；开关关 / 没 requestId → null。
-				groupId: fanoutGroupEnabled()
-					? String(ticket?.idempotencyKey ?? "").trim() || null
-					: null,
-			})),
+			rows.map(async ({ row, ticket }) => {
+				// 派给谁（2026-11-30，纯增量）：新票读 options.worker，旧票按 employee 兜底；
+				// 两者都读不出 → 不出现这个键（老数据零影响）。
+				const worker = ticketWorkerView(ticket);
+				return {
+					id: row.id,
+					prompt: row.prompt,
+					status: row.status,
+					domain,
+					project: ticket?.options.project?.name ?? null,
+					total: row.total,
+					passed: row.passed,
+					employee: row.employee,
+					...(worker ? { worker } : {}),
+					updated_at: ticket?.updated_at ?? ticket?.created_at ?? "",
+					error: ticket?.error ?? null,
+					parentTicketId: ticket?.parentTicketId ?? null,
+					// 2026-11-04：近况字段落盘在 ticket.json，列表与详情都必须能直接看到。
+					lastAction: ticket?.lastAction ?? null,
+					lastHeartbeat: ticket?.lastHeartbeat ?? null,
+					waitingOn: ticket?.waitingOn ?? null,
+					conversationId: ticket ? await conversationIdOf(ticket, loadExternal) : null,
+					chiefName: chiefNameOf(ticket?.options.domain),
+					dispatcher: dispatcherOf(ticket),
+					// 多副本归并（批 19 §五）：requestId 就是 groupId；开关关 / 没 requestId → null。
+					groupId: fanoutGroupEnabled()
+						? String(ticket?.idempotencyKey ?? "").trim() || null
+						: null,
+				};
+			}),
 		);
 		// 标题只用本请求出现过的 conversationId 批量查一次（listChats 逐会话 open，不能逐行调）。
 		const titles = await loadTitles(summaries.map((summary) => summary.conversationId));

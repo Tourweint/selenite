@@ -15,8 +15,8 @@ import { VERIFICATION_IRON_LAW } from "../agent/turn-gate.ts";
  * 提示——任务里没有这三件工具，写了就是让模型去找不存在的东西。
  */
 
-/** 任务会话的硬白名单：定义层只给这五件，`beforeTool` 再拦一次。 */
-export const POOL_TOOL_NAMES = ["read", "write", "edit", "bash", "escalate"] as const;
+/** 任务会话的硬白名单：定义层只给这六件，`beforeTool` 再拦一次。 */
+export const POOL_TOOL_NAMES = ["read", "write", "edit", "bash", "write_plan", "escalate"] as const;
 
 /** 项目文件夹（2026-11-24）：结构对齐 chancellor / 池 run payload 的 roots。 */
 export interface TaskProjectRoot {
@@ -61,7 +61,9 @@ const WORKER_RULES = `你是 chancellor 的工人。你只做一件被交代的�
 
 ## 你必须遵守
 1. 只在给你的任务目录、工作目录和项目文件夹里工作（精确路径见「工作边界」）。不要读写这些位置之外的任何文件。
-2. 需要人拍板/回答时用 escalate 工具上报，不要自己猜；上报后本轮收尾，等答复回来再继续。`;
+2. 需要人拍板/回答时用 escalate 工具上报，不要自己猜；上报后本轮收尾，等答复回来再继续。
+3. 多步骤任务开始时，先用 write_plan 一次写出完整步骤清单；每完成一步，再调用一次 write_plan
+   把该步改成 done（整份清单照传）。单步小活可以不建目标卡。`;
 
 /** 交付契约（§5.6：来源=代码、不可改）。与验证铁律不重叠：这里管 REPORT 怎么写。 */
 const DELIVERY_CONTRACT = `## 交付契约（硬性要求）
@@ -70,6 +72,8 @@ const DELIVERY_CONTRACT = `## 交付契约（硬性要求）
 2. \`status\` 只允许这五个值：ready（目标达成，交验收）/ waiting（这轮干完还差东西）/
    blocked（需要人回答、拍板或动手）/ failed（失败结束）/ dropped（这活本来不用做）。
    \`status\` 是**结论**，不是「跑没跑完」；不许用 ready 冒充跑完。
+   这段 REPORT 就是派活人说的四行回报：\`status\`=状态、\`summary\`=结果、\`artifacts\`+读回自检=证据、
+   \`attention.question\`=解锁（没卡住就不带 attention，等同「无」）。
 3. 需要人时，在 blocked 报告里加 \`attention\`：
    {"status":"blocked","summary":"...","artifacts":[],"attention":{"question":"具体到能直接回答的问题","kind":"need_input"}}
    \`kind\` 只能是 \`need_input\` / \`need_decision\` / \`need_action\`。

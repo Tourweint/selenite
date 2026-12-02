@@ -170,6 +170,32 @@ test("判定：非收集类 / 单还在办 / 已归档 / 置顶 / 空会话 / �
   assert.deepEqual(skipped, { kind: 2, openTicket: 1, archived: 1, pinned: 1, empty: 1, fresh: 2, busy: 1 });
 });
 
+// ── 任务专线 30 天下限（2026-11-30）──────────────────────
+
+test("任务专线保底 30 天：用户把 ARCHIVE_AUTO_DAYS 调到 7，任务专线 10 天不收、31 天才收", () => {
+  const saved = process.env.ARCHIVE_AUTO_DAYS;
+  try {
+    process.env.ARCHIVE_AUTO_DAYS = "7";
+    assert.equal(autoArchive.archiveAutoDays(), 7, "普通对话仍按用户设置");
+    assert.equal(autoArchive.taskArchiveDays(), 30, "任务专线不低于 30 天");
+  } finally {
+    if (saved === undefined) delete process.env.ARCHIVE_AUTO_DAYS;
+    else process.env.ARCHIVE_AUTO_DAYS = saved;
+  }
+  const now = 1_000_000_000_000;
+  const day = 86_400_000;
+  const base = { worker: false, task: true, ticketSettled: true, archived: false, pinned: false, busy: false };
+  const { hits } = autoArchive.selectAutoArchiveCandidates(
+    [
+      { ...base, externalId: "task-10d", lastAt: now - 10 * day },
+      { ...base, externalId: "task-31d", lastAt: now - 31 * day },
+    ],
+    now - 7 * day,
+    now - 30 * day,
+  );
+  assert.deepEqual(hits.map((hit) => hit.externalId), ["task-31d"], "10 天的专线够不上 30 天下限");
+});
+
 // ── 调度器定时器（不真等 5 分钟）─────────────────────────
 
 test("调度器：开关关不开定时器；动态开→挂首轮；动态关→清定时器", () => {

@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 
-import { Harness } from "@earendil-works/pi-durable";
+import { Harness, type ConversationId } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -89,6 +89,9 @@ async function main(): Promise<void> {
 			current.noteEscalation();
 			return { ok: true };
 		},
+		emitWork: (step) => {
+			current?.emit({ type: "work", work: step });
+		},
 	});
 
 	const harness = await Harness.open(
@@ -158,8 +161,8 @@ async function main(): Promise<void> {
 			});
 
 			// 工具面（2026-11-22）：宿主把 worker 勾选（canonical 四件）随票带下来。
-			// 没带 = 池默认五件全开（旧行为）；带了就按交集，但 escalate 恒开——
-			// 它是池工人的上报 / 等答复通道，不能被“取消勾选”掉。
+			// 没带 = 池默认全开（旧行为）；带了就按交集，但 escalate / write_plan 恒开——
+			// 前者是上报通道，后者是目标卡通道，都不能被"取消勾选"掉。
 			const wanted = Array.isArray(run.tools) ? new Set(run.tools) : null;
 			const registrations = registry
 				.snapshot()
@@ -168,16 +171,41 @@ async function main(): Promise<void> {
 				.filter(
 					(tool) =>
 						profile.tools.includes(tool.name) &&
-						(wanted === null || wanted.has(tool.name) || tool.name === "escalate"),
+						(wanted === null ||
+							wanted.has(tool.name) ||
+							tool.name === "escalate" ||
+							tool.name === "write_plan"),
 				);
 
-			const conversation = await harness.createConversation(
-				{
-					ownership: { kind: "ownerless" },
-					agent: { model: currentModel, tools: registrations, instructions: profile.systemPrompt },
-				},
-				CTX,
-			);
+			// 续跑同一个池会话（2026-12-02）：上一轮落过 conversation id 就重新打开；
+			// 读不到（老单 / 换了池库）才新建——新建时第一条输入仍是主人的返工说明。
+			let conversation = run.resumeConversationId
+				? await harness.conversation(run.resumeConversationId as ConversationId, CTX)
+				: undefined;
+			const resumed = conversation !== undefined;
+			if (!conversation) {
+				conversation = await harness.createConversation(
+					{
+						ownership: { kind: "ownerless" },
+						agent: { model: currentModel, tools: registrations, instructions: profile.systemPrompt },
+					},
+					CTX,
+				);
+			}
+			// 落盘给下一轮续跑用：会话号 + 槽位。写失败不挡这一票。
+			try {
+				writeFileSync(
+					path.join(run.dir, "session.json"),
+					JSON.stringify({
+						conversationId: conversation.id,
+						poolIndex,
+						updatedAt: new Date().toISOString(),
+						...(resumed && run.resumeConversationId ? { resumedFrom: run.resumeConversationId } : {}),
+					}),
+				);
+			} catch {
+				// 展示层续跑元数据：写不进去最多退化成新会话
+			}
 
 			const submitAndWait = async (content: string, whenBusy?: "steer" | "followUp"): Promise<void> => {
 				const submission = await conversation.submit(
@@ -189,7 +217,7 @@ async function main(): Promise<void> {
 				await submission.wait(CTX);
 			};
 
-			const first = submitAndWait("开始");
+			const first = submitAndWait(run.resumeText?.trim() || "开始");
 
 			// 插话走队列 → runTicket 的 onSay → 同一会话（steer 打断当前输出 / followUp 排后面）。
 			// 上报等待中的第一条消息即答复：解除等待，主循环接着判断要不要续轮。

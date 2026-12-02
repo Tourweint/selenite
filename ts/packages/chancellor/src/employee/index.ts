@@ -54,10 +54,9 @@ export interface EmployeeTask {
    */
   onEscalation?: (escalation: WorkerEscalation) => void;
   /**
-   * 外部 CLI 的流式步骤回调（2026-11-23 外部 CLI 流式事件方案 D1）。
-   * 只有声明支持的四档（claude-code / codex / opencode / doubao）会调用；
-   * 本机池 / MCP / 手机不传 = 旧行为。调用方决定是否落 `steps.jsonl` 与发 UI 事件，
-   * 雇员层只负责把本档 JSONL 映射成统一事件。
+   * 工人的流式步骤回调（2026-11-23 外部 CLI；2026-12-01 本机池也接）。
+   * 外部 CLI 的四档会调用；本机池把工作事件映射成同一形状后也调用。
+   * 调用方决定是否落 `steps.jsonl` / `work.jsonl` 与发 UI 事件，雇员层只负责映射。
    */
   onStep?: (step: CliStepEvent) => void;
   /**

@@ -9,7 +9,7 @@ import { ChancellorEvent, ChancellorRequest, TicketResult } from "../../../packa
 import type { EmployeeProfile } from "../../../packages/chancellor/src/types.ts";
 import { TAKEOVER_HINT } from "./agent/turn-gate.ts";
 import { authorityRecheckEnabled, recheckAuthority } from "./delegation-authority.ts";
-import { executorForDelegation, type ExecutorKind } from "./executor-config.ts";
+import { executorForDelegation, ticketWorkerOf, type ExecutorKind } from "./executor-config.ts";
 import type { DelegationSenderKind } from "./delegation-messages.ts";
 import { delegationMessages } from "./delegation-messages.ts";
 import { failureStreak, takeoverHintEnabled } from "./failure-streak.ts";
@@ -19,6 +19,8 @@ import { DelegationPhase } from "@lifediary/shared";
 import { buildManagerIdentity, formatMessageLine, formatProgressLine, formatReport, truncate } from "./delegation-delegation-kickoff.ts";
 import type { DelegationKickoff, DelegationReport, DelegationRuntime } from "./delegation-delegation-kickoff.ts";
 import { registerTicketAbort, unregisterTicketAbort } from "./worker-control.ts";
+import { flagEnabled } from "./flags.ts";
+import { appendTaskWork } from "./task-work-log.ts";
 
 export function startDelegation(
 	kick: DelegationKickoff,
@@ -65,13 +67,18 @@ export function startDelegation(
 			lastAction: current,
 			lastHeartbeat: new Date().toISOString(),
 			...(projectName ? { project: projectName } : {}),
+			...(workerEvent ? { worker: workerEvent } : {}),
 			...(waitingOn ? { waitingOn } : {}),
 		});
 		// 双写（8g）：同一刻、同一内容进专线会话，不额外合并进度。
-		runtime.mirror?.(ticketId, {
-			kind: "notice",
-			text: formatProgressLine({ phase, done, total, current, ...(waitingOn ? { waitingOn } : {}) }),
-		});
+		// 2026-12-01 工作视图：开着时派单进度不再进专线——工人的真实工作过程由 work.jsonl 提供，
+		// 专线里只留来信与汇报；任务中心的 delegate 事件不受影响。
+		if (!flagEnabled("WORKER_WORK_VIEW")) {
+			runtime.mirror?.(ticketId, {
+				kind: "notice",
+				text: formatProgressLine({ phase, done, total, current, ...(waitingOn ? { waitingOn } : {}) }),
+			});
+		}
 	};
 
 	const translate = (event: ChancellorEvent): void => {
@@ -107,6 +114,9 @@ export function startDelegation(
 			// 直接 emit 复用既有 delegate 契约，不新增对外事件类型。
 			case "step": {
 				if (runtime.isCanceled?.(event.ticketId)) break;
+				// 工作过程旁路（2026-12-01）：落 `.data/task-work/<ticketId>.jsonl`，
+				// 给任务线程看；不写专线、不进任何模型上下文。
+				if (event.step) appendTaskWork(event.ticketId, event.step);
 				const stepLine = (event.message ?? "").trim();
 				if (stepLine === "") break;
 				current = stepLine;
@@ -121,6 +131,7 @@ export function startDelegation(
 					lastAction: stepLine,
 					lastHeartbeat: new Date().toISOString(),
 					...(projectName ? { project: projectName } : {}),
+					...(workerEvent ? { worker: workerEvent } : {}),
 				});
 				break;
 			}
@@ -249,6 +260,7 @@ export function startDelegation(
 			lastAction: result.line,
 			lastHeartbeat: new Date().toISOString(),
 			...(projectName ? { project: projectName } : {}),
+			...(workerEvent ? { worker: workerEvent } : {}),
 			message: result.line,
 		});
 		if (result.attention) {
@@ -322,6 +334,7 @@ export function startDelegation(
 			done,
 			total,
 			current: "",
+			...(workerEvent ? { worker: workerEvent } : {}),
 			message: "派单失败，请稍后再试",
 		});
 		// 双写（8g）：失败也是一条单的动态，专线里要能看见（不含原始错误）。
@@ -342,6 +355,8 @@ export function startDelegation(
 	};
 
 	let dispatchedExecutor: { employee: ExecutorKind; profile: EmployeeProfile } | null = null;
+	/** 派给谁（2026-11-30）：单号出来后每一帧 delegate 事件都带上，灰块才能写「执行器池」 */
+	let workerEvent: { kind: string; label: string } | null = null;
 
 	const launch = (request: ChancellorRequest): { id: string; promise: Promise<TicketResult> } => {
 		// 2026-11-16 多 CLI：每次派单懒读执行器设置，新单带上 employee / profile。
@@ -355,11 +370,15 @@ export function startDelegation(
 				: executor.profile;
 		// 只有新单才把执行器回传给工具层；续跑沿用原单，不在结果里谎报当前默认。
 		if (!request.resumeTicketId) dispatchedExecutor = { employee: executor.employee, profile };
+		// 「派给谁」快照（2026-11-30）：只对新单落盘——续跑沿用原单的工人，写当前默认等于说谎。
+		const worker = !request.resumeTicketId ? ticketWorkerOf(executor.employee, profile) : null;
+		if (worker) workerEvent = { kind: worker.kind, label: worker.label };
 		const promise = runtime.run(
 			{
 				...request,
 				employee: executor.employee,
 				employeeProfile: profile,
+				...(worker ? { worker } : {}),
 			},
 			{ onEvent: translate, signal: ticketAbort.signal },
 		);
@@ -442,6 +461,7 @@ export function startDelegation(
 			? {
 					resumeTicketId: kick.resumeTicketId,
 					answer: kick.requirement,
+					...(kick.continueDone ? { continueDone: true } : {}),
 					// ticket 准入优先级（2026-11-22 M1b）：续跑也排队，不许绕过闸门。
 					...(kick.priority !== undefined ? { priority: kick.priority } : {}),
 				}

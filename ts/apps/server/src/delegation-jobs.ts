@@ -69,6 +69,8 @@ function messagesOf(ticketId: string): Array<{
 	}
 }
 
+import type { TaskWorkerView } from "./ticket-worker.ts";
+
 interface TicketSummary {
 	id: string;
 	prompt: string;
@@ -102,6 +104,11 @@ interface TicketSummary {
 	groupId: string | null;
 	/** 作废单显示 status="canceled"，原始状态放在这里不丢事实。 */
 	originStatus?: string;
+	/**
+	 * 派给谁（2026-11-30）：执行器 id / 展示名 / 模型 / 权限 + 拼好的 `text`
+	 * （`执行器池 · 模型 X`）。老票连 `employee` 都没有时**不出现这个键**。
+	 */
+	worker?: TaskWorkerView;
 }
 
 export { deadLetterStore, deadLetterStoreInstance, messagesOf, messagesStoreInstance, runSourceOfTicket };

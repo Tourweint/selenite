@@ -86,10 +86,10 @@ test("不拼会话专属上下文：remember / recall / set_reminder / 技能索
 	}
 });
 
-test("tools 恒为五件硬白名单", () => {
+test("tools 恒为六件硬白名单", () => {
 	const first = buildTaskProfile(BASE);
 	const second = buildTaskProfile({ ...BASE, persona: "", writes: undefined });
-	assert.deepEqual(first.tools, ["read", "write", "edit", "bash", "escalate"]);
+	assert.deepEqual(first.tools, ["read", "write", "edit", "bash", "write_plan", "escalate"]);
 	assert.deepEqual(second.tools, [...POOL_TOOL_NAMES]);
 	// 返回值是新数组：调用方 push 不会污染常量
 	first.tools.push("delegate");

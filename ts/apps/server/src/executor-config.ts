@@ -479,9 +479,57 @@ const PERMISSION_TEXT: Record<EmployeePermission, string> = {
   full: "全权",
 };
 
-function executorLabel(kind: ExecutorKind): string {
+export function executorLabel(kind: ExecutorKind): string {
   return EXECUTOR_KIND_INFO.find((item) => item.id === kind)?.label ?? kind;
 }
+
+/**
+ * 派单目标的落盘快照（2026-11-30）：「派给谁」写进 ticket.options.worker，
+ * 侧栏 / 任务中心 / 详情页都读这一份，不再各自猜 employee + 模型。
+ *
+ * 与 `executorSummary` 同源（同一份 label / 权限映射），但不拼句：这里存字段，
+ * 展示文案由 `ticketWorkerText` 统一拼，避免三处各写一种说法。
+ */
+export interface TicketWorkerSnapshot {
+  kind: string;
+  label: string;
+  model?: string;
+  permission?: EmployeePermission;
+}
+
+export function ticketWorkerOf(
+  employee: ExecutorKind,
+  profile: EmployeeProfile,
+): TicketWorkerSnapshot {
+  const model = profile.model?.trim();
+  return {
+    kind: employee,
+    label: executorLabel(employee),
+    // 空串 / 没填 = 跟随该执行器自己的缺省，不落键（落成 "" 等于在票据里说谎）
+    ...(model ? { model } : {}),
+    // 权限只记"显式给定的那档"；执行器不支持权限档（pool / 手机 / MCP）时没有这一键
+    ...(profile.permission ? { permission: profile.permission } : {}),
+  };
+}
+
+/** 一行给人看的目标说明：`执行器池 · 模型 X · 全权`（没有的段自动省掉）。 */
+export function ticketWorkerText(worker: {
+  kind?: string;
+  label?: string;
+  model?: string;
+  permission?: EmployeePermission;
+} | null | undefined): string {
+  if (!worker) return "";
+  const label =
+    (worker.label ?? "").trim() ||
+    (worker.kind ? executorLabel(worker.kind as ExecutorKind) : "");
+  if (!label) return "";
+  const parts = [label];
+  if (worker.model?.trim()) parts.push(`模型 ${worker.model.trim()}`);
+  if (worker.permission) parts.push(PERMISSION_TEXT[worker.permission] ?? worker.permission);
+  return parts.join(" · ");
+}
+
 
 function executorPermissionText(
   employee: ExecutorKind,

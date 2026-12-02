@@ -77,7 +77,17 @@ export function backoffDelayMs(config: SupervisorConfig, consecutiveFailures: nu
 export function pickIdleSlot(
 	slots: readonly SlotState[],
 	config: SupervisorConfig,
+	preferredIndex?: number | null,
 ): SlotState | null {
+	// 续跑同一个池会话（2026-12-02）：指定了槽位就只等它，不换池——
+	// 换池会换 sqlite，原会话读不到，等于把"续跑"降级成"新工人"。
+	if (preferredIndex !== undefined && preferredIndex !== null) {
+		const preferred = slots[preferredIndex];
+		if (!preferred) return null;
+		if (preferred.pid === null || preferred.port === null || preferred.ticketId !== null) return null;
+		if (preferred.rssMb !== null && preferred.rssMb >= config.rssLimitMb) return null;
+		return preferred;
+	}
 	let best: SlotState | null = null;
 	for (const slot of slots) {
 		if (slot.pid === null || slot.port === null || slot.ticketId !== null) continue;

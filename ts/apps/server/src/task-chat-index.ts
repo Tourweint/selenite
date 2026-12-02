@@ -9,6 +9,9 @@
  * 事实源口径：
  * - **会话存在性**以 durable `Chats.byExternal` 的 `task-` 键为准——
  *   `TASK_AS_CONVERSATION` 关闭或 8g 前的旧单天然不出现，不用前端猜；
+ * - **活动时间**走 `readConversationActivity`（user / assistant 都算），不是 `readChatStats`
+ *   ——专线里的进度 / 汇报是系统写的 assistant，主人未必发过话；只数 user 会把整条
+ *   专线判成空壳跳过（2026-11-30 修：执事派出的单侧栏一条都不显示）；
  * - 归档排除与 listChats 同一份 chat-meta；
  * - 票在盘上找不到的孤儿会话跳过（终态单闲置后由自动归档收走，口径一致）；
  * - 标题用 ticket.prompt 首行（ticket.json intake 落盘），不用宿主对话标题——
@@ -20,13 +23,14 @@
 import type { Ticket } from "../../../packages/chancellor/src/types.ts";
 import { externalChatIds, getHarness } from "./agent.ts";
 import { readChatMeta } from "./agent/session-meta.ts";
-import { PARTNER_CONVERSATION_PREFIX, readChatStats } from "./agent/session-index.ts";
+import { PARTNER_CONVERSATION_PREFIX, readConversationActivity } from "./agent/session-index.ts";
 import { Chats, CTX, TASK_CONVERSATION_PREFIX } from "./agent/shared.ts";
 import { findTicket } from "./delegation-mount.ts";
 import { applyCancelProjection, deadLetterStore } from "./delegation-jobs.ts";
 import { chancellorWorkRoot } from "./delegation.ts";
 import { partnersStore } from "./partners.ts";
 import { dispatchOwnerOf, taskChatTitle } from "./task-chat-owner.ts";
+import { ticketWorkerView, type TaskWorkerView } from "./ticket-worker.ts";
 import { readLlmConfig } from "./provider.ts";
 
 export interface TaskChatEntry {
@@ -39,7 +43,7 @@ export interface TaskChatEntry {
 	status: string;
 	canceled: boolean;
 	originStatus?: string;
-	/** 会话最近活动时间（readChatStats 口径，epoch 毫秒） */
+	/** 会话最近活动时间（readConversationActivity 口径，epoch 毫秒） */
 	lastAt: number;
 	/** 创建者：宿主会话是 `partner-<uuid>` → 该执事 uuid；其余（总管主会话 / 普通对话）→ "chief" */
 	dispatchedBy: string;
@@ -47,6 +51,8 @@ export interface TaskChatEntry {
 	dispatchedByName: string | null;
 	/** 发起这张单的宿主会话对外 id；解析不到 → null */
 	hostConversationId: string | null;
+	/** 派给谁（2026-11-30）：执行器 / 模型 / 权限快照；老票连 employee 都没有 → 不出现 */
+	worker?: TaskWorkerView;
 }
 
 /** 作废簿记：读不到就当没有作废单（与 /tickets 的兜底同口径）。 */
@@ -121,8 +127,8 @@ export async function listTaskChats(limit = 50): Promise<TaskChatEntry[]> {
 		const ticketId = externalId.slice(TASK_CONVERSATION_PREFIX.length);
 		if (!ticketId) continue;
 		try {
-			const stats = await readChatStats(harness, internalId);
-			if (!stats) continue;
+			const activity = await readConversationActivity(harness, internalId);
+			if (!activity) continue;
 			const ticket = findTicket(workRoot, ticketId)?.ticket;
 			// 孤儿会话（票已被清掉）：侧栏不露头，终态后由自动归档收走
 			if (!ticket) continue;
@@ -133,6 +139,7 @@ export async function listTaskChats(limit = 50): Promise<TaskChatEntry[]> {
 			const hostExternal = hostExternalOf(ticket, ticketId);
 			const { dispatchedBy, isPartnerHost } = dispatchOwnerOf(hostExternal);
 			const projected = applyCancelProjection({ status: String(ticket.status) }, canceled.has(ticketId));
+			const worker = ticketWorkerView(ticket);
 			entries.push({
 				conversationId: externalId,
 				ticketId,
@@ -140,10 +147,11 @@ export async function listTaskChats(limit = 50): Promise<TaskChatEntry[]> {
 				status: projected.status,
 				canceled: projected.canceled,
 				...(projected.originStatus ? { originStatus: projected.originStatus } : {}),
-				lastAt: stats.lastAt,
+				lastAt: activity.lastAt,
 				dispatchedBy,
 				dispatchedByName: isPartnerHost ? partnerNameOf(dispatchedBy) : null,
 				hostConversationId: hostExternal,
+				...(worker ? { worker } : {}),
 			});
 		} catch (error) {
 			// 单个会话读失败不该让整张索引失败（listChats 同款口径）

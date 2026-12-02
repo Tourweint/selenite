@@ -230,6 +230,11 @@ export interface DelegationKickoff {
 	project?: ProjectRef;
 	/** 有值 = 续跑这张单；没有 = 新派 */
 	resumeTicketId?: string;
+	/**
+	 * 续跑一张已经到终态的单（2026-12-02 返工）：chancellor 不再要求有 blocked 任务，
+	 * 取最后一个 task 再用同一个 worker 会话跑一轮。只由任务线程的 `/say` 带。
+	 */
+	continueDone?: boolean;
 	/** 幂等键；回执先落再入队，重启后同 id 只返回原单号。 */
 	requestId?: string;
 	/**
@@ -388,11 +393,13 @@ export const ATTENTION_ONE_QUESTION = [
 export const WORK_REVIEW_HINT =
 	"要做周期盘点（总结这一阵子接单、成败、教训）时，先调 skill({name:\"work_review\"}) 读流程。";
 
+// 2026-11-30 P7：四行口径与工人侧 REPORT 模板统一——不再各说各的（工人回的是 JSON REPORT，
+// 这里给的是同一件事的四行说法；status 枚举 / 解锁行写法两个仓一个版本）。
 export const REPORT_FOUR_LINES = [
-	"状态：完成 / 部分完成 / 卡住",
-	"结果：一句话说清做成了什么（不是过程）",
-	"证据：拿什么证明的（改了哪个文件 / 跑了什么命令 / 看到什么输出）",
-	"解锁：卡住时，下一步需要谁做什么；没卡住就写「无」",
+	"状态：完成 = ready / 部分完成 = waiting / 卡住 = blocked / 失败 = failed / 不用做 = dropped",
+	"结果：summary —— 一句话说清做成了什么（不是过程）",
+	"证据：artifacts 里的产物相对路径 + 写完读回自检；没产物就写清跑了什么、看到什么输出",
+	"解锁：blocked 时填 attention.question（kind：need_input / need_decision / need_action）；没卡住就不带 attention，等同「无」",
 ].join("\n");
 
 export const WORK_SILENCE_DISCIPLINE = [

@@ -183,12 +183,33 @@ export interface ProjectRef {
  */
 export type TaskIsolation = "worktree" | "direct";
 
+/**
+ * 这张单派给了谁（2026-11-30）：宿主解析好的执行器快照，落在 `ticket.options.worker`。
+ * `employee` 只说"池"，说不到具体执行器与模型；界面要那一句「派给 执行器池 · 模型 X」。
+ */
+export interface TicketWorker {
+  /** 执行器 id（pool / claude-code / codebuddy …），与 `ticket.employee` 同值 */
+  kind: string;
+  /** 展示名（执行器池 / Claude Code …）；服务端解析，前端不再维护第二份名字表 */
+  label: string;
+  /** 干活模型；缺省 = 跟随该执行器自己的缺省 */
+  model?: string;
+  /** 权限档；执行器不支持权限档（pool / 手机 / MCP）时不落这一键 */
+  permission?: EmployeePermission;
+}
+
 export interface TicketOptions {
   dry: boolean;
   maxTasks: number;
   workRoot: string;
   /** 总管明确给的领域；没有就按 v0.3 直接派 worker。 */
   domain?: string;
+  /**
+   * 派给谁（2026-11-30）：宿主派单时解析好的执行器快照。
+   * **只给人看**，不参与路由（路由仍看 `ticket.employee`）；旧 ticket.json 没有这个键，
+   * 读的一方按 `ticket.employee` 兜底。子单不继承——子单走同一条链路，自己落自己的。
+   */
+  worker?: TicketWorker;
   /** 这张单落在哪个项目里（2026-11-03 方案 §5.5）。 */
   project?: ProjectRef;
   /**
@@ -420,6 +441,11 @@ export interface ChancellorRequest {
   parentTicketId?: string;
   /** 接着一张停在 needs_you 的单往下跑；不会新建 ticket。 */
   resumeTicketId?: string;
+  /**
+   * 续跑一张已经到终态的单（2026-12-02 返工）：不再要求有 blocked 的任务，
+   * 取最后一个 task 再用同一个 worker 会话跑一轮。只由宿主 `/say` 在 done 单上带。
+   */
+  continueDone?: boolean;
   /** resume 时给人回答的内容；交给 task 自己的 resume 实现。 */
   answer?: string;
   /**
@@ -458,6 +484,11 @@ export interface ChancellorRequest {
    * 新单落进 ticket.options.employeeProfile，续跑与崩溃恢复沿用快照。
    */
   employeeProfile?: EmployeeProfile;
+  /**
+   * 派给谁（2026-11-30）：宿主已解析好的执行器快照（kind / label / model / permission）。
+   * **只落盘给人看**，不参与路由；不传 = 旧 ticket 形状（读的一方按 employee 兜底）。
+   */
+  worker?: TicketWorker;
   /**
    * 这张单在哪个目录里干活（2026-11-17）。宿主已校验：绝对路径、落在登记根内。
    * 只影响新单；不传 = 项目主文件夹；gitIsolated 时仍以 worktree 为准。

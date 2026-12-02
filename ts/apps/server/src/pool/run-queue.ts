@@ -1,4 +1,5 @@
 import { basename, isAbsolute } from "node:path";
+import type { CliStepEvent } from "../../../../packages/chancellor/src/employee/steps.ts";
 import type { EscalationInput } from "./pool-tools.ts";
 
 /** 池的一票要用的项目文件夹（2026-11-24）：结构对齐 chancellor 的 ProjectRootRef。 */
@@ -58,6 +59,8 @@ export function parsePoolRoots(
 export type TicketEvent =
 	| { type: "progress"; message: string }
 	| { type: "escalation"; escalation: EscalationInput & { escalationId: string } }
+	/** 工人的真实工作过程（2026-12-01）：思考 / 工具 / 正文 / 目标卡快照。 */
+	| { type: "work"; work: CliStepEvent }
 	| { type: "report"; raw: string }
 	| { type: "settled"; ok: boolean; reason: string };
 
@@ -83,6 +86,15 @@ export interface QueuedRun {
 	 * 隔离形态下不含 primary；非隔离形态含全部 roots。缺省 = 旧行为（只知道 workDir）。
 	 */
 	roots?: PoolProjectRoot[];
+	/**
+	 * 续跑同一个池会话（2026-12-02）：上一轮落盘的 conversation id。
+	 * 池进程用 `harness.conversation(id)` 重新打开，而不是新建一条。
+	 */
+	resumeConversationId?: number;
+	/** 续跑时第一条输入（主人的返工说明）；缺省 = "开始"。 */
+	resumeText?: string;
+	/** 上一轮在哪个池槽位跑的：supervisor 优先等这个槽位，保证读到同一个 sqlite。 */
+	poolIndex?: number;
 }
 
 /** runner 拿到的一票的运行时把手。 */

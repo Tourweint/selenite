@@ -9,19 +9,21 @@ import { readJson, Store } from "../../../packages/chancellor/src/store.ts";
 import { Ticket } from "../../../packages/chancellor/src/types.ts";
 import { bashJobsDir, listBgJobs } from "./bash-background.ts";
 import { DelegationReceipts, TERMINAL_TICKET_STATUS } from "./delegation-receipts.ts";
-import { chancellorWorkRoot, startDelegation } from "./delegation.ts";
-import { appendTaskEvent, ensureTaskConversation, getTaskConversation, setTaskBaselineProvider, submitTaskReply } from "./task-conversation.ts";
+import { chancellorWorkRoot } from "./delegation.ts";
+import { appendTaskEvent, getTaskConversation, setTaskBaselineProvider } from "./task-conversation.ts";
 import { Hono } from "hono";
 import fs from "node:fs";
 import path from "node:path";
 import { delegationCancelEnabled, fanoutGroupEnabled } from "./delegation-gates.ts";
-import { CANCEL_TERMINAL_STATUSES, projectTicketBgJobs, ticketBgJobsEnabled } from "./delegation-checks.ts";
+import { projectTicketBgJobs, ticketBgJobsEnabled } from "./delegation-checks.ts";
 import { applyCancelProjection, deadLetterStore, messagesOf, runSourceOfTicket } from "./delegation-jobs.ts";
 import type { TicketLocation, TicketSummary } from "./delegation-jobs.ts";
 import { chiefNamesLoader, conversationIdOf, conversationTitlesLoader, externalChatIdsLoader, summarizeFanoutGroup, summarizeTickets } from "./delegation-summary.ts";
 import type { DelegationApiOptions } from "./delegation-summary.ts";
-import { cancelTicketAction, defaultRetryRuntime, forwardWorkerMessageAction, internalConversationId, retryTicketAction } from "./delegation-actions.ts";
+import { ticketWorkerView } from "./ticket-worker.ts";
+import { cancelTicketAction, continueTaskReplyAction, defaultRetryRuntime, forwardWorkerMessageAction, retryTicketAction } from "./delegation-actions.ts";
 import { createDirectTask } from "./direct-task.ts";
+import { readTaskWork } from "./task-work-log.ts";
 
 export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): void {
 	const workRootOf = (): string => path.resolve(opts.workRoot ?? chancellorWorkRoot());
@@ -201,6 +203,7 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 						}
 					})()
 				: [];
+			const worker = ticketWorkerView(found.ticket);
 			return c.json({
 				ok: true,
 				ticket: projected,
@@ -208,6 +211,9 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 				conversationId,
 				conversationTitle: conversationId ? titles.get(conversationId) ?? null : null,
 				chiefName: chiefNamesLoader()(found.ticket.options.domain),
+				// 派给谁（2026-11-30）：执行器池 · 模型 X（含权限）；老票按 employee 兜底，
+				// 连 employee 都没有才不出现这个键。
+				...(worker ? { worker } : {}),
 				// 触发来源（2026-11-10 批 15 §三，纯增量）：老数据 null 视为 human；
 				// 没有回执 / RUN_SOURCE=false 时**不出现**这个键（前端零影响）。
 				...(runSource ? { runSource } : {}),
@@ -313,99 +319,38 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 
 			const found = findTicket(workRootOf(), c.req.param("id"));
 			if (!found) return c.json({ ok: false, error: "not_found" }, 404);
+			const ticketId = found.ticket.id;
 			try {
-				const ticketId = found.ticket.id;
-				const status = String(found.ticket.status ?? "");
-				if (CANCEL_TERMINAL_STATUSES.has(status)) {
-					return c.json(
-						{
-							ok: false,
-							error: "ticket_terminal",
-							message: `任务已终态（${status}），不能再回话`,
-						},
-						400,
-					);
-				}
-				let canceled = false;
-				try {
-					canceled = storeOf().isCanceled(ticketId);
-				} catch {
-					/* 簿记库挂了不挡回话 */
-				}
-				if (canceled) {
-					return c.json(
-						{ ok: false, error: "ticket_canceled", message: "这张单已作废，回话不会送到执行端" },
-						400,
-					);
-				}
-				// 续跑必须有宿主对话（事件与汇报回那里）；与 retry 同口径，字段不够如实 400。
-				// 2026-11-22 前端直派任务：老单 / 直派单没有来源会话时，任务专线本身就是
-				// 它的宿主线程——先把它建出来（幂等），再以它为回写目标。
-				let host = internalConversationId(found.ticket, ticketId, storeOf());
-				if (host === null) {
-					const direct = await ensureTaskConversation(ticketId);
-					host = direct?.internalId ?? null;
-				}
-				if (host === null) {
-					return c.json(
-						{
-							ok: false,
-							error: "missing_conversation",
-							message: "原单没有来源会话信息，无法确定回写目标",
-						},
-						400,
-					);
-				}
-
-				const chat = await submitTaskReply(ticketId, text);
-				if (!chat) {
-					return c.json(
-						{
-							ok: false,
-							error: "conversation_unavailable",
-							message: "专线会话建不出来（模型未配置或存储不可用）",
-						},
-						503,
-					);
-				}
-
-				const runtime = opts.sayRuntime?.() ?? defaultRetryRuntime(storeOf());
-				const { fellBack } = startDelegation(
-					{
-						conversationId: host,
-						domain: String(found.ticket.options?.domain ?? ""),
-						requirement: text,
-						resumeTicketId: ticketId,
-						// 主人是回答这张单，不是重开一件；被拒只提示，不偷偷改派。
-						resumeOnly: true,
-						// 用户条目已经进了专线，留言不再镜像第二遍（留言表照写）。
-						skipMessageMirror: true,
-						sender: { kind: "chief", name: "主人" },
-					},
-					runtime,
+				// 回话 / 返工共用一份实现（2026-12-02）：终态单走 continueDone，
+				// 没有 plan / 没有宿主会话时如实 400；不会偷偷改派新单。
+				const result = await continueTaskReplyAction(
+					workRootOf(),
+					ticketId,
+					text,
+					opts.sayRuntime?.() ?? defaultRetryRuntime(storeOf()),
 				);
-				if (fellBack) {
-					// 异步收口：回话已记进会话，但执行端没接住——在专线里如实留一句。
+				if (result.status === 400 && result.body.error === "continue_rejected") {
 					void appendTaskEvent(ticketId, {
 						kind: "notice",
-						text: "【系统】这张单已经不在等回答，回话没有送到执行端。",
+						text: "【系统】这张单没能续跑：原单没有可用的工人会话或任务计划。",
 					});
 				}
-				// 只记单号、字数与是否续上（不记回话正文）。
-				console.log(
-					`[ticket] 回话 ticket=${ticketId.slice(0, 12)} chars=${text.length} resume=${
-						fellBack ? "rejected" : "sent"
-					}`,
-				);
-				return c.json(
-					{
-						ok: true,
-						ticketId,
-						conversationId: chat.externalId,
-						status: "accepted",
-					},
-					202,
-				);
+				return c.json(result.body, result.status);
+			} finally {
+				found.store.close();
+			}
+		});
+
+		// 工人工作过程（2026-12-01，方案《工人工作可见与续跑》Phase 1）：
+		// 只读旁路日志，任务线程 2s 轮询 `?after=<n>`。开关关着 = 空数组、无 plan；
+		// 不存在 / 非法票号 404。工作事件不写专线、不进模型上下文。
+		app.get("/api/v1/tickets/:id/work", (c) => {
+			const found = findTicket(workRootOf(), c.req.param("id"));
+			if (!found) return c.json({ ok: false, error: "not_found" }, 404);
+			const rawAfter = Number(c.req.query("after") ?? 0);
+			const after = Number.isFinite(rawAfter) && rawAfter > 0 ? Math.floor(rawAfter) : 0;
+			try {
+				return c.json({ ok: true, ticketId: found.ticket.id, ...readTaskWork(found.ticket.id, after) });
 			} finally {
 				found.store.close();
 			}

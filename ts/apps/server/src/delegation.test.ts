@@ -386,10 +386,12 @@ test("formatProgressLine / formatMessageLine 是单行、带阶段与计数", ()
 	assert.equal(formatMessageLine("总管", "把按钮改蓝"), "【留言】总管：把按钮改蓝");
 });
 
-test("双写：进度、留言、汇报按事件顺序镜像进专线", async () => {
+test("双写：工作视图开着时进度不镜像，只留言+汇报", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "lifediary-mirror-"));
 	const realPath = process.env.DELEGATIONS_DB_PATH;
+	const realFlag = process.env.WORKER_WORK_VIEW;
 	process.env.DELEGATIONS_DB_PATH = join(dir, "delegations.sqlite");
+	process.env.WORKER_WORK_VIEW = "true";
 	const { resetDelegationMessages } = await import("./delegation-messages.ts");
 	resetDelegationMessages(join(dir, "delegations.sqlite"));
 	try {
@@ -419,20 +421,62 @@ test("双写：进度、留言、汇报按事件顺序镜像进专线", async ()
 
 		assert.deepEqual(
 			mirrored.map((item) => item.entry.kind),
-			["notice", "notice", "notice", "notice", "message", "report"],
-			"进度 4 条 → out 留言 → REPORT；in 留言不重复镜像",
+			["message", "report"],
+			"工作视图开着：进度走 work.jsonl，不再写专线；只保留留言与汇报",
 		);
 		assert.ok(mirrored.every((item) => item.ticketId === "T-MIRROR"));
-		assert.equal(mirrored[0]?.entry.text, "【进度】已受理：已受理");
-		assert.equal(mirrored[1]?.entry.text, "【进度】进行中：拆好了，开始派（0/2）");
-		assert.equal(mirrored[2]?.entry.text, "【进度】进行中：改按钮（0/2）");
-		assert.equal(mirrored[3]?.entry.text, "【进度】进行中：改按钮（1/2）");
-		assert.equal(mirrored[4]?.entry.text, "【留言】总管：把按钮改蓝");
-		assert.equal(mirrored[5]?.entry.text, "【汇报】改完了，两个文件");
+		assert.equal(mirrored[0]?.entry.text, "【留言】总管：把按钮改蓝");
+		assert.equal(mirrored[1]?.entry.text, "【汇报】改完了，两个文件");
 	} finally {
 		resetDelegationMessages();
 		if (realPath === undefined) delete process.env.DELEGATIONS_DB_PATH;
 		else process.env.DELEGATIONS_DB_PATH = realPath;
+		if (realFlag === undefined) delete process.env.WORKER_WORK_VIEW;
+		else process.env.WORKER_WORK_VIEW = realFlag;
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("回滚：WORKER_WORK_VIEW=false 时进度照旧镜像进专线", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "lifediary-mirror-off-"));
+	const realPath = process.env.DELEGATIONS_DB_PATH;
+	const realFlag = process.env.WORKER_WORK_VIEW;
+	process.env.DELEGATIONS_DB_PATH = join(dir, "delegations.sqlite");
+	process.env.WORKER_WORK_VIEW = "false";
+	const { resetDelegationMessages } = await import("./delegation-messages.ts");
+	resetDelegationMessages(join(dir, "delegations.sqlite"));
+	try {
+		const mirrored: Array<{ ticketId: string; entry: DelegationMirrorEntry }> = [];
+		const { outcome } = startDelegation(
+			{
+				conversationId: 41,
+				domain: "前端",
+				requirement: "把按钮改蓝",
+				sender: { kind: "chief", name: "总管" },
+			},
+			{
+				run: (_request, options) => {
+					options.onEvent?.({ type: "ticket", ticketId: "T-MIRROR", message: "已受理" });
+					return Promise.resolve(result({ ticketId: "T-MIRROR", line: "改完了，两个文件" }));
+				},
+				emit: () => undefined,
+				mirror: (ticketId, entry) => mirrored.push({ ticketId, entry }),
+				report: () => undefined,
+				autoReport: false,
+			},
+		);
+		await outcome;
+		assert.deepEqual(
+			mirrored.map((item) => item.entry.kind),
+			["notice", "message", "report"],
+		);
+		assert.equal(mirrored[0]?.entry.text, "【进度】已受理：已受理");
+	} finally {
+		resetDelegationMessages();
+		if (realPath === undefined) delete process.env.DELEGATIONS_DB_PATH;
+		else process.env.DELEGATIONS_DB_PATH = realPath;
+		if (realFlag === undefined) delete process.env.WORKER_WORK_VIEW;
+		else process.env.WORKER_WORK_VIEW = realFlag;
 		rmSync(dir, { recursive: true, force: true });
 	}
 });

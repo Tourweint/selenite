@@ -66,6 +66,15 @@ test("pickIdleSlot：跳过绑着票的槽位", () => {
 	assert.equal(pickIdleSlot([slot({ ticketId: "t-1" })], CONFIG), null);
 });
 
+test("pickIdleSlot：指定 preferred 只等那个槽位，不换池", () => {
+	const slots = [slot({ index: 0 }), slot({ index: 1 }), slot({ index: 2 })];
+	assert.equal(pickIdleSlot(slots, CONFIG, 2)?.index, 2);
+	// 指定的槽位忙：返回 null 继续等，不能悄悄换到 0
+	assert.equal(pickIdleSlot([slot({ index: 0 }), slot({ index: 1, ticketId: "t" })], CONFIG, 1), null);
+	// 槽位号越界
+	assert.equal(pickIdleSlot([slot({ index: 0 })], CONFIG, 5), null);
+});
+
 test("pickIdleSlot：跳过没 ready 的槽位（pid 或 port 为 null）", () => {
 	const slots = [
 		slot({ index: 0, pid: null }),

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
-import { ToolTask, type ToolHookCall } from "@earendil-works/pi-durable";
+import { GenerationTask, ToolTask, type ToolHookCall } from "@earendil-works/pi-durable";
 import { buildPoolRegistry, POOL_ALLOWED_TOOLS, pathBlockReason, poolBoundaryDirs, poolToolCatalog, type PoolToolDeps } from "./pool-tools.ts";
 import { POOL_TOOL_NAMES } from "./task-profile.ts";
 
@@ -20,9 +20,16 @@ const TASK_DIR = path.resolve("pool-test-root", "qoder-tasks", "p2-pool-skeleton
 const WORK_DIR = path.resolve("pool-test-root", "repo");
 const DIRS = [TASK_DIR, WORK_DIR] as const;
 
-test("POOL_ALLOWED_TOOLS 恰好五件，且与 profile 那份同源", () => {
-	assert.deepEqual([...POOL_ALLOWED_TOOLS].sort(), ["bash", "edit", "escalate", "read", "write"]);
-	assert.equal(POOL_ALLOWED_TOOLS.size, 5);
+test("POOL_ALLOWED_TOOLS 恰好六件，且与 profile 那份同源", () => {
+	assert.deepEqual([...POOL_ALLOWED_TOOLS].sort(), [
+		"bash",
+		"edit",
+		"escalate",
+		"read",
+		"write",
+		"write_plan",
+	]);
+	assert.equal(POOL_ALLOWED_TOOLS.size, 6);
 	// 定义层与执行层不许是两张表
 	assert.deepEqual([...POOL_ALLOWED_TOOLS].sort(), [...POOL_TOOL_NAMES].sort());
 	// 池里没有的东西：派活、跨会话、reminder 类工具一律不该在白名单上
@@ -132,6 +139,7 @@ test("currentDirs 每票现取：换票后旧票目录立刻不再放行（走�
 		currentDirs: () => dirs,
 		bashTimeoutSeconds: 0,
 		submitEscalation: () => ({ ok: true }),
+		emitWork: () => undefined,
 	};
 	const beforeTool = beforeToolOf(deps);
 	const read = (target: string): ToolHookCall => ({
@@ -169,7 +177,7 @@ function beforeToolOf(deps: PoolToolDeps): (call: ToolHookCall) => { block?: str
 	return handlers.beforeTool;
 }
 
-test("poolToolCatalog：五件与 POOL_TOOL_NAMES 同序，escalate 描述可读", () => {
+test("poolToolCatalog：六件与 POOL_TOOL_NAMES 同序，escalate 描述可读", () => {
 	const catalog = poolToolCatalog();
 	assert.deepEqual(
 		catalog.map((tool) => tool.name),
@@ -178,4 +186,73 @@ test("poolToolCatalog：五件与 POOL_TOOL_NAMES 同序，escalate 描述可读
 	const escalate = catalog.find((tool) => tool.name === "escalate");
 	assert.ok(escalate, "目录缺 escalate");
 	assert.match(escalate?.description ?? "", /上报/);
+	const writePlan = catalog.find((tool) => tool.name === "write_plan");
+	assert.ok(writePlan, "目录缺 write_plan");
+	assert.match(writePlan?.description ?? "", /目标卡|步骤/);
+});
+
+test("工作事件：afterTool / afterResponse / write_plan 都走 emitWork", async () => {
+	const emitted: Array<{ type: string; name?: string; detail?: string; steps?: unknown }> = [];
+	const deps: PoolToolDeps = {
+		currentDirs: () => [TASK_DIR, WORK_DIR],
+		bashTimeoutSeconds: 0,
+		submitEscalation: () => ({ ok: true }),
+		emitWork: (step) => emitted.push(step),
+	};
+	const registry = buildPoolRegistry(deps);
+	const extension = registry.snapshot().extension("lifediary-worker-pool");
+	assert.ok(extension);
+	const toolHook = extension.hooks?.find((entry) => entry.task === ToolTask.definition.name);
+	const genHook = extension.hooks?.find((entry) => entry.task === GenerationTask.definition.name);
+	assert.ok(toolHook && genHook, "缺工作事件钩子");
+
+	const afterTool = (toolHook.handlers as unknown as {
+		afterTool?: (call: ToolHookCall, result: { isError?: boolean }) => unknown;
+	}).afterTool;
+	assert.ok(afterTool);
+	afterTool({ type: "toolCall", id: "c1", name: "read", arguments: { path: "a.ts" } }, { isError: false });
+	afterTool({ type: "toolCall", id: "c2", name: "write_plan", arguments: {} }, { isError: false });
+	assert.deepEqual(
+		emitted.map((item) => [item.type, item.name]),
+		[["tool", "read"]],
+		"write_plan 不该再占一条工具行",
+	);
+
+	const afterResponse = (genHook.handlers as unknown as {
+		afterResponse?: (message: {
+			content: Array<{ type: string; thinking?: string; text?: string; id?: string; name?: string; arguments?: unknown }>;
+		}) => unknown;
+	}).afterResponse;
+	assert.ok(afterResponse);
+	afterResponse({
+		content: [
+			{ type: "thinking", thinking: "先看入口" },
+			{ type: "text", text: "定位到了" },
+			{ type: "toolCall", id: "c3", name: "read", arguments: {} },
+		],
+	});
+	assert.deepEqual(
+		emitted.slice(1).map((item) => [item.type, item.detail]),
+		[
+			["thinking", "先看入口"],
+			["text", "定位到了"],
+		],
+	);
+
+	const planTool = registry.snapshot().tools().find((entry) => entry.tool.name === "write_plan")?.tool;
+	assert.ok(planTool);
+	const bad = await planTool.execute({ steps: [] }, {} as never, {} as never);
+	assert.equal((bad as { isError?: boolean }).isError, true);
+	const ok = await planTool.execute(
+		{ steps: [{ text: "改去重键" }, { text: "跑测试", status: "doing" }] },
+		{} as never,
+		{} as never,
+	);
+	assert.notEqual((ok as { isError?: boolean }).isError, true);
+	const plan = emitted.at(-1);
+	assert.equal(plan?.type, "plan");
+	assert.deepEqual(plan?.steps, [
+		{ text: "改去重键", status: "todo" },
+		{ text: "跑测试", status: "doing" },
+	]);
 });
