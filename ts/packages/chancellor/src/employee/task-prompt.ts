@@ -26,6 +26,7 @@ export function readTaskPrompt(task: EmployeeTask): string {
     "干完后必须在当前目录写 REPORT.md，第一个 ```json 块是：",
     '{"status":"ready|waiting|blocked|failed|dropped","summary":"一句话","artifacts":["相对路径"],"attention":{"question":"...","kind":"need_input|need_decision|need_action"}}',
     "status 是最终结论；需要人回答/拍板/动手时用 blocked + attention；progress 不能作为最终结论。",
+    "这段 REPORT 就是派活人说的四行回报：status=状态、summary=结果、artifacts+读回自检=证据、attention.question=解锁（没卡住就不带 attention，等同「无」）。",
     "写完必须用 read 把 artifacts 里每个文件读回来，确认存在且内容对；没读到不许写 ready。",
     "done_when 指定的文件名、格式、条数照抄，不要自己改名。",
   ].join("\n");

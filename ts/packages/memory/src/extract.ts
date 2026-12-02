@@ -38,7 +38,46 @@ export interface Extractor {
 /** 寒暄/无信息量的短句，不值得存 */
 const NOISE = /^(嗯+|哦+|好的?|行|对|是|在吗|你好|谢谢|哈哈+|ok|okay|hi|hey)[。！？.!?~～\s]*$/i;
 
-const SENTENCE_SPLIT = /[。！？!?\n]+/;
+/** 句末标点（中文全角 + 英文半角）。切句时**保留**它，问句判定要靠它。 */
+const SENTENCE_END = /[。！？!?]/;
+
+/** 问句词起手（2026-11-30 P3）：没有问号、但整句就是一句提问的兜底判定。 */
+const QUESTION_START =
+	/^(?:请问|问一下|你想|你觉得|你认为|你看|你说|能不能|可不可以|是不是|有没有|要不要|会不会|对不对|为什么|为啥|为何|怎么|怎样|如何|什么|啥|哪些|哪个|哪里|哪儿|谁|多少|几点|多久|是否)/;
+
+/** 问句尾词：问号被切掉时，"…吗 / …呢 / …怎么样" 这类仍是问句。 */
+const QUESTION_TAIL =
+	/(?:吗|呢|么|怎么样|是什么|干什么|做什么|多少|几点|多久|是不是|能不能|可不可以|有没有)$/;
+
+/** 起手语气词：剥掉它们再判断问句词（"平心而论，你觉得…" 仍是提问）。 */
+const DISCOURSE_LEAD = /^(?:平心而论|话说|那么|所以|但是|不过|其实|然后|另外|顺便|对了|嗯+|哎)[，,]?/;
+
+/** 带句号的句子按陈述处理：问句起手词 + `。` 是修辞/抱怨，不是提问（不扩大过滤面）。 */
+function looksLikeQuestion(text: string, terminal: string): boolean {
+	if (/[？?]/.test(terminal)) return true;
+	// 叹号 / 句号 = 陈述语气，不看起手词
+	if (/[。！!]/.test(terminal)) return false;
+	const body = text.replace(DISCOURSE_LEAD, "").trim();
+	return QUESTION_START.test(body) || QUESTION_TAIL.test(body);
+}
+
+/**
+ * 切句（2026-11-30 P3）：与旧的 `split(/[。！？!?\n]+/)` 同一刀口，
+ * 但把句末标点留在切片里——问号是"这是提问"的唯一确定性证据，不能先扔再判。
+ * 返回的 `text` 仍去掉句末标点（入库形状与旧行为一致）。
+ */
+function splitSentences(text: string): Array<{ text: string; question: boolean }> {
+	const out: Array<{ text: string; question: boolean }> = [];
+	const re = /[^。！？!?\n]+(?:[。！？!?]+)?/g;
+	for (const match of text.matchAll(re)) {
+		const raw = match[0];
+		const terminal = /[。！？!?]+\s*$/.exec(raw)?.[0] ?? "";
+		const body = raw.replace(/[。！？!?\s]+$/, "").trim();
+		if (!body) continue;
+		out.push({ text: body, question: looksLikeQuestion(body, terminal) });
+	}
+	return out;
+}
 
 /**
  * 合成指令前缀（2026-11-13 记忆页 A 版）。
@@ -73,10 +112,12 @@ const COMMAND_START =
 /**
  * 一句话值不值得当"经历"（2026-11-13）：只做确定性过滤。
  *
- * - 问句 / 命令句（"请用中文写一段…"、"不要调用工具"）不进记忆；
+ * - 命令句（"请用中文写一段…"、"不要调用工具"）不进记忆；
  * - 要有"自己/时间/生活/状态"锚点，或至少不是纯指令；否则一句
  *   "用三十个字左右回答"也会被当成经历；
  * - 这条只作用于规则版；`MEMORY_EXTRACT=rule` 仍走旧行为（filterNoise=false）。
+ * - 问句不在这里拦：2026-11-30 P3 起问句在抽取循环里**两档都拦**（见 splitSentences），
+ *   这里的问号/问句尾判定只留作二次兜底，别再往外扩。
  */
 function worthRemembering(sentence: string): boolean {
 	if (/[?？]$/.test(sentence)) return false;
@@ -107,6 +148,11 @@ export interface HeuristicExtractorOptions {
  * 规则版抽取器：
  * 只从**用户说的话**里取，助手说的不记（助手的话是我们自己的产物，
  * 记下来会形成自我强化的回声）。按句切分，过滤寒暄与碎片。
+ *
+ * 2026-11-30 P3：**问句不落 episode**。问句是提示不是经历——审计实测
+ * "平心而论，你现在得到的这个上下文…"被存成 episode、召回 61 次。
+ * 拦截放在循环里、不挂 `filterNoise` 开关：`MEMORY_EXTRACT=rule` 的旧行为
+ * 与 filterNoise 两档都要生效；祈使句 / 陈述句仍按原来各自的规则走。
  */
 export class HeuristicExtractor implements Extractor {
 	private readonly filterNoise: boolean;
@@ -124,10 +170,12 @@ export class HeuristicExtractor implements Extractor {
 			if (message.role !== "user") continue;
 			if (this.filterNoise && isSyntheticUserText(message.content)) continue;
 
-			for (const raw of message.content.split(SENTENCE_SPLIT)) {
-				const sentence = raw.trim();
+			for (const segment of splitSentences(message.content)) {
+				const sentence = segment.text;
 				if (sentence.length < 6) continue;
 				if (NOISE.test(sentence)) continue;
+				// 问句两档都拦（P3）：不产 candidate，不占每轮条数
+				if (segment.question) continue;
 				if (this.filterNoise && !worthRemembering(sentence)) continue;
 				if (seen.has(sentence)) continue;
 				seen.add(sentence);

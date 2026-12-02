@@ -162,6 +162,8 @@ ${reportRule}
    - \`failed\`：失败，人不管就结束。
    - \`dropped\`：这活本来就不需要做（在 summary 里说清为什么不用做）。
    - \`progress\`：还在干，**只能用于中途上报**；最终 REPORT 不许用 progress。
+   这段 REPORT 就是派活人说的四行回报：\`status\`=状态、\`summary\`=结果、\`artifacts\`+读回自检=证据、
+   \`attention.question\`=解锁（没卡住就不带 attention，等同「无」）。
 4. \`attention.kind\` 只允许 \`need_input\`（要信息）/ \`need_decision\`（要拍板）/ \`need_action\`（要人动手，比如登录/付款）。
    \`question\` 必须具体到对方能直接回答：缺哪个路径、选 A 还是 B、要登录哪个账号。
    不要写“卡住了，请指示”这种敷衍问题。

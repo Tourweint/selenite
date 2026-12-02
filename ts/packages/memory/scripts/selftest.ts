@@ -1658,6 +1658,53 @@ try {
 	});
 	assert(legacy.length > filtered.length, "不传 filterNoise = 旧行为（不过滤）");
 
+	// 19.1 2026-11-30 P3：问句不产 candidate，两档（rule 旧行为 / filterNoise）都生效
+	const questionMessages: ExtractMessage[] = [
+		{ role: "user", content: "平心而论，你现在得到的这个上下文，你觉得哪些没有什么必要？" },
+		{ role: "user", content: "还记得我刚才说什么吗？" },
+		{ role: "user", content: "为什么你总是这样" },
+		{ role: "user", content: "我今天把周报改成先写结论了。" },
+		{ role: "user", content: "Do you think this context is too long? I keep my notes in D:/notes." },
+		{ role: "user", content: "把这段翻译成英文" },
+	];
+	for (const [label, options] of [
+		["rule 旧行为", {}],
+		["filterNoise", { filterNoise: true }],
+	] as const) {
+		const out = await new HeuristicExtractor(options).extract({
+			messages: questionMessages,
+			scope: { type: "global" },
+			now: new Date(),
+		});
+		const texts = out.map((candidate) => candidate.content);
+		for (const asked of ["平心而论", "还记得我刚才说什么吗", "为什么你总是这样", "Do you think"]) {
+			assert(
+				!texts.some((text) => text.includes(asked)),
+				`${label}：问句不该落 episode（${asked}），实际：${texts.join(" / ")}`,
+			);
+		}
+		assert(
+			texts.some((text) => text.includes("我今天把周报改成先写结论了")),
+			`${label}：陈述句照记`,
+		);
+		if (label === "rule 旧行为") {
+			assert(
+				texts.some((text) => text.includes("I keep my notes")),
+				"rule 档：英文陈述照记（? 结尾那句才拦）",
+			);
+		}
+	}
+	{
+		// 祈使句不在这道问句闸口的拦截范围里（filterNoise 自己的命令句规则照旧）
+		const rule = await new HeuristicExtractor().extract({
+			messages: [{ role: "user", content: "把这段翻译成英文" }],
+			scope: { type: "global" },
+			now: new Date(),
+		});
+		assert(rule.length === 1, "rule 档：祈使句不因问句闸口被误杀");
+	}
+	console.log("✓ 规则抽取：问句（中/英、问号 / 问句词起手）两档都不落 episode，陈述与祈使不误杀");
+
 	const browseEngine = new MemoryEngine({ store: new InMemoryStore() });
 	const cat = browseEngine.remember({
 		kind: "fact",

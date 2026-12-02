@@ -382,7 +382,9 @@ export const LIFECYCLE_SECTION_PROVIDERS: readonly InjectionProvider[] = [
 /** 技能斜杠调用：用户消息以 /技能名 开头 → 手册整份注入本轮。 */
 export const skillSlashProvider: InjectionProvider = (ctx) => {
 	const name = skillSlashOf(ctx.userText ?? "");
-	const manual = name ? skillStore?.manual(name, skillPartnerOf(ctx)) : undefined;
+	const manual = name
+		? skillStore?.manual(name, skillPartnerOf(ctx), Number(ctx.conversationId))
+		: undefined;
 	if (!name || !manual) return undefined;
 	// 斜杠调用也计数（2026-11-17 补漏）：skill 工具取手册已记，这条路此前漏计。
 	// 审计（dryRun = injection-preview）不记账，别让预览污染用量账。

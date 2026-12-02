@@ -95,6 +95,8 @@ const WORKER_RULES = `你是 chancellor 的工人。你只做一件被交代的�
 3. \`status\` 是**最终结论**，不是你跑没跑完：
    ready=目标达成待验收；waiting=这轮干完还差东西；blocked=需要人；failed=失败结束；
    dropped=这活本来不用做（summary 里说明理由）。progress 只能中途上报，最终 REPORT 不许用。
+   这段 REPORT 就是派活人说的四行回报：status=状态、summary=结果、artifacts+读回自检=证据、
+   attention.question=解锁（没卡住就不带 attention，等同「无」）。
 4. blocked 且要人帮忙时，\`attention.question\` 要具体到对方能直接回答；\`kind\` 只能三选一。
    不要写“卡住了，请指示”这种敷衍问题。
 5. \`artifacts\` 只列产物，不要列 \`REPORT.md\` 和 \`TASK.md\`。

@@ -61,17 +61,32 @@ const EXPERIENCE_ACTION_WORDS = [
 	"配",
 ];
 
-/** 回归开关（`PARTNER_EXPERIENCE`，默认 true）：false = 只落 work 履历，回到批 17 之前的形态。 */
+/**
+ * 经验层开关（`PARTNER_EXPERIENCE`，**2026-11-30 起默认 false**）。
+ *
+ * 口径反转（审计后用户批）：自动经验退役。原因见 `experienceInsight`：
+ * 内容恒为 `"下次同类活可以这样做：" + 结果行原文`，构造上就是复述而不是经验；
+ * 门槛（≥40 字 + 动作词）挡不住套话，存量已有一条污染。
+ *
+ * - 默认（不写 / 空）= **关**：派单 `done` 只落 work 履历，一个字节经验都不写；
+ * - 显式 `PARTNER_EXPERIENCE=true` / `1` / `on` = 回到 2026-11-10 批 17 的原形态
+ *   （这就是回滚开关，方向与 11-10 时相反）；
+ * - 结算路径逻辑保留不删：真要做经验时是改 `experienceInsight` 的判据，不是复活旧文案。
+ */
 export function experienceRecordEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	const raw = (env.PARTNER_EXPERIENCE ?? "").trim().toLowerCase();
-	return raw !== "false" && raw !== "0";
+	if (!raw) return false;
+	return raw === "true" || raw === "1" || raw === "on";
 }
 
 /**
  * 结果行 → 一条经验（纯函数，单测直接断言；不过门槛返回 null）。
  *
- * 只做确定性筛选，不做总结：内容就是"下次同类活可以这样做：<结果行>"。
- * 为什么不在写给模型之前再润色：这是验收后可核对的一句做法，改写反而可能编出没发生过的事。
+ * **2026-11-30 口径变更：默认不再自动落这条**（`experienceRecordEnabled` 默认 false）。
+ * 审计结论：内容恒为"下次同类活可以这样做：" + 结果行原文，只是复述，不是"做法"；
+ * 门槛（≥40 字 + 动作词）拦不住"✓ 1/1 过。只读完成连通性测试…"这类结果行套话，
+ * 存量 `experience:t-20261129-233812-clgo` 召回 11 次就是它。
+ * 函数保留（回滚形态要用），但别再加宽判据——真要恢复，应改成能提炼做法的新实现。
  */
 export function experienceInsight(line: string): string | null {
 	const flat = String(line ?? "").replace(/\s+/g, " ").trim();
@@ -202,9 +217,9 @@ export function recordWorkSettlement(input: WorkSettlementInput): void {
 		// 每 scope 200 条封顶、超出删最旧；只按 work 计数，不动别的形态。
 		db.pruneOldest(scope, WORK_RECORD_CAP, { kinds: ["work"] });
 
-		// 经验层（2026-11-10 批 17 §一）：done 才抽，且必须过价值门槛。
+		// 经验层（2026-11-10 批 17 §一；**2026-11-30 起默认退役**）：done 才抽，且必须过价值门槛。
 		// 与 work 的区别：这条会进召回（下次同类活能被想起），且参与巩固合并。
-		// 不过门槛就一条都不写——宁缺毋滥；开关 false 时整段跳过。
+		// 不过门槛就一条都不写——宁缺毋滥；开关默认 false，显式 PARTNER_EXPERIENCE=true 才回到原形态。
 		if (input.status === "done" && experienceRecordEnabled()) {
 			const insight = experienceInsight(input.line);
 			if (insight) {

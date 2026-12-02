@@ -42,8 +42,14 @@ export interface SkillStore {
 	 * partnerId 给了就按该人过滤（全局开 || 该人覆盖开）；不给 = 只看全局。
 	 */
 	names(partnerId?: string | null): string[];
-	/** 完整手册正文；名字不存在 / 对该人不可见返回 undefined */
-	manual(name: string, partnerId?: string | null): string | undefined;
+	/**
+	 * 完整手册正文；名字不存在 / 对该人不可见返回 undefined。
+	 *
+	 * 2026-11-30 P6：传了 `conversationId` 就按**该会话首轮冻结的索引集合**取——
+	 * 索引里列了就能取到、没列就取不到。不传 = 按实时可见性（预览 / 单测 / 旧调用方），
+	 * 旧行为逐字节不变。
+	 */
+	manual(name: string, partnerId?: string | null, conversationId?: number | null): string | undefined;
 	/**
 	 * 本会话的技能索引。首轮渲染后按「会话 + 执事」冻结；
 	 * 没有任何技能时返回 undefined（section 整个省略，别渲染一个空标题）。
@@ -511,10 +517,19 @@ export function createSkillStore(
 	};
 	if (scanInto(dirs) === 0) return null;
 
-	const frozen = new Map<string, string | undefined>();
+	/**
+	 * 会话冻结表（2026-11-30 P6 起同时记**正文**与**列进索引的名字**）。
+	 *
+	 * 为什么要名字集合：索引（system 段）与 skill()（L2 工具）原来各用一份过滤——
+	 * 索引在首轮渲染时冻结，取手册却每次按实时启停位 / 按人可见性判定。状态一改，
+	 * 同一会话里"索引列着"与"skill() 能取到"就分叉（审计实测：索引列 persona_memory，
+	 * skill("persona_memory") 报 skill_not_found）。现在取手册直接照这份集合，
+	 * 同一会话两边恒等；启停位 / 按人开关的变化照旧只对新会话生效（与冻结设计一致）。
+	 */
+	const frozen = new Map<string, { text: string | undefined; names: string[] }>();
 	const frozenKey = (conversationId: number, partnerId?: string | null) =>
 		`${conversationId}|${partnerId ?? ""}`;
-	const renderIndex = (partnerId?: string | null): string | undefined => {
+	const renderIndex = (partnerId?: string | null): { text: string | undefined; names: string[] } => {
 		// 摘要截断（2026-11-15 上下文预算批）：技能索引每轮都在 system 里，实测开 19 个技能
 		// 就占 3889 字（摘要平均 205 字，有的写成整段说明）。截断只影响索引里那一行；
 		// 模型真要用手册，`skill(name)` 取到的仍是完整正文（L2），所以信息不丢。
@@ -523,15 +538,38 @@ export function createSkillStore(
 			if (limit <= 0 || summary.length <= limit) return summary;
 			return `${summary.slice(0, limit - 1)}…`;
 		};
-		const lines = [...skills.keys()]
-			.filter((name) => canSee(name, partnerId))
-			.map((name) => `- ${name}：${clip(skills.get(name)!.summary)}`);
+		// 冻结一次、索引与取手册共用同一份可见名单（2026-11-30 P6）。
+		const names = [...skills.keys()].filter((name) => canSee(name, partnerId));
 		// 一个可见的都没有：整个 section 省略（接口注释的既有口径），别渲染空标题
-		if (!lines.length) return undefined;
-		return (
-			"可用技能（对方的事需要按某个流程引导时，先调 skill(name) 取完整手册再开始）：\n" +
-			lines.join("\n")
-		);
+		if (!names.length) return { text: undefined, names: [] };
+		const lines = names.map((name) => `- ${name}：${clip(skills.get(name)!.summary)}`);
+		return {
+			text:
+				"可用技能（对方的事需要按某个流程引导时，先调 skill(name) 取完整手册再开始）：\n" +
+				lines.join("\n"),
+			names,
+		};
+	};
+	/** 取该会话的冻结快照；首轮还没渲染过就现在渲染并冻结（索引与取手册永远同一份）。
+	 *  键是「会话 + partner」：同一会话换 partner 的极端情形（读库失败回落的归属不同）
+	 *  按既有口径各冻一份——归属本就不同，不能拿 A 的索引当 B 的。 */
+	const snapshotOf = (conversationId: number, partnerId?: string | null) => {
+		const key = frozenKey(conversationId, partnerId);
+		if (!frozen.has(key)) frozen.set(key, renderIndex(partnerId));
+		return frozen.get(key)!;
+	};
+	const manualOf = (
+		name: string,
+		partnerId?: string | null,
+		conversationId?: number | null,
+	): string | undefined => {
+		// 会话内以冻结索引为准：列了就能取（哪怕现在的启停位已经关了），没列就取不到
+		// （哪怕现在新开了）。技能文件本身被删 = 正文没了，如实返回 undefined。
+		if (conversationId !== undefined && conversationId !== null && Number.isFinite(conversationId)) {
+			const snapshot = snapshotOf(conversationId, partnerId);
+			return snapshot.names.includes(name) ? skills.get(name)?.manual : undefined;
+		}
+		return canSee(name, partnerId) ? skills.get(name)?.manual : undefined;
 	};
 
 	// 名字只记前 40 个：`.agents/skills` 可能有上百条，整串打出来日志没法看
@@ -542,16 +580,14 @@ export function createSkillStore(
 	console.log(`[skills] 已加载 ${skills.size} 条技能：${previewOf()}`);
 	return {
 		names: (partnerId) => [...skills.keys()].filter((name) => canSee(name, partnerId)),
-		manual: (name, partnerId) => (canSee(name, partnerId) ? skills.get(name)?.manual : undefined),
+		manual: manualOf,
 		indexFor(conversationId, partnerId) {
-			// 全关时渲染结果是 undefined：用 has 判冻，别用 get——undefined 也算"已冻结"
-			const key = frozenKey(conversationId, partnerId);
-			if (!frozen.has(key)) frozen.set(key, renderIndex(partnerId));
-			return frozen.get(key);
+			// 全关时渲染结果是 undefined：冻结表里若无条目就现在渲染——undefined 也算"已冻结"
+			return snapshotOf(conversationId, partnerId).text;
 		},
 		previewIndex(partnerId) {
 			// 只渲染，不写 frozen：设置页预览不能污染真实会话的首轮快照。
-			return renderIndex(partnerId);
+			return renderIndex(partnerId).text;
 		},
 		reload(dirs) {
 			// 只换「有哪些技能」；frozen 原样保留 = 已开会话的 system 前缀不被打掉（D5）。

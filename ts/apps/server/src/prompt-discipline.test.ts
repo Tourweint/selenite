@@ -155,13 +155,13 @@ test("答案接地：数值 / 日期 / 引文要查得到，查不到就说记�
 	assert.match(GROUNDING_DISCIPLINE, /不要编/);
 });
 
-test("四行回报：状态 / 结果 / 证据 / 解锁 逐行", () => {
+test("四行回报：状态 / 结果 / 证据 / 解锁 逐行（2026-11-30 P7 与 worker REPORT 同版本）", () => {
 	const lines = REPORT_FOUR_LINES.split("\n");
 	assert.equal(lines.length, 4);
-	assert.match(lines[0] ?? "", /^状态：完成 \/ 部分完成 \/ 卡住$/);
-	assert.match(lines[1] ?? "", /^结果：/);
-	assert.match(lines[2] ?? "", /^证据：/);
-	assert.match(lines[3] ?? "", /^解锁：/);
+	assert.match(lines[0] ?? "", /^状态：完成 = ready \/ 部分完成 = waiting \/ 卡住 = blocked \/ 失败 = failed \/ 不用做 = dropped$/);
+	assert.match(lines[1] ?? "", /^结果：summary/);
+	assert.match(lines[2] ?? "", /^证据：artifacts/);
+	assert.match(lines[3] ?? "", /^解锁：blocked 时填 attention\.question/);
 });
 
 test("归属：总管与普通会话归 lifecycle，普通执事归 partner-context", () => {

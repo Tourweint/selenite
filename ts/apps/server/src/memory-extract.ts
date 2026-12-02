@@ -52,6 +52,19 @@ export const NOOP_EXTRACTOR: Extractor = {
 	},
 };
 
+/**
+ * 规则版经历（episode）抽取开关（2026-11-30 用户拍板，默认关）。
+ *
+ * 关（默认）：`HeuristicExtractor` 不跑——偏好 / 经验仍走模型，但不再每轮按句长 / 关键词
+ * 抓一段"经历"落库；开（`MEMORY_EXTRACT_EPISODE=true`）= 回到 2026-11-30 之前的现状。
+ *
+ * 只动**自动抽取**这一路；导入记忆 / 手动 remember / 工作履历 / 召回都不经过它。
+ * 抽取器在记忆引擎装配时取一次，所以清单里 `hot:false`，改完重启服务生效。
+ */
+export function episodeExtractionEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return flagEnabled("MEMORY_EXTRACT_EPISODE", env);
+}
+
 /** 单次偏好抽取的超时。记忆写入是后台动作，宁可丢一轮也不能挂着不结束。 */
 const PREFERENCE_TIMEOUT_MS = 20_000;
 
@@ -109,24 +122,28 @@ async function generateOnce(messages: ExtractMessage[]): Promise<string | null> 
 }
 
 /**
- * 组合抽取器：**偏好/经验走 LLM，其余走规则**。
+ * 组合抽取器：**偏好/经验走 LLM，其余走规则**（2026-11-30 起规则版 episode 默认不跑）。
  *
- * 为什么两类都跑（而不是二选一）：
+ * 为什么本来两类都跑（而不是二选一）：
  * - LLM 只判"规则做不了、又高频影响回答"的窄口径（偏好 + 经验，2026-11-10 对标
  *   Anthropic 加了经验，`MEMORY_EXTRACT_EXPERIENCE=false` 可单独关），
- *   事实/经历仍然靠规则——它做这件事已经够好且免费；
+ *   经历仍然靠规则——它做这件事已经够好且免费；
  * - 两套产出的 kind 不相交（preference / experience vs episode），不会互相打架；
  * - `auto` 档的语义因此是"在旧行为之上**增加**"，而不是"换一套行为"。
  *   这一点很重要：升级不该让用户已经习惯的记忆突然少一半。
+ *
+ * 2026-11-30 用户拍板只留 LLM：`MEMORY_EXTRACT_EPISODE=false`（默认）时 fallback 不跑，
+ * 规则版 episode 不再自动入库；偏好 / 经验仍走 LLM。
  */
-class LayeredExtractor implements Extractor {
+export class LayeredExtractor implements Extractor {
 	private readonly judgment = new DialogueExtractor(generateOnce, {
 		experience: experienceExtractionEnabled(),
 	});
 	//（MEMORY_EXTRACT_NOISE 回滚开关 2026-11-21 退役，噪声过滤恒开。）
-	private readonly fallback = new HeuristicExtractor({
-		filterNoise: true,
-	});
+	// 规则版 episode 2026-11-30 默认关：关掉时这台 fallback 不跑，只留模型判断偏好 / 经验。
+	private readonly fallback = episodeExtractionEnabled()
+		? new HeuristicExtractor({ filterNoise: true })
+		: null;
 
 	async extract(input: {
 		messages: ExtractMessage[];
@@ -142,7 +159,7 @@ class LayeredExtractor implements Extractor {
 		const cleanInput = messages.length === input.messages.length ? input : { ...input, messages };
 		const [judged, episodes] = await Promise.all([
 			this.judgment.extract(cleanInput).catch(() => [] as MemoryCandidate[]),
-			this.fallback.extract(cleanInput),
+			this.fallback ? this.fallback.extract(cleanInput) : Promise.resolve([] as MemoryCandidate[]),
 		]);
 		// 只记条数与枚举，不记内容（D8）。经验关着时恒为 0，等于旧的"偏好抽取 +N 条"。
 		const preferenceCount = judged.filter((candidate) => candidate.kind === "preference").length;
@@ -171,10 +188,15 @@ export function preferenceExtractor(): Extractor | null {
  * 模型不可用时的规则兜底（2026-11-13）：只有开了噪声过滤才返回；
  * `MEMORY_EXTRACT=rule` 仍返回 null（装配层回落到老引擎的旧行为）；
  * `MEMORY_EXTRACT=off` 也返回 null（装配层换 no-op 抽取器，不回落老引擎）。
+ *
+ * 2026-11-30：`MEMORY_EXTRACT_EPISODE` 关（默认）时返回 `NOOP_EXTRACTOR`——
+ * **不能返回 null**：装配处 `null` 会回落老引擎，episode 又回来了。
+ * 开时才返回规则抽取器（回到旧现状）。
  */
 export function memoryFallbackExtractor(): Extractor | null {
 	const mode = memoryExtractMode();
 	if (mode === "off" || mode === "rule") return null;
+	if (!episodeExtractionEnabled()) return NOOP_EXTRACTOR;
 	return new HeuristicExtractor({ filterNoise: true });
 }
 

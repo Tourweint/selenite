@@ -186,7 +186,8 @@ function buildSkillStore(): SkillStore | null {
 let activeSkillStore: SkillStore | null = buildSkillStore();
 export const skillStore: SkillStore = {
 	names: (partnerId) => activeSkillStore?.names(partnerId) ?? [],
-	manual: (name, partnerId) => activeSkillStore?.manual(name, partnerId),
+	manual: (name, partnerId, conversationId) =>
+		activeSkillStore?.manual(name, partnerId, conversationId),
 	indexFor: (conversationId, partnerId) => activeSkillStore?.indexFor(conversationId, partnerId),
 	previewIndex: (partnerId) => activeSkillStore?.previewIndex?.(partnerId),
 };

@@ -246,71 +246,74 @@ test("experienceInsight：过门槛（≥40 字 + 动作词）才给，宁缺毋
 	assert.match(insight!, /读|改|跑/);
 });
 
-test("经验落账：done + 过门槛才写一条；失败 / 不过门槛 / 开关关都不写", () => {
-	assert.equal(experienceRecordEnabled(), true, "PARTNER_EXPERIENCE 默认开");
+test("经验落账：2026-11-30 默认关（口径反转）；显式 true 回到原形态", () => {
+	assert.equal(experienceRecordEnabled(), false, "PARTNER_EXPERIENCE 默认关");
+	assert.equal(experienceRecordEnabled({ PARTNER_EXPERIENCE: "" }), false, "空值也是关");
+	assert.equal(experienceRecordEnabled({ PARTNER_EXPERIENCE: "false" }), false);
+	assert.equal(experienceRecordEnabled({ PARTNER_EXPERIENCE: "true" }), true, "显式 true = 回滚到原形态");
+	assert.equal(experienceRecordEnabled({ PARTNER_EXPERIENCE: "1" }), true);
 
-	// done + 过门槛：work 与 experience 各一条
+	// 默认关：done + 过门槛也只有 work 履历，一条 experience 都不落
 	recordWorkSettlement(
 		settlement({
-			ticketId: "T-exp",
+			ticketId: "T-exp-default",
 			status: "done",
 			line: "先把原文件读一遍，改完再跑一次探针确认，最后把结果记进变更记录，并把踩过的坑补进说明",
 		}),
 	);
-	const rows = experienceRows();
-	const row = rows.find((entry) => entry.id === "experience:T-exp")!;
-	assert.ok(row, "id = experience:<票号>");
-	assert.equal(row.kind, "experience");
-	assert.equal(row.source, "work");
-	assert.match(row.content, /下次同类活可以这样做/);
-	assert.equal(workRows().some((entry) => entry.id === "work:T-exp"), true, "work 履历照旧落");
-
-	// 重入不新增（稳定 id upsert）
-	recordWorkSettlement(
-		settlement({
-			ticketId: "T-exp",
-			status: "done",
-			line: "先把原文件读一遍，改完再跑一次探针确认，最后把结果记进变更记录，并把踩过的坑补进说明",
-		}),
+	assert.equal(
+		experienceRows().some((entry) => entry.id === "experience:T-exp-default"),
+		false,
+		"默认关：不抽经验",
 	);
-	assert.equal(experienceRows().filter((entry) => entry.id === "experience:T-exp").length, 1, "不重复落");
-
-	// done 但不过门槛：只有 work，没有 experience
-	recordWorkSettlement(settlement({ ticketId: "T-short", status: "done", line: "做完了" }));
-	assert.equal(experienceRows().some((entry) => entry.id === "experience:T-short"), false, "不过门槛不写");
-
-	// failed 哪怕结果行过门槛也不抽经验
-	recordWorkSettlement(
-		settlement({
-			ticketId: "T-fail",
-			status: "failed",
-			line: "先把原文件读一遍，改完再跑一次探针确认，最后把结果记进变更记录，并把踩过的坑补进说明",
-		}),
+	assert.equal(
+		workRows().some((entry) => entry.id === "work:T-exp-default"),
+		true,
+		"默认关：work 履历照落",
 	);
-	assert.equal(experienceRows().some((entry) => entry.id === "experience:T-fail"), false, "只有 done 才抽");
 
-	// 开关 false：work 照落，experience 一个字节都不写
 	const previous = process.env.PARTNER_EXPERIENCE;
-	process.env.PARTNER_EXPERIENCE = "false";
+	process.env.PARTNER_EXPERIENCE = "true";
 	try {
-		assert.equal(experienceRecordEnabled(), false);
+		// 显式 true + done + 过门槛：work 与 experience 各一条
 		recordWorkSettlement(
 			settlement({
-				ticketId: "T-exp-off",
+				ticketId: "T-exp",
 				status: "done",
 				line: "先把原文件读一遍，改完再跑一次探针确认，最后把结果记进变更记录，并把踩过的坑补进说明",
 			}),
 		);
-		assert.equal(
-			experienceRows().some((entry) => entry.id === "experience:T-exp-off"),
-			false,
-			"开关关不抽经验",
+		const rows = experienceRows();
+		const row = rows.find((entry) => entry.id === "experience:T-exp")!;
+		assert.ok(row, "id = experience:<票号>");
+		assert.equal(row.kind, "experience");
+		assert.equal(row.source, "work");
+		assert.match(row.content, /下次同类活可以这样做/);
+		assert.equal(workRows().some((entry) => entry.id === "work:T-exp"), true, "work 履历照旧落");
+
+		// 重入不新增（稳定 id upsert）
+		recordWorkSettlement(
+			settlement({
+				ticketId: "T-exp",
+				status: "done",
+				line: "先把原文件读一遍，改完再跑一次探针确认，最后把结果记进变更记录，并把踩过的坑补进说明",
+			}),
 		);
-		assert.equal(
-			workRows().some((entry) => entry.id === "work:T-exp-off"),
-			true,
-			"work 履历不受经验开关影响",
+		assert.equal(experienceRows().filter((entry) => entry.id === "experience:T-exp").length, 1, "不重复落");
+
+		// done 但不过门槛：只有 work，没有 experience
+		recordWorkSettlement(settlement({ ticketId: "T-short", status: "done", line: "做完了" }));
+		assert.equal(experienceRows().some((entry) => entry.id === "experience:T-short"), false, "不过门槛不写");
+
+		// failed 哪怕结果行过门槛也不抽经验
+		recordWorkSettlement(
+			settlement({
+				ticketId: "T-fail",
+				status: "failed",
+				line: "先把原文件读一遍，改完再跑一次探针确认，最后把结果记进变更记录，并把踩过的坑补进说明",
+			}),
 		);
+		assert.equal(experienceRows().some((entry) => entry.id === "experience:T-fail"), false, "只有 done 才抽");
 	} finally {
 		if (previous === undefined) delete process.env.PARTNER_EXPERIENCE;
 		else process.env.PARTNER_EXPERIENCE = previous;

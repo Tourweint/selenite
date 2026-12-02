@@ -52,12 +52,14 @@
 
 ## 四行回报（REPORT_FOUR_LINES）
 
-**派活前告诉工人按四行回报**（回报开头写「给<你的名字>：」，不要把任务原样发回给派活的人）：
+**工人交回来的是一段 JSON REPORT**（写进任务目录的 `REPORT.md`，合同由 chancellor 的工人提示词下发；下面说的是同一件事的四行口径，不是另一套格式）：
 
-状态：完成 / 部分完成 / 卡住
-结果：一句话说清做成了什么（不是过程）
-证据：拿什么证明的（改了哪个文件 / 跑了什么命令 / 看到什么输出）
-解锁：卡住时，下一步需要谁做什么；没卡住就写「无」
+状态：完成 = ready / 部分完成 = waiting / 卡住 = blocked / 失败 = failed / 不用做 = dropped
+结果：summary —— 一句话说清做成了什么（不是过程）
+证据：artifacts 里的产物相对路径 + 写完读回自检；没产物就写清跑了什么、看到什么输出
+解锁：blocked 时填 attention.question（kind：need_input / need_decision / need_action）；没卡住就不带 attention，等同「无」
+
+派活前不必再把四行口头交代一遍——工人提示词已经按这个格式要求。你要做的是把 `done_when` 写成可机械验证的判据，并照上面的枚举读回报：`ready` 才是交验收，`waiting` / `blocked` 不算完。
 
 ## 裁决纪律（RULING_DISCIPLINE）
 

@@ -780,6 +780,48 @@ test("resolveSkillsDir：自加位置排主目录之后、.agents 之前；带 l
 	assert.equal(result.dir, main, "主目录仍是默认写目标");
 });
 
+test("createSkillStore 取手册按会话冻结集合：索引列出的能取到、没列的取不到（2026-11-30 P6）", () => {
+	const dir = freshDir("frozen-manual");
+	writeFileSync(join(dir, "alpha.md"), "A 摘要\nA 正文");
+	writeFileSync(join(dir, "beta.md"), "B 摘要\nB 正文");
+	let on = new Set(["alpha"]);
+	const store = createSkillStore(dir, { visible: (name) => on.has(name) });
+	assert.ok(store);
+
+	// 会话 1 首轮：索引只列 alpha
+	const first = store.indexFor(1) ?? "";
+	assert.match(first, /alpha：/);
+	assert.doesNotMatch(first, /beta：/);
+	// 索引列出的能取到；没列的取不到
+	assert.equal(store.manual("alpha", null, 1), "A 正文");
+	assert.equal(store.manual("beta", null, 1), undefined);
+
+	// 启停位变更（alpha 关、beta 开）：已冻结会话不翻转
+	on = new Set(["beta"]);
+	assert.equal(store.indexFor(1), first, "索引保持首轮快照");
+	assert.equal(store.manual("alpha", null, 1), "A 正文", "列过就能继续取，不因后来的关而消失");
+	assert.equal(store.manual("beta", null, 1), undefined, "没列过就取不到，不因后来的开而出现");
+
+	// 新会话按新状态渲染，索引与取手册仍一致
+	assert.match(store.indexFor(2) ?? "", /beta：/);
+	assert.equal(store.manual("beta", null, 2), "B 正文");
+	assert.equal(store.manual("alpha", null, 2), undefined);
+
+	// 新写技能：老会话不进索引也取不到；新会话（下轮）进索引且能取到
+	writeFileSync(join(dir, "gamma.md"), "G 摘要\nG 正文");
+	on = new Set(["beta", "gamma"]);
+	store.reload?.([dir]);
+	assert.doesNotMatch(store.indexFor(2) ?? "", /gamma：/, "已冻结会话的索引不改写");
+	assert.equal(store.manual("gamma", null, 2), undefined);
+	assert.match(store.indexFor(3) ?? "", /gamma：/, "新会话按新目录渲染");
+	assert.equal(store.manual("gamma", null, 3), "G 正文");
+
+	// 不传会话 = 实时可见性（预览 / 旧调用方行为不变）
+	assert.equal(store.manual("beta"), "B 正文");
+	assert.equal(store.manual("gamma"), "G 正文");
+	assert.equal(store.manual("alpha"), undefined);
+});
+
 test("createSkillStore.reload：新位置就地重扫；已冻结的会话索引不改写", () => {
 	const dirA = freshDir("reload-a");
 	const dirB = freshDir("reload-b");
