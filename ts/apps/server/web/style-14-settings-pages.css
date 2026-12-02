@@ -544,7 +544,7 @@
 /* 组说明不上卡面：整颗组头挂 data-tip，悬停由全站 hover-tip 小黑卡解释。 */
 .flag-list-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .2s ease; }
 .flag-list-body.is-collapsed { grid-template-rows: 0fr; }
-.flag-list-inner { min-height: 0; overflow: hidden; padding-bottom: 4px; }
+.flag-list-inner { min-height: 0; overflow: hidden; padding-bottom: 4px; transition: padding-bottom .2s ease; }
 /* 收起后内层 padding 不算进 0fr：否则组体残留 4px 空档，组头之间像漏了一行。 */
 .flag-list-body.is-collapsed .flag-list-inner { padding-bottom: 0; }
 
@@ -603,15 +603,15 @@
 /* 依赖 chips（2026-11-25 晚）：只在右栏详情里出现——清单行不铺会换行的依赖明细。
    「前置」实底、「被依赖」透明；圆点三态，锁住自己的那枚父 chip 用警示色。 */
 .flag-inline-deps {
-  display: flex; flex-direction: column; gap: 8px;
-  padding-top: 10px; border-top: 1px solid var(--divider);
+  display: flex; flex-direction: column; gap: 8px; min-width: 0;
+  padding-top: 12px; border-top: 1px solid var(--divider);
 }
-.flag-deps-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
-.flag-deps-label { flex: none; width: 44px; font-size: 11px; color: var(--text-3); }
+.flag-deps-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.flag-deps-label { flex: none; width: 44px; line-height: 24px; font-size: 11px; color: var(--text-3); }
 .flag-chip {
-  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px;
-  border: 1px solid var(--divider); border-radius: 6px; background: var(--surface-low);
-  font: inherit; font-size: 11px; color: var(--text-2);
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px;
+  border: 1px solid var(--divider); border-radius: 7px; background: var(--surface-low);
+  font: inherit; font-size: 11.5px; color: var(--text-2);
   transition: color .16s ease, border-color .16s ease;
 }
 button.flag-chip { cursor: pointer; }
@@ -667,7 +667,9 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
 .flag-detail-pane-inner.is-settings-open .flag-settings-inner { visibility: visible; transition-delay: 0s; }
 .flag-settings-body {
   display: flex; flex-direction: column; gap: 8px;
-  margin-top: 7px; padding-top: 9px; border-top: 1px solid var(--divider);
+  margin-top: 2px; padding: 12px 14px;
+  border: 1px solid var(--card-border); border-radius: 12px;
+  background: var(--surface-low);
 }
 .flag-settings-hint { margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--text-3); overflow-wrap: anywhere; }
 .flag-settings-slot:empty { display: none; }
@@ -696,42 +698,64 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
   .flag-settings, .flag-settings-inner, .flag-settings-toggle, .flag-settings-link { transition: none; }
 }
 
-/* 右栏就地详情（2026-11-28）：版E2 骨架去弹层外壳。
-   内容结构 = 原详情弹层：crumb / 名字+徽标 / summary / meta（含 data-flag-current）/ 依赖 chips /
-   控件 / 调参落点 / 说明 / 打开前置。整块自己滚，不跟左清单抢滚动条。 */
+/* 右栏就地详情（2026-11-28 骨架 / 2026-11-29 定稿 A 版紧凑双列）。
+   收口口径：块与块 16px、块内 8-10px 两档；整块只留依赖区一条实线，
+   元信息用浅底圆角块 + 对齐分组；标签一律 10.5-11px 灰字，值一律正字色。 */
 .flag-detail-pane {
   min-height: 0; overflow-y: auto;
   background: var(--card); border: 1px solid var(--card-border);
   border-radius: 18px;
 }
-.flag-detail-pane-inner { display: flex; flex-direction: column; gap: 16px; padding: 26px 30px 36px; }
-.flag-inline-crumb { display: flex; align-items: center; gap: 8px; font-size: 11.5px; letter-spacing: .1em; color: var(--text-3); }
-.flag-inline-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); opacity: .75; }
+.flag-detail-pane-inner { display: flex; flex-direction: column; gap: 16px; padding: 24px 28px 28px; }
+
+/* 页头三层：小字灰面包屑 → 23px 标题 → 小徽标，靠字号与颜色分层，互不抢。 */
+.flag-inline-hero { display: flex; flex-direction: column; gap: 8px; }
+.flag-inline-crumb { display: flex; align-items: center; gap: 8px; font-size: 11px; letter-spacing: .1em; color: var(--text-3); }
+.flag-inline-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); opacity: .75; }
 .flag-inline-head { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
-.flag-inline-name { margin: 0; font-size: 23px; line-height: 1.35; font-weight: 600; color: var(--text); }
-.flag-inline-head .flag-tags { margin-left: auto; margin-top: 5px; }
-.flag-inline-summary { margin: 0; max-width: 66ch; font-size: 13.5px; line-height: 1.9; color: var(--text-2); overflow-wrap: anywhere; }
+.flag-inline-name { margin: 0; font-size: 23px; line-height: 1.3; font-weight: 600; color: var(--text); }
+.flag-inline-head .flag-tags { margin-left: auto; margin-top: 4px; }
+.flag-inline-summary { margin: 0; max-width: 66ch; font-size: 13.5px; line-height: 1.85; color: var(--text-2); overflow-wrap: anywhere; }
+
+/* 元信息：双列紧凑，标签与值同行基线配对；内部只有「标识」前一条虚线。 */
 .flag-inline-meta {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 13px 24px;
-  padding: 15px 0; border-top: 1px solid var(--divider); border-bottom: 1px solid var(--divider);
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px 24px; padding: 12px 14px;
+  border: 1px solid var(--card-border); border-radius: 12px;
+  background: var(--surface-low);
 }
-.flag-inline-row { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.flag-inline-label { flex: none; font-size: 11.5px; letter-spacing: .04em; color: var(--text-3); }
-.flag-inline-value { min-width: 0; font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
-.flag-inline-control { display: flex; align-items: center; gap: 14px; padding: 15px 0; border-bottom: 1px solid var(--divider); }
-.flag-inline-control > .flag-inline-label { width: 64px; }
-.flag-inline-control .switch { flex: none; }
-.flag-inline-control .flag-mode-control { flex: 1 1 auto; width: auto; }
-.flag-inline-control .segmented { flex: 1 1 auto; }
-.flag-inline-control .segmented button { flex: 1 1 0; padding: 0 8px; white-space: nowrap; }
+.flag-inline-item { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.flag-inline-label { flex: none; font-size: 10.5px; letter-spacing: .04em; color: var(--text-3); }
+.flag-inline-value { min-width: 0; font-size: 12px; color: var(--text); overflow-wrap: anywhere; }
+.flag-inline-key { grid-column: 1 / -1; padding-top: 8px; border-top: 1px dashed var(--divider); }
+.flag-inline-code { font-family: var(--mono); font-size: 11px; color: var(--text-2); }
+
+/* 控制 + 调参落点贴成一组（块内 10px），控件靠右与元信息值列同侧。 */
+.flag-inline-actions { display: flex; flex-direction: column; gap: 10px; }
+.flag-inline-control,
 .flag-inline-landing { display: flex; align-items: center; gap: 14px; }
-.flag-inline-landing > .flag-inline-label { flex: none; width: 64px; }
+.flag-inline-control > .flag-inline-label,
+.flag-inline-landing > .flag-inline-label { width: 64px; }
+.flag-inline-control-body { flex: 1 1 auto; min-width: 0; display: flex; justify-content: flex-end; }
+.flag-inline-control .switch { flex: none; }
+.flag-inline-control .flag-mode-control { flex: 0 1 auto; width: auto; }
+.flag-inline-control .flag-mode-control .segmented { flex: 0 1 auto; }
+.flag-inline-control .segmented { flex: 0 1 auto; }
+.flag-inline-control .segmented button { padding: 0 12px; white-space: nowrap; }
 .flag-inline-landing-body { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .flag-inline-muted { font-size: 12px; color: var(--text-3); }
-.flag-inline-note { margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--text-3); }
+
+/* 依赖垫底：全详情唯一一条实线，说明文字最淡。 */
+.flag-inline-deps {
+  display: flex; flex-direction: column; gap: 8px; min-width: 0;
+  padding-top: 12px; border-top: 1px solid var(--divider);
+}
+.flag-inline-deps-empty { font-size: 11.5px; color: var(--text-3); }
+.flag-inline-lock { margin: 0; font-size: 11.5px; line-height: 1.65; color: var(--text-3); }
+.flag-inline-note { margin: 0; font-size: 11.5px; line-height: 1.65; color: var(--text-3); }
 .flag-inline-enable-plan { align-self: flex-start; }
 .flag-inline-tool-policy:empty { display: none; }
-.flag-inline-empty { padding: 22px 30px; }
+.flag-inline-empty { padding: 22px 28px; }
 
 /* 「打开前置」/ 连带关确认弹层（只剩这两处仍用弹层）：沿用原详情弹层的内层节律 */
 .flag-detail { display: flex; flex-direction: column; gap: 14px; }
@@ -797,7 +821,7 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
   .flag-inline-control, .flag-inline-landing { align-items: flex-start; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .flag-list-body, .flag-list-row { transition: none; }
+  .flag-list-body, .flag-list-inner, .flag-list-row { transition: none; }
 }
 
 /* 派活页（2026-11-16 多 CLI 打手适配；同日二改）：

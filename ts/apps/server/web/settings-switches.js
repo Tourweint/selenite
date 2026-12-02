@@ -387,7 +387,8 @@ function flagChipMarkup(key, kind, locker) {
   return `<button type="button" class="${classes}" data-flag-jump="${attr(key)}" title="点到这张卡">${body}</button>`;
 }
 
-/** 详情弹层里的依赖明细（2026-11-25 晚从卡面收进来）：前置 / 被依赖都按 chip 列，点一下关弹层滚到那张卡。 */
+/** 详情里的依赖明细（2026-11-25 晚从卡面收进来）：前置 / 被依赖都按 chip 列，点一下滚到那张卡。
+ *  2026-11-29 右栏排版 A 版：返回组内内容，空态写「无前置 · 无子插件」，外壳由详情统一包。 */
 function flagDetailDepsMarkup(flag, children) {
   if (flag.alwaysOn) return "";
   const parents = Array.isArray(flag.requires) ? flag.requires : [];
@@ -402,7 +403,9 @@ function flagDetailDepsMarkup(flag, children) {
       `<span class="flag-deps-group"><span class="flag-deps-label">被依赖</span>${children.map((key) => flagChipMarkup(key, "child", false)).join("")}</span>`,
     );
   }
-  return groups.length ? `<div class="flag-inline-deps">${groups.join("")}</div>` : "";
+  return groups.length
+    ? groups.join("")
+    : '<span class="flag-deps-group"><span class="flag-deps-label">依赖</span><span class="flag-inline-deps-empty">无前置 · 无子插件</span></span>';
 }
 
 /** 点依赖 chip：切到「功能」维度、展开它所在组、选中该行并滚过去。
@@ -640,22 +643,32 @@ function flagDetailMarkup(flag) {
   const childKeys = flagChildrenKeys(flag.key);
   const group = alwaysOn ? { title: "始终开启" } : functionGroupOf(flag.key);
   const crumb = [flag.freq, group.title].filter(Boolean).map(esc).join(" · ");
+  // 2026-11-29 右栏定稿 A 版：元信息双列紧凑，标签小字灰 + 值正字色；标识单独占一行。
   const rows = [
     ["当前", flagCurrentText(flag)],
     ["默认", alwaysOn ? "常开" : flagValueText(flag, flag.defaultValue)],
     ["生效", alwaysOn ? "始终生效" : flag.hot ? "改完即时生效" : "重启服务后生效"],
     ["存储", alwaysOn ? "不存储" : { 面板覆盖: "面板改过（agent-flags.json）", env: "环境变量", 默认: "出厂默认" }[flagStorageText(flag)]],
   ];
-  if (!alwaysOn) rows.push(["标识", flag.key]);
-  const depsBlock = flagDetailDepsMarkup(flag, childKeys);
+  const metaItems = rows
+    .map(
+      ([name, value], index) =>
+        `<div class="flag-inline-item"><span class="flag-inline-label">${esc(name)}</span><span class="flag-inline-value"${index === 0 && !alwaysOn ? ` data-flag-current="${attr(flag.key)}"` : ""}>${esc(value)}</span></div>`,
+    )
+    .join("");
+  const keyItem = alwaysOn
+    ? ""
+    : `<div class="flag-inline-item flag-inline-key"><span class="flag-inline-label">标识</span><code class="flag-inline-code">${esc(flag.key)}</code></div>`;
+  // 锁定原因归依赖区垫底；补充说明只留档位 / 开关口径。
+  const lockNote = locked
+    ? `当前由「${flag.lockedByLabel || flagParentLabel(flag.lockedBy)}」关闭：显示关、拨不动；它自己的存储值保留，总闸重开后恢复。`
+    : "";
   let note = "";
-  if (locked) {
-    note = `当前由「${flag.lockedByLabel || flagParentLabel(flag.lockedBy)}」关闭：显示关、拨不动；它自己的存储值保留，总闸重开后恢复。`;
-  } else if (modeOnly) {
+  if (!locked && modeOnly) {
     note = parents.length
       ? `这是档位选择，没有单独的「关」：功能本身随「${parentText}」关闭。`
       : "这是档位选择，没有单独的「关」：它决定的是做法，不是这个功能开不开。";
-  } else if (offChoice) {
+  } else if (!locked && !alwaysOn && offChoice) {
     note =
       String(offChoice.label) === "关"
         ? "开关决定这个插件开不开；打开后可以在下面选档位。"
@@ -673,31 +686,33 @@ function flagDetailMarkup(flag) {
   const detailTags = flagBadges(flag);
   const settingsButton = alwaysOn ? "" : pluginSettingsButtonMarkup(flag.key);
   const settingsPanel = settingsButton ? pluginSettingsPanelMarkup(flag.key) : "";
-  const landing = alwaysOn
-    ? ""
-    : `<div class="flag-inline-landing">
-        <span class="flag-inline-label">调参落点</span>
-        <span class="flag-inline-landing-body">${settingsButton || '<span class="flag-inline-muted">仅本页</span>'}</span>
-      </div>
-      ${settingsPanel}`;
   const inlinePolicy =
     !alwaysOn && flag.key === "TOOL_TIMEOUT_POLICY" && !settingsButton
       ? '<div class="flag-inline-tool-policy" data-tool-policy-inline></div>'
       : "";
+  const depsBlock = alwaysOn
+    ? ""
+    : `<div class="flag-inline-deps">${flagDetailDepsMarkup(flag, childKeys)}${lockNote ? `<p class="flag-inline-lock">${esc(lockNote)}</p>` : ""}</div>`;
+  const actionsBlock = alwaysOn
+    ? ""
+    : `<div class="flag-inline-actions">
+        <div class="flag-inline-control"><span class="flag-inline-label">${esc(controlLabel)}</span><div class="flag-inline-control-body">${flagControlMarkup(flag)}</div></div>
+        <div class="flag-inline-landing"><span class="flag-inline-label">调参落点</span><span class="flag-inline-landing-body">${settingsButton || '<span class="flag-inline-muted">仅本页</span>'}</span></div>
+        ${inlinePolicy}
+        ${settingsPanel}
+      </div>`;
   return `<div class="flag-detail-pane-inner" data-flag-detail-key="${attr(flag.key)}">
-    <div class="flag-inline-crumb"><span class="flag-inline-dot" aria-hidden="true"></span>${crumb}</div>
-    <div class="flag-inline-head">
-      <h2 class="flag-inline-name">${esc(label)}</h2>
-      ${detailTags}
+    <div class="flag-inline-hero">
+      <div class="flag-inline-crumb"><span class="flag-inline-dot" aria-hidden="true"></span>${crumb}</div>
+      <div class="flag-inline-head">
+        <h2 class="flag-inline-name">${esc(label)}</h2>
+        ${detailTags}
+      </div>
+      <p class="flag-inline-summary">${esc(flag.summary || "")}</p>
     </div>
-    <p class="flag-inline-summary">${esc(flag.summary || "")}</p>
-    <div class="flag-inline-meta">
-      ${rows.map(([name, value], index) => `<div class="flag-inline-row"><span class="flag-inline-label">${esc(name)}</span><span class="flag-inline-value"${index === 0 && !alwaysOn ? ` data-flag-current="${attr(flag.key)}"` : ""}>${esc(value)}</span></div>`).join("")}
-    </div>
+    <div class="flag-inline-meta">${metaItems}${keyItem}</div>
+    ${actionsBlock}
     ${depsBlock}
-    ${alwaysOn ? "" : `<div class="flag-inline-control"><span class="flag-inline-label">${esc(controlLabel)}</span>${flagControlMarkup(flag)}</div>`}
-    ${landing}
-    ${inlinePolicy}
     ${note ? `<p class="flag-inline-note">${esc(note)}</p>` : ""}
     ${locked && cascadeAvailable !== false ? '<button class="btn-primary flag-inline-enable-plan" type="button" data-flag-enable-plan>打开这些前置</button>' : ""}
   </div>`;
@@ -1124,12 +1139,14 @@ function renderFlagRows(card, flags, groups, sceneGroups = []) {
     if (!target) return;
     const head = target.closest("[data-flag-group-toggle]");
     if (head) {
+      // 就地切 class 做高度过渡：不重画左列，组体一直是同一批节点（同 partner-profile）。
       const dim = head.dataset.flagGroupDim || "";
       const key = head.dataset.flagGroupToggle || "";
       const body = head.parentElement?.querySelector(".flag-list-body");
-      const collapsed = body?.classList.contains("is-collapsed") ?? false;
-      setFlagCollapsed(dim, key, !collapsed);
-      paintFlagList(card);
+      const next = !(body?.classList.contains("is-collapsed") ?? false);
+      setFlagCollapsed(dim, key, next);
+      body?.classList.toggle("is-collapsed", next);
+      head.setAttribute("aria-expanded", String(!next));
       return;
     }
     if (target.closest("[data-flag-switch], [data-flag-select], [data-flag-settings]")) return;
