@@ -158,7 +158,8 @@ async function watchAnsweredTurn(conversationId, sinceAt, note) {
     if (!landed) continue;
     note?.remove();
     const { openConversation } = await import("./chat-open.js");
-    await openConversation(conversationId);
+    // 续跑轮没有客户端挂着流，落盘后必须整页回读——同一条会话也要 force。
+    await openConversation(conversationId, { force: true });
     return;
   }
   const body = note?.querySelector(".body");
