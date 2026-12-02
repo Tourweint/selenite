@@ -74,7 +74,7 @@ import { externalChatIds, listChats, openChat } from "./agent.ts";
 import type { ResolvedChat } from "./agent.ts";
 import { chatIndexEntriesOf } from "./agent/session-index.ts";
 import { renameChat, readChatMeta } from "./agent/session-meta.ts";
-import { sideSessionsEnabled } from "./partner-session-role.ts";
+import { sessionArchivable, sideSessionsEnabled } from "./partner-session-role.ts";
 import { deletePartnerSession } from "./agent/partner-session-delete.ts";
 import { CTX, ChatOrigins, Chats } from "./agent/shared.ts";
 import { chatContextInspectEnabled } from "./context-inspect.ts";
@@ -174,16 +174,49 @@ function originDescendants(
 }
 
 /**
- * 选择器会话补两个派生字段（2026-11-18）：
- * - `origin`：分支副本的来源，前端据此缩进挂在母会话下面；
- * - `deletable`：这个列表里能不能直接删（执事 side / 总管带来源的副本，且没有**未归档**子分支）。
- * 开关关时 deletable 全 false，前端不再渲染删除入口；列表形状保持兼容。
+ * 新建总管会话的分支来源（2026-12-01）。
+ *
+ * 主对话 = 会话清单里第一条没有 `origin` 的 chief 会话（与 GET /partners/chief/sessions 同一口径）。
+ * 不记来源时，新建的会话一旦有了消息，就会以「最新且无来源」的身份被认成主对话——
+ * 用户点一次「新建会话」就把主对话换掉了（2026-12-01 真机验收抓到，需求方：
+ * 「主会话咋还能变呢」）。这里在新建那一刻把来源钉成当前主对话，新会话永久是副的。
+ * 失败只告警、不让新建失败：退化成旧行为，GET 仍能工作。
+ */
+async function recordNewChiefSessionOrigin(chat: ResolvedChat): Promise<void> {
+	try {
+		const origins = await readChatOriginsSafe();
+		const main = (await listChats(200, true))
+			.filter((item) => item.chatKind === "chief" && !item.conversationId.startsWith("partner-"))
+			.filter((item) => item.turns > 0 || Boolean(item.title))
+			.sort((a, b) => b.lastAt - a.lastAt)
+			.find((item) => item.conversationId !== chat.externalId && !origins[item.conversationId]);
+		if (!main) return;
+		await chat.conversation.commit(async (tx) => {
+			const doc = await tx.doc(ChatOrigins);
+			doc.byExternal[chat.externalId] = { source: main.conversationId, at: Date.now() };
+		}, CTX);
+	} catch (error) {
+		console.warn(
+			`[sessions] 新建总管会话记来源失败: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
+}
+
+/**
+ * 选择器会话补派生字段：
+ * - `origin`（2026-11-18）：分支副本的来源，前端据此缩进挂在母会话下面；
+ * - `deletable`（2026-11-18）：旧口径，指这里能不能走 `/delete` 永久删除
+ *   （执事 side / 总管带来源的副本，且没有**未归档**子分支）。选择器 2026-11-30 起不再用它，
+ *   字段保留给旧客户端与永久删除端点。
+ * - `archivable`（2026-11-30）：这里能不能移除（归档）——除主对话外全部可归档。
+ *   主对话 = 执事 canonical / 总管第一条没有 `origin` 的会话；没有主对话时全部可归档。
  */
 function decorateSessionBranchInfo<T extends { conversationId: string; role: string }>(
 	sessions: readonly T[],
 	origins: Record<string, SessionOriginView>,
 	archived: readonly string[] = [],
-): Array<T & { origin?: SessionOriginView; deletable: boolean }> {
+	mainId?: string,
+): Array<T & { origin?: SessionOriginView; deletable: boolean; archivable: boolean }> {
 	const archivedSet = new Set(archived);
 	const childCount = new Map<string, number>();
 	for (const [childId, origin] of Object.entries(origins)) {
@@ -198,10 +231,12 @@ function decorateSessionBranchInfo<T extends { conversationId: string; role: str
 			session.role !== "canonical" &&
 			(session.role === "side" || Boolean(origin)) &&
 			!childCount.has(session.conversationId);
+		const archivable = sessionArchivable(session, mainId);
 		return {
 			...session,
 			...(origin ? { origin } : {}),
 			deletable,
+			archivable,
 		};
 	});
 }
@@ -1180,6 +1215,7 @@ export function mountCompanions(app: Hono): void {
 	 * 执事：canonical（sessionIdOfPartner → 对外 id）+ 所有 side 链接的 routeKey，
 	 * 用 chatIndexEntriesOf 一次取标题 / 时间 / 轮数，canonical 永远第一，其余按 lastAt 倒序；
 	 * 已归档的不返回。总管：没有链接，直接列 chatKind=chief 且非 partner- 前缀的会话。
+	 * 每行带 `archivable`（2026-11-30）：选择器里的移除动作是归档，除主对话外全部可归档。
 	 * 开关关 → 400（不列、不建；已存在的仍可按 id 从 /agent/chat 续）。
 	 */
 	app.get("/api/v1/partners/:id/sessions", async (c) => {
@@ -1203,13 +1239,16 @@ export function mountCompanions(app: Hono): void {
 					turns: chat.turns,
 					...(chat.pinned ? { pinned: true } : {}),
 				}));
+			// 主对话 = 第一条没有来源的会话（2026-11-30）；没有就交给调用方：全部可归档。
+			const chiefMainId = sessions.find((session) => !origins[session.conversationId])
+				?.conversationId;
 			return c.json({
 				ok: true,
 				partnerId: "chief",
 				kind: "chief",
 				// 分支会话管理开关 2026-11-21 退役：sessionManage 恒 true（字段留给旧客户端）。
 				sessionManage: true,
-				sessions: decorateSessionBranchInfo(sessions, origins, archived),
+				sessions: decorateSessionBranchInfo(sessions, origins, archived, chiefMainId),
 			});
 		}
 		const partner = store().get(id);
@@ -1248,7 +1287,7 @@ export function mountCompanions(app: Hono): void {
 			kind: "partner",
 			// 分支会话管理开关 2026-11-21 退役：sessionManage 恒 true（字段留给旧客户端）。
 			sessionManage: true,
-			sessions: decorateSessionBranchInfo(sessions, origins, archived),
+			sessions: decorateSessionBranchInfo(sessions, origins, archived, canonicalId),
 		});
 	});
 
@@ -1269,6 +1308,8 @@ export function mountCompanions(app: Hono): void {
 		let role: "chief" | "side";
 		if (id === "chief") {
 			chat = await openChat(undefined, undefined, "chief");
+			// 2026-12-01：新会话记来源，保住「主对话不随新建而变」（见 recordNewChiefSessionOrigin）。
+			if (chat) await recordNewChiefSessionOrigin(chat);
 			role = "chief";
 		} else {
 			const partner = store().get(id);
@@ -1288,6 +1329,9 @@ export function mountCompanions(app: Hono): void {
 	 * 永久删除，不走归档。只允许执事 `role=side` 与总管带 ChatOrigins 的分支副本；
 	 * canonical / 总管第一行 / 普通 worker 仍走归档页那条两段式链路。
 	 * 有子分支先拦下（400 has_branches），不做级联。
+	 *
+	 * 2026-11-30：选择器的移除动作已改为归档（走 POST /agent/chat/:id/archive），
+	 * 本端点保留给旧客户端与需要永久删除的调用方，界面不再调用。
 	 */
 	app.post("/api/v1/partners/:id/sessions/:conversationId/delete", async (c) => {
 		if (!sideSessionsEnabled()) return c.json({ error: "side_sessions_disabled" }, 400);

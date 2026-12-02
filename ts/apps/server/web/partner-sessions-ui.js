@@ -157,8 +157,8 @@ function sessionRow(
   session,
   {
     main = false,
-    deletable = false,
-    onDelete = null,
+    archivable = false,
+    onArchive = null,
     onOpen = null,
     currentId = "",
     disableCurrent = true,
@@ -202,16 +202,16 @@ function sessionRow(
   });
   item.append(row);
 
-  if (deletable && typeof onDelete === "function") {
+  if (archivable && typeof onArchive === "function") {
     const del = document.createElement("button");
     del.type = "button";
     del.className = "ps-del";
     del.innerHTML = TRASH_ICON;
-    del.setAttribute("aria-label", "删除这条分支会话");
-    del.setAttribute("data-tip", "删除这条分支会话（不可恢复）");
+    del.setAttribute("aria-label", "归档这条会话");
+    del.setAttribute("data-tip", "归档这条会话（可在设置 → 归档恢复）");
     del.addEventListener("click", (event) => {
       event.stopPropagation();
-      onDelete(session);
+      onArchive(session);
     });
     item.append(del);
   }
@@ -288,7 +288,7 @@ function renderSessionRows(
   partnerId,
   isChief,
   {
-    onDelete = null,
+    onArchive = null,
     destination = "chat",
     onDestinationChange = null,
     pager = { page: 0 },
@@ -308,9 +308,10 @@ function renderSessionRows(
 
   // 主对话：执事取 canonical；没开过就走 /open。总管取第一条**没有来源**的会话
   // （2026-11-18：分支副本可能比主对话更近，按 lastAt 的第一条不一定是根）；
-  // 一条都没有时，点主对话 = 新建 chief 会话。
+  // 2026-11-30：没有无来源会话时不再拿第一条副本冒充主对话——主对话为空，
+  // 其余会话全部可按归档移除。
   const main = isChief
-    ? sessions.find((item) => !item?.origin) || sessions[0]
+    ? sessions.find((item) => !item?.origin) || null
     : sessions.find((item) => item?.role === "canonical");
 
   const appendPendingMain = () => {
@@ -325,10 +326,10 @@ function renderSessionRows(
     list.append(pending);
   };
 
-  // 分支会话管理（缩进 + 删除）恒生效：开关 2026-11-21 退役，平铺旧列表分支已删。
+  // 分支会话管理（缩进 + 归档入口）恒生效：开关 2026-11-21 退役，平铺旧列表分支已删。
   if (!main) appendPendingMain();
   // 二级缩进：副本按 origin.source 挂到母会话下面；母会话不在列表里就当顶层。
-  // 翻页（2026-11-21）：10 行一页、子树不拆页；页码存弹层闭包里，删完刷新/切目标后原地钳住。
+  // 翻页（2026-11-21）：10 行一页、子树不拆页；页码存弹层闭包里，归档完刷新/切目标后原地钳住。
   const pages = paginateSessionTree(buildSessionTree(sessions));
   pager.page = Math.min(Math.max(0, pager.page), pages.length - 1);
   const appendTree = (nodes, container) => {
@@ -336,8 +337,8 @@ function renderSessionRows(
       const isMain = Boolean(main && node.session.conversationId === main.conversationId);
       const item = sessionRow(node.session, {
         main: isMain,
-        deletable: Boolean(node.session.deletable),
-        onDelete,
+        archivable: Boolean(node.session.archivable),
+        onArchive,
         onOpen,
         currentId,
       });
@@ -364,16 +365,17 @@ function renderSessionRows(
   body.append(create);
 }
 
-/** 删除确认视图：占用同一个弹层 body（openModal 不支持叠加，不能另开一个）。 */
-function renderDeleteConfirm(body, session, { onCancel, onConfirm }) {
+/** 归档确认视图：占用同一个弹层 body（openModal 不支持叠加，不能另开一个）。 */
+function renderArchiveConfirm(body, session, { onCancel, onConfirm }) {
   body.replaceChildren();
   const title = partnerSessionLabel(session);
   const desc = document.createElement("p");
   desc.className = "modal-desc";
-  desc.textContent = `永久删除「${title}」？这条会话的对话记录会一起删掉，不可恢复。`;
+  desc.textContent = `归档「${title}」？`;
   const note = document.createElement("p");
   note.className = "modal-hint";
-  note.textContent = "只删这条会话的对话记录；人设、记忆与项目不受影响。";
+  note.textContent =
+    "归档后它会从选择器消失，可在 设置 → 归档 恢复；人设、记忆与项目不受影响。";
   const hint = document.createElement("p");
   hint.className = "modal-hint is-error";
   hint.hidden = true;
@@ -385,12 +387,12 @@ function renderDeleteConfirm(body, session, { onCancel, onConfirm }) {
   cancel.className = "ghost";
   cancel.textContent = "取消";
   cancel.addEventListener("click", () => onCancel());
-  const del = document.createElement("button");
-  del.type = "button";
-  del.className = "modal-danger";
-  del.textContent = "删除";
-  del.addEventListener("click", async () => {
-    del.disabled = true;
+  const archive = document.createElement("button");
+  archive.type = "button";
+  archive.className = "modal-danger";
+  archive.textContent = "归档";
+  archive.addEventListener("click", async () => {
+    archive.disabled = true;
     cancel.disabled = true;
     hint.hidden = true;
     try {
@@ -399,13 +401,13 @@ function renderDeleteConfirm(body, session, { onCancel, onConfirm }) {
       hint.textContent =
         error.message === "forbidden"
           ? "鉴权失败"
-          : error.message || "删除没成功，稍后再试";
+          : error.message || "归档没成功，稍后再试";
       hint.hidden = false;
-      del.disabled = false;
+      archive.disabled = false;
       cancel.disabled = false;
     }
   });
-  actions.append(cancel, del);
+  actions.append(cancel, archive);
   body.append(desc, note, hint, actions);
 }
 
@@ -423,26 +425,27 @@ async function fetchSessions(partnerId) {
   return data;
 }
 
-async function deleteBranchSession(partnerId, session) {
+/** 选择器里的移除动作 = 归档（2026-11-30）：走既有归档端点，可恢复；不是永久删除。 */
+async function archiveSession(session) {
   const response = await request(
-    `/api/v1/partners/${encodeURIComponent(partnerId)}/sessions/${encodeURIComponent(session.conversationId)}/delete`,
+    `/api/v1/agent/chat/${encodeURIComponent(session.conversationId)}/archive`,
     { method: "POST" },
   );
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(data.message || data.error || `删除没成功：HTTP ${response.status}`);
+    throw new Error(data.message || data.error || `归档没成功：HTTP ${response.status}`);
   }
   return data;
 }
 
-/** 删掉当前正在看的会话后往哪走：执事回主对话；总管回到第一条剩余会话，没有就新开。 */
-function openAfterDeleted(partnerId, isChief, data, deletedId) {
+/** 归档掉当前正在看的会话后往哪走：执事回主对话；总管回到第一条剩余会话，没有就新开。 */
+function openAfterArchived(partnerId, isChief, data, archivedId) {
   if (!isChief) {
     void openPartnerMain(partnerId);
     return;
   }
-  const remaining = (data?.sessions || []).filter((item) => item.conversationId !== deletedId);
-  const main = remaining.find((item) => !item?.origin) || remaining[0];
+  const remaining = (data?.sessions || []).filter((item) => item.conversationId !== archivedId);
+  const main = remaining.find((item) => !item?.origin);
   if (main) openExistingConversation(main.conversationId);
   else startNewChat("chief");
 }
@@ -470,7 +473,7 @@ function openPartnerSessions(partnerId, { target } = {}) {
     // 弹层内所有 await 都先判 generation + 弹层是否还开着：过期响应一律丢弃。
     const stale = () => gen !== pickerGeneration || !modalOpen();
     let current = null;
-    // 翻页页码（2026-11-21）：存弹层闭包，切「去对话/看地图」与删后刷新都不重置，越界由渲染钳住。
+    // 翻页页码（2026-11-21）：存弹层闭包，切「去对话/看地图」与归档后刷新都不重置，越界由渲染钳住。
     const pager = { page: 0 };
 
     const render = () => {
@@ -488,19 +491,22 @@ function openPartnerSessions(partnerId, { target } = {}) {
           pager.page = next;
           render();
         },
-        onDelete: (session) => {
-          renderDeleteConfirm(body, session, {
+        onArchive: (session) => {
+          renderArchiveConfirm(body, session, {
             onCancel: render,
             onConfirm: async () => {
-              await deleteBranchSession(partnerId, session);
-              toast("已删除");
+              await archiveSession(session);
+              toast("已归档");
               await loadChats().catch(() => undefined);
-              // 删的是当前地图：落到主对话的地图（没有就回对话），不然地图会 404。
+              // 归档的是当前地图：落到主对话的地图（没有就回对话），不然地图会 404。
               if (destination === "map" && session.conversationId === mapRouteIdFromHash()) {
                 const remaining = (current.sessions || []).filter(
                   (item) => item.conversationId !== session.conversationId,
                 );
-                const fallback = remaining.find((item) => !item?.origin) || remaining[0];
+                // 总管落回无来源的主对话；执事落回 canonical（副会话没有 origin，不能按它挑）。
+                const fallback = remaining.find((item) =>
+                  isChief ? !item?.origin : item?.role === "canonical",
+                );
                 closeModal();
                 if (fallback) {
                   location.hash = `#/map/${encodeURIComponent(fallback.conversationId)}`;
@@ -511,13 +517,13 @@ function openPartnerSessions(partnerId, { target } = {}) {
                 }
                 return;
               }
-              // 删的是当前正在看的会话：弹层收起，切回主对话（不然屏幕上还是已删内容）。
+              // 归档的是当前正在看的会话：弹层收起，切回主对话（不然屏幕上还是已归档内容）。
               if (destination === "chat" && session.conversationId === state.conversationId) {
                 closeModal();
-                openAfterDeleted(partnerId, isChief, current, session.conversationId);
+                openAfterArchived(partnerId, isChief, current, session.conversationId);
                 return;
               }
-              // 已经删成功：列表刷新失败只提示，不把确认按钮放回去（再点就是 404）。
+              // 已经归档成功：列表刷新失败只提示，不把确认按钮放回去（再点就是重复归档）。
               try {
                 const next = await fetchSessions(partnerId);
                 if (stale()) return;
@@ -526,7 +532,7 @@ function openPartnerSessions(partnerId, { target } = {}) {
               } catch {
                 if (stale()) return;
                 closeModal();
-                toast("已删除，但列表刷新失败，重开一次就能看到");
+                toast("已归档，但列表刷新失败，重开一次就能看到");
               }
             },
           });
