@@ -30,6 +30,7 @@ import { ACCENTS, INJECT_TABS, injectTabsMarkup, renderSettingsNav } from "./set
 import { compactionSectionMarkup, wireCompactionSection } from "./settings-compaction.js";
 import { contextSettingsMarkup, wireContextSettings } from "./settings-context.js";
 import { toolPoolMarkup, wireToolPool } from "./settings-tools.js";
+import { mcpMarkup, wireMcp } from "./settings-mcp.js";
 import { initRuntimeCard, loadRelayStatus, loadServiceInfo, openAddPhoneModal, openRelayLinkModal, paintConnStar, unlinkRelay } from "./settings-connection.js";
 import { executorSectionMarkup, wireExecutorSettings } from "./settings-executor.js";
 import { loadProjectsSettings } from "./settings-projects.js";
@@ -441,7 +442,8 @@ async function renderSettings() {
     void wireExecutorSettings();
   } else if (page === "inject") {
     // 注入分区（2026-11-21 用户口径）：先索引，再注入；人设 / 技能也收进来。
-    // 六个 tab 的顺序按上下文位置：人设 → 工具 → 偏好（原「关于我」）→ 索引 → 技能 → 上下文。
+    // 七个 tab 的顺序按上下文位置：人设 → 工具 → MCP（2026-11-30 加）→ 偏好（原「关于我」）
+    // → 索引 → 技能 → 上下文。
     const tab = currentInjectTab();
     if (tab === "personas") {
       const profileId = currentPartnerProfileId();
@@ -500,6 +502,11 @@ async function renderSettings() {
       // 写的是 .data/tool-pool.json；deferred 是注册期属性，保存后需重启服务生效。
       el.settingsInner.innerHTML = injectTabsMarkup(tab) + toolPoolMarkup();
       wireToolPool();
+    } else if (tab === "mcp") {
+      // MCP（2026-11-30）：外部工具服务。配置写 .data/mcp.json；工具是注册期属性，
+      // 保存后需重启服务生效（与工具池同一口径）。
+      el.settingsInner.innerHTML = injectTabsMarkup(tab) + mcpMarkup();
+      wireMcp();
     } else if (tab === "about-me") {
       // 偏好（2026-11-19 上线时叫「关于我」）：全局一份长期背景 + 每 Agent 读取开关。
       // 正文每轮现读，改完下一轮生效；上下文 tab 的 `user_profile` 段显示实际注入。

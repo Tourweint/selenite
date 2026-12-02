@@ -130,6 +130,10 @@ import { toolUsageEnabled, toolUsageRows } from "./tool-usage.ts";
 // 全局工具池（2026-11-17 设置→工具页）：目录与摘要复用 partner-tools，避免另抄一份。
 import { modelToolCatalog, toolSummaryOf } from "./partner-tools.ts";
 import { mountToolPoolRoutes } from "./tool-pool.ts";
+// 本地 MCP（2026-11-30 方案 §7）：GET/PUT/POST /api/v1/agent/mcp。
+// MCP_ENABLED=false 时 GET 回空形状；测试连接端点也拒绝起进程（整族回滚）。
+import { mountMcpRoutes } from "./mcp-api.ts";
+import { appliedMcpServers, mcpServerStates } from "./mcp-tools.ts";
 // 工具超时策略（2026-11-24 M0）：GET/PUT /api/v1/agent/tool-policy；TOOL_TIMEOUT_POLICY 关时 handler 回 404。
 import { mountToolPolicyRoutes } from "./tool-policy-api.ts";
 // 一轮对话时间线（2026-11-17）：按 SSE 流 id 把工具/闸门/回合/token/收尾串成一条账。
@@ -2714,6 +2718,10 @@ mountToolPoolRoutes(app, {
   catalog: () => modelToolCatalog(),
   summaryOf: toolSummaryOf,
 });
+
+// 本地 MCP（2026-11-30 方案）：配置 + 当前进程状态。工具本身在 openHarness 里挂
+//（注册期属性，改配置需重启）；端点只负责"看 / 改 / 测"。
+mountMcpRoutes(app, { applied: appliedMcpServers, states: mcpServerStates });
 
 // 工具超时策略（2026-11-24 M0–M2，方案 2026-11-24-工具异常处理与超时转后台 §3.5）：
 // 总开关 TOOL_TIMEOUT_POLICY 关 → 两个端点 404；开关是 hot 的，handler 现读。

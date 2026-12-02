@@ -35,6 +35,17 @@ export function isDeferredTool(
 }
 
 /**
+ * 按需名单是否非空（2026-11-30 本地 MCP）。
+ *
+ * `tool_search` 的注册条件不能再按"当前 tools 数组里有没有名字命中"判断：MCP 工具
+ * 在 `createTools()` **之后**才追加，用户可以把它们单独放进按需池。名单非空就注册，
+ * 哪怕一个自带工具都没命中——否则那批 MCP 工具会是 `deferred` 且永远不可达。
+ */
+export function hasDeferredToolNames(env: NodeJS.ProcessEnv = process.env): boolean {
+	return readDeferredToolNames(env).length > 0;
+}
+
+/**
  * 给按需名单内工具补 `{ deferred: true }`（浅拷贝），名单外的原样返回；不改原对象、保持顺序。
  * 关时一个都不打，返回的新数组里放的都是原对象。
  *

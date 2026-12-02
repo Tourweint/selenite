@@ -67,6 +67,9 @@ importers:
       '@lifediary/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.32.2
+        version: 1.32.2(zod@3.25.76)
       bonjour-service:
         specifier: ^1.4.4
         version: 1.4.4

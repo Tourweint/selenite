@@ -27,6 +27,7 @@
 			"keys": [
 				"MEMORY_ENABLED",
 				"MEMORY_EXTRACT",
+				"MEMORY_EXTRACT_EPISODE",
 				"MEMORY_EXTERNAL",
 				"MEMORY_INJECT_DEDUPE",
 				"MEMORY_RECALL_KEYWORD_GATE",
@@ -71,6 +72,7 @@
 				"COMPANIONS_ENABLED",
 				"GROUPS_ENABLED",
 				"PARTNER_SIDE_SESSIONS",
+				"PARTNER_SELF_SESSION_ENABLED",
 				"PARTNER_PERSONA_MODULES",
 				"PARTNER_CONTRACT",
 				"PARTNER_DISCIPLINE_EDIT",
@@ -84,6 +86,8 @@
 				"EXECUTOR_PROBE",
 				"EXECUTOR_DOCTOR",
 				"AGENT_PROGRESS_REPORT",
+				"WORKER_WORK_VIEW",
+				"TASK_CONTINUE_ENABLED",
 				"GOAL_MODE",
 				"GOAL_MAX_ROUNDS"
 			]
@@ -146,7 +150,7 @@
 		{
 			"key": "AUTONOMY_ENABLED",
 			"label": "自主轮",
-			"summary": "定时任务 / 事件唤醒、没人盯着跑的那一轮；关 = 完全不动。只观察 = 照常判定但只记账、不真的做；开 = 真起轮，卡住 / 等你批 / 出错会提醒你，写文件 / 跑命令 / 派活一律先问你。默认开。",
+			"summary": "定时任务 / 事件唤醒、没人盯着跑的那一轮；关 = 完全不动。只观察 = 照常判定但只记账、不真的做；开 = 真起轮，卡住 / 等你批 / 出错会提醒你；写文件 / 跑命令 / 派活按全局审批档（完全访问放行，ask 档照问）。默认开。",
 			"group": "autonomy",
 			"scope": "core",
 			"type": "enum",
@@ -268,6 +272,24 @@
 			],
 			"offValue": "off",
 			"defaultValue": "auto",
+			"hot": false,
+			"requires": [
+				"MEMORY_ENABLED"
+			],
+			"freq": "偶尔",
+			"scene": "scene-memory"
+		},
+		{
+			"key": "MEMORY_EXTRACT_EPISODE",
+			"label": "规则版经历抽取",
+			"summary": "每一轮聊完，除了模型抽的偏好 / 经验，要不要再按句长和关键词规则抓「经历」（episode）。关（默认）= 不自动写规则版 episode，偏好 / 经验仍走模型；开 = 回到 2026-11-30 之前的现状。只影响自动抽取，召回 / 记忆页 / 手动 remember / 导入不受影响。抽取器在记忆引擎装配时取一次，改完重启服务后生效。",
+			"group": "memory",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"defaultValue": "false",
 			"hot": false,
 			"requires": [
 				"MEMORY_ENABLED"
@@ -864,6 +886,25 @@
 			"scene": "scene-persona"
 		},
 		{
+			"key": "PARTNER_SELF_SESSION_ENABLED",
+			"label": "执事自开新线",
+			"summary": "执事能在对话里给自己再开一条副会话线（新线出现在会话选择器，不自动写话）。关 = 这个工具不上架，执事不能自己开，界面上手动开副会话不受影响。默认开，重启服务后生效。",
+			"group": "autonomy",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"defaultValue": "true",
+			"hot": false,
+			"requires": [
+				"COMPANIONS_ENABLED",
+				"PARTNER_SIDE_SESSIONS"
+			],
+			"freq": "偶尔",
+			"scene": "scene-persona"
+		},
+		{
 			"key": "AGENT_FILE_ATTACHMENTS",
 			"label": "文件附件",
 			"summary": "对话里除了图片还能发任意文件：上传落在服务端 .data/attachments，消息里带绝对路径，durable 只存路径。关 = 上传端点 404、前端不渲染「任意文件」入口。默认开，即时生效。",
@@ -1328,14 +1369,14 @@
 		{
 			"key": "TOOL_TIMEOUT_POLICY",
 			"label": "工具异常处理",
-			"summary": "按工具配置「多久算超时」和「超时后怎么办」（失败 / 转后台 / 取消），落 .data/tool-policy.json（TOOL_POLICY_PATH 可换落点）。总开关默认关 = 今天的行为一个字不变；开 = 现读策略，下一轮生效。策略内容走 GET/PUT /api/v1/agent/tool-policy（插件页「工具与命令」组）。只有 bash / PowerShell 能转后台。",
+			"summary": "按工具配置「多久算超时」和「超时后怎么办」（失败 / 转后台 / 取消），落 .data/tool-policy.json（TOOL_POLICY_PATH 可换落点）。2026-12-01 起默认开：bash / PowerShell 默认 300 秒、超时转后台（不再向模型报「命令执行失败」，命令在后台重跑），可在插件页「工具与命令」组改；关 = 退回旧路径（AGENT_BASH_TIMEOUT_S 默认值 + 失败结算）。策略内容走 GET/PUT /api/v1/agent/tool-policy。只有 bash / PowerShell 能转后台。",
 			"group": "autonomy",
 			"type": "boolean",
 			"values": [
 				"true",
 				"false"
 			],
-			"defaultValue": "false",
+			"defaultValue": "true",
 			"hot": true,
 			"freq": "偶尔",
 			"scene": "scene-skills"
@@ -1713,6 +1754,36 @@
 			"scene": "scene-dispatch"
 		},
 		{
+			"key": "WORKER_WORK_VIEW",
+			"label": "工人工作视图",
+			"summary": "任务线程显示工人的目标卡与真实工作过程（思考 / 工具 / 正文），派单进度不再写进专线；关 = 回到旧的【进度】消息。默认开，新任务生效。",
+			"group": "autonomy",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"defaultValue": "true",
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-dispatch"
+		},
+		{
+			"key": "TASK_CONTINUE_ENABLED",
+			"label": "完成单可返工",
+			"summary": "任务完成 / 失败后，在任务线程再发一句话会让同一个工人续跑一轮（保留会话上下文）；关 = 回到终态单拒绝回话。默认开，即时生效。",
+			"group": "autonomy",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"defaultValue": "true",
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-dispatch"
+		},
+		{
 			"key": "SKILL_STATE",
 			"label": "技能启停位",
 			"summary": "技能页的启停开关真正生效：关掉的技能不进索引。关掉本开关 = 回到「全部进索引、不过滤」的旧行为（逃生门）。只影响新开的会话。",
@@ -1794,6 +1865,7 @@
 			"keys": [
 				"MEMORY_ENABLED",
 				"MEMORY_EXTRACT",
+				"MEMORY_EXTRACT_EPISODE",
 				"MEMORY_EXTERNAL",
 				"MEMORY_INJECT_DEDUPE",
 				"MEMORY_RECALL_KEYWORD_GATE",
@@ -1849,6 +1921,7 @@
 				"COMPANIONS_ENABLED",
 				"GROUPS_ENABLED",
 				"PARTNER_SIDE_SESSIONS",
+				"PARTNER_SELF_SESSION_ENABLED",
 				"PARTNER_PERSONA_MODULES",
 				"PARTNER_CONTRACT",
 				"PARTNER_DISCIPLINE_EDIT",

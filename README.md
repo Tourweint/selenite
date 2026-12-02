@@ -37,6 +37,7 @@ pnpm dev          # 打开 http://127.0.0.1:39847
 - **记得住**：记忆分几层——原样存、抽要点、定期巩固、用到时召回；按时间切而不是按项目切，因为记日子本来就是按时间的。
 - **分身与群聊**：建几个不同性格的"执事"，各有各的记忆和职责；也能拉群让它们一起聊、互相递话。
 - **派活**：把复杂的多步任务拆给外部 CLI（Claude Code / Codex / OpenCode 等）去干，回来再验收。
+- **接自己的工具**：本地或远程的 MCP server（filesystem、git、数据库、浏览器……）配好、重启，它的工具就进 Agent 的工具面，和自带工具一样受权限闸门管。
 - **提醒与后台**：到点提醒；关掉界面任务也不停，跑完自动落库，回来能回读。
 
 ## 数据与信任
@@ -74,7 +75,7 @@ docs/                    基线文档 / 设计方案 / 变更记录
 | [chord](https://www.npmjs.com/package/@earendil-works/chord) | 跨进程对象运行时（chancellor 用） |
 | [Hono](https://hono.dev/) | HTTP + SSE |
 | [mygo](https://github.com/egoist/mygo) | Go 桌面壳框架 |
-| [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) | chancellor 的 MCP 工具通道 |
+| [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) | chancellor 的 MCP 工具通道；server 的本地 MCP 客户端（stdio / Streamable HTTP） |
 
 外雇工人可以是现成的 CLI：Claude Code、Codex、OpenCode、Qoder、CodeBuddy、豆包 等（在 `ts/packages/chancellor/src/employee/`）。
 
@@ -89,7 +90,7 @@ docs/                    基线文档 / 设计方案 / 变更记录
 
 ## 现在到哪了
 
-SSE 流式对话、pi-durable 会话落库与崩溃恢复、关掉界面后后台任务继续跑、上下文压缩、四层记忆、权限闸门，以及执事 / 群组 / 定时提醒——这些主链路都通了，mock / faux / 真模型三条路都验过。
+SSE 流式对话、pi-durable 会话落库与崩溃恢复、关掉界面后后台任务继续跑、上下文压缩、四层记忆、权限闸门、本地 MCP（stdio / HTTP）、以及执事 / 群组 / 定时提醒——这些主链路都通了，mock / faux / 真模型三条路都验过。
 
 记忆的"质量"（抽取、巩固、召回得准不准）是刻意留白的地方，不是做完了。完整工具清单以 `docs/基线文档/接口文档.md` §4 为准。
 

@@ -43,3 +43,5 @@
 @import url("./style-29-dev-inspect.css");
 /* 原生截图报错弹层（2026-11-26）：完整错误原文 + 复制按钮。 */
 @import url("./style-30-snapshot-error.css");
+/* 设置 → 注入 → MCP（2026-11-30）：只新增 .mcp-*，复用设置页与模态现有原子。 */
+@import url("./style-31-mcp.css");

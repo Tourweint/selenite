@@ -87,6 +87,9 @@ function startServer(extraEnv: NodeJS.ProcessEnv = {}): ChildProcess {
 			PAIRING_STORE_PATH: ".data/probe-http-pairing.json",
 			// 关于我（2026-11-19 §35）：正文落点隔离，别写真实 .data/user-profile.md
 			USER_PROFILE_PATH: ".data/probe-http-user-profile.md",
+			// 本地 MCP（2026-11-30 §37）：配置 / 工具全部走探针文件与仓库内 fixture
+			MCP_ENABLED: "true",
+			MCP_CONFIG_PATH: MCP_CONFIG,
 			...extraEnv,
 		},
 		stdio: ["ignore", "pipe", "pipe"],
@@ -236,6 +239,31 @@ rmSync(SEQ_DB, { force: true });
 // 空按需名单（AGENT_TOOL_INDEX 回滚开关 2026-11-21 退役后，让工具全量常驻的正当机制）
 const POOL_EMPTY_PATH = ".data/probe-http-tool-pool.json";
 writeFileSync(POOL_EMPTY_PATH, JSON.stringify({ deferred: [] }), "utf8");
+
+// 本地 MCP（2026-11-30 §37）：仓库内 fixture server，真 stdio 进程；配置只落探针文件。
+const MCP_CONFIG = ".data/probe-http-mcp.json";
+const MCP_FIXTURE = join(process.cwd(), "scripts/fixtures/mcp-fixture-server.mjs");
+writeFileSync(
+	MCP_CONFIG,
+	JSON.stringify(
+		{
+			servers: {
+				fixture: {
+					transport: "stdio",
+					command: process.execPath,
+					args: [MCP_FIXTURE],
+					enabled: true,
+					access: "read",
+					includeTools: ["echo"],
+					env: {},
+				},
+			},
+		},
+		null,
+		"\t",
+	),
+	"utf8",
+);
 
 // ── 当前项目 / 路径守卫用的假上游 ─────────────────────────
 // faux 发不出带参数的 write 调用（LLM_FAUX_TOOL 只会给空对象），所以这里起一个
@@ -4127,11 +4155,15 @@ try {
 			role?: string;
 			turns?: number;
 			deletable?: boolean;
+			archivable?: boolean;
 			origin?: { source?: string };
 		}>;
 	};
 	const sideEntry = (listAfterBody.sessions ?? []).find(
 		(s) => s.conversationId === sideConversationId,
+	);
+	const canonicalEntry = (listAfterBody.sessions ?? []).find(
+		(s) => s.conversationId === canonicalId,
 	);
 	check(
 		listAfter.status === 200 &&
@@ -4145,6 +4177,11 @@ try {
 		listAfterBody.sessionManage === true && sideEntry?.deletable === true,
 		"列表带 sessionManage / deletable（分支会话管理默认开）",
 		`manage=${listAfterBody.sessionManage} deletable=${sideEntry?.deletable}`,
+	);
+	check(
+		sideEntry?.archivable === true && canonicalEntry?.archivable === false,
+		"列表带 archivable：副会话可归档，canonical 主对话不可",
+		`side=${sideEntry?.archivable} canonical=${canonicalEntry?.archivable}`,
 	);
 
 	// 删分支/副会话（2026-11-18）：建一条一次性的，删掉后列表不再出现；canonical 拒绝。
@@ -4188,6 +4225,55 @@ try {
 		canonicalDelete.status === 409 && canonicalDeleteBody.error === "not_side_session",
 		"删 canonical 主对话 → 409 not_side_session",
 		`${canonicalDelete.status} ${canonicalDeleteBody.error ?? ""}`,
+	);
+
+	// 选择器移除 = 归档（2026-11-30）：总管普通会话可归档；主对话 archivable=false；
+	// 归档后列表不再出现。旧 POST /delete 端点保留，界面不再调用。
+	const chiefCreated = await fetch(`${BASE}/api/v1/partners/chief/sessions`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ title: "总管归档探针" }),
+	});
+	const chiefCreatedBody = (await chiefCreated.json()) as { conversationId?: string };
+	const chiefSessionId = chiefCreatedBody.conversationId ?? "";
+	const chiefList = await fetch(`${BASE}/api/v1/partners/chief/sessions`);
+	const chiefListBody = (await chiefList.json()) as {
+		sessions?: Array<{
+			conversationId?: string;
+			archivable?: boolean;
+			origin?: { source?: string };
+		}>;
+	};
+	const chiefRows = chiefListBody.sessions ?? [];
+	const chiefEntry = chiefRows.find((s) => s.conversationId === chiefSessionId);
+	const chiefMain = chiefRows.find((s) => !s.origin);
+	check(
+		chiefCreated.status === 200 &&
+			Boolean(chiefSessionId) &&
+			chiefEntry?.archivable === true,
+		"总管普通会话：选择器列出且 archivable=true",
+		`${chiefCreated.status} ${JSON.stringify(chiefEntry ?? {})}`,
+	);
+	check(
+		chiefMain !== undefined && chiefMain.archivable === false,
+		"总管主对话：archivable=false（不可移除）",
+		`${JSON.stringify(chiefMain ?? {})}`,
+	);
+	const chiefArchived = await fetch(
+		`${BASE}/api/v1/agent/chat/${encodeURIComponent(chiefSessionId)}/archive`,
+		{ method: "POST" },
+	);
+	check(chiefArchived.status === 200, "归档总管普通会话：200", `${chiefArchived.status}`);
+	const chiefListAfterArchive = await fetch(`${BASE}/api/v1/partners/chief/sessions`);
+	const chiefListAfterArchiveBody = (await chiefListAfterArchive.json()) as {
+		sessions?: Array<{ conversationId?: string }>;
+	};
+	check(
+		!(chiefListAfterArchiveBody.sessions ?? []).some(
+			(s) => s.conversationId === chiefSessionId,
+		),
+		"归档后总管选择器不再列出这条会话",
+		`${chiefListAfterArchive.status}`,
 	);
 
 	const sideContinue = await chatRaw({
@@ -4748,6 +4834,105 @@ try {
 		check(rcMissing.status === 404, "§36 非请求 entry → 404", String(rcMissing.status));
 	}
 
+	console.log("\n· 37. 本地 MCP：GET 配置 / 测试连接 / 保存待重启");
+	const mcpGet = await fetch(`${BASE}/api/v1/agent/mcp`);
+	const mcpPayload = (await mcpGet.json()) as {
+		ok: boolean;
+		enabled: boolean;
+		restartPending: boolean;
+		servers: Array<{
+			id: string;
+			status: string;
+			access: string;
+			command: string;
+			args: string[];
+			includeTools: string[];
+			tools: Array<{ name: string }>;
+		}>;
+	};
+	check(mcpGet.status === 200 && mcpPayload.ok === true, "§37 GET 200", String(mcpGet.status));
+	const mcpServer = mcpPayload.servers.find((row) => row.id === "fixture");
+	check(
+		mcpServer?.status === "ready" && mcpServer.tools.some((tool) => tool.name === "mcp__fixture__echo"),
+		"§37 配置已装配、echo 工具在目录里",
+		JSON.stringify({ status: mcpServer?.status, tools: mcpServer?.tools.map((tool) => tool.name) }),
+	);
+
+	const mcpTest = await fetch(`${BASE}/api/v1/agent/mcp/test`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({
+			transport: "stdio",
+			command: process.execPath,
+			args: [MCP_FIXTURE],
+			includeTools: ["echo"],
+			access: "read",
+		}),
+	});
+	const mcpTestPayload = (await mcpTest.json()) as { ok: boolean; toolCount: number; error: string | null };
+	check(
+		mcpTestPayload.ok === true && mcpTestPayload.toolCount === 1,
+		"§37 测试连接：1 个工具",
+		JSON.stringify(mcpTestPayload),
+	);
+
+	const mcpPut = await fetch(`${BASE}/api/v1/agent/mcp`, {
+		method: "PUT",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({
+			servers: {
+				fixture: {
+					transport: "stdio",
+					command: mcpServer?.command || process.execPath,
+					args: mcpServer?.args ?? [MCP_FIXTURE],
+					enabled: true,
+					access: "write",
+					includeTools: mcpServer?.includeTools ?? ["echo"],
+					env: {},
+				},
+			},
+		}),
+	});
+	const mcpPutPayload = (await mcpPut.json()) as {
+		ok: boolean;
+		restartPending: boolean;
+		servers: Array<{ access: string }>;
+	};
+	check(mcpPut.status === 200 && mcpPutPayload.ok === true, "§37 PUT 200", String(mcpPut.status));
+	check(
+		mcpPutPayload.restartPending === true && mcpPutPayload.servers[0]?.access === "write",
+		"§37 只改 access 也判待重启（配置指纹）",
+		JSON.stringify({ pending: mcpPutPayload.restartPending, access: mcpPutPayload.servers[0]?.access }),
+	);
+
+	console.log("\n· 38. 新工具进模型工具面：faux 调 session_list");
+	const usageBefore = (await (await fetch(`${BASE}/api/v1/agent/tool-usage`)).json()) as {
+		tools: Array<{ name: string; count: number }>;
+	};
+	const sessionListBefore = usageBefore.tools.find((row) => row.name === "session_list")?.count ?? 0;
+	server.kill();
+	await sleep(800);
+	server = startServer({
+		LLM_FAUX_TOOL: "session_list",
+		LLM_FAUX_ARGS: "{}",
+		AGENT_MAX_TURNS: "3",
+		TOOL_LOOP_GUARD: "false",
+		AGENT_SSE_SEQ_DB_PATH: SEQ_DB,
+	});
+	await waitForReady();
+	const newToolTurn = await chat({ messages: [{ role: "user", content: "看看我现在有哪些会话" }] });
+	const usageAfter = (await (await fetch(`${BASE}/api/v1/agent/tool-usage`)).json()) as {
+		tools: Array<{ name: string; count: number; err: number }>;
+	};
+	const sessionListRow = usageAfter.tools.find((row) => row.name === "session_list");
+	check(
+		newToolTurn.status === 200 &&
+			(sessionListRow?.count ?? 0) > sessionListBefore &&
+			sessionListRow?.err === 0,
+		"§38 session_list 真被执行（用量账 count 增加、err=0）",
+		JSON.stringify({ status: newToolTurn.status, before: sessionListBefore, row: sessionListRow ?? null }),
+	);
+
 } finally {
 	server.kill();
 	await sleep(300);
@@ -4797,6 +4982,8 @@ try {
 		// 工具用量账（2026-11-17 §16 断言 err === 0）：不清会把上一轮的失败次数带进来，
 		// 第二次跑必红——探针必须可重复跑，这里补上清理。
 		[".data/probe-http-tool-usage.json", { force: true }],
+		// 本地 MCP（2026-11-30 §37）：配置只在探针目录里
+		[MCP_CONFIG, { force: true }],
 	];
 	for (const [path, options] of leftovers) {
 		try {

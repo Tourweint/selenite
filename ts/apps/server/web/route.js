@@ -142,15 +142,15 @@ function settingsRoutePart() {
   return location.hash.replace(/^#\/settings\/?/, "").split(/[?#]/)[0].split("/")[0];
 }
 
-/** 注入分区（2026-11-21）：六个旧子路由 → 六个 tab。只在调用时读 INJECT_TABS，
+/** 注入分区（2026-11-21；2026-11-30 加 MCP）：各子路由 → tab。只在调用时读 INJECT_TABS，
     因为 route.js 与 settings-base.js 是循环引用，模块顶层 map 会撞 TDZ（见文件头）。 */
 function injectTabOfRoute(part) {
   return INJECT_TABS.find((tab) => tab.route === part)?.id || "";
 }
 
 /**
- * 当前落在注入分区的哪个 tab：人设 / 工具 / 关于我 / 索引 / 技能 / 上下文。
- * 认六条子路由（六页原来的地址）；其余情况落第一个 tab（人设）。
+ * 当前落在注入分区的哪个 tab：人设 / 工具 / MCP / 关于我 / 索引 / 技能 / 上下文。
+ * 认各页自己的子路由；其余情况落第一个 tab（人设）。
  */
 function currentInjectTab() {
   return injectTabOfRoute(settingsRoutePart()) || INJECT_TABS[0].id;
@@ -166,7 +166,7 @@ function currentSettingsPage() {
   const alias = SETTINGS_ALIASES[part];
   if (alias) return alias;
   // 2026-11-21：人设 / 工具 / 关于我 / 记忆 / 技能 / 上下文 六条旧子路由都落「注入」分区，
-  // 具体 tab 由 currentInjectTab() 再从同一个 hash 认。
+  // 2026-11-30 起 MCP 也走同一条；具体 tab 由 currentInjectTab() 再从同一个 hash 认。
   if (injectTabOfRoute(part)) return "inject";
   return SETTINGS_SECTIONS.some((section) => section.id === part) ? part : "appearance";
 }

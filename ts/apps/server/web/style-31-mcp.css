@@ -1,0 +1,132 @@
+/*
+ * 设置 → 注入 → MCP（2026-11-30）
+ *
+ * 服务列表 + 新增 / 编辑弹层。视觉全部复用设置页与模态的既有原子：
+ * .card / .set-hint / .segmented / .modal-field / .modal-input / .modal-hint /
+ * .modal-actions / .modal-primary / .btn-primary / .ghost / .switch / .use-empty；
+ * 这里只新增 .mcp-* 的排布类，颜色只吃 token。
+ */
+
+.mcp-head-actions { display: flex; align-items: center; gap: 8px; }
+.set-sec-head > .mcp-head-actions { margin-block: -6px; }
+
+.mcp-pending { color: var(--text); font-weight: 500; }
+
+/* ── 服务列表 ── */
+.mcp-row {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 58px; padding: 10px 14px;
+}
+.mcp-row + .mcp-row { border-top: 1px solid var(--divider); }
+.mcp-dot {
+  flex: none; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--text-3);
+}
+.mcp-dot.is-ok { background: var(--ok); }
+.mcp-dot.is-warn { background: var(--warn); }
+.mcp-dot.is-bad { background: var(--c-error); }
+.mcp-dot.is-off { background: transparent; border: 1.5px solid var(--text-3); }
+
+.mcp-row-main { flex: 1 1 auto; min-width: 0; }
+.mcp-row-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.mcp-name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--mono); font-size: 12.5px; color: var(--text);
+}
+.mcp-transport {
+  flex: none; padding: 1px 7px; border-radius: var(--r-full);
+  background: var(--surface-low); color: var(--text-3);
+  font-size: 10.5px; line-height: 1.5; white-space: nowrap;
+}
+.mcp-row-meta {
+  margin-top: 3px; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 11.5px; color: var(--text-3);
+}
+.mcp-row-error { color: var(--c-error); }
+.mcp-row .switch { flex: none; }
+.mcp-dots {
+  flex: none; min-width: 30px; height: 28px; padding: 0 8px;
+  border: 0; border-radius: var(--r-sm); background: none;
+  color: var(--text-2); font-family: inherit; font-size: 15px; line-height: 1;
+  cursor: pointer;
+  transition: background-color .15s ease, color .15s ease;
+}
+.mcp-dots:hover { background: var(--surface-low); color: var(--text); }
+.mcp-dots[aria-expanded="true"] { background: var(--surface-low); color: var(--text); }
+.mcp-dots:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mcp-empty-add { margin-top: 12px; }
+
+/* ── 新增 / 编辑弹层 ── */
+/* 表单比默认 420px 宽一档（key/value 两列要放得下），但不走 openModal 的宽档：
+   这里用内容选择器扩宽，避免弹层 class 泄漏到下一次确认框。 */
+.modal-panel:has(.mcp-form),
+.modal-panel:has(.mcp-import) { width: min(620px, calc(100% - 2rem)); }
+
+.mcp-form, .mcp-import { display: flex; flex-direction: column; gap: 14px; }
+.mcp-transport-fields { display: flex; flex-direction: column; gap: 14px; }
+.mcp-transport-fields[hidden] { display: none; }
+
+.mcp-textarea {
+  flex: 0 0 auto; height: auto; min-height: 74px; padding: 8px 10px;
+  line-height: 1.55; resize: vertical;
+  font-family: var(--mono); font-size: 12px;
+}
+.mcp-field-hint { margin-top: -5px; }
+
+.mcp-kv-list { display: flex; flex-direction: column; gap: 6px; }
+.mcp-kv-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto;
+  align-items: center; gap: 6px;
+}
+.mcp-kv-row .modal-input { height: 32px; font-family: var(--mono); font-size: 12px; }
+.mcp-kv-del { height: 32px; padding: 0 9px; }
+.mcp-kv-add { align-self: flex-start; }
+
+.mcp-advanced { border-top: 1px solid var(--divider); padding-top: 10px; }
+.mcp-advanced summary {
+  display: flex; align-items: center; gap: 6px;
+  list-style: none; cursor: pointer; user-select: none;
+  font-size: 12px; color: var(--text-3);
+}
+.mcp-advanced summary::-webkit-details-marker { display: none; }
+.mcp-advanced summary:hover { color: var(--text); }
+.mcp-advanced summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.mcp-adv-caret { flex: none; width: 11px; height: 11px; }
+.mcp-advanced-body { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.mcp-adv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+
+.mcp-test-result { min-height: 0; }
+.mcp-test-result.is-error { color: var(--c-error); }
+.mcp-form-msg { min-height: 0; }
+
+/* ── 测试连接弹层 ── */
+.mcp-test { display: flex; flex-direction: column; gap: 10px; }
+
+/* ── 导入 ── */
+.mcp-import-text { min-height: 160px; }
+.mcp-import-note { overflow-wrap: anywhere; }
+.mcp-import-pick { display: flex; flex-direction: column; gap: 6px; }
+.mcp-import-pick:empty { display: none; }
+.mcp-import-item {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--divider); border-radius: var(--r-md);
+  background: var(--card); color: var(--text);
+  text-align: left; cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease;
+}
+.mcp-import-item:hover { background: var(--card-high); border-color: var(--composer-border); }
+.mcp-import-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mcp-import-item .mcp-name { flex: 1 1 auto; }
+
+@media (max-width: 520px) {
+  .mcp-adv-grid { grid-template-columns: 1fr; }
+  .mcp-kv-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .mcp-kv-del { grid-column: 2; justify-self: end; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mcp-dots, .mcp-import-item { transition: none; }
+}

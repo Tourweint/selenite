@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { WRITE_TOOLS, type ApprovalLevel } from "../approval-policy.ts";
+import { isDestructiveTool, type ApprovalLevel } from "../approval-policy.ts";
+import { capabilityOf } from "../tool-capability.ts";
 import { isViewOnlyShellCommand, viewCommandsInReadTiers } from "../read-allowlist.ts";
 import { bashTimeoutSeconds } from "../reliability.ts";
 
@@ -143,8 +144,27 @@ export function setPolicy(next: {
 	return policy;
 }
 
-// `WRITE_TOOLS` 在 approval-policy.ts —— 审批判定与只读闸门必须用同一份清单
+// `WRITE_TOOLS` 在 approval-policy.ts —— 审批判定与只读闸门必须用同一份清单。
+// 2026-11-30 本地 MCP：只读档改读 `isDestructiveTool()`（WRITE_TOOLS 本身不扩），
+// 运行时覆盖层里的 MCP 写工具因此自动进闸门。
 const SHELL_TOOLS = new Set(["bash", "powershell"]);
+
+/**
+ * 是否 MCP 的"可写"工具（2026-11-30）。
+ *
+ * `access:"write"` 的 MCP 工具与 bash / powershell 同属"任意执行面"：在 «在工作区内修改»
+ * 档放行它等于绕过 no-shell（文件改哪儿由 server 决定，路径闸门看不到）。这里用
+ * 能力声明判定——`destructive === true && sideEffectScope === "external"`——而不是让
+ * mcp-tools 再注册一份运行时写名单：名字是启动装配时才确定的，能力覆盖层已经是唯一事实源。
+ * `access:"read"` 的 MCP 工具 destructive=false，照常放行。
+ */
+function isMcpWriteTool(name: string): boolean {
+	const capability = capabilityOf(name);
+	// 覆盖层缺失时按 fail-closed 处理：未登记的 mcp__ 名字与写类同档拦，
+	// 与 isDestructiveTool / 审批侧"未登记 = destructive + critical"保持一致。
+	if (!capability) return name.startsWith("mcp__");
+	return capability.destructive === true && capability.sideEffectScope === "external";
+}
 
 /**
  * bash 工具默认超时（秒，2026-11-04 批次一 A4）。
@@ -194,11 +214,11 @@ export function accessBlockReason(
 		context !== undefined &&
 		viewCommandsInReadTiers() &&
 		isViewOnlyShellCommand(name, context.args, context.workspaceRoots ?? [], context.cwd ?? "");
-	if (access === "read-only" && WRITE_TOOLS.has(name)) {
+	if (access === "read-only" && isDestructiveTool(name)) {
 		if (isView) return undefined;
 		return `当前是「${ACCESS_LABEL["read-only"]}」模式：这个工具被拦下了（只放行 ls / cat / grep 这类查看命令）。需要的话在设置里换档。`;
 	}
-	if (access === "no-shell" && SHELL_TOOLS.has(name)) {
+	if (access === "no-shell" && (SHELL_TOOLS.has(name) || isMcpWriteTool(name))) {
 		if (isView) return undefined;
 		return `当前是「${ACCESS_LABEL["no-shell"]}」档：文件只能改工作区和已登记项目里的，命令只放行查看（ls / cat / grep 这类）。需要的话在设置 → 权限里换档。`;
 	}
