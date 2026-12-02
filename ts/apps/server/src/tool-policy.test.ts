@@ -46,11 +46,11 @@ function writeJson(path: string, value: unknown): void {
 	writeFileSync(path, JSON.stringify(value), "utf8");
 }
 
-test("总开关默认关：不读文件，resolver 返回未启用", () => {
+test("总开关关：不读文件，resolver 返回未启用", () => {
 	const path = join(tempDir(), "tool-policy.json");
 	writeJson(path, { v: 1, tools: { bash: { timeoutMs: 5000 } } });
 	resetToolPolicyCacheForTests();
-	const env = envWith(path);
+	const env = envWith(path, { TOOL_TIMEOUT_POLICY: "false" });
 	assert.equal(toolTimeoutPolicyEnabled(env), false);
 	const resolved = resolveToolPolicy(env);
 	assert.equal(resolved.enabled, false);
@@ -60,20 +60,22 @@ test("总开关默认关：不读文件，resolver 返回未启用", () => {
 });
 
 test("旧行为锁定：总开关关时 shell 注入/结算与改动前一致（只 bash 注入；旧 env 决定转后台）", () => {
+	// 2026-12-01 起插件清单的 defaultValue 是 true，这里显式写 false 才测得到旧路径。
+	const off = { TOOL_TIMEOUT_POLICY: "false" };
 	// beforeTool：总开关关 + 模块常量 900s → 只给 bash 注入 900，powershell 恒 0。
 	const legacy = { bash: 900_000 };
-	assert.equal(shellTimeoutInjectionSeconds("bash", {}, legacy), 900);
-	assert.equal(shellTimeoutInjectionSeconds("powershell", {}, legacy), 0, "powershell 今天没有默认注入");
+	assert.equal(shellTimeoutInjectionSeconds("bash", off, legacy), 900);
+	assert.equal(shellTimeoutInjectionSeconds("powershell", off, legacy), 0, "powershell 今天没有默认注入");
 	// AGENT_BASH_TIMEOUT_S=0（模块常量 0 → legacy null）→ 不注入。
-	assert.equal(shellTimeoutInjectionSeconds("bash", {}, { bash: null }), 0);
+	assert.equal(shellTimeoutInjectionSeconds("bash", off, { bash: null }), 0);
 
 	// afterTool：总开关关 → 只认 AGENT_BASH_BG_TIMEOUT；开 = background + 恒通知。
-	assert.deepEqual(shellTimeoutDecision("bash", {}), { action: "fail", notify: false });
-	assert.deepEqual(shellTimeoutDecision("bash", { AGENT_BASH_BG_TIMEOUT: "true" }), {
+	assert.deepEqual(shellTimeoutDecision("bash", off), { action: "fail", notify: false });
+	assert.deepEqual(shellTimeoutDecision("bash", { ...off, AGENT_BASH_BG_TIMEOUT: "true" }), {
 		action: "background",
 		notify: true,
 	});
-	assert.deepEqual(shellTimeoutDecision("powershell", { AGENT_BASH_BG_TIMEOUT: "on" }), {
+	assert.deepEqual(shellTimeoutDecision("powershell", { ...off, AGENT_BASH_BG_TIMEOUT: "on" }), {
 		action: "background",
 		notify: true,
 	});
@@ -137,10 +139,10 @@ test("优先级与 source：tools > groups > legacy > default；每层只覆盖�
 		notify: true,
 		source: "tool",
 	});
-	// powershell：只有组给了 timeout/notify；onTimeout 往下默认 fail
+	// powershell：只有组给了 timeout/notify；onTimeout 往下走 shell 的代码默认 background
 	assert.deepEqual(resolved.tools.powershell?.effective, {
 		timeoutMs: 60_000,
-		onTimeout: "fail",
+		onTimeout: "background",
 		notify: true,
 		source: "group",
 	});
@@ -211,17 +213,17 @@ test("shell 策略生效：powershell 注入、background/cancel 结算、notify
 	assert.deepEqual(shellTimeoutDecision("powershell", env), { action: "cancel", notify: true });
 	assert.equal(anyBackgroundToolPolicy(env), true, "bg-jobs 管理面据此挂载");
 
-	// 未配置的工具走默认 fail，notify=false（不产生额外噪音）
+	// 未配置的 shell 工具走代码默认：300s + 转后台（2026-12-01），notify=true
 	assert.deepEqual(shellTimeoutDecision("powershell", envWith(join(tempDir(), "empty.json"), { TOOL_TIMEOUT_POLICY: "true" })), {
-		action: "fail",
-		notify: false,
+		action: "background",
+		notify: true,
 	});
 });
 
 test("memoryLight 消费点：master 关回 legacy；开用 policy；无条目回落 legacy；越界 clamp", () => {
 	const path = join(tempDir(), "tool-policy.json");
 	resetToolPolicyCacheForTests();
-	const offEnv = envWith(path);
+	const offEnv = envWith(path, { TOOL_TIMEOUT_POLICY: "false" });
 	// 总开关默认关：即使文件里有 policy 也不读。
 	writeJson(path, { v: 1, tools: {}, groups: {}, injections: { memoryLight: { timeoutMs: 6_000 } } });
 	assert.equal(memoryLightTimeoutMs(8_000, offEnv), 8_000, "master 关 = 旧 lightMs");

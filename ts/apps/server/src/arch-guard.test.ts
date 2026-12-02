@@ -46,6 +46,30 @@ const READ_TOOLS = new Set([
 	// 挂 ask_user 卡，tool_search 只查本地工具索引；都不写盘、不起进程、不派活。
 	// 闸门完整性断言要求「注册全集 ⊆ WRITE_TOOLS ∪ READ_TOOLS」，故按语义登记在这里。
 	"respond_escalation",
+	// 2026-12-01 查询类直注册工具（批次 1）：只读盘点会话 / 项目 / 任务 / 提醒 / 记忆，
+	// 不写盘、不起进程、不派活；同样登记在"不需要进闸门"的名单里。
+	"session_list",
+	"session_read",
+	"project_list",
+	"task_list",
+	"task_get",
+	"reminder_list",
+	"memory_list",
+	"memory_get",
+	"context_usage",
+	"usage_summary",
+	"bgjob_list",
+	"bgjob_log",
+	"ls",
+	"glob",
+	"grep",
+	"persona_read",
+	"context_compact",
+	"session_update",
+	"reminder_update",
+	"reminder_delete",
+	"reminder_run_now",
+	"project_update",
 	"tool_search",
 ]);
 /** 内核五件：pi-durable 的 CodingTools（read/write/edit/bash/powershell）。 */
@@ -153,6 +177,8 @@ test("闸门完整性：实际注册全集 = WRITE_TOOLS ∪ READ_TOOLS", () => 
 			// 只验工具全集，排链桩不落盘。
 			routineSelfService: true,
 			scheduleRoutine: async () => undefined,
+			// 执事自开新线（2026-11-30）：条件注册，桩只为让"注册全集"把它覆盖进来。
+			partnerSelfSession: async () => ({ conversationId: "partner-x-side-stub" }),
 			// 中途播报（2026-11-10 批 13）：条件注册，显式开才上架。
 			progressReport: true,
 		}),

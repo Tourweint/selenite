@@ -59,9 +59,9 @@ test("settings：两个旋钮可以并存", () => {
 	);
 });
 
-test("bash 默认超时：900 起步，0/非法值 = 不做默认超时", () => {
-	assert.equal(bashTimeoutSeconds({}), 900);
-	assert.equal(bashTimeoutSeconds({ AGENT_BASH_TIMEOUT_S: "" }), 900);
+test("bash 默认超时：300 起步，0/非法值 = 不做默认超时", () => {
+	assert.equal(bashTimeoutSeconds({}), 300);
+	assert.equal(bashTimeoutSeconds({ AGENT_BASH_TIMEOUT_S: "" }), 300);
 	assert.equal(bashTimeoutSeconds({ AGENT_BASH_TIMEOUT_S: "30" }), 30);
 	assert.equal(bashTimeoutSeconds({ AGENT_BASH_TIMEOUT_S: "1.9" }), 1);
 	assert.equal(bashTimeoutSeconds({ AGENT_BASH_TIMEOUT_S: "0" }), 0);

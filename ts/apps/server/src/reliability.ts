@@ -47,13 +47,14 @@ function afterFailedRun(env: Env): "keep" | "continue" | "withdraw" | undefined 
 }
 
 /**
- * bash 工具默认超时（秒）。默认 900（15 分钟）：
- * 慢机器上 install / 构建可能超过 10 分钟（2026-11-04 审查建议区间取值）。
+ * bash 工具默认超时（秒）。默认 300（5 分钟，2026-12-01 用户拍板从 900 降到 300）：
+ * 超时后按工具策略默认转后台（`tools.bash.onTimeout=background`），慢构建 / 长命令不会丢；
+ * 只是对话不再被一条卡住的命令占满 15 分钟。
  * `0` 或非法值 = `0` = 不做默认超时（保持内核"no default timeout"）。
  */
 export function bashTimeoutSeconds(env: Env): number {
 	const raw = env.AGENT_BASH_TIMEOUT_S?.trim();
-	if (!raw) return 900;
+	if (!raw) return 300;
 	const value = Number(raw);
 	return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 }

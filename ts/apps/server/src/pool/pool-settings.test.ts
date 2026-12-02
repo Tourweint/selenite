@@ -75,7 +75,7 @@ test("POOL_MAX_TURNS 常量存在且等于缺省；poolMaxTurns 按 env 算", ()
 });
 
 test("bashTimeoutSeconds 与宿主 reliability.ts 同判据", () => {
-	assert.equal(bashTimeoutSeconds({}), 900, "未设 = 900 秒");
+	assert.equal(bashTimeoutSeconds({}), 300, "未设 = 300 秒（2026-12-01 起；原 900）");
 	assert.equal(bashTimeoutSeconds({ AGENT_BASH_TIMEOUT_S: "0" }), 0, "显式 0 = 不注入默认超时");
 	assert.equal(bashTimeoutSeconds({ AGENT_BASH_TIMEOUT_S: "30" }), 30);
 	// 注意：任务书这里写的是"非法值返回 900"，但宿主 reliability.ts 的实际语义是

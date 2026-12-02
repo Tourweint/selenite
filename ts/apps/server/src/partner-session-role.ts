@@ -16,6 +16,16 @@ export function sideSessionsEnabled(env: NodeJS.ProcessEnv = process.env): boole
 	return flagEnabled("PARTNER_SIDE_SESSIONS", env);
 }
 
+/**
+ * 执事给自己开新会话线（2026-11-30）：`PARTNER_SELF_SESSION_ENABLED` 默认开。
+ *
+ * 这是**注册期**开关（关掉 = `partner_self_session` 工具不上架，回到 18 件形态），
+ * 改完要重启服务；副会话总闸 `PARTNER_SIDE_SESSIONS` 是它语义上的父门。
+ */
+export function partnerSelfSessionEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return flagEnabled("PARTNER_SELF_SESSION_ENABLED", env);
+}
+
 export interface ParsedPartnerSessionId {
 	partnerId: string;
 	role: "canonical" | "side" | "group";
@@ -53,4 +63,15 @@ export function partnerContinuePlan(
 ): "canonical" | "side" | "reject" {
 	if (role === "side") return sideEnabled ? "side" : "reject";
 	return "canonical";
+}
+
+/**
+ * 选择器里能不能移除（归档）：除主对话外全部可归档（2026-11-30）。
+ * 主对话 = 执事 canonical / 总管第一条无来源会话；`mainId` 缺省表示没有主对话，全部可归档。
+ */
+export function sessionArchivable(
+	session: { conversationId: string; role: string },
+	mainId?: string,
+): boolean {
+	return session.role !== "canonical" && session.conversationId !== mainId;
 }

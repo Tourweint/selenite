@@ -73,9 +73,9 @@ export function poolMaxTurns(env: Env = process.env): number {
 export const POOL_MAX_TURNS: number = poolMaxTurns();
 
 /**
- * bash 默认超时（秒，`AGENT_BASH_TIMEOUT_S`，默认 900）。
+ * bash 默认超时（秒，`AGENT_BASH_TIMEOUT_S`，默认 300；2026-12-01 起由 900 降到 300）。
  * 直接复用宿主 `reliability.ts` 的同名函数，两边走同一套判据：
- * 未设 = 900；`0` / 负数 / 非法值 = 0（= 不注入默认超时，保持内核"无限等"的原语义）。
+ * 未设 = 300；`0` / 负数 / 非法值 = 0（= 不注入默认超时，保持内核"无限等"的原语义）。
  */
 export function bashTimeoutSeconds(env: Env = process.env): number {
 	return hostBashTimeoutSeconds(env);

@@ -142,9 +142,20 @@ import type { SessionSearchHit } from "./agent/session-search.ts";
 // 工具返回统一契约（2026-11-10 批 16 §一；批 18 §五迁入只读四件）：
 // 已迁 = recall_sessions / ask_user / report_progress / recall / web_search / skill。
 import { encodeToolResult, err, ok, type ToolResult } from "./tool-result.ts";
-import { isDeferredTool } from "./tool-index.ts";
+import { hasDeferredToolNames } from "./tool-index.ts";
 import { recordToolLoad } from "./tool-usage.ts";
 import { disabledToolsOfConversation } from "./tool-visibility.ts";
+// 查询类直注册工具（2026-12-01）：会话 / 项目 / 任务单 / 提醒 / 记忆条目。
+// 放独立模块，避免 tools.ts 继续膨胀，也避开 tools → agent → lifecycle → tools 的环。
+import { createQueryTools } from "./query-tools.ts";
+// 文件检索（2026-12-01）：ls / glob / grep，只读、路径限工作区根。
+import { createFileTools } from "./file-tools.ts";
+// 维护 / 人设（2026-12-01）：记忆删改、上下文压缩；人设读写（SOUL / 契约 / 纪律 / 关于我）。
+import { createMaintenanceTools } from "./maintenance-tools.ts";
+import { createPersonaTools } from "./persona-tools.ts";
+// 控制类（2026-12-01）：会话改名归档、任务取消/重试/插话、提醒改/删/立即跑、
+// 后台任务 kill、项目改名/归档/文件夹。
+import { createAdminTools } from "./admin-tools.ts";
 
 /**
  * 我们自己的工具。
@@ -371,6 +382,22 @@ export interface ToolDeps {
 	routineSelfService?: boolean;
 	/** 排 durable 闹钟；生产由 lifecycle 注入 `routineEngine().ensureScheduled`。 */
 	scheduleRoutine?: (routineId: string) => Promise<void>;
+	/**
+	 * 执事给自己开新会话线（2026-11-30）：传了才注册 `partner_self_session`。
+	 * 装配层按 `partnerSelfSessionEnabled()` 传入；**不传 = 不上架**
+	 * （`PARTNER_SELF_SESSION_ENABLED=false` → 回到 18 件形态，一行回滚）。
+	 * 实现由 lifecycle 注入（`createPartnerSideSession` + `renameChat`），
+	 * tools 不碰 durable —— 单测 / 探针不传就是零改动。
+	 */
+	partnerSelfSession?: ((input: {
+		partnerId: string;
+		title?: string;
+		/** 交接话（2026-11-30）：新线开好后立刻投递进新线；投递失败只报 messageError，线仍算开成功 */
+		message?: string;
+	}) => Promise<{
+		conversationId: string;
+		messageError?: { code: string; message: string };
+	} | null>) | null;
 	/**
 	 * 自建规则标记（2026-11-10 批 15 §三）：routine_manage 建出来的规则，首轮
 	 * runSource 记 `routine_self`。生产由 lifecycle 注入 `routineEngine().markSelfCreated`；
@@ -618,6 +645,22 @@ export function shapeWebSearchHits(hits: readonly SearchHit[]): SearchHit[] {
 		kept.pop();
 	}
 	return kept;
+}
+
+/** 交接话长度上限（2026-11-30）：它是给新线的一段开场交接，不是转贴长文。 */
+export const SELF_SESSION_MESSAGE_LIMIT = 2000;
+/** 交接话正文的来源标记：新线是同一个执事，不标就会看起来像主人说的。 */
+export function selfSessionHandoffBody(partnerName: string, message: string): string {
+	return `[来自 ${partnerName} 的另一条线] ${message}`;
+}
+/** 没给 title 时用交接话首行当标题（≤40 字，与 renameChat 的 80 字口径同一把尺）。 */
+export function titleFromMessage(message: string): string {
+	const first =
+		message
+			.split(/\r?\n/)
+			.map((line) => line.replace(/^[#>*\s]+/, "").trim())
+			.find((line) => line !== "") ?? "";
+	return [...first].slice(0, 40).join("");
 }
 
 export function createTools(deps: ToolDeps) {
@@ -1823,7 +1866,9 @@ export function createTools(deps: ToolDeps) {
 					} catch {
 						partnerId = null;
 					}
-					const manual = skills.manual(args.name, partnerId);
+					// 2026-11-30 P6：按**本会话首轮冻结的索引**取手册（列了就能取、没列就取不到），
+					// 与 system 里的技能索引同一份过滤；启停位 / 按人开关的变化只影响新会话。
+					const manual = skills.manual(args.name, partnerId, Number(context.conversationId));
 					if (!manual) {
 						// 2026-11-26：失败就只回失败。不再列可用技能（索引每轮都在 system 里），
 						// 也不带下一步提示——技能名对不上时模型自己看索引。
@@ -2384,6 +2429,143 @@ export function createTools(deps: ToolDeps) {
 		);
 	}
 
+	// 执事自开新线 partner_self_session（2026-11-30）：对**当前会话所属执事**调
+	// createPartnerSideSession，只给自己开——工具没有 partnerId 参数，partner 从会话链接反查，
+	// 总管 / 群 / 任务线程一律拒绝。装配层显式传 deps.partnerSelfSession 才上架
+	// （PARTNER_SELF_SESSION_ENABLED=false → 不传 = 不上架，回到 18 件形态）。
+	// 2026-11-30 补 message：新线开好后立刻投递一段交接话（带来源标记，别让它像主人说的）。
+	// 刻意不自动生成开场白：没有 message 时新线仍然一句话都不写（该决定不变）。
+	if (deps.partnerSelfSession) {
+		const openSelfSession = deps.partnerSelfSession;
+		tools.push(
+			defineTool({
+				name: "partner_self_session",
+				description:
+					"给自己（当前会话所属的执事）另开一条新会话线：新线会出现在主人的会话选择器里，" +
+					"人设、记忆、项目照旧共用，本线和其它线都不受影响。适合：当前这条线太长想另起一段、" +
+					"或想开一段不带旧上下文的对话、或者要把一段话交给新线接着做。" +
+					"不适合：只是普通追问（直接在这条线里说）、想换执事（用 partner_manage）、" +
+					"在群聊 / 任务线程里（那里没有「自己的执事」，调用会被拒）。" +
+					"新线开好后不会自动写任何话；可选 message 是你给新线的第一段交接话（≤2000 字），" +
+					"会立刻投递进新线（带「[来自 X 的另一条线]」来源标记，不会看起来像主人说的）。" +
+					"可选 title 给新线起名（≤80 字）。",
+				parameters: Type.Object({
+					title: Type.Optional(
+						Type.String({
+							description: "可选：新会话在会话选择器里的名字，≤80 字；不传就用首条消息自动命名",
+						}),
+					),
+					message: Type.Optional(
+						Type.String({
+							description: `可选：开线后立刻投递进新线的第一段话，≤${SELF_SESSION_MESSAGE_LIMIT} 字；只是交接内容，不是主人说的话`,
+						}),
+					),
+				}),
+				execute: async (args, api) => {
+					const internalId = Number(api.conversationId);
+					const store = partnersStore();
+					const link = (() => {
+						try {
+							return store.linkOfSession(internalId);
+						} catch {
+							return null;
+						}
+					})();
+					if (!link) {
+						return textToolResult(
+							err(
+								"not_partner_session",
+								"这个会话不属于任何执事，不能给自己开新线（只有执事能给自己开）。",
+								"让执事在自己的会话里开；主对话不代开。",
+							),
+						);
+					}
+					if (link.partnerId === CHIEF_PARTNER_ID) {
+						return textToolResult(
+							err(
+								"not_partner_session",
+								"这是总管，不是执事；这个工具只给执事开自己的会话线。",
+								"总管要开副会话，在界面的会话选择器里新建。",
+							),
+						);
+					}
+					const isGroup = link.role === "group" || store.isGroupSession(internalId);
+					if (isGroup) {
+						return textToolResult(
+							err(
+								"not_partner_session",
+								"这是群会话，不能从群里给某个成员开新线。",
+								"回到这个执事自己的会话里再开。",
+							),
+						);
+					}
+					if (link.role !== "canonical" && link.role !== "side") {
+						return textToolResult(
+							err(
+								"not_partner_session",
+								"这是任务线程（例行 / 课题专线），不能从这里开新会话线。",
+								"回到这个执事的主会话或副会话里再开。",
+							),
+						);
+					}
+					const title = args.title?.trim();
+					if (title && [...title].length > 80) {
+						return textToolResult(err("bad_request", "新会话标题最多 80 字。", "把标题改短，或干脆不传。"));
+					}
+					const message = args.message?.trim();
+					if (message && [...message].length > SELF_SESSION_MESSAGE_LIMIT) {
+						return textToolResult(
+							err(
+								"bad_request",
+								`交接话最多 ${SELF_SESSION_MESSAGE_LIMIT} 字。`,
+								"压成要点，或者先把长文写进文件再让新线去读。",
+							),
+						);
+					}
+					// 交接话给了、标题没给：用首行当标题（≤40 字，与 renameChat 的 80 字口径同一把尺）。
+					const resolvedTitle = title || (message ? titleFromMessage(message) : "");
+					const partnerName = store.get(link.partnerId)?.name?.trim() || "执事";
+					let created: { conversationId: string; messageError?: { code: string; message: string } } | null = null;
+					try {
+						created = await openSelfSession({
+							partnerId: link.partnerId,
+							...(resolvedTitle ? { title: resolvedTitle } : {}),
+							...(message
+								? { message: selfSessionHandoffBody(partnerName, message) }
+								: {}),
+						});
+					} catch (error) {
+						const detail = error instanceof Error ? error.message : String(error);
+						return textToolResult(err("failed", `开会话失败：${detail.slice(0, 200)}`));
+					}
+					if (!created) {
+						return textToolResult(
+							err(
+								"session_create_failed",
+								"没开成新会话：副会话开关可能关着，或这个执事已停用。",
+								"让主人在 设置 → 插件 里确认「执事体系」和「副会话」都开着；执事停用的话先在执事页启用。",
+							),
+						);
+					}
+					const failed = created.messageError;
+					return writeToolResult(
+						`新会话线已开好（${created.conversationId}）。主人在会话选择器里能看到它；本线不受影响。` +
+							(message
+								? failed
+									? `但那句交接话没投递进去（message_failed：${failed.message}）——新线本身开好了，那句话可以在这条新线里重新说。`
+									: "那段交接话已投递进新线，前面带着来源标记，不像主人说的。"
+								: "新线里现在还没有任何话。"),
+						{
+							conversationId: created.conversationId,
+							...(message && !failed ? { messageDelivered: true } : {}),
+							...(failed ? { message_failed: failed } : {}),
+						},
+					);
+				},
+			}),
+		);
+	}
+
 	// 搜索（2026-11-07 建；2026-11-20 从课题开关解耦）：有搜索适配层就注册。
 	// web_search 是纯网络读，**不进 WRITE_TOOLS**（approval-policy.ts 不动）。
 	const search = deps.search ?? null;
@@ -2463,10 +2645,26 @@ export function createTools(deps: ToolDeps) {
 		);
 	}
 
+	// 查询类直注册工具（2026-12-01）：只读盘点自己的家底——会话 / 项目 / 任务单 /
+	// 提醒 / 记忆条目。放在 tool_search 之前，保证 tool_search 仍是末位加载器。
+	// 这些是自有能力，直注册，不走 MCP（见 docs/调研/2026-12-01-MCP与直注册工具的边界与学习清单.md）。
+	tools.push(...createQueryTools({ memory, scopeOf }));
+	// 文件检索（2026-12-01）：只读、限工作区根；替代 bash 里的 ls/grep/glob 常用操作。
+	tools.push(...createFileTools());
+	// 控制（2026-12-01）：会话 / 任务 / 提醒 / 后台任务 / 项目登记。
+	tools.push(...createAdminTools());
+	// 维护（2026-12-01）：记忆删改 / 标过时、当前会话压缩。
+	tools.push(...createMaintenanceTools({ memory, scopeOf }));
+	// 人设（2026-12-01）：读 / 写 SOUL、契约、纪律、全局关于我。
+	tools.push(...createPersonaTools());
+
 	// 低频工具索引（2026-11-16 C 段）：默认开。末尾追加，既有工具的注册顺序一个不动
-	// （注册顺序是缓存前缀资产）。只有确实存在「会被标 deferred」的工具时才注册，
-	// 免得工具面本就没有低频工具时凭空多一个 tool_search。
-	if (tools.some((tool) => isDeferredTool(tool.name))) {
+	// （注册顺序是缓存前缀资产）。
+	// 2026-11-30 本地 MCP：注册条件改成「按需名单非空」，不再看当前 tools 数组是否命中——
+	// MCP 工具在 createTools() **之后**才追加，用户可以把它们单独放进按需池。名单非空但
+	// 一个自带工具都没命中时多一个 tool_search 是有意的：否则那批 MCP 工具会 deferred
+	// 且永远不可达。名单为空时仍不注册，工具面与改动前逐字节相同。
+	if (hasDeferredToolNames()) {
 		tools.push(
 			defineTool({
 				name: "tool_search",

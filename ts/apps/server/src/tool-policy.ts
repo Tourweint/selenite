@@ -12,8 +12,8 @@
  *   `tools.<name>` > `groups.<id>` > 旧配置（`AGENT_BASH_TIMEOUT_S` / `memory-bank.json` 的
  *   `timeouts.askMs` / `lightMs`，由调用方作为 legacy 传入）> 代码默认。
  *
- * 总开关 `TOOL_TIMEOUT_POLICY`（`plugins.json`，默认关）：
- *   关 = 本模块不读文件、解析结果 `enabled:false`，所有消费点走今天的老路径（逐字节不变）。
+ * 总开关 `TOOL_TIMEOUT_POLICY`（`plugins.json`，2026-12-01 起默认开）：
+ *   关 = 本模块不读文件、解析结果 `enabled:false`，所有消费点走老路径（逐字节不变）。
  *
  * catalog 住在代码里（工具名 / 能力是代码事实）：能力组、类别、capabilities、锁定原因、范围。
  * 改工具就要改这份表；不放 `plugins.json`，避免「清单」与「注册表」两处漂移。
@@ -74,6 +74,12 @@ export interface ToolPolicyCatalogEntry {
 	max: number | null;
 	/** 可配工具的代码默认（毫秒）；锁定工具为 null。 */
 	defaultTimeoutMs: number | null;
+	/**
+	 * 代码默认的超时结算动作；缺省 = `fail`。
+	 * 2026-12-01：shell 两件默认 `background`——超时不再向模型报「命令执行失败」，
+	 * 改成「已转到后台，别重复执行」；前 300 秒的输出不带过去（moveToBackground 重跑）。
+	 */
+	defaultOnTimeout?: ToolTimeoutAction;
 	/**
 	 * 本批能**真正结算**的 onTimeout 取值。`fail` 恒在；`background` 只给有作业句柄的；
 	 * `cancel` 只给实现了取消结算的（v1 = bash / powershell）。
@@ -178,7 +184,8 @@ export const TOOL_POLICY_CATALOG: readonly ToolPolicyCatalogEntry[] = [
 		lockedReason: null,
 		min: 5_000,
 		max: 3_600_000,
-		defaultTimeoutMs: 900_000,
+		defaultTimeoutMs: 300_000,
+		defaultOnTimeout: "background",
 		allowedOnTimeout: SHELL_BG,
 	},
 	{
@@ -190,7 +197,8 @@ export const TOOL_POLICY_CATALOG: readonly ToolPolicyCatalogEntry[] = [
 		lockedReason: null,
 		min: 5_000,
 		max: 3_600_000,
-		defaultTimeoutMs: 900_000,
+		defaultTimeoutMs: 300_000,
+		defaultOnTimeout: "background",
 		allowedOnTimeout: SHELL_BG,
 	},
 	{
@@ -748,7 +756,7 @@ function effectiveToolPolicy(
 		timeoutMs = entry.defaultTimeoutMs;
 		source = "default";
 	}
-	const onTimeout = own?.onTimeout ?? group?.onTimeout ?? "fail";
+	const onTimeout = own?.onTimeout ?? group?.onTimeout ?? entry.defaultOnTimeout ?? "fail";
 	const notify = own?.notify ?? group?.notify ?? onTimeout === "background";
 	return { timeoutMs, onTimeout, notify, source };
 }
@@ -852,8 +860,8 @@ export interface ShellTimeoutDecision {
  *
  * - 总开关关：**今天的行为**——`AGENT_BASH_BG_TIMEOUT` 开 = background（恒通知），
  *   否则 fail（内核错误原样透出）。
- * - 总开关开：由 policy 的 `onTimeout` 决定（默认 fail）；notify 由 policy 决定
- *   （background 默认 true，fail / cancel 默认 false）。
+ * - 总开关开：由 policy 的 `onTimeout` 决定（shell 默认 `background`，其余默认 `fail`）；
+ *   notify 由 policy 决定（background 默认 true，fail / cancel 默认 false）。
  */
 export function shellTimeoutDecision(
 	toolName: "bash" | "powershell",

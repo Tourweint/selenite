@@ -23,6 +23,11 @@
  *   所以 `write` / `edit` 是 `never`：它们只在 `ask-all` 档被问，属于"档位带出来"的确认，
  *   不是这个工具自己的下限。断言 `{needsApproval !== "never"} === DEFAULT_CRITICAL_TOOLS`。
  * - `readOnly` / `sideEffectScope` / `riskLevel` / `concurrentSafe` 目前只供人读与后续批次使用。
+ *
+ * **2026-11-30 运行时覆盖层**（本地 MCP 加载）：MCP 工具名在启动装配时才确定，不可能预先
+ * 写进静态表。`registerRuntimeToolCapabilities()` 把这一批工具的能力声明放进进程内覆盖层，
+ * `capabilityOf()` **先查静态表、再查覆盖层**——静态表逐项不动，`tool-capability.test.ts`
+ * 的双向等值断言继续成立；MCP 工具只活在覆盖层里，重开 Harness 时由 `loadMcpTools` 换一批。
  */
 
 export type SideEffectScope = "none" | "memory" | "workspace" | "process" | "external";
@@ -163,12 +168,23 @@ export const TOOL_CAPABILITIES: Record<string, ToolCapability> = {
 		concurrentSafe: true,
 		notes: "按需取技能手册正文，纯读。",
 	},
+	// 会话考古（2026-12-01 补声明）：跨会话检索 transcript，只读；
+	// 之前漏登记，被兜底当 destructive + critical（doc 里登记过的代码债），补上后归位。
+	recall_sessions: {
+		name: "recall_sessions",
+		readOnly: true,
+		destructive: false,
+		sideEffectScope: "none",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "跨会话检索 transcript（只读，不建索引、不做向量检索）。",
+	},
 	// 低频工具索引（2026-11-16 C 段）：只改会话工具面，不进 WRITE_TOOLS。
 	tool_search: {
 		name: "tool_search",
 		readOnly: true,
-		destructive: false,
-		sideEffectScope: "none",
+		destructive: false,		sideEffectScope: "none",
 		riskLevel: "low",
 		needsApproval: "never",
 		concurrentSafe: true,
@@ -215,6 +231,18 @@ export const TOOL_CAPABILITIES: Record<string, ToolCapability> = {
 		needsApproval: "critical",
 		concurrentSafe: true,
 		notes: "自建常驻自主轮；与 partner_manage 同档，第一次要人点头。",
+	},
+	// 2026-11-30 执事自开新线：新建一条 side 会话 + 链接行（落库），所以是 destructive；
+	// 与 group_manage 同档（不烧 token、不起自主轮），建完不写任何话，不需要审批。
+	partner_self_session: {
+		name: "partner_self_session",
+		readOnly: false,
+		destructive: true,
+		sideEffectScope: "workspace",
+		riskLevel: "medium",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "给当前会话所属执事再开一条 side 会话线；会话选择器可见，不自动写话。",
 	},
 	// ── 搜索 / 递话 ───────────────────────────────────────
 	web_search: {
@@ -298,10 +326,329 @@ export const TOOL_CAPABILITIES: Record<string, ToolCapability> = {
 		concurrentSafe: false,
 		notes: "提醒沉淀建议落盘：写建议快照；记忆库不动，采纳由人在记忆页决定。",
 	},
+
+	// ── 查询类直注册工具（2026-12-01 批次 1）─────────────
+	// 全部只读：不改盘、不起进程、不派活；只进只读档放行，不进 WRITE_TOOLS。
+	session_list: {
+		name: "session_list",
+		readOnly: true,
+		destructive: false,
+		sideEffectScope: "none",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "列最近会话（不含归档 / 任务专线）；纯读。",
+	},
+	session_read: {
+		name: "session_read",
+		readOnly: true,
+		destructive: false,
+		sideEffectScope: "none",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "按 conversationId 读会话正文；纯读。",
+	},
+	project_list: {
+		name: "project_list",
+		readOnly: true,
+		destructive: false,
+		sideEffectScope: "none",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "列项目与全部文件夹；纯读。",
+	},
+	task_list: {
+		name: "task_list",
+		readOnly: true,
+		destructive: false,
+		sideEffectScope: "none",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "列派活任务单（读各领域 runs 目录的 sqlite + ticket.json）；纯读。",
+	},
+	task_get: {
+		name: "task_get",
+		readOnly: true,
+		destructive: false,
+		sideEffectScope: "none",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "按单号读任务详情；纯读。",
+	},
+	reminder_list: {
+		name: "reminder_list",
+		readOnly: true,
+		destructive: false,
+		sideEffectScope: "none",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "列定时任务 / 提醒；纯读。",
+	},
+	memory_list: {
+		name: "memory_list",
+		readOnly: true,
+		destructive: false,
+		sideEffectScope: "memory",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "列当前记忆范围（全局 + 当前会话）的条目；纯读，不改权重。",
+	},
+	memory_get: {
+		name: "memory_get",
+		readOnly: true,
+		destructive: false,
+		sideEffectScope: "memory",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "按 id 读一条记忆的完整正文；只读当前会话可见范围。",
+	},
+	context_usage: {
+		name: "context_usage",
+		readOnly: true,
+		destructive: false,
+		sideEffectScope: "none",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "看当前会话 token 占用与来源占比；纯读。",
+	},
+	usage_summary: {
+		name: "usage_summary",
+		readOnly: true,
+		destructive: false,
+		sideEffectScope: "none",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "看累计 token 用量；纯读。",
+	},
+	bgjob_list: {
+		name: "bgjob_list",
+		readOnly: true,
+		destructive: false,
+		sideEffectScope: "none",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "列当前会话后台任务；纯读。",
+	},
+	bgjob_log: {
+		name: "bgjob_log",
+		readOnly: true,
+		destructive: false,
+		sideEffectScope: "none",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "读后台任务日志尾部；纯读。",
+	},
+
+	// ── 文件检索（2026-12-01）：只读，路径限工作区根 ──────
+	ls: {
+		name: "ls",
+		readOnly: true,
+		destructive: false,
+		sideEffectScope: "none",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "列目录；只读、限工作区根。",
+	},
+	glob: {
+		name: "glob",
+		readOnly: true,
+		destructive: false,
+		sideEffectScope: "none",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "按通配符找文件；只读、限工作区根。",
+	},
+	grep: {
+		name: "grep",
+		readOnly: true,
+		destructive: false,
+		sideEffectScope: "none",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "按正则搜文件内容；只读、限工作区根、跳过二进制与超大文件。",
+	},
+
+	// ── 人设读写（2026-12-01）：写类只开 SOUL / 契约 / 纪律 / 关于我 ──
+	persona_read: {
+		name: "persona_read",
+		readOnly: true,
+		destructive: false,
+		sideEffectScope: "none",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "读目标人的 SOUL / 契约 / 纪律 / 全局关于我；纯读。",
+	},
+	persona_edit: {
+		name: "persona_edit",
+		readOnly: false,
+		destructive: true,
+		sideEffectScope: "external",
+		riskLevel: "high",
+		needsApproval: "critical",
+		concurrentSafe: false,
+		notes: "写目标人的 SOUL / 契约 / 纪律；改的是每轮都生效的人设文本，必须审批。",
+	},
+	user_profile_write: {
+		name: "user_profile_write",
+		readOnly: false,
+		destructive: true,
+		sideEffectScope: "external",
+		riskLevel: "high",
+		needsApproval: "critical",
+		concurrentSafe: false,
+		notes: "写全局「关于我」；影响所有 Agent，必须审批。",
+	},
+
+	// ── 维护类（2026-12-01）──────────────────────────────
+	memory_delete: {
+		name: "memory_delete",
+		readOnly: false,
+		destructive: true,
+		sideEffectScope: "memory",
+		riskLevel: "high",
+		needsApproval: "critical",
+		concurrentSafe: false,
+		notes: "硬删一条记忆；不可恢复，必须审批。",
+	},
+	memory_supersede: {
+		name: "memory_supersede",
+		readOnly: false,
+		destructive: true,
+		sideEffectScope: "memory",
+		riskLevel: "high",
+		needsApproval: "critical",
+		concurrentSafe: false,
+		notes: "把一条记忆标为过时；原条目退出默认召回，按不可逆写对待。",
+	},
+	context_compact: {
+		name: "context_compact",
+		readOnly: false,
+		destructive: false,
+		sideEffectScope: "workspace",
+		riskLevel: "medium",
+		needsApproval: "critical",
+		concurrentSafe: false,
+		notes: "手动压缩当前会话；会调模型、丢细节，必须审批，但不写文件 / 不起进程。",
+	},
+
+	// ── 控制类（2026-12-01）──────────────────────────────
+	session_update: {
+		name: "session_update",
+		readOnly: false,
+		destructive: false,
+		sideEffectScope: "workspace",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: false,
+		notes: "会话改名 / 归档 / 恢复；改 chat-meta，可逆、不写文件。",
+	},
+	task_control: {
+		name: "task_control",
+		readOnly: false,
+		destructive: true,
+		sideEffectScope: "process",
+		riskLevel: "high",
+		needsApproval: "critical",
+		concurrentSafe: false,
+		notes: "取消 / 重试 / 给任务单插话；会烧 token、改执行方向，必须审批。",
+	},
+	reminder_update: {
+		name: "reminder_update",
+		readOnly: false,
+		destructive: false,
+		sideEffectScope: "memory",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: false,
+		notes: "改提醒内容 / 时间 / 重复规则 / 开关；与 set_reminder 同档。",
+	},
+	reminder_delete: {
+		name: "reminder_delete",
+		readOnly: false,
+		destructive: false,
+		sideEffectScope: "memory",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: false,
+		notes: "取消一条提醒；与 set_reminder 可撤销同档。",
+	},
+	reminder_run_now: {
+		name: "reminder_run_now",
+		readOnly: false,
+		destructive: false,
+		sideEffectScope: "memory",
+		riskLevel: "high",
+		needsApproval: "critical",
+		concurrentSafe: false,
+		notes: "立即跑一次提醒；会起一轮模型花钱，必须审批。",
+	},
+	bgjob_kill: {
+		name: "bgjob_kill",
+		readOnly: false,
+		destructive: true,
+		sideEffectScope: "process",
+		riskLevel: "high",
+		needsApproval: "critical",
+		concurrentSafe: false,
+		notes: "杀当前会话的后台任务进程；不可撤销，必须审批。",
+	},
+	project_update: {
+		name: "project_update",
+		readOnly: false,
+		destructive: false,
+		sideEffectScope: "workspace",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: false,
+		notes: "项目改名 / 归档 / 文件夹增删提升；只改登记表，可逆。",
+	},
 };
 
+/**
+ * 运行时覆盖层（2026-11-30 本地 MCP）：启动装配时才知道名字的工具。
+ *
+ * 只读 / 只读档拦截 / 审批 / 无人值守 / 按人关闭都通过 `capabilityOf()` 读到这里，
+ * 所以 MCP 工具不需要另开一套判定。静态表优先：同名时以静态声明为准，覆盖层不能
+ * 改写内置工具的口径。
+ */
+const runtimeCapabilities = new Map<string, ToolCapability>();
+
+/** 整批替换覆盖层（`loadMcpTools` 每次重开 Harness 调用一次）。 */
+export function registerRuntimeToolCapabilities(
+	input: ReadonlyMap<string, ToolCapability> | Record<string, ToolCapability>,
+): void {
+	runtimeCapabilities.clear();
+	const entries = input instanceof Map ? [...input.entries()] : Object.entries(input);
+	for (const [name, capability] of entries) runtimeCapabilities.set(name, capability);
+}
+
+/** 清空覆盖层（`MCP_ENABLED=false` / 空配置 / 重开 Harness 前）。 */
+export function clearRuntimeToolCapabilities(): void {
+	runtimeCapabilities.clear();
+}
+
+/** 覆盖层里的工具名（测试与诊断用；不参与判定）。 */
+export function runtimeToolCapabilityNames(): string[] {
+	return [...runtimeCapabilities.keys()].sort();
+}
+
 export function capabilityOf(name: string): ToolCapability | undefined {
-	return TOOL_CAPABILITIES[name];
+	return TOOL_CAPABILITIES[name] ?? runtimeCapabilities.get(name);
 }
 
 /** 声明表里的工具名（测试与后续批次用；不参与运行时判定）。 */

@@ -42,6 +42,9 @@ const REGISTERED_ORDER = [
 	"partner_manage",
 	"group_manage",
 	"routine_manage",
+	// partner_self_session（2026-11-30 执事自开新线）：插在同类管理工具 routine_manage
+	// 之后、web_search 之前；条件注册（装配层传 partnerSelfSession 才上架）。
+	"partner_self_session",
 	"web_search",
 	// tool_search（2026-11-16 工具裁剪 C 段新增，2026-11-17 补钉清单）：deferred 工具按需
 	// 加载的搜索入口，注册在末位——不动既有顺序，既有前缀不受影响；新工具本身换前缀
@@ -51,6 +54,37 @@ const REGISTERED_ORDER = [
 	// 前缀资产变动由验收方在 docs/变更记录/ 交代（描述原文见 reminder-advice.ts 的
 	// SAVE_REMINDER_ADVICE_DESCRIPTION）。
 	"save_reminder_advice",
+	// 查询类直注册工具（2026-12-01 批次 1）：插在 tool_search 之前、save_reminder_advice
+	// 之后；无条件注册，所以全开 / 最小装配都出现在同一个位置。新增这七件会改变前缀，
+	// 已在 docs/变更记录/2026-12-01-查询类直注册工具.md 交代。
+	"session_list",
+	"session_read",
+	"project_list",
+	"task_list",
+	"task_get",
+	"reminder_list",
+	"memory_list",
+	"memory_get",
+	"context_usage",
+	"usage_summary",
+	"bgjob_list",
+	"bgjob_log",
+	"ls",
+	"glob",
+	"grep",
+	"session_update",
+	"task_control",
+	"reminder_update",
+	"reminder_delete",
+	"reminder_run_now",
+	"bgjob_kill",
+	"project_update",
+	"memory_delete",
+	"memory_supersede",
+	"context_compact",
+	"persona_read",
+	"persona_edit",
+	"user_profile_write",
 	"tool_search",
 ];
 
@@ -91,6 +125,8 @@ function fullTools() {
 		partners: true,
 		groups: true,
 		routineSelfService: true,
+		// 2026-11-30 执事自开新线：条件注册，桩只为把顺序快照覆盖进来。
+		partnerSelfSession: async () => ({ conversationId: "partner-x-side-stub" }),
 		search: SEARCH,
 	});
 }
@@ -106,10 +142,11 @@ test("记忆工具面恒为 2 个（recall / remember）；旧 persona 工具不
 	assert.ok(minimal.includes("recall"), "基线必须有 recall");
 	assert.ok(minimal.includes("remember"), "基线必须有 remember");
 	assert.ok(!minimal.includes("persona_recall"), "persona_recall 已退役");
-	assert.ok(!minimal.includes("persona_write"), "persona_write 已退役");
+	assert.ok(!minimal.includes("persona_write"), "旧 persona_write（记忆库写入）已退役");
 	const full = fullTools().map((tool) => tool.name);
 	assert.ok(!full.includes("persona_recall"), "全开装配也不得注册 persona_recall");
-	assert.ok(!full.includes("persona_write"), "全开装配也不得注册 persona_write");
+	assert.ok(!full.includes("persona_write"), "全开装配也不得注册旧 persona_write");
+	assert.ok(full.includes("persona_edit"), "新人设编辑工具 persona_edit 应在架上");
 });
 
 test("快照没有重名（重名等于同一个工具被注册两次，前缀也会变）", () => {

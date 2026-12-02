@@ -47,6 +47,9 @@ import { TOOL_CAPABILITIES, capabilityOf, type ToolCapability } from "./tool-cap
 // 与 partner_manage 同档（会改"谁跟谁在一起"的关系，不是只读）。
 // routine_manage（2026-11-08 刀二 E4）：执事给自己建 / 停 / 删例行规则 = 新建常驻
 // 自主轮，同样进闸门；`ROUTINE_SELF_SERVICE=false` 时整个工具不上架（一行回滚）。
+// partner_self_session（2026-11-30）：执事给自己开一条 side 会话线 = 新建会话行 + 链接行，
+// 与 group_manage / partner_skill_write 同类状态变更，只读档同样拦；
+// `PARTNER_SELF_SESSION_ENABLED=false` 时整个工具不上架（一行回滚）。
 export const WRITE_TOOLS = new Set([
 	"write",
 	"edit",
@@ -58,11 +61,38 @@ export const WRITE_TOOLS = new Set([
 	"partner_manage",
 	"group_manage",
 	"routine_manage",
+	"partner_self_session",
+	// 2026-12-01 系统工具面扩展：人设写 / 记忆删改 / 任务控制 / 后台任务 kill。
+	"persona_edit",
+	"user_profile_write",
+	"memory_delete",
+	"memory_supersede",
+	"task_control",
+	"bgjob_kill",
 ]);
 
 export interface ApprovalPolicy {
 	/** 审批档：全问 / 只问高危 / 全不问 */
 	approvalLevel: ApprovalLevel;
+}
+
+/**
+ * 这个工具是否按"不可撤销写"对待（2026-11-30 本地 MCP）。
+ *
+ * 静态工具仍由 `WRITE_TOOLS` 兜底；MCP 工具的 `destructive` 只存在于运行时覆盖层，
+ * 不在 `WRITE_TOOLS` 里（`WRITE_TOOLS` 刻意不扩，静态表的双向等值断言才不会漂）。
+ * **未登记的 `mcp__` 名字按写类兜底**：覆盖层意外缺失时宁可多拦，不能与审批侧
+ * "未登记 = destructive + critical" 出现口径差。
+ * 只读档 / 在工作区内修改档都读这一条，保证"能力边界"与"审批"看到同一份事实。
+ */
+export function isDestructiveTool(name: string): boolean {
+	if (WRITE_TOOLS.has(name)) return true;
+	const capability = capabilityOf(name);
+	if (capability) return capability.destructive === true;
+	// fail-closed：带 mcp__ 前缀却没在运行时覆盖层登记（覆盖层意外缺失 / 装配中途），
+	// 一律按写类拦。审批侧对未登记工具本来就是 destructive + critical 兜底，
+	// 能力边界与审批必须同一口径——宁可多拦一次，也不能让只读档放行。
+	return name.startsWith("mcp__");
 }
 
 /** 审批三档（2026-11-08 扫尾批 10-C，用户拍板） */
@@ -84,6 +114,15 @@ export const DEFAULT_CRITICAL_TOOLS = [
 	"partner_manage",
 	"send_to_agent",
 	"routine_manage",
+	// 2026-12-01 系统工具面扩展：写人设 / 删改记忆 / 控制任务 / 杀后台 / 立即跑提醒 / 压缩上下文。
+	"persona_edit",
+	"user_profile_write",
+	"memory_delete",
+	"memory_supersede",
+	"task_control",
+	"bgjob_kill",
+	"reminder_run_now",
+	"context_compact",
 ] as const;
 
 /**

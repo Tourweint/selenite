@@ -411,7 +411,12 @@ test("memoryLight 接线：总开关开时 policy 预算传给轻召回 spawn；
 	assert.ok(elapsed < 2_000, `不应回落到 legacy 8000ms（实际 ${elapsed}ms）`);
 
 	// 总开关关：同一份 policy 文件也不读，仍用 legacy lightMs。
-	const offEnv: NodeJS.ProcessEnv = { ...CONFIGURED_ENV, TOOL_POLICY_PATH: policyPath };
+	// 2026-12-01 起插件清单的 defaultValue 是 true，必须显式写 false。
+	const offEnv: NodeJS.ProcessEnv = {
+		...CONFIGURED_ENV,
+		TOOL_POLICY_PATH: policyPath,
+		TOOL_TIMEOUT_POLICY: "false",
+	};
 	assert.equal(memoryLightTimeoutMs(8_000, offEnv), 8_000, "master 关 = 旧 lightMs（逐字节旧行为）");
 	// 总开关开但 policy 没有该条目：回落 legacy。
 	const emptyPath = join(policyDir, "tool-policy-empty.json");

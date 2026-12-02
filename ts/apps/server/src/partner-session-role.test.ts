@@ -8,6 +8,7 @@ import { test } from "node:test";
 import {
 	parsePartnerExternalId,
 	partnerContinuePlan,
+	sessionArchivable,
 	sideSessionsEnabled,
 } from "./partner-session-role.ts";
 import { dispatchOwnerOf } from "./task-chat-owner.ts";
@@ -55,6 +56,26 @@ test("sideSessionsEnabled：缺省开，显式 false 关，父开关关也关", 
 	// 父子门：COMPANIONS_ENABLED 关时本开关也视为关
 	assert.equal(
 		sideSessionsEnabled({ COMPANIONS_ENABLED: "false" } as NodeJS.ProcessEnv),
+		false,
+	);
+});
+
+test("sessionArchivable：canonical / 主对话不可归档，其余可；无主对话全可", () => {
+	assert.equal(
+		sessionArchivable({ conversationId: "partner-a", role: "canonical" }, "partner-a"),
+		false,
+	);
+	assert.equal(
+		sessionArchivable({ conversationId: "partner-a-side-1a2b3c4d", role: "side" }, "partner-a"),
+		true,
+	);
+	assert.equal(sessionArchivable({ conversationId: "chief-1", role: "chief" }, "chief-1"), false);
+	assert.equal(sessionArchivable({ conversationId: "chief-2", role: "chief" }, "chief-1"), true);
+	// 没有主对话（例如总管只剩分支副本）：全部可归档
+	assert.equal(sessionArchivable({ conversationId: "chief-2", role: "chief" }), true);
+	// 防御：canonical 即使不在 mainId 上也不可归档
+	assert.equal(
+		sessionArchivable({ conversationId: "partner-a", role: "canonical" }, "other"),
 		false,
 	);
 });
