@@ -26,8 +26,9 @@ import { closeRailCards } from "./rail-card.js";
 import { currentRoute, currentTicketId, go, groupRouteId } from "./route.js";
 import { closeChatSettings, csResolveTarget } from "./settings-drawer.js";
 import { closeMenu, toggleSidebar } from "./shell.js";
-import { refreshSkillSuggest } from "./skill-picker.js";
+import { closeSkillSuggest, refreshSkillSuggest } from "./skill-picker.js";
 import { closeSkillSelects } from "./skills-list.js";
+import { findSlashCommand, runSlashCommand } from "./slash-commands.js";
 import { state } from "./state.js";
 import { isTaskConversation } from "./task-thread.js";
 import { KEY_SEND } from "./theme.js";
@@ -107,8 +108,9 @@ function togglePlusMenu() {
   openPopover(el.composerPlusMenu, el.composerAdd);
 }
 
-/** 新建目标（抄 cindy：+ → 新建目标，输入框里已有的文字作默认目标）。 */
-async function openGoalDialog() {
+/** 新建目标（抄 cindy：+ → 新建目标，输入框里已有的文字作默认目标）。
+ *  initialGoal 由 /goal 命令传入；不传时仍读输入框（原行为）。 */
+async function openGoalDialog(initialGoal) {
   const target = csResolveTarget();
   if (!target) {
     toast("普通助手会话没有目标位，到总管或执事会话里设");
@@ -129,7 +131,7 @@ async function openGoalDialog() {
   } catch {
     // 读不到就按空目标打开；保存仍走同一个 PATCH
   }
-  const draft = el.input.value.trim();
+  const draft = typeof initialGoal === "string" ? initialGoal.trim() : el.input.value.trim();
   const owner =
     state.partners.find((item) => item.id === target)?.name ||
     (target === "chief" ? "总管" : "这个执事");
@@ -413,17 +415,21 @@ el.composer.addEventListener("submit", (event) => {
   const images = state.pendingImages.slice();
   const files = state.pendingFiles.slice();
   if (!text && !images.length && !files.length) return;
-  // 手动压缩斜杠命令（扫尾批 1 B1）：只认 /compact 一个，刻意不做通用命令系统。
-  // 命中后不作为消息发送、不进历史；剩余文字当作 instructions，wait=1 等结果。
-  const compactMatch = /^\/compact\b/i.exec(text);
-  if (compactMatch) {
+  // 斜杠命令（2026-12-01 从「只认 /compact」升级为注册表）：名字在 slash-commands.js 里
+  // 才当命令，不进消息、不进历史；其余文字原样当参数（/compact [说明]、/init [说明]…）。
+  // 名字不在表里的（含技能斜杠）照常当普通消息发——服务端会把技能手册注入那一轮。
+  const commandMatch = /^\/([a-z][a-z0-9-_]*)(?:\s+([\s\S]*))?$/i.exec(text);
+  if (commandMatch && findSlashCommand(commandMatch[1])) {
     if (images.length || files.length) {
-      toast("压缩命令不能带附件");
+      toast("命令不能带附件");
       return;
     }
     el.input.value = "";
+    // 鼠标点发送时面板可能还开着（键盘回车会先被面板截走做补全）：清输入不会触发 input，
+    // 这里显式收掉，免得命令跑完了屏上还挂着一张旧候选单。
+    closeSkillSuggest();
     resize();
-    void runCompactCommand(text.slice(compactMatch[0].length).trim());
+    void runSlashCommand(commandMatch[1].toLowerCase(), commandMatch[2] || "");
     return;
   }
   // 忙时投递（2026-11-07 消息即引导；2026-11-19 插话统一改缺省）：
@@ -455,33 +461,6 @@ el.composer.addEventListener("submit", (event) => {
   clearPendingAttachments();
   void send(text, images, files);
 });
-
-/** /compact（扫尾批 1 B1）：调手动压缩端点，等结果后用气泡（toast）提示。 */
-async function runCompactCommand(instructions) {
-  const conversationId = state.conversationId;
-  if (!conversationId) {
-    toast("先打开一条对话再压缩上下文");
-    return;
-  }
-  try {
-    const response = await request(
-      `/api/v1/agent/chat/${encodeURIComponent(conversationId)}/compact?wait=1`,
-      { method: "POST", body: JSON.stringify({ instructions: instructions || undefined }) },
-    );
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      toast(
-        data?.reason === "llm_not_configured"
-          ? "还没配置模型，压缩不可用"
-          : data?.message || `压缩没成功：HTTP ${response.status}`,
-      );
-      return;
-    }
-    toast(data.waited === false ? "压缩已受理，仍在进行中" : "上下文已压缩");
-  } catch (error) {
-    if (error.message !== "forbidden") toast(`压缩没成功：${error.message}`);
-  }
-}
 
 el.input.addEventListener("input", () => {
   resize();
@@ -607,4 +586,4 @@ el.thread.addEventListener("click", async (event) => {
   }, 1500);
 });
 
-export { PLUS_ICONS, closePlusMenu, loadCapabilities, openGoalDialog, plusMenuItem, renderPlusMenu, resize, runCompactCommand, steerNextSubmit, stopStreaming, togglePlusMenu };
+export { PLUS_ICONS, closePlusMenu, loadCapabilities, openGoalDialog, plusMenuItem, renderPlusMenu, resize, steerNextSubmit, stopStreaming, togglePlusMenu };
