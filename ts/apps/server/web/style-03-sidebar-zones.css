@@ -227,48 +227,23 @@
 .proj-row.is-workspace { cursor: pointer; }
 .proj-row.is-workspace .proj-ico { color: var(--accent); }
 
-/* 项目行（2026-11-13 项目容器）：点行 = 选中（决定下一个新对话），▾ 展开文件夹清单。 */
+/* 项目行（2026-11-13 项目容器）：点行 = 选中（决定下一个新对话）；文件夹清单走右键菜单（2026-11-30）。 */
 .proj-row.is-project { position: relative; cursor: grab; }
 
-/* 拖动排序（2026-11-29）：拖起来的那行淡一档并浮起来，其余行跟着让位
-   （节点直接挪，不做 FLIP 动画）。拖动中关掉行 hover 底色——拖过谁谁亮，像选中。 */
-.proj-row.is-project.is-dragging { cursor: grabbing; opacity: .55; background: var(--card-high); }
-.roster.is-sorting .proj-row:hover { background: none; }
+/* 拖动排序（2026-11-29 建，2026-11-30 改）：拖起来的原行留成落点槽，另起一张影子跟手；
+   其余行让位由 drag-sort.js 的 FLIP 滑过去。拖动中关掉行 hover 底色——拖过谁谁亮，像选中。
+   落点槽用 ::after 画：行的 hover / 选中底色多套规则，直接改 background 打不过，盖在上面最稳。 */
+.is-sorting .is-dragging { position: relative; cursor: grabbing; }
+.is-sorting .is-dragging > * { opacity: 0; }
+.is-sorting .is-dragging::after {
+  content: ""; position: absolute; inset: 0;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.roster.is-sorting .proj-row:not(.is-dragging):hover { background: none; }
 body.is-drag-sorting { user-select: none; }
 /* 项目行右侧的文件夹数量徽标已退役（2026-11-27）：数字没有信息量，还会挤动选中框动画。 */
-
-/* 文件夹浮卡挂在 body 上（侧栏 .side-sec-clip 的 overflow:hidden 会把它裁掉），
-   坐标由 toggleProjectFlyout 按行实测写入，所以这里只要 fixed + 视觉。 */
-.proj-flyout {
-  position: fixed; z-index: 60;
-  display: block;
-  padding: 8px;
-  border: 1px solid var(--composer-border); border-radius: var(--r-sm);
-  background: var(--surface); box-shadow: var(--shadow-menu);
-}
-.proj-fly-head { padding: 0 4px 6px; font-size: 11px; color: var(--text-3); }
-.proj-fly-row { padding: 5px 4px; border-radius: var(--r-sm); }
-.proj-fly-row:hover { background: var(--surface-low); }
-.proj-fly-top { display: flex; align-items: center; gap: 6px; }
-.proj-fly-label {
-  flex: 1; min-width: 0;
-  font-size: 12px; color: var(--text);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.proj-fly-acts { display: flex; gap: 2px; }
-.proj-fly-acts .proj-act { opacity: .7; }
-/* 主文件夹小圆点（浮卡里用；设置页的文件夹行 2026-11-14 换成左侧 3px 竖条） */
-.proj-root-dot {
-  flex: none; width: 6px; height: 6px; border-radius: 50%;
-  border: 1px solid var(--text-3); background: transparent;
-}
-.proj-fly-row.is-primary .proj-root-dot { background: var(--accent); border-color: var(--accent); }
-.proj-fly-path {
-  margin-top: 2px; padding-left: 12px;
-  font-size: 10.5px; color: var(--text-2);
-  /* 侧栏里路径只有 250 来像素：换行比省略号有用（要看得出是哪一层目录） */
-  white-space: normal; overflow-wrap: anywhere;
-}
 
 /* 执事花名册（分区外壳与分区头统一由 .side-sec 提供） */
 .roster {

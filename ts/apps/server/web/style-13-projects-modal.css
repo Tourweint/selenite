@@ -56,10 +56,9 @@
 .proj-item.is-static { cursor: default; }
 .proj-item:not(.is-static) { cursor: grab; }
 
-/* 拖动排序（2026-11-29）：与展开态侧栏同口径——拖动中的行淡一档浮起来，
-   拖动中关掉 hover 底色（拖过谁谁亮，像被选中）。 */
-.proj-item.is-dragging { cursor: grabbing; opacity: .55; background: var(--card-high); }
-.proj-pop.is-sorting .proj-item:hover { background: none; }
+/* 拖动排序（2026-11-29）：占位槽与跟手影子的样式在 style-03（两处列表共用），
+   这里只关掉非占位行的 hover 底色（拖过谁谁亮，像被选中）。 */
+.proj-pop.is-sorting .proj-item:not(.is-dragging):hover { background: none; }
 .proj-item:not(.is-static):hover:not([aria-current="true"]) { background: var(--card-high); }
 .proj-item:not(.is-static):focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
 .proj-item[aria-current="true"] {

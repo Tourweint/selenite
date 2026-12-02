@@ -12,8 +12,6 @@ import { syncChatProjectPill } from "./chat-project.js";
 import { el } from "./dom.js";
 import { makeSortable } from "./drag-sort.js";
 import { request } from "./net.js";
-import { popAnimateIn, popAnimateOut } from "./pop-anim.js";
-import { openFileBrowser } from "./project-browser.js";
 import { baseNameOf, closeProjectMenu, openAddWorkspaceModal, refreshProjectPill } from "./project-modal.js";
 import { isResearchProject, researchTagNode, toggleResearchProject } from "./research-tag.js";
 import { go } from "./route.js";
@@ -103,8 +101,6 @@ async function persistProjectOrder(ids) {
 function syncProjectRows(items) {
   const box = el.projList;
   if (!box) return;
-  // 列表要重建，挂在 body 上的文件夹浮卡先收掉（它不属于新列表）
-  closeProjectFlyout();
   box.replaceChildren();
   const switcher = state.switcher;
   const hasWorkspace = Boolean(switcher.workspace);
@@ -193,8 +189,8 @@ function syncProjectRows(items) {
   // 侧栏不再有常驻小字（2026-11-06 曾压成一行小字，仍天天占位）。
 }
 
-/** 侧栏一行项目（2026-11-13 项目容器）：点行 = 选中（决定下一个新对话落在哪），
- *  ▾ 展开文件夹清单，＋ 直接在这个项目里新开。行内动作一律是图标按钮。 */
+/** 侧栏一行项目（2026-11-13 项目容器）：点行 = 选中（决定下一个新对话落在哪）；
+ *  文件夹清单走右键菜单（2026-11-30，行尾 ▾ 与浮卡退役）。 */
 function projectRowNode(project, current) {
   const row = document.createElement("div");
   row.className = "side-item proj-row is-project" + (current ? " is-current" : "");
@@ -220,147 +216,53 @@ function projectRowNode(project, current) {
     row.append(tag);
   }
 
-  // 文件夹清单先备好（挂 body，见 toggleProjectFlyout 的说明）
-  const fly = project.roots?.length ? projectFlyout(project) : null;
-
-  const caret = projActionButton("caret", "文件夹清单", "列出这个项目的全部文件夹", () => {
-    if (!fly) return;
-    toggleProjectFlyout(row, caret, fly);
-  });
-  caret.setAttribute("aria-expanded", "false");
-  // 2026-11-16：行尾不再有「新开对话」——普通对话跟随「当前项目」，要换项目先点行选中、
-  // 再到「对话」分区新建；项目行只负责「看」（文件 / 任务 / 历史）。
-  row.append(caret);
+  // 2026-11-16：行尾没有「新开对话」——普通对话跟随「当前项目」，要换项目先点行选中、
+  // 再到「对话」分区新建。
 
   const select = () => void selectProject(project.id);
-  row.addEventListener("click", (event) => {
-    if (event.target.closest(".proj-act")) return;
-    select();
-  });
+  row.addEventListener("click", select);
   row.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" && event.key !== " ") return;
     if (event.target !== row) return;
     event.preventDefault();
     select();
   });
-  // 右键（2026-11-16）：查看 / 去设置页管理。新建对话的入口已退役。
+  // 右键（2026-11-16 建，2026-11-30 收编文件夹清单）：主文件夹一行、其余文件夹各一行，
+  // 都在资源管理器里打开；「项目设置」进设置页管增删。
   row.addEventListener("contextmenu", (event) => {
     if (!inShell()) return;
     event.preventDefault();
-    openMenuAt(
-      event.clientX,
-      event.clientY,
-      [
-        // 2026-11-20：三项都去掉解释行，也不留分隔条（菜单只有三项，隔开会显得断档）。
-        { label: "查看此项目", disabled: current, run: select },
-        {
-          label: isResearchProject(project.id) ? "取消「研究」标记" : "标记为研究项目",
-          run: () => {
-            toggleResearchProject(project.id);
-            syncProjectRows(state.switcher.items || []);
-          },
-        },
-        { label: "项目设置", run: () => go("settings", "projects") },
-      ],
-      project.name,
+    const extras = (Array.isArray(project.roots) ? project.roots : []).filter(
+      (root) => root.role !== "primary",
     );
+    const items = [
+      {
+        label: "在资源管理器中打开",
+        disabled: project.missing === true,
+        run: () => void openExplorerInOs(project.id),
+      },
+    ];
+    if (extras.length) {
+      items.push({ separator: true });
+      for (const root of extras) {
+        items.push({
+          label: `打开「${root.label || "未命名文件夹"}」`,
+          disabled: root.exists === false,
+          run: () => void openExplorerInOs(project.id, root.id),
+        });
+      }
+    }
+    items.push({ separator: true }, { label: "项目设置", run: () => go("settings", "projects") });
+    items.push({
+      label: isResearchProject(project.id) ? "取消「研究」标记" : "标记为研究项目",
+      run: () => {
+        toggleResearchProject(project.id);
+        syncProjectRows(state.switcher.items || []);
+      },
+    });
+    openMenuAt(event.clientX, event.clientY, items, project.name);
   });
   return row;
-}
-
-/**
- * 文件夹清单浮卡（2026-11-13）。
- *
- * 挂 document.body + position:fixed：侧栏每个分区都被 `.side-sec-clip`
- * 的 overflow:hidden 裁着（那是折叠动画必需的），浮卡留在行内会被整块裁掉。
- * 点外面 / Esc / 滚动 / 窗口尺寸变化都关，同一时刻只开一张。
- */
-let projectFlyoutState = null;
-
-function closeProjectFlyout() {
-  const open = projectFlyoutState;
-  if (!open) return;
-  projectFlyoutState = null;
-  open.row.classList.remove("is-open");
-  open.caret.setAttribute("aria-expanded", "false");
-  document.removeEventListener("pointerdown", open.onDown, true);
-  document.removeEventListener("keydown", open.onKey, true);
-  window.removeEventListener("scroll", closeProjectFlyout, true);
-  window.removeEventListener("resize", closeProjectFlyout);
-  if (!open.node.isConnected) return;
-  // 收起动画跑完再拔节点（2026-11-25，pop-anim.js）
-  popAnimateOut(open.node).then(() => open.node.remove());
-}
-
-function toggleProjectFlyout(row, caret, node) {
-  if (projectFlyoutState?.row === row) {
-    closeProjectFlyout();
-    return;
-  }
-  closeProjectFlyout();
-  document.body.append(node);
-  const rect = row.getBoundingClientRect();
-  node.style.left = `${Math.round(Math.max(8, rect.left))}px`;
-  node.style.top = `${Math.round(rect.bottom + 6)}px`;
-  node.style.width = `${Math.round(Math.max(300, rect.width))}px`;
-  row.classList.add("is-open");
-  caret.setAttribute("aria-expanded", "true");
-  // 入场（2026-11-25）：append + 定位都完成后再跑，动画只动 opacity/transform
-  popAnimateIn(node);
-  const onDown = (event) => {
-    if (!node.contains(event.target)) closeProjectFlyout();
-  };
-  const onKey = (event) => {
-    if (event.key === "Escape") closeProjectFlyout();
-  };
-  document.addEventListener("pointerdown", onDown, true);
-  document.addEventListener("keydown", onKey, true);
-  window.addEventListener("scroll", closeProjectFlyout, true);
-  window.addEventListener("resize", closeProjectFlyout);
-  projectFlyoutState = { row, caret, node, onDown, onKey };
-}
-
-/** 文件夹清单浮卡：每行「主/附 · 名字 · 路径」，右侧两个按钮直达浏览 / 资源管理器。 */
-function projectFlyout(project) {
-  const fly = document.createElement("div");
-  fly.className = "proj-flyout";
-  fly.addEventListener("click", (event) => event.stopPropagation());
-
-  const head = document.createElement("div");
-  head.className = "proj-fly-head";
-  head.textContent = `${project.roots.length} 个文件夹`;
-  fly.append(head);
-
-  for (const root of project.roots) {
-    const line = document.createElement("div");
-    line.className = "proj-fly-row" + (root.role === "primary" ? " is-primary" : "");
-    const top = document.createElement("div");
-    top.className = "proj-fly-top";
-    const dot = document.createElement("span");
-    dot.className = "proj-root-dot";
-    dot.setAttribute("aria-hidden", "true");
-    const label = document.createElement("span");
-    label.className = "proj-fly-label";
-    label.textContent = root.label + (root.role === "primary" ? " · 主" : "");
-    const acts = document.createElement("span");
-    acts.className = "proj-fly-acts";
-    acts.append(
-      projActionButton("browse", "浏览文件", `在界面里看「${root.label}」`, () =>
-        openFileBrowser(`${project.name} / ${root.label}`, "", root.label, project.id, root.id),
-      ),
-      projActionButton("explorer", "在资源管理器中打开", `在资源管理器里打开「${root.label}」`, () =>
-        openExplorerInOs(project.id, root.id),
-      ),
-    );
-    top.append(dot, label, acts);
-    const path = document.createElement("div");
-    path.className = "proj-fly-path is-mono";
-    path.textContent = root.path;
-    path.title = root.path;
-    line.append(top, path);
-    fly.append(line);
-  }
-  return fly;
 }
 
 /**
@@ -426,7 +328,6 @@ const PROJECT_ICONS = {
     '<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="m14 13 2 2-2 2"/><path d="M8 15h4"/>',
   browse:
     '<path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/>',
-  caret: '<path d="m6 9 6 6 6-6"/>',
 };
 
 function projectIcon(kind) {
@@ -466,8 +367,6 @@ function projActionButton(icon, label, tip, onClick) {
   svg.setAttribute("stroke-linejoin", "round");
   // 只写入本文件里的常量图元，不拼接任何用户数据
   svg.innerHTML = PROJECT_ICONS[icon] || "";
-  // caret 开的是文件夹清单浮卡（aria-expanded 已同步）：挂 .chev-ud，开合翻 180°（style-27）
-  if (icon === "caret") svg.classList.add("chev-ud");
   slot.append(svg);
   button.append(slot);
   button.addEventListener("click", (event) => {
@@ -513,4 +412,4 @@ const SERVICE_TOO_OLD_HINT = "服务还是旧版本（没有文件/资源管理�
  *  （2026-11-12 多根：项目可以在工作区外，不再用工作区相对路径套）。
  */
 
-export { PROJECT_ICONS, PROJECT_UNAVAILABLE_HINT, SERVICE_TOO_OLD_HINT, applyProjectData, closeProjectFlyout, fetchProjectSwitchData, openExplorerInOs, persistProjectOrder, projActionButton, projectFlyout, projectFlyoutState, projectIcon, projectRowNode, selectProject, syncProjectPill, syncProjectRows, syncRailProject, toggleProjectFlyout };
+export { PROJECT_ICONS, PROJECT_UNAVAILABLE_HINT, SERVICE_TOO_OLD_HINT, applyProjectData, fetchProjectSwitchData, openExplorerInOs, persistProjectOrder, projActionButton, projectIcon, projectRowNode, selectProject, syncProjectPill, syncProjectRows, syncRailProject };
