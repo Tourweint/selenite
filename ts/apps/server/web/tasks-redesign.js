@@ -14,10 +14,10 @@ import { attr, esc } from "./markdown.js";
 import { request } from "./net.js";
 import { currentRoute, currentTicketId, go, tasksHash } from "./route.js";
 import { state } from "./state.js";
-import { conversationTickets, employeeName, groupByConversation, hideTasksState, ticketConversationId, ticketLamp, workRowsOf } from "./tasks-cards.js";
+import { conversationTickets, employeeName, groupByConversation, hideTasksState, ticketConversationId, ticketLamp, ticketText, workRowsOf } from "./tasks-cards.js";
 import { loadTickets } from "./tasks-kanban.js";
 import { TASK_BADGE_STATUSES, TASK_HITTERS, TASK_STATUS, relativeTime } from "./tasks-model.js";
-import { daySubtitle, dayTitle, renderReview, reviewStatsOf, shiftDayKey, todayKey } from "./tasks-review.js";
+import { dayKeyOf, daySubtitle, dayTitle, renderReview, reviewStatsOf, shiftDayKey, todayKey } from "./tasks-review.js";
 
 /* ── 任务中心重做 v1（2026-11-13 批 1）──────────────────────
  * 版式 = 原型 09/10/12 拍板稿：等你回话大区 + 在跑小卡 + 打手手风琴 + 今日回顾卡。
@@ -32,6 +32,9 @@ import { daySubtitle, dayTitle, renderReview, reviewStatsOf, shiftDayKey, todayK
 const TK2_NEEDS_SOFT_LIMIT = 3; // 超过 3 组收进「还有 N 条更早的」
 const TK2_BRIEF_MAX = 60; // 与 workRow 同款截断长度
 const TK2_QUOTE_MAX = 96; // 等你回话的引文比行内摘要多给一点上下文
+const TK2_HISTORY_DAYS = 7; // 「已完结」只留最近 7 天（按 updated_at，代码口径不做设置项）
+/* 「已完结」收单口径：只收终态四类；其余状态仍在上面四区里管，不在这里重复列。 */
+const TK2_HISTORY_STATUSES = new Set(["done", "failed", "aborted", "canceled"]);
 const SCHEDULER_POLL_MS = 10_000; // 调度状态最快 10s 拉一次（跟随 autoSyncTick 的 5s 心跳节流）
 
 /** 压空格 + 截断；空串原样返回，让调用方自己兜底文案 */
@@ -531,6 +534,85 @@ function recapCardHtml() {
   </a>`;
 }
 
+/* ── 「已完结」历史区（2026-11-30）─────────────────────────
+ * 缺口：2026-11-25 重做只留「等你回话 / 在跑 / 打手 / 今日回顾」四区，
+ * 已完成 / 失败 / 中止 / 作废的单不再进任何区；今日回顾又只算当天，
+ * 于是昨天的派活整页看不见（旧版「已完结」折叠区在重做时丢掉了）。
+ * 数据仍从 state.tickets 派生（零新接口），只收最近 TK2_HISTORY_DAYS 天，
+ * 按天倒序分组；没有符合的单时整区不渲染（不显示「暂无」）。
+ * 本区不改四区的任何行为、计数与排序。 */
+
+/** 已完结口径的单，最近 7 天，最近更新在前；缺 updated_at 的单无法按天归组，不收 */
+function historyTickets() {
+  const floor = Date.now() - TK2_HISTORY_DAYS * 86_400_000;
+  return state.tickets
+    .filter((ticket) => TK2_HISTORY_STATUSES.has(ticket.status))
+    .filter((ticket) => {
+      const stamp = new Date(ticket.updated_at || "").getTime();
+      return Number.isFinite(stamp) && stamp >= floor;
+    })
+    .sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
+}
+
+/** 按本地日历日倒序分组：[['2026-11-29', [ticket...]], ...] */
+function historyDayGroups(tickets) {
+  const groups = new Map();
+  for (const ticket of tickets) {
+    const key = dayKeyOf(ticket.updated_at);
+    if (!key) continue;
+    const rows = groups.get(key);
+    if (rows) rows.push(ticket);
+    else groups.set(key, [ticket]);
+  }
+  return [...groups.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+}
+
+/** 天头：今天 / 昨天 / 具体日期（跨年由 dayTitle 补年份） */
+function historyDayLabel(key) {
+  const today = todayKey();
+  if (key === today) return "今天";
+  if (key === shiftDayKey(today, -1)) return "昨天";
+  return dayTitle(key);
+}
+
+/** 一行一单：单号（等宽）+ 摘要 + 状态徽标 + 时间；整行点开单详情 */
+function historyRowHtml(ticket) {
+  const [label, tone] = TASK_STATUS[ticket.status] || [ticket.status || "未知", "idle"];
+  const title =
+    briefText(ticket.prompt, TK2_BRIEF_MAX) ||
+    briefText(ticketText(ticket, "conversationTitle"), TK2_BRIEF_MAX) ||
+    "（没有说明）";
+  return `<button class="tk2-hist-row" type="button" data-ticket-open="${attr(ticket.id)}" title="点开看这张单">
+      <span class="tk2-hist-id">${esc(ticket.id)}</span>
+      <span class="tk2-hist-t">${esc(title)}</span>
+      <span class="tk2-dotst ${esc(tone)}"><i aria-hidden="true"></i>${esc(label)}</span>
+      <span class="tk2-hist-tm">${esc(relativeTime(ticket.updated_at))}</span>
+    </button>`;
+}
+
+/** 整区：默认收起，组头只报数（已完结 N）；展开后按天分组 */
+function historyZoneHtml() {
+  const tickets = historyTickets();
+  if (!tickets.length) return "";
+  const open = Boolean(state.tasksHistoryOpen);
+  const groups = historyDayGroups(tickets);
+  if (!groups.length) return "";
+  return `<section class="tk2-hist">
+    <button class="tk2-hist-h" type="button" data-history-toggle aria-expanded="${open ? "true" : "false"}">
+      <span>已完结</span><span class="tk2-sec-cnt">${tickets.length}</span><span class="tk2-sec-ln"></span>
+      ${chevSvg("tk2-hist-caret chev")}
+    </button>
+    <div class="tk2-hist-b"${open ? "" : " hidden"}>${groups
+      .map(
+        ([key, rows]) => `<div class="tk2-hist-day">
+        <p class="tk2-hist-day-h">${esc(historyDayLabel(key))}</p>
+        ${rows.map(historyRowHtml).join("")}
+      </div>`,
+      )
+      .join("")}</div>
+  </section>`;
+}
+
 /** 新主视图渲染：自动刷新会反复进来，先记滚动位置，重排后放回去 */
 function renderTasksRedesign() {
   const scrollTop = el.tasksScroll.scrollTop;
@@ -553,9 +635,10 @@ function renderTasksRedesign() {
   el.tk2Run.innerHTML = runBlockHtml(runningCards(cards), running, direct);
   el.tk2Hitters.innerHTML = hittersBlockHtml();
   el.tk2Recap.innerHTML = recapCardHtml();
+  el.tk2History.innerHTML = historyZoneHtml();
 
   el.tasksScroll.scrollTop = scrollTop;
-  // 四块都是新节点：上一次点击登记的入场在这一帧补播（没有登记就什么都不做）
+  // 以上几块都是新节点：上一次点击登记的入场在这一帧补播（没有登记就什么都不做）
   playPendingReveal();
 }
 
@@ -565,7 +648,8 @@ function renderTasksRedesign() {
  * - [data-ticket-open] → 直派单没有来源对话，走单详情
  * - [data-needs-more] → 就地展开/收起「更早的」等你回话组
  * - [data-hitter]     → 打手手风琴展开/收起
- * 这四类都只是一次重绘（滚动位置在 renderTasksRedesign 里保住）。 */
+ * - [data-history-toggle] → 「已完结」历史区展开/收起（2026-11-30）
+ * 这几类都只是一次重绘（滚动位置在 renderTasksRedesign 里保住）。 */
 
 /** 重画会让 CSS transition 播不出来（元素是新建的）：重绘后给那颗箭头补播一次旋转
  *  （2026-11-21 箭头统一批，照 chat-map toggleCollapsed 的 WAAPI 思路）。 */
@@ -647,6 +731,15 @@ el.tasksRedesign?.addEventListener("click", (event) => {
     spinTasksCaret(`[data-needs-more="${qesc(person)}"] .tk2-more-caret`, opening);
     return;
   }
+  const history = event.target.closest("[data-history-toggle]");
+  if (history) {
+    const opening = !state.tasksHistoryOpen;
+    state.tasksHistoryOpen = opening;
+    if (opening) revealNext("[data-history-toggle] + .tk2-hist-b");
+    renderTasksRedesign();
+    spinTasksCaret("[data-history-toggle] .tk2-hist-caret", opening);
+    return;
+  }
   const hitter = event.target.closest("[data-hitter]");
   if (hitter) {
     const id = hitter.dataset.hitter || "";
@@ -706,4 +799,4 @@ el.reviewBody?.addEventListener("keydown", (event) => {
   target.click();
 });
 
-export { HITTER_BADGE, TK2_BRIEF_MAX, TK2_NEEDS_SOFT_LIMIT, TK2_QUOTE_MAX, avatarTone, briefText, cardTicketOf, ensureFlag, firstChar, headlineTicketOf, hitterBadge, hitterConversations, hitterTone, hittersBlockHtml, needsBubbleHtml, needsGroupHtml, needsQuoteOf, needsYouGroups, needsZoneHtml, recapCardHtml, refreshSchedulerStatus, renderTasksRedesign, renderTasksView, runBlockHtml, runningCards, runningTicketCount, waitedText };
+export { HITTER_BADGE, TK2_BRIEF_MAX, TK2_HISTORY_DAYS, TK2_HISTORY_STATUSES, TK2_NEEDS_SOFT_LIMIT, TK2_QUOTE_MAX, avatarTone, briefText, cardTicketOf, ensureFlag, firstChar, headlineTicketOf, historyDayGroups, historyDayLabel, historyRowHtml, historyTickets, historyZoneHtml, hitterBadge, hitterConversations, hitterTone, hittersBlockHtml, needsBubbleHtml, needsGroupHtml, needsQuoteOf, needsYouGroups, needsZoneHtml, recapCardHtml, refreshSchedulerStatus, renderTasksRedesign, renderTasksView, runBlockHtml, runningCards, runningTicketCount, waitedText };

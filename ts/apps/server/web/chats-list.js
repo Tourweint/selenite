@@ -15,6 +15,7 @@ import { chiefDisplayName } from "./partners-status.js";
 import { currentRoute } from "./route.js";
 import { openMenuAt, openSecMenu } from "./sec-menu.js";
 import { state } from "./state.js";
+import { refreshTaskCards } from "./task-thread.js";
 import { renderSideListEmpty } from "./tasks-board.js";
 import { inShell, toast } from "./ui-atoms.js";
 
@@ -32,6 +33,7 @@ async function loadChats() {
     state.archived = data.archived || 0;
     // 2026-11-15 侧栏按创建者分组：任务专线会话清单（增量键；老服务端没有）
     state.taskChats = Array.isArray(data.tasks) ? data.tasks : [];
+    refreshTaskCards();
     renderChats();
   } catch {
     /* 离线时保持旧列表 */

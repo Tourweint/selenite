@@ -80,7 +80,10 @@ function renderTicketDetail(data, fallbackId) {
   const total = tasks.length;
   const passed = tasks.filter((task) => task.status === "passed").length;
   const percent = total > 0 ? Math.min(100, Math.round((passed / total) * 100)) : 0;
-  const employee = employeeText(ticket.employee || ticket.options?.employee);
+  // 派给谁（2026-11-30）：服务端给 worker.text（`执行器池 · 模型 X · 全权`）；
+  // 老服务端 / 老票没有这个键 → 退回原来的 employeeText，只显示执行器名。
+  const workerTextOf = String(data.worker?.text || "").trim();
+  const employee = workerTextOf || employeeText(ticket.employee || ticket.options?.employee);
   const project = data.project?.name || ticket.options?.project?.name || "";
   const error = ticket.error ? String(ticket.error).trim() : "";
   // 接口带回这三项后才显示；现在没有就完全不渲染（等后端落盘）
@@ -230,7 +233,7 @@ function renderTicketDetail(data, fallbackId) {
       ${stepsSection}
       <div class="td-meta">
         <span>任务 <b>${passed}/${total}</b></span>
-        ${employee ? `<span>执行者 ${esc(employee)}</span>` : ""}
+        ${employee ? `<span>派给 ${esc(employee)}</span>` : ""}
         <span>任务单 ${esc(ticket.id || fallbackId)}</span>
         ${lastAction ? `<span>最近 ${esc(lastAction)}</span>` : ""}
         ${waitingOn ? `<span>等文件 ${esc(waitingOn)}</span>` : ""}

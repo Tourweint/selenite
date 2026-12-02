@@ -29,6 +29,19 @@
   border-radius: var(--r-lg) var(--r-lg) var(--r-lg) var(--r-sm);
   font-size: 14.5px; line-height: 1.6;
 }
+/* 插话气泡也在 `.flow` 里（2026-11-29）：上面那条 `.msg.assistant .body` 会把
+   嵌进来的用户气泡当成回答来包（fit-content / 左下角收小）。这里把用户皮还原：
+   480px 上限、右下角收小，与线程级用户气泡同一套；右对齐仍由 `.msg.user` 的
+   flex-end 管，气泡宽度不跟回答的 `--bubble-w` 走（人打的短句不该变成一面墙）。 */
+[data-answer-bubble="1"] .msg.assistant .flow > .msg.user .body {
+  width: auto;
+  max-width: 480px;
+  padding: 10px 14px;
+  background: var(--chat-bubble);
+  border: 1px solid var(--chat-hairline);
+  border-radius: var(--r-lg) var(--r-lg) var(--r-sm) var(--r-lg);
+  font-size: 14.5px; line-height: 1.6;
+}
 /* 工具块（2026-11-17 起思考块也在这个容器里）跟着气泡的宽度走，左沿才对得齐；
    不跟就成了一条比气泡宽的黑边 */
 [data-answer-bubble="1"] .msg.assistant .tchips-wrap { max-width: var(--bubble-w, 80%); }

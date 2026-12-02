@@ -93,6 +93,12 @@ function taskRow(task) {
 	const time = document.createElement("span");
 	time.className = "roster-idle";
 	time.textContent = relativeTime(new Date(task.lastAt || Date.now()).toISOString());
+	// 派给谁（2026-11-30）：任务行不加深第二行（一行标签+灯+时间就是既有口径），
+	// 目标写进悬停提示；服务端没下发 worker 的老数据就只显示标题。
+	const workerText = String(task.worker?.text || "").trim();
+	row.title = workerText
+		? `${task.title || "（没有说明）"} · 派给 ${workerText}`
+		: String(task.title || "（没有说明）");
 	row.append(lamp, name, time);
 	row.addEventListener("click", () => void openConversation(task.conversationId));
 	return row;

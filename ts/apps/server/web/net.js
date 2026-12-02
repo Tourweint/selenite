@@ -59,7 +59,7 @@ window.addEventListener("hashchange", () => {
     state.token = next;
     void checkHealth();
     void loadChats();
-    if (state.conversationId) void openChat(state.conversationId);
+    if (state.conversationId) void openChat(state.conversationId, { force: true });
   }
   applyRoute();
   // 设置页可能刚改过工作区/项目，回到对话页顺带把侧栏项目区补齐
@@ -77,7 +77,7 @@ el.gateForm.addEventListener("submit", (event) => {
   checkHealth();
   void loadChats();
   void refreshProjectPill();
-  if (state.conversationId) void openChat(state.conversationId);
+  if (state.conversationId) void openChat(state.conversationId, { force: true });
 });
 
 /* ── 网络 ─────────────────────────────────────────────── */

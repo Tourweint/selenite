@@ -106,9 +106,50 @@
    环从起跑就转、不播这颗弹入——运行中的样子不动（用户口径）。 */
 .tchips-wrap.is-live .tchip { animation: tchipGrowClip .3s var(--ease-decelerate) both; }
 .tchips-wrap.is-live .tchip .tchip-icon { animation: tchipGrowIcon .2s var(--ease-emphasized) both; }
-/* 文字不再比块体晚 120ms 才淡入（2026-11-26）：那 120ms 里块已经露出一小截、
-   但一个字都没有，看起来像一枚"空气泡"。现在块一揭开文字就跟着出来。 */
+/* 文字不再比块体晚 120ms 才淡入（2026-11-26），也不再自己从透明淡入
+   （2026-11-30）：块被 clip-path 揭开时文字已经在位，只是跟着块边缘一起露出来。
+   以前 .16s 的 opacity 0→1 会让新块先显示成一枚没字的小气泡。 */
 .tchips-wrap.is-live .tchip .tchip-verb { animation: tchipGrowText .16s var(--ease-decelerate) both; }
+
+/* 工人工作视图（2026-12-01；2026-12-02 改灰块流）：
+   正文段 + 总管同款灰块（createToolChips），没有工人专属容器。 */
+.task-work { margin: 2px 0; }
+/* 挂在来信下面：与气泡左缘对齐（28px 头像 + 8px 间距），不贴着整个线程的左墙。 */
+.task-work.is-lettered { margin-left: 36px; }
+
+/* 目标卡常显在灰块上方；步骤 done 打勾、doing 高亮、todo 灰。 */
+.task-worker-plan { margin: 0 0 4px; }
+.task-plan {
+  padding: 6px 10px 7px;
+  border: 1px solid var(--outline);
+  border-radius: var(--r-md);
+  background: var(--card);
+}
+.task-plan-head { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-3); }
+.task-plan-title { font-weight: 600; color: var(--text-2); }
+.task-plan-count { margin-left: auto; font-variant-numeric: tabular-nums; }
+.task-plan-list {
+  display: flex; flex-direction: column; gap: 3px;
+  list-style: none; margin: 5px 0 0; padding: 0;
+}
+.task-plan-item {
+  display: flex; align-items: flex-start; gap: 7px;
+  font-size: 12px; line-height: 1.55; color: var(--text-2);
+}
+.task-plan-box {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 13px; height: 13px; margin-top: 2px;
+  border: 1px solid var(--outline); border-radius: 50%;
+  color: var(--text-3);
+}
+.task-plan-box svg { width: 10px; height: 10px; }
+.task-plan-box.is-doing { border-color: var(--accent); }
+.task-plan-box.is-doing::after {
+  content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--accent);
+}
+.task-plan-item.is-done .task-plan-text { color: var(--text-3); }
+.task-plan-item.is-doing .task-plan-text { color: var(--text); font-weight: 500; }
+.task-plan-item.is-todo .task-plan-text { color: var(--text-3); }
 @keyframes tchipGrowClip {
   from { clip-path: inset(0 100% 0 0 round 6px); }
   to { clip-path: inset(0 0 0 0 round 6px); }
@@ -119,8 +160,8 @@
   to { transform: scale(1); opacity: 1; }
 }
 @keyframes tchipGrowText {
-  from { opacity: 0; transform: translateX(-3px); }
-  to { opacity: 1; transform: none; }
+  from { transform: translateX(-3px); }
+  to { transform: none; }
 }
 .tchip:hover { background: var(--card-high); }
 /* 焦点用内阴影：块行被 .tchips-row 裁着（收起动画要裁内容），outline 会被切掉 */
@@ -142,7 +183,10 @@
   to { transform: scale(1); opacity: 1; }
 }
 
-/* 运行中：整块 accent 化 + 底边 1.2s 扫光 */
+/* 运行中：整块 accent 化（配色对每一枚 run 块都生效）；
+   整轮的持续动效是一份独立流光层（2026-12-01，见下面的 .tchip-run-glow），
+   它逐帧跟着载体走；这里的 data-carrier 只剩转圈图标与 expand-in 排除。
+   其余 run 块保持 accent 配色但静止。 */
 .tchip[data-state="run"] {
   border-color: var(--accent-line);
   background: var(--accent-soft);
@@ -167,33 +211,25 @@
   background: var(--accent-soft);
 }
 
-.tchip-sweep {
-  position: absolute; left: 0; bottom: 0; width: 34%; height: 1.5px;
-  background: linear-gradient(90deg, transparent, var(--accent), transparent);
-  opacity: 0; transform: translateX(-100%);
-}
-.tchip[data-state="run"] .tchip-sweep {
-  opacity: .9;
-  animation: tchipSweep 1.2s ease-in-out infinite;
-}
-@keyframes tchipSweep {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(300%); }
-}
+/* 每枚 run 块常挂的"底边 1.5px 扫光线"（.tchip-sweep / tchipSweep）已在
+   2026-11-29 删除：多块并行就同时好几条，还被看成"小块下面有一条横线"的
+   瑕疵；createChip 也不再创建那个 span。换成下面每轮一个独立流光层的整块高光，
+   跟块 / 折叠条 / 行尾同一套视觉语言（2026-12-01）。 */
 
 /* 思考块在跑：图标位换成转圈环（2026-11-20 用户口径）。
    发消息那一刻这枚块就立起来转，连接上游、等第一个字也算在想；
-   真思考到了继承同一枚块（composer-send 里 beginThink 不重建），跑完再换回 sparkles。 */
-.tchip[data-kind="think"][data-state="run"] .tchip-icon {
+   真思考到了继承同一枚块（composer-send 里 beginThink 不重建），跑完再换回 sparkles。
+   2026-11-29 单载体：只有载体那枚转；并行的旧思考块图标静止、不叠块身流光。 */
+.tchip[data-kind="think"][data-state="run"][data-carrier="1"] .tchip-icon {
   border-radius: 50%;
   border: 1.5px solid color-mix(in srgb, var(--accent) 26%, transparent);
   border-top-color: var(--accent);
   animation: tchipSpin .8s linear infinite;
 }
-.tchip[data-kind="think"][data-state="run"] .tchip-icon svg { display: none; }
+.tchip[data-kind="think"][data-state="run"][data-carrier="1"] .tchip-icon svg { display: none; }
 @keyframes tchipSpin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
-  .tchip[data-kind="think"][data-state="run"] .tchip-icon { animation: none; }
+  .tchip[data-kind="think"][data-state="run"][data-carrier="1"] .tchip-icon { animation: none; }
   /* 入场 / 勾号落定 / 「涌出」展开一并关掉：块直接到位，内容一样不少（2026-11-21 两批） */
   .tchips-wrap.is-live .tchip,
   .tchips-wrap.is-live .tchip .tchip-icon,
@@ -205,7 +241,11 @@
 /* 「工作 N 步」折叠条（2026-11-19 立行；2026-11-21 收口为唯一开合开关）：
    行首常驻——跑动中报数，收尾后整轮只剩它；点开铺第一页、再点收回去。
    2026-11-25 起一轮只有一枚（多组灰块合并计数，见 tool-chips.js），
-   跑动中也能收起，收起时用 [data-running] 自己表示"还在跑"。
+   跑动中也能收起。2026-11-29 起 `[data-running]` 的含义改为"我是这轮的载体"，
+   2026-12-01 起它只负责 accent 配色（整块流光由独立层跟过来，标记不再承载动画）：
+   收起态（块全藏、只剩它露着）由 tool-chips.js 给它打标；分页关闭档
+   （TOOL_CHIP_PAGING=false）R 被行宽挤走、行尾又没有数字 +N 时也回退到它。
+   展开且 R 露着时它不动。
    2026-11-21 同批退役的是行尾「收起」按钮与**固定枚数**的「+N」；2026-11-24 起
    「+N」以分页形式回归（每次 30 步，只管翻页、不管开合），同一处点按的规矩不变。
    收起态不染红（2026-11-19 用户口径）：失败留给展开后的块去标，
@@ -229,24 +269,67 @@
 .tchips-fold:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent-line); }
 .tchips-fold svg { flex: none; width: 11px; height: 11px; }
 
-/* 收起时还有块在跑（2026-11-25 用户口径）：折叠条自己承担"正在运行"——
-   整块 accent 化 + 底边扫光，和跑动中的灰块同一套语言。否则块一收起来，
-   界面上就看不出它还在干活了。 */
+/* 折叠条是载体时（收起态还有块在跑，2026-11-25 用户口径）：整块 accent 化，
+   和跑动中的灰块同一套配色——否则块一收起来，界面上就看不出它还在干活了。
+   2026-11-29 的底边扫光在 2026-12-01 退役，改成上方独立流光层跟到折叠条上
+   （这条只留配色）。 */
 .tchips-fold[data-running="1"] {
   border-color: var(--accent-line);
   background: var(--accent-soft);
   color: var(--accent);
 }
 .tchips-fold[data-running="1"]:hover { background: var(--accent-soft); }
-.tchips-fold[data-running="1"]::after {
-  content: "";
-  position: absolute; left: 0; bottom: 0; width: 34%; height: 1.5px;
-  background: linear-gradient(90deg, transparent, var(--accent), transparent);
-  opacity: .9; transform: translateX(-100%);
-  animation: tchipSweep 1.2s ease-in-out infinite;
+
+/* 行尾「+N」当载体时也穿 accent 皮（2026-11-29）：它替被藏起来的 R 报"还在跑"。
+   2026-12-01 起流光由独立层负责，这条只留配色。 */
+.tchip-tail[data-pulse="1"] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
+
+/* ── 运行动效：每轮一个独立流光层（2026-12-01）───────────────────
+   以前整块流光挂在载体元素的 ::after 上（块 / 折叠条 / 行尾），载体一换、一藏、
+   一发牌就空窗。现在 `.flow` 里常驻一个 `.tchip-run-glow`（tool-chips-glow.js
+   创建并逐帧定位），动画跑在它自己的 ::after 上；载体只决定它跟到哪。
+   外层只负责矩形与透明度，transform 留给 ::after 的 tchipSheen。 */
+.flow.has-run-glow { position: relative; }
+
+.tchip-run-glow {
+  position: absolute;
+  left: 0; top: 0; width: 0; height: 0;
+  border-radius: 6px;
+  pointer-events: none;
+  z-index: 2;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity .18s ease;
+}
+.tchip-run-glow::after {
+  content: "";
+  position: absolute; inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    100deg,
+    transparent 28%,
+    color-mix(in srgb, var(--accent) 20%, transparent) 50%,
+    transparent 72%
+  );
+  transform: translateX(-100%);
+  animation: tchipSheen 1.8s ease-in-out infinite;
+}
+/* 没有 run 块：元素留着（下次 run 直接复用），停掉动画只做淡出。 */
+.tchip-run-glow.is-idle::after { animation: none; }
+@keyframes tchipSheen {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+/* 工人工作视图 2026-12-02 起也走 createToolChips 的 turn / 流光层：
+   旧的 `.task-work .tchip[data-carrier="1"]::after` 专属动画已退役。 */
+/* 减少动态效果：流光整层隐藏（状态逻辑不动，标记照常给）。 */
 @media (prefers-reduced-motion: reduce) {
-  .tchips-fold[data-running="1"]::after { animation: none; }
+  .tchip-run-glow { display: none; }
 }
 
 /* 行尾操作块（2026-11-26）：一枚灰块皮里住两段——左格「+N」翻页 / 「收起」，
@@ -291,7 +374,11 @@
   animation: tchipFanOut .24s var(--ease-decelerate) both;
   animation-delay: calc(var(--i, 0) * 16ms);
 }
-.tchips.expand-in .tchip .tchip-icon,
+/* 载体那枚的图标不是入场动画，是「运行中」的转圈环（think 块）：展开后
+   expand-in 会一直挂在行上，若不排除载体，环会被这里压成静态——整轮正好
+   只剩一份运行动画，压掉就等于"没了"（2026-11-30 用户反馈：收起时在
+   「工作 N 步」上有，展开后没了）。 */
+.tchips.expand-in .tchip:not([data-carrier="1"]) .tchip-icon,
 .tchips.expand-in .tchip .tchip-verb { animation: none; }
 .tchips.expand-in .tchip[data-state="ok"] .tchip-check { animation: none; }
 @keyframes tchipFanOut {

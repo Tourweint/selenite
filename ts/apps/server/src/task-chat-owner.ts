@@ -29,8 +29,24 @@ export const TASK_CHAT_TITLE_MAX = 60;
 
 /** 需求原文首行 → 任务行标题（压空格 + 截断；空 → 占位文案）。 */
 export function taskChatTitle(prompt: string): string {
-	const firstLine = String(prompt ?? "").split(/\r?\n/, 1)[0] ?? "";
-	const text = firstLine.replace(/\s+/g, " ").trim();
-	if (!text) return "（没有说明）";
+	// 2026-11-30：派单 prompt 常用「【目标】」「【验收标准】」这类方括号头行分节，
+	// 旧实现取第一行，现网侧栏标题就成了「【目标】」。现在跳过纯头行，取第一句真实需求；
+	// 若头行后面同一行还有正文（`【目标】把登录页对齐`），取正文部分。
+	const lines = String(prompt ?? "").split(/\r?\n/);
+	for (const raw of lines) {
+		const text = raw.replace(/\s+/g, " ").trim();
+		if (!text) continue;
+		const header = text.match(/^【[^】]{1,24}】\s*(.*)$/u);
+		if (header) {
+			const rest = (header[1] ?? "").trim();
+			if (rest) return clipTaskChatTitle(rest);
+			continue; // 纯方括号头行：跳过，继续找第一句真实需求
+		}
+		return clipTaskChatTitle(text);
+	}
+	return "（没有说明）";
+}
+
+function clipTaskChatTitle(text: string): string {
 	return text.length > TASK_CHAT_TITLE_MAX ? `${text.slice(0, TASK_CHAT_TITLE_MAX)}…` : text;
 }

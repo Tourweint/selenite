@@ -135,13 +135,23 @@ function createToolFlow(root, options = {}) {
       group?.seal();
       group = null;
     },
-    /** 派活这类后台长任务：也是一枚块，标签随进度帧更新。 */
-    track(label, domain) {
+    /**
+     * 派活这类后台长任务：也是一枚块，标签随进度帧更新。
+     *
+     * `workerLabel`（2026-11-30）：服务端下发的执行器展示名（`执行器池` / `Claude Code`），
+     * 优先写进 target（`派活 · 执行器池 · 1/2 …`）；老宿主没有这个字段 → 只有 domain。
+     * 进度帧 `setLabel` 也带着这段前缀，免得更新一轮就把"派给谁"抹掉。
+     */
+    track(label, domain, workerLabel) {
       const kind = toolKindOf("delegate");
+      const lead = [String(workerLabel || "").trim(), String(domain || "").trim()]
+        .filter(Boolean)
+        .join(" · ");
+      const targetOf = (text) => (lead ? `${lead} · ${text || ""}`.trim() : text || "");
       const chip = ensureGroup().push({
         id: `delegate:${stepCount}`,
         verb: kind.verb || "派活",
-        target: domain ? `${domain} · ${label || ""}`.trim() : label || "",
+        target: targetOf(label),
         iconSvg: toolIconSvg(kind.icon),
         args: label,
         state: "run",
@@ -150,7 +160,7 @@ function createToolFlow(root, options = {}) {
       return {
         row: chip,
         setLabel(text) {
-          chip.__setTarget?.(text || "");
+          chip.__setTarget?.(targetOf(text));
         },
         close(ok, output) {
           chip.__setState?.(ok ? "ok" : "err");

@@ -23,6 +23,9 @@ const state = {
   partners: [],
   // 导航令牌：快速切会话时让旧的 open 响应作废，不允许把页面抢回去
   navToken: 0,
+  // 已经完整画在屏幕上的会话（2026-11-30）：点同一条会话不该重读重画——
+  // 执行中去点会把跑动中的过程冲成半截历史。openChat 用它判断「原地不动」。
+  renderedConv: "",
   // 路由世代：每次真实路由切换 +1（含浏览器后退）；旧 open 即使回到同一 hash 也失效
   routeGen: 0,
   // go() 自己写入的 hash：下一次 hashchange 认领它，不再当成用户导航
@@ -75,6 +78,8 @@ const state = {
   tasksNeedsOlderOpen: new Set(),
   // 打手手风琴展开态：Set of employee id，只记会话内存
   tasksHitterOpen: new Set(),
+  // 「已完结」历史折叠区展开态（2026-11-30）：整区一把开关，刷新回默认收起
+  tasksHistoryOpen: false,
   // 是否已经替用户默认展开过一次第一个在跑的打手（之后用户的开关说了算）
   tasksHitterSettled: false,
   // 今日回顾当前看的那天（本地 YYYY-MM-DD）；空 = 还没进过页面

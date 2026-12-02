@@ -9,6 +9,7 @@
 import { request } from "./net.js";
 import { currentRoute, currentTicketId } from "./route.js";
 import { state } from "./state.js";
+import { refreshTaskCards } from "./task-thread.js";
 import { showTasksState } from "./tasks-cards.js";
 import { syncTasksBadge } from "./tasks-board.js";
 import { showTicketDetail } from "./tasks-detail.js";
@@ -43,6 +44,7 @@ async function loadTickets({ silent = false, force = false, render = true } = {}
     const data = await response.json();
     state.tickets = Array.isArray(data.tickets) ? data.tickets : [];
     state.ticketsFetchedAt = Date.now();
+    refreshTaskCards();
     // 开关随列表下发：DELEGATION_CANCEL=false 时服务端不挂端点，前端也不渲染按钮。
     // 只认显式 true——老版本服务端没这个字段时按「不渲染」处理，避免点了 404。
     state.ticketsCancelEnabled = data.cancelEnabled === true;

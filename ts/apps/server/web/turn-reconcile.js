@@ -9,7 +9,7 @@
  */
 
 import { approvalCards, renderApprovalCard } from "./approval-card.js";
-import { addNotice, scrollToEnd } from "./chat-notice.js";
+import { addNotice, fadeNotice, scrollToEnd } from "./chat-notice.js";
 import { openChat } from "./chat-open.js";
 import { addMessage, hideEmpty } from "./chat-thread.js";
 import { el } from "./dom.js";
@@ -44,7 +44,21 @@ async function loadPendingApprovals(conversationId) {
 }
 
 /**
- * 忙时插话（2026-11-07 消息即引导）。
+ * 正在跑的这一轮的落点（2026-11-29 插话现场落位）。
+ *
+ * send() 建轮时挂 `.is-streaming`；这一轮的结构是 `.flow` 里的「话 → 灰块 → 话」。
+ * 找得到就说明这一轮还在这一屏上画，插话气泡应当插进它的 `.flow` 末尾，而不是钉在
+ * 线程末尾（那会让模型后续干的活全堆在插话上面，不像对话）。
+ * 找不到（页面刚刷新、流不在这屏、新轮回执 steer=new-turn 等）→ 退回线程末尾。
+ */
+function liveTurn() {
+  const turn = el.thread.querySelector(".msg.assistant.is-streaming");
+  const flow = turn?.querySelector(":scope > .flow");
+  return turn && flow ? { turn, flow } : null;
+}
+
+/**
+ * 忙时插话（2026-11-07 消息即引导；2026-11-29 现场落位）。
  *
  * 为什么不复用 send()：send 是"开一轮"的路径（建气泡、setSending、主流渲染）。
  * 插话属于**已经在跑的那一轮**，再开一个气泡会让同一轮出现两个回答框。
@@ -54,6 +68,11 @@ async function loadPendingApprovals(conversationId) {
  * 所以本函数**只消费 notice（受理回执），不画正文**——那一轮的回答由正在跑的
  * 主流继续追加。没赶上边界时（模型已经收尾）会由服务端的 notice 说明，
  * 用户看到的仍是"这句话被受理了"，不会假装它已经生效。
+ *
+ * 气泡落点（2026-11-29，学 ZCode）：找到正在跑的这一轮，气泡插到它的 `.flow`
+ * 末尾（"此刻已画出的内容"之后），并调 send() 暴露的 insertSteerAt 让这一轮在
+ * 此刻封口——之后流出来的正文段 / 灰块都往 flow 末尾 append，自然落在插话下面。
+ * 多次插话按各自时刻依次插入，不写"重排"逻辑。找不到落点就退回线程末尾（旧行为）。
  *
  * 断流不取消工作：reader.cancel() 只停这条连接的推送，那一轮照原样跑完。
  */
@@ -67,7 +86,13 @@ async function steerIntoTurn(text) {
     addNotice("这一轮还没跑起来，这句先留在输入框。");
     return;
   }
-  const bubble = addMessage("user", text, Date.now(), [], { fresh: true });
+  const live = liveTurn();
+  const bubble = addMessage("user", text, Date.now(), [], live ? { fresh: true, parent: live.flow } : { fresh: true });
+  if (live) {
+    // 封口既有 break 语义（当前话段 + 当前灰块组），后续输出才会接在气泡下面
+    live.turn.insertSteerAt?.();
+    if (state.stick) scrollToEnd();
+  }
   try {
     const response = await request("/api/v1/agent/chat", {
       method: "POST",
@@ -117,7 +142,9 @@ async function steerIntoTurn(text) {
     }
     await reader.cancel().catch(() => undefined);
     if (receipt) {
-      addNotice(receipt.text || "");
+      // 受理成功 = 这一刻的状态：回执几秒后淡出，不常驻屏底（R2，2026-11-29）。
+      // 失败 / 要人处理的回执不经过这里，保持常驻。
+      fadeNotice(addNotice(receipt.text || ""));
       // 竞态兜底（2026-11-07 修）：刚好收尾时这句补充成了**新的一轮**，正文从
       // 这条短连接上流——而它只收回执。不给机器可读落点就没法分辨这种情况
       // （契约 notice.steer=new-turn），只能收尾后全量回读一次补上。
@@ -181,7 +208,8 @@ function scheduleTurnReconcile(conversationId) {
     if (state.sending) return;
     clearInterval(ticket.timer);
     turnReconcile = null;
-    void openChat(ticket.conversationId);
+    // 回答已落盘：同一条会话，显式 force 才把最终条目读回来。
+    void openChat(ticket.conversationId, { force: true });
   }, 2000);
 }
 

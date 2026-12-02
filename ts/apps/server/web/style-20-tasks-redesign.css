@@ -300,6 +300,42 @@
 }
 .tk2-recap-nums span { font-size: 10.5px; color: var(--text-3); }
 
+/* ── 已完结：历史折叠区（2026-11-30）──────────────────────
+ * 2026-11-25 重做时丢掉的「已完结」以全宽折叠区补回，排在四区之后。
+ * 组头只有「已完结 N」和一颗箭头（.chev 的旋转由 style-27 管），默认收起。 */
+.tk2-hist { margin-top: 14px; }
+.tk2-hist-h {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%; padding: 8px 2px;
+  border: none; background: none;
+  font-size: 12.5px; font-weight: 600; color: var(--text-2);
+  text-align: left; cursor: pointer;
+}
+.tk2-hist-h:hover { color: var(--text); }
+.tk2-hist-h:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.tk2-hist-caret { flex: none; width: 11px; height: 11px; color: var(--text-3); }
+.tk2-hist-b { margin-top: 2px; }
+.tk2-hist-b[hidden] { display: none; }
+.tk2-hist-day + .tk2-hist-day { margin-top: 12px; }
+.tk2-hist-day-h { margin: 0 2px 4px; font-size: 11.5px; color: var(--text-3); }
+.tk2-hist-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center; gap: 10px;
+  width: 100%; padding: 7px 10px;
+  border: none; border-radius: var(--r-sm);
+  background: none; color: var(--text); text-align: left; cursor: pointer;
+  font: inherit;
+  transition: background-color .15s ease;
+}
+.tk2-hist-row:hover { background: var(--card-high); }
+.tk2-hist-row:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.tk2-hist-id { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); }
+.tk2-hist-t {
+  min-width: 0; font-size: 12.5px; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tk2-hist-tm { flex: none; font-size: 10.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
 /* ── 今日回顾（独立视图 #/review） ─────────────────────
  * 2026-11-18 重做：日报版式 = 日期头 + 当日概览 + 上午/下午/晚上分组的流水。
  * 数据仍是 GET /tickets 按 updated_at 分日现算；流水条目就是 task 单本身，
@@ -484,6 +520,8 @@ button.rv-row:focus-visible .rv-go { opacity: 1; color: var(--accent); transform
   .tk2-minis { grid-template-columns: 1fr; }
   .tk2-hint { display: none; }
   .tk2-msg-tm { display: none; }
+  /* 已完结行：窄屏先让位给摘要，单号和时间收起（点开单详情里都有） */
+  .tk2-hist-id, .tk2-hist-tm { display: none; }
 }
 
 /* ── 归档管理对齐 ZCode（2026-11-13 批 B）──────────────────
@@ -610,4 +648,10 @@ button.rv-row:focus-visible .rv-go { opacity: 1; color: var(--accent); transform
   .archive-select { max-width: none; flex: 1 1 140px; }
   .archive-group-body { padding-left: 8px; padding-right: 8px; }
 }
+
+
+/* ── 工人专线（2026-11-30 最终口径）──────────────────────────────
+   和普通对话长得完全一样：来信 = `.msg.letter`，汇报 = 普通助手正文，
+   执行过程整段不出现。旧的派单卡 / 过程卡 / 汇报卡 / 「工作 N 步」折叠
+   全部撤掉，这里不再留任何 task- 专属版式。 */
 

@@ -408,6 +408,17 @@
   font-size: 12.5px;
   line-height: 1.5;
 }
+/* 插话受理回执短驻留（2026-11-29）：只有"已受理"那一条会挂 .is-leaving，
+   由 turn-reconcile 在 5 秒后加上，淡出后由 JS remove；失败 / 要人处理的回执
+   不挂这个类，保持常驻。 */
+.msg.notice.is-leaving {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .35s ease;
+}
+/* 合成上下文（2026-11-30 最终口径）：不再有胶囊 / 展开原文，改成普通来信
+   （`.msg.letter`，作者「工人 · <ticketId>」或「后台任务」）。下面这段旧
+   `.sys-context` 样式已整套撤掉，不留死样式。 */
 .retry-btn {
   height: 26px; padding: 0 10px;
   border: 1px solid var(--card-border); border-radius: var(--r-sm);
@@ -434,8 +445,11 @@
   border-radius: var(--r-sm);
 }
 .letter-card:has(.letter-toggle) { cursor: pointer; }
-.letter-meta { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--text-3); }
+.letter-meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--text-3); }
 .letter-from { color: var(--text-2); }
+/* 派给谁（2026-11-30）：不另做大卡，跟在「执事「x」发来」那行后面，
+   字号 / 颜色与 .letter-meta 同档；拿不到执行器信息时整个 span 隐藏。 */
+.letter-worker { color: var(--text-3); }
 .letter-when { font-variant-numeric: tabular-nums; }
 .letter-body {
   font-size: 13.5px; line-height: 1.6; color: var(--text);
@@ -450,5 +464,63 @@
   cursor: pointer;
 }
 .letter-toggle:hover { color: var(--text); }
+
+/* ── Agent 消息行（2026-12-01 用户挑的 B 版）──────────────────
+   只有三件东西：小头像、右下角方向徽章（↙ 收到 / ↗ 发出）、点击查看的文档图标。
+   名字、执行器、正文都不上墙；全文在整页弹层里。任务来信 / 工人汇报 / 总管收到的
+   汇报共用这一套。 */
+.agent-msg {
+  align-items: center; gap: 9px;
+  min-height: 34px; padding: 3px 0;
+}
+.agent-avatar-wrap { position: relative; display: inline-flex; flex: none; }
+.agent-avatar { width: 28px; height: 28px; }
+.agent-avatar.is-worker { background: var(--chat-inset); color: var(--text-2); }
+.agent-avatar.is-worker svg { width: 15px; height: 15px; }
+.agent-badge {
+  position: absolute; right: -4px; bottom: -4px;
+  width: 15px; height: 15px; border-radius: 50%;
+  display: grid; place-content: center;
+  background: var(--accent); color: var(--on-accent);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.agent-badge[data-dir="out"] { background: var(--text-2); color: var(--bg); }
+.agent-badge svg { width: 8px; height: 8px; }
+.agent-view {
+  flex: none; display: grid; place-content: center;
+  width: 28px; height: 28px; padding: 0;
+  border: 1px solid var(--chat-hairline); border-radius: 8px;
+  background: var(--card); color: var(--text-2);
+  cursor: pointer;
+  transition: background-color .16s ease, border-color .16s ease, color .16s ease, transform .16s ease;
+}
+.agent-view svg { width: 14px; height: 14px; }
+.agent-view:hover { border-color: var(--accent-line); background: var(--card-high); color: var(--accent); }
+.agent-view:active { transform: scale(.94); }
+.agent-view:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.agent-body[hidden] { display: none; }
+
+/* 整页（openModal 的 modal-wide）：头像 + 徽章 + 名字 / 执行器 + 时间 + 全文；
+   「内部注入」整段默认折叠，想读再点开。 */
+.agent-page { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.agent-page-head { display: flex; align-items: center; gap: 10px; }
+.agent-page-avatar { width: 30px; height: 30px; }
+.agent-page-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.agent-page-name { font-size: 13px; font-weight: 600; color: var(--text); }
+.agent-page-worker { font-size: 11.5px; color: var(--text-3); }
+.agent-page-when { margin-left: auto; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.agent-page-body {
+  font-size: 13.5px; line-height: 1.75; color: var(--text);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.agent-page-internal { border-top: 1px solid var(--divider); padding-top: 10px; }
+.agent-page-internal summary { font-size: 12px; color: var(--text-3); cursor: pointer; }
+.agent-page-internal-body {
+  margin: 8px 0 0; padding: 10px 12px;
+  border-radius: var(--r-sm); background: var(--chat-inset);
+  color: var(--text-2); font-family: var(--font); font-size: 12px; line-height: 1.6;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 260px; overflow: auto;
+}
 
 

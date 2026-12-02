@@ -134,6 +134,8 @@ const el = {
   tk2Run: document.getElementById("tk2-run"),
   tk2Hitters: document.getElementById("tk2-hitters"),
   tk2Recap: document.getElementById("tk2-recap"),
+  // 「已完结」历史折叠区（2026-11-30）：四区之后，跨整天，默认收起
+  tk2History: document.getElementById("tk2-history"),
   tasksDetail: document.getElementById("task-detail"),
   tasksTitleText: document.getElementById("tasks-title-text"),
   tasksTitleSub: document.getElementById("tasks-title-sub"),

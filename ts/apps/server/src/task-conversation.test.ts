@@ -87,3 +87,12 @@ test("标题：需求首行压空格，空则占位，超 60 字截断加省略�
 	assert.equal(long.length, 61, "60 字 + 省略号");
 	assert.ok(long.endsWith("…"));
 });
+
+test("标题：跳过【目标】/【验收标准】方括号头行，取第一句真实需求（2026-11-30 现网回归）", () => {
+	const NL = String.fromCharCode(10);
+	const prompt = `【目标】${NL}用「极简纯白」模板重做简历，交付 resume.html + resume.pdf${NL}${NL}【怎么算好】${NL}1. PDF 恰好 1 页${NL}${NL}【验收标准】${NL}不许改数字`;
+	assert.equal(taskChatTitle(prompt), "用「极简纯白」模板重做简历，交付 resume.html + resume.pdf");
+	assert.equal(taskChatTitle(`【验收标准】${NL}【目标】${NL}真需求`), "真需求");
+	assert.equal(taskChatTitle("【目标】同一行给需求"), "同一行给需求");
+	assert.equal(taskChatTitle(`【目标】${NL}【验收标准】${NL}`), "（没有说明）");
+});

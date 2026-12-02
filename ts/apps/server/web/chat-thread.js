@@ -8,6 +8,7 @@
  */
 
 import { approvalCards } from "./approval-card.js";
+import { renderAgentMessage } from "./agent-message.js";
 import { clearPendingAttachments, openLightbox } from "./attachments.js";
 import { branchErrorText } from "./branch.js";
 import { hideChatError, scrollToEnd } from "./chat-notice.js";
@@ -16,6 +17,7 @@ import { loadChats } from "./chats-list.js";
 import { setSending } from "./composer-send.js";
 import { el } from "./dom.js";
 import { renderMarkdown } from "./markdown.js";
+import { isSyntheticContextText, syntheticContextClean, taskReportBody, taskReportMirrorBody, taskTicketIdsOfText } from "./msg-context.js";
 import { setMessageClock } from "./msg-clock.js";
 import { request } from "./net.js";
 import { parsePartnerExternalId } from "./partner-sessions.js";
@@ -33,6 +35,10 @@ import { toast } from "./ui-atoms.js";
  */
 const STEER_MARK = "[插话]";
 
+/** 已经被唤醒来信吃掉（合并）的工单；同一张单的旧 assistant 镜像不再单独出现。 */
+const mergedWorkerTickets = new Set();
+
+
 function clearThread() {
   // 切会话/新建时把审批卡片的倒计时停掉，免得旧卡在后面空转
   for (const { timer } of approvalCards.values()) clearInterval(timer);
@@ -41,6 +47,7 @@ function clearThread() {
   hideChatError();
   // 待发附件属于"这一屏的这条会话"：切走就清，别把附件带到另一条对话里
   clearPendingAttachments();
+  mergedWorkerTickets.clear();
   el.thread.replaceChildren();
   if (el.empty) el.thread.append(el.empty);
   // 起首图标先重置成水晶，由调用方在身份确定后补画（startNewChat / openChat 回读 chatKind 之后）；
@@ -54,6 +61,81 @@ function clearThread() {
 
 function hideEmpty() {
   if (el.empty && el.empty.isConnected) el.empty.remove();
+}
+
+/**
+ * 合成上下文消息（2026-11-30 最终口径）：后台唤醒 / 定时轮的内部指令不再做胶囊，
+ * 改成一条**普通来信**——作者「工人 · <ticketId>」或「后台任务」，正文只留清理过的
+ * 汇报（不含任何中括号前缀 / 原文）。
+ *
+ * 执事会话里紧挨在唤醒前面的那条 assistant 汇报镜像（`【任务 t-…】已完成：…`）
+ * 也在这里吃掉：合并进同一封来信，一次唤醒只留一条来信；没有汇报就整条不显示，
+ * 不留空白消息。来信宽度 / 换行沿用普通 `.msg.letter`。
+ */
+function mountSyntheticContext(text, at, options = {}) {
+  const parsed = syntheticContextClean(text);
+  if (!parsed) return { root: null, body: null, foot: null, clock: null };
+
+  const parent = options.parent || el.thread;
+  const mirrors = takeReportMirrors(parent, parsed.ticketIds);
+  const body = mirrors.length
+    ? mirrors.map((item) => item.body).join("\n\n")
+    : parsed.body;
+  if (!body) return { root: null, body: null, foot: null, clock: null };
+
+  const ids = mirrors.length > 0
+    ? [...new Set(mirrors.flatMap((item) => item.ids))]
+    : parsed.ticketIds;
+  const author = ids.length === 0
+    ? { kind: "background", name: "后台任务" }
+    : { kind: "worker", name: ids.length === 1 ? ids[0] : `${ids.length} 张单`, tickets: ids };
+
+  const shown = addMessage("user", body, at, [], {
+    author,
+    parent: options.parent,
+    fresh: options.fresh,
+  });
+  if (shown.root && ids.length > 0) shown.root.dataset.workerReport = ids.join(",");
+  return shown;
+}
+
+/** 吃掉紧挨在唤醒前面、属于同一批工单的汇报（assistant 镜像或已渲染的工人来信）。 */
+function takeReportMirrors(parent, contextIds) {
+  if (contextIds.length === 0) {
+    // 认不出工单就不猜：上一封 assistant 可能只是普通回答，不能当成本次唤醒的汇报。
+    return [];
+  }
+  const reports = [];
+  let node = parent.lastElementChild;
+  while (node && node.classList.contains("msg")) {
+    let text = "";
+    let ids = [];
+    if (node.classList.contains("assistant")) {
+      text = String(node.querySelector(".body")?.textContent || "").trim();
+      ids = taskTicketIdsOfText(text);
+      if (!taskReportMirrorBody(text)) break;
+    } else if (node.dataset.workerReport) {
+      text = String(node.querySelector(".body")?.textContent || "").trim();
+      ids = String(node.dataset.workerReport).split(",").map((id) => id.trim()).filter(Boolean);
+    } else {
+      break;
+    }
+    if (
+      ids.length > 0 &&
+      !ids.some((id) => contextIds.some((ticketId) => ticketId.startsWith(id) || id.startsWith(ticketId)))
+    ) {
+      break;
+    }
+    const body = taskReportBody(text) || text;
+    if (!body) break;
+    reports.unshift({ node, body, ids });
+    node = node.previousElementSibling;
+  }
+  for (const report of reports) {
+    report.node.remove();
+    for (const id of report.ids) mergedWorkerTickets.add(id);
+  }
+  return reports;
 }
 
 /**
@@ -79,6 +161,56 @@ function addMessage(role, text, at, images = [], options = {}) {
   // 不占右侧气泡位、不挂 .user（编辑入口按 .msg.user 找，不挂类就天然不可编辑）。
   const author = options.author && options.author.kind ? options.author : null;
   const letter = role === "user" && Boolean(author);
+
+  // 所有 `【任务 <id>】…` 的 assistant 镜像都不按普通回答渲染（2026-11-30 验收补口）：
+  // 不管它在不在唤醒旁边，一律变成工人来信；已经并进唤醒来信的同号旧镜像不再重复。
+  if (role === "assistant") {
+    const report = taskReportBody(text);
+    if (report) {
+      const ids = taskTicketIdsOfText(text);
+      if (ids.length > 0 && ids.every((id) => mergedWorkerTickets.has(id))) {
+        return { root: null, body: null, foot: null, clock: null };
+      }
+      const shown = addMessage("user", report, at, images, {
+        author: {
+          kind: "worker",
+          name: ids.length === 1 ? ids[0] : ids.length > 1 ? `${ids.length} 张单` : "任务",
+          tickets: ids,
+        },
+        parent: options.parent,
+        fresh: options.fresh,
+      });
+      if (shown.root) shown.root.dataset.workerReport = ids.join(",");
+      return shown;
+    }
+  }
+  // 后台唤醒 / 定时轮把内部指令当 user 消息落库（2026-11-30）：收成一行可展开的
+  // 「后台任务提醒」，原文留在 DOM。只认无附件、无来信作者的正文。
+  if (
+    role === "user" &&
+    !letter &&
+    !images.length &&
+    !(options.files && options.files.length) &&
+    isSyntheticContextText(text)
+  ) {
+    return mountSyntheticContext(text, at, options);
+  }
+  // 工人汇报（2026-12-01 B 版）：总管 / 执事会话里不再是一张来信卡，
+  // 改成「工人头像 + ↙ 收到徽章 + 点击查看」的一行；名字和正文都藏在整页里。
+  // 行里保留 hidden `.body`：唤醒合并（takeReportMirrors）仍按它读原文。
+  if (role === "user" && author?.kind === "worker") {
+    const ticket = String(author.name || "").trim();
+    return renderAgentMessage(options.parent || el.thread, {
+      direction: "in",
+      role: "worker",
+      name: "工人",
+      // 单号只在整页里露一行，帮人认出是哪张单；行上仍然只有一个头像和一个图标。
+      worker: /^t-/.test(ticket) ? ticket : "",
+      body: text,
+      at,
+      fresh: options.fresh,
+    });
+  }
   const wrap = document.createElement("div");
   wrap.className = letter ? "msg letter" : `msg ${role}`;
   // 只有"人刚发/刚回"的消息才播入场；历史回读、搜索跳转、补帧重建都不播。
@@ -325,9 +457,19 @@ function mountLetter(root, body, author, at) {
   const from = document.createElement("span");
   from.className = "letter-from";
   const name = String(author.name || "执事");
-  from.textContent = author.domain
-    ? `执事「${name}」· ${author.domain} 发来`
-    : `执事「${name}」发来`;
+  if (author.kind === "worker") {
+    from.textContent = name ? `工人 · ${name} 发来` : "工人发来";
+  } else if (author.kind === "background") {
+    from.textContent = `${name || "后台任务"} 发来`;
+  } else if (author.kind === "chief") {
+    // 总管派活不是执事递话（2026-12-01）：以前一律套「执事「总管」发来」，
+    // 把总管写成了执事。总管会话只有这一个身份，抬头直写「总管 发来」。
+    from.textContent = "总管 发来";
+  } else {
+    from.textContent = author.domain
+      ? `执事「${name}」· ${author.domain} 发来`
+      : `执事「${name}」发来`;
+  }
   meta.append(from);
   const clock = letterClock(at);
   if (clock) {
@@ -644,7 +786,8 @@ async function waitEditedTurn(conversationId) {
           lastUserIndex >= 0 &&
           messages.slice(lastUserIndex + 1).some((message) => message.role === "assistant");
         if (answered) {
-          await openChat(conversationId);
+          // 重答完成：同一条会话，显式 force 才重读新条目。
+          await openChat(conversationId, { force: true });
           return;
         }
       }

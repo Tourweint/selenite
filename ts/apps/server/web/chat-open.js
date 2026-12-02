@@ -19,7 +19,7 @@ import { request } from "./net.js";
 import { partnerSessionLabel, parsePartnerExternalId } from "./partner-sessions.js";
 import { chiefDisplayName, partnerDisplayName, syncChatHeadAvatar, syncEmptyMark } from "./partners-status.js";
 import { resize } from "./plus-menu.js";
-import { go, syncRailCurrent, syncSideRowsCurrent } from "./route.js";
+import { currentRoute, go, syncRailCurrent, syncSideRowsCurrent } from "./route.js";
 import { beginHomeSettle, cancelHomeSettle, endHomeSettle } from "./shell.js";
 import { state } from "./state.js";
 import { toolFlowFromSteps } from "./tool-flow.js";
@@ -108,8 +108,24 @@ async function openConversation(conversationId, options) {
 
 const CHAT_HISTORY_PAGE_SIZE = 50;
 
+/**
+ * 工人专线（task-）的渲染接管（2026-11-30）。task-thread.js 在模块加载时注册，
+ * 负责派单卡 / 执行过程时间线 / 汇报卡；普通会话不经过它。
+ *
+ * 用 `var` 而不是 `let`：task-thread 与本模块互相 import，task-thread 可能在
+ * 本模块求值途中就调用 `setTaskTranscriptRenderer`；`let` 会撞 TDZ。
+ */
+var taskTranscriptRenderer;
+function setTaskTranscriptRenderer(fn) {
+  taskTranscriptRenderer = typeof fn === "function" ? fn : null;
+}
+
 /** 单条 transcript 消息的完整渲染（历史回读与分页前插共用；与现场渲染同一套装饰）。 */
 function renderTranscriptMessage(message, options = {}) {
+  if (taskTranscriptRenderer) {
+    const handled = taskTranscriptRenderer(message, options);
+    if (handled) return handled;
+  }
   const shown = addMessage(
     message.role === "user" ? "user" : "assistant",
     message.text,
@@ -319,10 +335,11 @@ function watchRunningTurn(conversationId) {
       await new Promise((resolve) => setTimeout(resolve, 400));
       // 等这 400ms 里用户又发了一轮 / 切走了：不要再抢屏幕
       if (runningWatch !== watch || state.sending || state.conversationId !== conversationId) return;
-      const reopened = await openChat(conversationId);
+      // 跑完了要拿最终条目：同一条会话，显式 force 才重读。
+      const reopened = await openChat(conversationId, { force: true });
       // 重读期间又开了一轮（openChat 自己挂上新监视）/ 读取失败：不冒称"跑完了"
       if (state.conversationId === conversationId && !runningWatch && reopened?.status === "ok") {
-        addNotice("这一轮跑完了，内容已刷新。");
+        addNotice("这一轮跑完了，内容已更新。");
       }
     } catch {
       /* 网络抖动：下一拍再试 */
@@ -330,7 +347,19 @@ function watchRunningTurn(conversationId) {
   }, RUNNING_POLL_MS);
 }
 
-async function openChat(conversationId, { anchor = null, deep = false } = {}) {
+async function openChat(conversationId, { anchor = null, deep = false, force = false } = {}) {
+  // 已经在看的这条会话再点一次 = 原地不动（2026-11-30 用户报「执行中点一下聊天像刷新」：
+  // 重读会把跑动中的过程冲成半截历史，滚动位置与展开态也一起没了）。
+  // 需要拿新数据的内部路径（跑完自动重读 / 编辑重答 / 换 token 重载）显式传 force。
+  if (!force && !anchor && conversationId === state.renderedConv && currentRoute() === "chat") {
+    return {
+      token: state.navToken,
+      conversationId,
+      status: "ok",
+      applied: false,
+      chatKind: state.chatKind,
+    };
+  }
   stopRunningWatch();
   const token = ++state.navToken; // 作废还在飞的 open / 上一次 openChat
   const owner = () => token === state.navToken && state.conversationId === conversationId;
@@ -361,6 +390,8 @@ async function openChat(conversationId, { anchor = null, deep = false } = {}) {
   // 空框会一直顶着首页那一档，直到第一次打字。data-home 已由 beginHomeSettle 置 0。
   resize();
   clearThread();
+  // 线程已清空：重读成功前不算「已画好」，失败 / 被顶掉后再点会重新读。
+  state.renderedConv = "";
   // 来源行在 thread 之外，切会话先收起；拿到回读数据后按 origin 再摆。
   renderBranchOrigin(null);
   el.title.textContent = "…";
@@ -472,9 +503,11 @@ async function openChat(conversationId, { anchor = null, deep = false } = {}) {
     // 这一轮还在服务端跑（2026-11-25）：说明白 + 等它收尾自动重读，
     // 别让半截历史看起来像"卡住了"。
     if (data.running) {
-      addNotice("这一轮还在后台跑，完成后会自动刷新。");
+      addNotice("这一轮还没跑完，跑完会自动更新。");
       watchRunningTurn(conversationId);
     }
+    // 这条会话已经完整画在屏幕上了；再点它 openChat 直接原地返回。
+    state.renderedConv = conversationId;
     return { token, conversationId, status: "ok", applied: true, chatKind: kind };
   } catch (error) {
     // 旧请求的失败不许挂到别人屏幕上
@@ -516,6 +549,7 @@ function startNewChat(kind = "chief") {
   renderChats();
   renderBranchOrigin(null); // 新会话不是副本，来源行收起来
   clearThread();
+  state.renderedConv = "";
   // 新建会话不等任何在途 openChat 的载入锁：清完线程立刻按空态结算（抬回中间）
   cancelHomeSettle();
   el.title.textContent = state.chatKind === "chief" ? chiefDisplayName() : "普通对话";
@@ -532,4 +566,4 @@ function startNewChat(kind = "chief") {
   el.input.focus();
 }
 
-export { CHAT_HISTORY_PAGE_SIZE, clearHistoryTop, jumpToAnchor, loadOlderMessages, openChat, openConversation, prependHistoryMessages, renderHistoryMessages, renderHistoryTop, renderTranscriptMessage, startNewChat, stopRunningWatch, watchRunningTurn };
+export { CHAT_HISTORY_PAGE_SIZE, clearHistoryTop, jumpToAnchor, loadOlderMessages, openChat, openConversation, prependHistoryMessages, renderHistoryMessages, renderHistoryTop, renderTranscriptMessage, setTaskTranscriptRenderer, startNewChat, stopRunningWatch, watchRunningTurn };

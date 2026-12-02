@@ -399,6 +399,13 @@
   white-space: pre-wrap;
 }
 
+/* 插话气泡落在正在跑的这一轮里（2026-11-29）：steer 的气泡插进 `.flow`，
+   后续的正文段 / 灰块接在它下面。flow 的 gap 是灰块之间的 8px，这里给一次
+   「话 → 块 → 插话 → 话」的转折多留一点上下呼吸；右对齐与线程级用户气泡一致。 */
+.msg.assistant .flow > .msg.user {
+  margin: 10px 0 2px;
+}
+
 .msg.assistant .body { font-size: 14.5px; line-height: 1.68; color: var(--text); }
 
 

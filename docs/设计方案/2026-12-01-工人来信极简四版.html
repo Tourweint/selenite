@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工人来信 · 极简四版</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' fill='%23fdf9f2'/%3E%3Cpath d='M17 7 7 17M17 17H7V7' fill='none' stroke='%23b89b6e' stroke-width='1.8'/%3E%3C/svg%3E">
+<style>
+/* 与 lifediary paper 主题同一套 token */
+:root{
+  --bg:#fdf9f2; --surface-low:#f7f3eb; --card:#f6f1e7; --card-high:#ede9e0;
+  --text:#2e2b3a; --text-2:#6e6b7e; --text-3:#9a97a5;
+  --outline:#c8c5bc; --divider:rgba(200,197,188,.55);
+  --gold:#b89b6e; --gold-soft:rgba(184,155,110,.22); --gold-line:rgba(184,155,110,.72);
+  --chat-hairline:color-mix(in srgb, var(--text) 9%, transparent);
+  --r-sm:8px; --r-md:12px; --r-lg:16px; --r-xl:22px;
+  --font:"Noto Serif SC","Source Han Serif SC","Songti SC","STSong","SimSun","Microsoft YaHei",serif;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  --dur:180ms; --ease:cubic-bezier(.4,0,.2,1);
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{
+  background:var(--surface-low); color:var(--text); font-family:var(--font);
+  -webkit-font-smoothing:antialiased; font-size:15px; line-height:1.7;
+}
+::selection{background:rgba(184,155,110,.28)}
+
+.masthead{
+  padding:30px 32px 20px; border-bottom:1px solid var(--divider);
+  display:flex; align-items:flex-end; justify-content:space-between; gap:24px; flex-wrap:wrap;
+}
+.masthead h1{font-size:25px; font-weight:600; margin:0 0 6px; letter-spacing:.01em}
+.masthead p{margin:0; font-size:13px; color:var(--text-2); max-width:92ch}
+.masthead .tag{font-size:11.5px; color:var(--text-3); text-align:right; line-height:1.8; flex:none; font-variant-numeric:tabular-nums}
+
+.grid{
+  display:grid; grid-template-columns:repeat(2, minmax(0,1fr));
+  gap:22px; padding:24px 32px 64px; max-width:1440px; margin:0 auto;
+}
+@media (max-width: 1040px){ .grid{grid-template-columns:1fr} }
+
+.variant{
+  background:var(--bg); border:1px solid var(--divider); border-radius:var(--r-xl);
+  overflow:hidden; box-shadow:0 8px 26px rgba(46,43,58,.08);
+}
+.vlabel{
+  display:flex; align-items:center; gap:10px;
+  padding:11px 16px; border-bottom:1px solid var(--divider);
+  font-size:12.5px; color:var(--text-2); background:var(--surface-low);
+}
+.vlabel b{
+  font-weight:600; color:var(--gold); font-size:12px; letter-spacing:.06em;
+  background:var(--gold-soft); border-radius:999px; padding:2px 8px;
+}
+.vlabel span{min-width:0}
+.vlabel em{font-style:normal; color:var(--text-3); margin-left:auto; font-size:11.5px; white-space:nowrap}
+
+.thread{padding:26px 28px 30px; min-height:252px}
+.msg-day{display:flex; align-items:center; gap:10px; margin:0 0 22px; color:var(--text-3); font-size:11px; letter-spacing:.08em}
+.msg-day::before,.msg-day::after{content:""; flex:none; width:56px; height:1px}
+.msg-day::before{background:linear-gradient(90deg, transparent, var(--divider))}
+.msg-day::after{background:linear-gradient(90deg, var(--divider), transparent)}
+
+.row{display:flex; align-items:center; gap:9px; min-height:30px}
+.avatar{width:28px; height:28px; border-radius:50%; object-fit:cover; flex:none; display:block}
+.avatar.big{width:30px; height:30px}
+.incoming{display:inline-flex; align-items:center; justify-content:center; color:var(--gold); flex:none}
+.incoming svg{width:14px; height:14px}
+.v-a .incoming{
+  width:20px; height:20px; border-radius:50%;
+  background:var(--gold-soft);
+}
+.v-a .incoming svg{width:12px; height:12px}
+
+.look{
+  appearance:none; font-family:inherit; cursor:pointer;
+  display:grid; place-content:center; flex:none;
+  width:28px; height:28px; padding:0;
+  border:1px solid var(--chat-hairline); border-radius:8px;
+  background:var(--card); color:var(--text-2);
+  transition:background var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+.look svg{width:14px; height:14px; display:block}
+.look:hover{border-color:var(--gold-line); color:var(--gold); background:var(--card-high)}
+.look:active{transform:scale(.94)}
+.look:focus-visible{outline:2px solid var(--gold); outline-offset:2px}
+
+/* A · 横排三件套 */
+.v-a .look{margin-left:1px}
+
+/* B · 头像角标 */
+.avatar-wrap{position:relative; display:inline-flex; flex:none}
+.arrow-badge{
+  position:absolute; right:-4px; bottom:-4px;
+  width:15px; height:15px; border-radius:50%;
+  background:var(--gold); color:var(--bg);
+  display:grid; place-content:center;
+  box-shadow:0 0 0 2px var(--bg);
+}
+.arrow-badge svg{width:8px; height:8px}
+.v-b .look{border-color:transparent; background:transparent; color:var(--text-3)}
+.v-b .look:hover{border-color:var(--gold-line); background:var(--card); color:var(--gold)}
+
+/* C · 小胶囊 */
+.pill{
+  appearance:none; font-family:inherit; cursor:pointer;
+  display:inline-flex; align-items:center; gap:6px;
+  height:30px; padding:0 9px 0 10px;
+  border:1px solid var(--chat-hairline); border-radius:999px;
+  background:var(--card); color:var(--text-3);
+  transition:background var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+.pill:hover{border-color:var(--gold-line); background:var(--card-high); color:var(--gold)}
+.pill:active{transform:scale(.97)}
+.pill:focus-visible{outline:2px solid var(--gold); outline-offset:2px}
+.pill .incoming svg{width:13px; height:13px}
+.pill-sep{width:1px; height:12px; background:var(--divider); flex:none}
+.pill-eye{display:grid; place-content:center; color:var(--text-2)}
+.pill-eye svg{width:14px; height:14px}
+.pill:hover .pill-eye{color:var(--gold)}
+
+/* D · 图标主视觉 */
+.doc{
+  appearance:none; font-family:inherit; cursor:pointer;
+  position:relative; display:grid; place-content:center; flex:none;
+  width:34px; height:34px; padding:0;
+  border:1px solid var(--chat-hairline); border-radius:10px;
+  background:var(--card); color:var(--text-2);
+  transition:background var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease), transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+.doc > svg{width:17px; height:17px}
+.doc:hover{border-color:var(--gold-line); color:var(--gold); background:var(--card-high); transform:translateY(-1px); box-shadow:0 3px 8px rgba(46,43,58,.08)}
+.doc:active{transform:scale(.96)}
+.doc:focus-visible{outline:2px solid var(--gold); outline-offset:2px}
+.doc .arrow-badge{right:auto; left:-5px; top:-5px; bottom:auto; width:14px; height:14px}
+.doc .arrow-badge svg{width:7px; height:7px}
+
+/* 工作块与汇报：看三种排布放在同一段对话里是否稳 */
+.workfold{
+  appearance:none; font-family:inherit; cursor:pointer;
+  display:inline-flex; align-items:center; gap:4px;
+  height:24px; min-width:96px; margin:14px 0 0 36px; padding:0 10px;
+  border:1px solid var(--chat-hairline); border-radius:6px;
+  background:transparent; color:var(--text-3); font-size:12px;
+}
+.workfold svg{width:11px; height:11px; flex:none}
+.report{margin:12px 0 0; font-size:14px; line-height:1.75; color:var(--text)}
+
+.footnote{padding:0 32px 40px; max-width:1440px; margin:0 auto; font-size:12px; color:var(--text-3)}
+
+/* 整页预览 */
+.modal{
+  position:fixed; inset:0; z-index:50; display:grid; place-items:center;
+  padding:24px; background:rgba(46,43,58,.28); backdrop-filter:blur(3px);
+}
+.modal[hidden]{display:none}
+.modal-card{
+  width:min(720px, 100%); max-height:calc(100vh - 48px); overflow:auto;
+  background:var(--bg); border:1px solid var(--chat-hairline); border-radius:var(--r-lg);
+  box-shadow:0 18px 50px rgba(46,43,58,.22); padding:26px 28px 30px;
+}
+.modal-head{display:flex; align-items:center; gap:9px; margin-bottom:18px}
+.modal-head .avatar{width:30px; height:30px}
+.modal-head .incoming svg{width:14px; height:14px}
+.modal-head .modal-name{font-size:13px; font-weight:600; color:var(--text)}
+.modal-x{
+  appearance:none; margin-left:auto; width:26px; height:26px; padding:0;
+  border:0; border-radius:6px; background:transparent; color:var(--text-3);
+  font-size:17px; line-height:1; cursor:pointer;
+}
+.modal-x:hover{background:var(--card); color:var(--text)}
+.modal-body{font-size:13.5px; line-height:1.75; white-space:pre-wrap; overflow-wrap:anywhere}
+.modal-internal{
+  margin-top:20px; padding-top:12px; border-top:1px solid var(--divider);
+  font-size:12px; color:var(--text-3); cursor:pointer;
+}
+</style>
+</head>
+<body>
+
+<header class="masthead">
+  <div>
+    <h1>工人来信 · 极简四版</h1>
+    <p>头像 + 一枚「发来」箭头 + 一枚点击查看的小图标；不写名字、不写执行器、不内联展开。</p>
+  </div>
+  <div class="tag">2026-12-01 · 对比稿<br>悬停有反馈 · 点击看整页</div>
+</header>
+
+<main class="grid">
+
+  <!-- A -->
+  <section class="variant">
+    <div class="vlabel"><b>A</b><span>横排三件套</span><em>最轻</em></div>
+    <div class="thread">
+      <div class="msg-day">今天</div>
+      <div class="row v-a">
+        <img class="avatar" src="../../ts/apps/server/web/preset/m01.png" alt="">
+        <span class="incoming" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 7 7 17"/><path d="M17 17H7V7"/></svg>
+        </span>
+        <button class="look" type="button" data-open aria-label="查看来信">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+      </div>
+      <button class="workfold" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+        工作 6 步
+      </button>
+      <p class="report">✓ 2/2 过。已按极简纯白写好 resume.html，并按 A4 导出一页 PDF。</p>
+    </div>
+  </section>
+
+  <!-- B -->
+  <section class="variant">
+    <div class="vlabel"><b>B</b><span>头像角标</span><em>方向最清楚</em></div>
+    <div class="thread">
+      <div class="msg-day">今天</div>
+      <div class="row v-b">
+        <span class="avatar-wrap">
+          <img class="avatar big" src="../../ts/apps/server/web/preset/m01.png" alt="">
+          <span class="arrow-badge" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M17 7 7 17"/><path d="M17 17H7V7"/></svg>
+          </span>
+        </span>
+        <button class="look" type="button" data-open aria-label="查看来信">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>
+        </button>
+      </div>
+      <button class="workfold" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+        工作 6 步
+      </button>
+      <p class="report">✓ 2/2 过。已按极简纯白写好 resume.html，并按 A4 导出一页 PDF。</p>
+    </div>
+  </section>
+
+  <!-- C -->
+  <section class="variant">
+    <div class="vlabel"><b>C</b><span>小胶囊</span><em>一枚可点</em></div>
+    <div class="thread">
+      <div class="msg-day">今天</div>
+      <div class="row v-c">
+        <img class="avatar" src="../../ts/apps/server/web/preset/m01.png" alt="">
+        <button class="pill" type="button" data-open aria-label="查看来信">
+          <span class="incoming" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 7 7 17"/><path d="M17 17H7V7"/></svg>
+          </span>
+          <span class="pill-sep" aria-hidden="true"></span>
+          <span class="pill-eye" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/></svg>
+          </span>
+        </button>
+      </div>
+      <button class="workfold" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+        工作 6 步
+      </button>
+      <p class="report">✓ 2/2 过。已按极简纯白写好 resume.html，并按 A4 导出一页 PDF。</p>
+    </div>
+  </section>
+
+  <!-- D -->
+  <section class="variant">
+    <div class="vlabel"><b>D</b><span>图标主视觉</span><em>信就是图标</em></div>
+    <div class="thread">
+      <div class="msg-day">今天</div>
+      <div class="row v-d">
+        <img class="avatar" src="../../ts/apps/server/web/preset/m01.png" alt="">
+        <button class="doc" type="button" data-open aria-label="查看来信">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>
+          <span class="arrow-badge" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 7 7 17"/><path d="M17 17H7V7"/></svg>
+          </span>
+        </button>
+      </div>
+      <button class="workfold" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+        工作 6 步
+      </button>
+      <p class="report">✓ 2/2 过。已按极简纯白写好 resume.html，并按 A4 导出一页 PDF。</p>
+    </div>
+  </section>
+
+</main>
+
+<p class="footnote">四版都只在「来信行」上做减法；工作块与汇报保持现状。点小图标可看整页。</p>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-label="来信全文">
+    <div class="modal-head">
+      <img class="avatar" src="../../ts/apps/server/web/preset/m01.png" alt="">
+      <span class="incoming" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 7 7 17"/><path d="M17 17H7V7"/></svg>
+      </span>
+      <span class="modal-name">总管</span>
+      <button class="modal-x" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">【目标】
+用 resume-skills 的「极简纯白」模板风格，重做一份中文校招简历，交付 resume.html + resume.pdf，PDF 必须恰好 1 页。
+
+【怎么算好】
+1. 运行 pdf_page_count.py，输出必须是 1。不是 1 就继续压，直到是 1。
+2. 视觉风格参照「极简纯白」：单栏、纯白底、无阴影无渐变。
+3. 正文 13.5–16px、行高 ≤1.5、内边距 ≤20px。
+4. 加粗只包技术名词与关键产出，不包整句。
+
+【内容素材】
+姓名、教育背景、实习经历、项目经历、竞赛与作品、专业技能，按顺序写。
+
+工作目录先 pwd 确认是项目根。</div>
+    <div class="modal-internal">▸ 内部注入 · 项目记忆（16 条）</div>
+  </div>
+</div>
+
+<script>
+const modal = document.getElementById("modal");
+const close = () => { modal.hidden = true; };
+modal.addEventListener("click", (e) => { if (e.target === modal) close(); });
+modal.querySelector(".modal-x").addEventListener("click", close);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+document.querySelectorAll("[data-open]").forEach((button) => {
+  button.addEventListener("click", () => { modal.hidden = false; });
+});
+</script>
+</body>
+</html>

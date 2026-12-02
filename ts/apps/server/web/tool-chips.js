@@ -35,7 +35,10 @@
  * 以前每组各报各的步数，同一轮会出现「工作 1 步」「工作 7 步」两枚折叠条。现在
  * 计数、开合、收尾归整轮一份（见 createTurnWork）：只有第一组承载折叠条，文案报
  * 整轮总数；收起时整轮所有组一起藏（跑动中也收得起来），展开时各组在原位置铺开。
- * 收起会顺手关掉展开的详情卡；跑动中收起来时折叠条自己带扫光，别让"还在跑"消失。
+ * 收起会顺手关掉展开的详情卡；跑动中收起来时折叠条接住整轮那一份运行动画
+ * （2026-11-29 单载体），别让"还在跑"消失。2026-12-01 起动画本体改成每轮一个
+ * 常驻流光层（tool-chips-glow.js）：载体只决定流光跟到哪，元素一藏就 hold 在原位，
+ * 发牌 / 翻页 / 连续开合不再出现"动画没了"的空窗。
  *
  * 判定方式换过一次：以前数**块数**（MAX_VISIBLE=8），但块宽是随内容变的，
  * 写死个数跟真实排布对不上——8 枚短块能挤两行、5 枚长块第一行就满了。
@@ -43,6 +46,11 @@
  */
 
 import { chevSvg } from "./icons.js";
+// 整轮运行动画不再挂载体元素的 ::after：每轮一个常驻流光层（2026-12-01，见
+// tool-chips-glow.js）。planCarrier 迁过去，这里转出旧路径给单测 / 老调用方。
+import { createRunGlow } from "./tool-chips-glow.js";
+
+export { planCarrier } from "./tool-chips-glow.js";
 
 /** 详情面板最大高度（px）：超过就在面板里滚，不撑正文。 */
 const DETAIL_MAX_HEIGHT = 260;
@@ -217,8 +225,9 @@ export function createChip(spec, hooks = {}) {
   chip.type = "button";
   chip.dataset.state = spec.state || "run";
   if (spec.id) chip.dataset.tool = spec.id;
-  // 块类别落进 DOM（2026-11-20）：CSS 只给「思考」这种在跑时换成转圈环，
-  // 别的工具块仍用原来的扫光，不动它们的观感。
+  // 块类别落进 DOM（2026-11-20）：CSS 只给「思考」这种在跑时换成转圈环。
+  // 整块流光不再看这里的标记（2026-12-01 独立流光层）；data-carrier 只剩
+  // 转圈图标与 expand-in 排除两处用途。
   if (spec.kind) chip.dataset.kind = spec.kind;
   chip.setAttribute("aria-haspopup", "dialog");
   chip.setAttribute("aria-expanded", "false");
@@ -232,8 +241,7 @@ export function createChip(spec, hooks = {}) {
   const verb = el("span", "tchip-verb", spec.verb || "");
   const check = el("span", "tchip-check");
   check.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m20 6-11 11-5-5"/></svg>';
-  const sweep = el("span", "tchip-sweep");
-  chip.append(icon, verb, check, sweep);
+  chip.append(icon, verb, check);
 
   chip.addEventListener("click", (event) => {
     event.stopPropagation();
@@ -349,6 +357,44 @@ export function createTurnWork() {
     },
     syncFold() {
       turn.master?.syncFold(turn.expanded);
+      turn.syncCarrier();
+    },
+    /**
+     * 整轮「运行中」的载体标记（2026-11-29 单载体；2026-12-01 动画本体迁到
+     * 独立流光层）。
+     *
+     * 每条会改 run 状态或显隐的路径都过 syncCarrier（push / settle / __setState /
+     * remove / seal / finish / 收起与展开 / 排版帧末尾）：让流光层当场解析一次，
+     * 再把返回的判型落到 data 标记上。`data-carrier` 只服务「思考块转圈」与
+     * `expand-in` 图标排除（kind=chip 时给 R 打）；`data-running` / `data-pulse`
+     * 只服务 accent 配色。整块流光不再依赖任何标记。
+     *
+     * 流光层懒建：首组 createToolChips 把 host 记在 turn 上，第一次 syncCarrier
+     * 时创建并 append 到 `.flow`，之后常驻，不随载体切换重建。
+     */
+    applyCarrierMarks(view) {
+      for (const group of groups) {
+        for (const chip of group.allChips()) {
+          if (chip === view.chip && view.kind === "chip") chip.dataset.carrier = "1";
+          else delete chip.dataset.carrier;
+        }
+      }
+      for (const group of groups) group.setPagerCarrier(view.kind === "pager" && group === view.group);
+      const foldEl = turn.master?.foldEl();
+      if (foldEl) {
+        if (view.kind === "fold") foldEl.dataset.running = "1";
+        else delete foldEl.dataset.running;
+      }
+    },
+    syncCarrier() {
+      if (!turn.glow) {
+        const host = turn.host || turn.master?.hostEl?.();
+        if (!host) return null; // 还没挂到页面上：等首组的 host 记进来
+        turn.glow = createRunGlow(host, turn);
+      }
+      const view = turn.glow.syncNow();
+      turn.applyCarrierMarks(view);
+      return view;
     },
     /**
      * 展开前的一步：每一组都按这次点击的锚点准备「发牌」，排队号整轮连号
@@ -416,6 +462,8 @@ export function createToolChips(host, options = {}) {
   row.append(line);
   wrap.append(row, inlineHost);
   host.append(wrap);
+  // 首组把 host 记在整轮上：流光层只在这片 `.flow` 上建一份（常驻）。
+  if (!turn.host) turn.host = host;
 
   const chips = [];
   const specs = new Map();
@@ -568,6 +616,9 @@ export function createToolChips(host, options = {}) {
     turn.collapsed = true;
     turn.expanded = false;
     turn.relayout();
+    // 收起置位的**这一刻**折叠条就是唯一载体（2026-11-29）：牌还在飞、块还没藏，
+    // 但它们必须马上停——不能让块和折叠条同时扫。
+    turn.syncCarrier();
   };
 
   /**
@@ -586,6 +637,10 @@ export function createToolChips(host, options = {}) {
     ghost.hidden = false;
     ghost.classList.add("tchip-tail-ghost");
     ghost.removeAttribute("aria-label");
+    // 克隆只负责钉住"旧位置那一下"，它不是芯片块：`data-carrier` 只属于 chip，
+    // 照旧摘掉（2026-12-01 起它只管转圈图标与 expand-in 排除）。`data-pulse`
+    // 不摘：发牌期间它只是 accent 配色，克隆露面时该和行尾同一套皮。
+    ghost.removeAttribute("data-carrier");
     for (const button of ghost.querySelectorAll("button")) button.tabIndex = -1;
     // 发牌期间先隐藏：旧数字不能留在旧位置干等；牌发完再把新数字滑过去。
     ghost.style.cssText =
@@ -603,6 +658,7 @@ export function createToolChips(host, options = {}) {
     pagerGhostTimer = 0;
     if (!ghost) {
       tail.style.removeProperty("visibility");
+      turn.syncCarrier();
       return;
     }
     const settle = () => {
@@ -610,6 +666,10 @@ export function createToolChips(host, options = {}) {
       ghost.remove();
       pagerGhost = null;
       tail.style.removeProperty("visibility");
+      // 真身显形这一刻再算一次（2026-11-29 返工）：克隆期真身是
+      // visibility:hidden，`pagerIsMore()` 会被它骗成"露着"，载体标记
+      // 可能落在看不见的元素上；落定后必须把标记交回真正看得见的那一个。
+      turn.syncCarrier();
     };
     syncGhostPager();
     const ghostCollapse = ghost.querySelector(".tchip-tail-collapse");
@@ -719,9 +779,9 @@ export function createToolChips(host, options = {}) {
    * style-27 的旋转）——它既是计数条也是开关，一个字都不用变。
    * 2026-11-24：分页展开后文案照旧报**总步数**，不是当前铺开的枚数；
    * 余下几枚由行尾「+N」自己报。
-   * 2026-11-25：总步数 = **整轮所有组**之和（一轮只留这一枚折叠条）；
-   * 收起时若还有块在跑，折叠条自己带扫光（style-06 的 [data-running]），
-   * 别让"还在跑"随着块一起被收没。
+   * 2026-11-25：总步数 = **整轮所有组**之和（一轮只留这一枚折叠条）。
+   * 2026-11-29：这里不再管「还在跑」的动效标记——`data-running` 改为由
+   * turn.syncCarrier 打，含义变成"我是这轮运行动画的唯一载体"，不再是"整轮在跑"。
    * 2026-11-24：不再挂 title——原生提示会悬在计数条上不消失、挡住下面的步骤；
    * 开合语义由 aria-expanded 与 aria-label 承担。
    */
@@ -734,8 +794,6 @@ export function createToolChips(host, options = {}) {
       "aria-label",
       isExpanded ? `收起这一轮的 ${total} 步` : `展开这一轮的 ${total} 步`,
     );
-    if (turn.running()) fold.dataset.running = "1";
-    else delete fold.dataset.running;
   };
 
   /** 发牌结束（或中途收起）：恢复裁剪，别让合拢动画也被"不裁"漏出去。 */
@@ -956,6 +1014,7 @@ export function createToolChips(host, options = {}) {
       }
       wasCollapsed = false;
       wasExpanded = false;
+      turn.syncCarrier();
       return;
     }
     const changed = turn.collapsed !== wasCollapsed || turn.expanded !== wasExpanded;
@@ -1166,6 +1225,9 @@ export function createToolChips(host, options = {}) {
     // 这里走普通排版即可：块还挂着，animateRow 量不到高度变化会自然跳过。
     if (changed) animateRow(apply);
     else apply();
+    // 排版把显隐定稿了，再算载体（2026-11-29）：翻页 / 行宽挤进「+N」/ 收起
+    // 这些"谁露着"的变化都在这一帧之后才稳定，早一秒算会指错元素。
+    turn.syncCarrier();
   };
 
   /**
@@ -1223,6 +1285,10 @@ export function createToolChips(host, options = {}) {
     }
     // 牌发完再把「+N」滑到新位置。
     pagerGhostTimer = setTimeout(() => releasePager(), dealDuration(added.length));
+    // 翻页这一步改的是 chip.hidden 与行尾文案/模式，不走 layoutRow——
+    // 载体必须当场重算（2026-11-29 返工）：R 被这一页露出来时由它接住动画，
+    // 行尾「+N」立刻交棒；铺完改成「收起」那一格也不许留着 data-pulse 空转。
+    turn.syncCarrier();
   };
 
   // 容器宽度变了（窗口缩放 / 侧栏开合 / 气泡宽度滑杆）→ 这一行能放几枚跟着变。
@@ -1257,8 +1323,45 @@ export function createToolChips(host, options = {}) {
     chipCount: () => chips.length,
     /** 当前露在外面的块（收牌按它们逆序飞回折叠条，2026-11-25）。 */
     shownChips: () => chips.filter((chip) => !chip.hidden),
-    /** 本组是否还有运行中的块（折叠条的扫光看整轮） */
+    /** 本组是否还有运行中的块（整轮载体由 turn.syncCarrier 判）。 */
     hasRunning: () => chips.some((chip) => chip.dataset.state === "run"),
+    /** 本组全部块（按推送序；turn.syncCarrier 取 R 用）。 */
+    allChips: () => chips,
+    /** 本组整条 wrap 是否真的露着（display:none 与祖先隐藏都算不露）。 */
+    isShown: () => !wrap.hidden && wrap.getClientRects().length > 0,
+    /** 行尾「+N」这一刻是否在当翻页入口（不是「收起」一格、也没被藏）。 */
+    pagerIsMore: () =>
+      !tail.hidden &&
+      !pager.hidden &&
+      pager.dataset.mode === "more" &&
+      tail.getClientRects().length > 0,
+    /**
+     * 行尾此刻真正露着的那一个（2026-12-01 流光层用）：
+     * ghost 已淡入返回 ghost（发牌期间它钉在旧位置），否则「+N」形态的 tail
+     * 有效可见才返回 tail；两者都不算露着就是 null（交给 hold）。
+     */
+    pagerViewEl: () => {
+      if (pagerGhost) {
+        const style = getComputedStyle(pagerGhost);
+        if ((parseFloat(style.opacity) || 0) > 0.05) return pagerGhost;
+      }
+      if (tail.hidden || pager.dataset.mode !== "more") return null;
+      if (!tail.getClientRects().length) return null;
+      const style = getComputedStyle(tail);
+      if (style.visibility === "hidden") return null;
+      return (parseFloat(style.opacity) || 0) > 0.05 ? tail : null;
+    },
+    /** 行尾操作块是不是载体（2026-12-01 起只服务 accent 配色）。 */
+    setPagerCarrier: (on) => {
+      for (const node of pagerGhost ? [tail, pagerGhost] : [tail]) {
+        if (on) node.dataset.pulse = "1";
+        else delete node.dataset.pulse;
+      }
+    },
+    /** 首组那枚折叠条（载体判型后给它打 data-running）。 */
+    foldEl: () => fold,
+    /** 本组挂载的 host（首组让 turn 记下来建流光层）。 */
+    hostEl: () => host,
     queueLayout,
     syncFold,
     /** 本组折叠条的位置：行尾「收起」要飞回首组那一枚（2026-11-26）。 */
@@ -1369,7 +1472,7 @@ export function createToolChips(host, options = {}) {
       // 详情的状态文案读 spec.state：补回去，别让块上画着"失败"、面板里还写"运行中"。
       chip.__spec.state = chip.dataset.state;
       chip.__refresh?.();
-      // 不再是"运行中"了，pinned 名单与折叠条的扫光都要变：重算。
+      // 不再是"运行中"了，pinned 名单与运行动画载体都要重算。
       turn.syncFold();
       queueLayout();
     },
@@ -1396,6 +1499,8 @@ export function createToolChips(host, options = {}) {
       wasCollapsed = false;
       wasExpanded = false;
       turn.relayout();
+      // 本组清空后 R 可能换到别的组（或整轮再无 run 块）：载体当场重算。
+      turn.syncCarrier();
     },
     /**
      * 一轮收尾：还开着的详情关掉；没等到结果的运行块标失败（不能画成成功）。

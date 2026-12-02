@@ -210,15 +210,48 @@ function collectFileChangesFromSteps(steps) {
  * 也不该被当成模型的正文进 markdown 渲染。
  */
 function addNotice(text) {
-  if (!text) return;
+  // 空 / 纯空白都不挂：否则会留下一枚没有字的胶囊（看起来像"空气泡"）。
+  const content = String(text ?? "");
+  if (!content.trim()) return null;
   const wrap = document.createElement("div");
   wrap.className = "msg notice";
   const body = document.createElement("div");
   body.className = "body";
-  body.textContent = text;
+  body.textContent = content;
   wrap.append(body);
   el.thread.append(wrap);
   if (state.stick) scrollToEnd();
+  return wrap;
+}
+
+/**
+ * 短驻留回执（2026-11-29）：插话「已受理」的那条 notice 只是交代这一刻发生了什么，
+ * 展示几秒后淡出移除；失败 / 要人处理的回执不走这里，保持常驻。
+ * 只作用于调用方传进来的那一条节点——addNotice 是公共函数，不给它加全局副作用，
+ * 别的调用方（断流补帧、排队、错误说明）都不受影响。
+ */
+const NOTICE_LEAVE_MS = 5000;
+const NOTICE_FADE_MS = 350;
+
+function fadeNotice(node, delay = NOTICE_LEAVE_MS) {
+  if (!node) return;
+  setTimeout(() => {
+    if (!node.isConnected) return;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      node.remove();
+      return;
+    }
+    node.classList.add("is-leaving");
+    let removed = false;
+    const done = () => {
+      if (removed) return;
+      removed = true;
+      node.remove();
+    };
+    node.addEventListener("transitionend", done, { once: true });
+    // 节点被隐藏 / 过渡被系统跳过时 transitionend 不会来，兜底清掉
+    setTimeout(done, NOTICE_FADE_MS + 120);
+  }, delay);
 }
 
 function addError(text, opts = {}) {
@@ -782,4 +815,4 @@ async function syncCtxMeter(stillCurrent = () => true, retries = 1) {
   }
 }
 
-export { CTX_C, CTX_R, FILECHANGE_TOOLS, KEY_NOTIFY, KEY_NOTIFY_TIMING, addError, addNotice, attachUsage, collectFileChangesFromSteps, diffStats, dismissCtxCard, fileChangeCollector, hideChatError, maybeNotify, mountCtxCard, mountFileSummary, scrollToEnd, showChatError, syncCtxMeter };
+export { CTX_C, CTX_R, FILECHANGE_TOOLS, KEY_NOTIFY, KEY_NOTIFY_TIMING, addError, addNotice, attachUsage, collectFileChangesFromSteps, diffStats, dismissCtxCard, fadeNotice, fileChangeCollector, hideChatError, maybeNotify, mountCtxCard, mountFileSummary, scrollToEnd, showChatError, syncCtxMeter };

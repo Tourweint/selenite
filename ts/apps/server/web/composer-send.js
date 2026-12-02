@@ -29,6 +29,14 @@ import { loadPendingApprovals, scheduleTurnReconcile } from "./turn-reconcile.js
 import { noMotion } from "./ui-atoms.js";
 import { createToolFlow } from "./tool-flow.js";
 
+/**
+ * 派单回执去重（2026-11-30）：本页面里已经提示过「已派单」的 ticketId。
+ * 不挂在单轮的 delegateRows 上：同一张单的进度帧可能落进之后某一轮的流
+ * （接管/唤醒场景），按单轮记会补出第二条回执。ticketId 全局唯一，
+ * 页面存活期间记住就够；刷新后重建的是历史回读，不再有 delegate 事件。
+ */
+const delegateNoticedTickets = new Set();
+
 /* ── 发送 ─────────────────────────────────────────────── */
 
 /**
@@ -326,6 +334,8 @@ async function send(text, images = [], files = []) {
       entry = ensureWork().track(
         `${event.done}/${event.total} ${event.current || event.lastAction || ""}`.trim(),
         event.domain,
+        // 派给谁（2026-11-30）：优先用服务端 worker 的展示名；老事件没有 → 空，退回 domain。
+        event.worker?.label,
       );
       delegateRows.set(event.ticketId, entry);
     }
@@ -350,6 +360,21 @@ async function send(text, images = [], files = []) {
 
   let answer = "";
   let frame = 0;
+
+  /**
+   * 忙时插话落点（2026-11-29）：turn-reconcile 按 `.msg.is-streaming` 找到这一轮后，
+   * 用这个钩子先在"此刻"给这一轮封口——当前话段收尾、当前灰块组切断。
+   * 之后流出来的正文段（ensureSegment）与灰块（breakForWork）仍照原来的规则 append
+   * 到 `.flow` 末尾，自然排在插话气泡下面（话 → 块 → 插话 → 话）。
+   * 这里只复用既有的 break 语义，不改排序逻辑，也不碰 transcript：气泡只是现场视图，
+   * 回读仍按服务端顺序（插话在本轮上方，那是既有数据形态）。
+   */
+  turn.root.insertSteerAt = () => {
+    endThink();
+    closeSegment();
+    // 插话气泡本身就是一道分隔：后面的工具不能续进气泡上面的那一组
+    if (work) work.breakGroup();
+  };
   // 这一轮已经用后端给的具体文案解释过「没有回复」时，结尾就不再补兜底的"模型没有返回内容。"
   let noReplyExplained = false;
   const paint = () => {
@@ -496,6 +521,7 @@ async function send(text, images = [], files = []) {
     if (response.status === 404 && state.conversationId) {
       // 服务重启过、或者那个会话已经不在：当新会话重发一次。
       state.conversationId = "";
+      state.renderedConv = "";
       localStorage.removeItem(KEY_CONV);
       turn.root.remove();
       setSending(false);
@@ -533,6 +559,8 @@ async function send(text, images = [], files = []) {
             // 新会话才冻结归属：续话的 workdir 由 openChat 回读，不能拿当前侧栏选择顶替
             const wasNew = !state.conversationId;
             state.conversationId = event.conversationId;
+            // 这一屏从此就是这条会话（新建的第一轮也在上面跑）：再点侧栏不该重读冲掉过程。
+            state.renderedConv = event.conversationId;
             streamConv = event.conversationId;
             localStorage.setItem(KEY_CONV, event.conversationId);
             // 上下文环常显（2026-11-24）：新会话第一轮期间也先把窗口画出来
@@ -574,7 +602,7 @@ async function send(text, images = [], files = []) {
             endThink();
             schedule();
           } else if (event.type === "progress") {
-            // 「在想」由思考块表达（跑动中的 accent + 扫光）；「在动手」由工具灰块表达。
+            // 「在想」由思考块表达（跑动中的 accent + 载体流光，整轮只此一份）；「在动手」由工具灰块表达。
             // 这里不再插占位行——同一件事不给第二份说法。
           } else if (event.type === "tool") {
             if (event.status === "start") {
@@ -590,6 +618,13 @@ async function send(text, images = [], files = []) {
             // 派活也是一枚灰块：和工具在同一组里，不另起一行飘在正文上方。
             // 行的生死跟 phase 走：终态帧（done / needs_you / aborted / failed）
             // 一定有一帧，到了就收行；还在跑的由收尾 handoff 兜底（见 delegateRows）。
+            // 派单回执（2026-11-30）：灰块收尾后会被折进「工作 N 步」，不展开就看不见
+            // 派过单；同一张单第一次出现时补一条常驻 notice 留痕（不重复、不掉）。
+            // 只认带 ticketId 的 delegate 事件——服务端只在受理后才发该事件，回执才名副其实。
+            if (event.ticketId && !delegateNoticedTickets.has(event.ticketId)) {
+              delegateNoticedTickets.add(event.ticketId);
+              addNotice(`已派单 ${event.ticketId}`);
+            }
             breakForWork();
             const row = delegateRowOf(event);
             row.setLabel(`${event.done}/${event.total} ${event.current || event.lastAction || ""}`.trim());
@@ -760,6 +795,8 @@ async function send(text, images = [], files = []) {
     setSending(false);
     // 回答收尾：脚注（复制 / 分支 / 时刻）从这一刻起才允许出现。
     turn.root.classList.remove("is-streaming");
+    // 这一轮不再接受现场插话：落点钩子随收尾一起摘掉
+    delete turn.root.insertSteerAt;
     caret?.remove();
     endThink();
     if (state.stopRequested) {
