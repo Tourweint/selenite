@@ -20,13 +20,15 @@
  * 一起返回，前端据此显示"待重启"。
  *
  * 本模块只做文件 IO + 校验 + 路由，不 import partner-tools（避免
- * tool-index → tool-pool → partner-tools → tool-index 的环）：目录与分组由调用方注入。
+ * tool-index → tool-pool → partner-tools → tool-index 的环）：目录由调用方注入；
+ * 功能分组从无依赖的 tool-groups.ts 取（2026-12-02 工具页左清单右详情）。
  */
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { Hono } from "hono";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { estimateTokens } from "./token-estimate.ts";
+import { TOOL_GROUPS, toolGroupOf } from "./tool-groups.ts";
 
 /**
  * 代码默认的按需名单：**9 件低频管理工具**（2026-11-16 C 段 → 2026-11-19 批4 收口；
@@ -123,6 +125,7 @@ export function poolDiffers(configured: readonly string[], runtime: readonly str
 export function sanitizeDeferredList(
 	input: unknown,
 	known: ReadonlySet<string>,
+	existing: ReadonlySet<string> = new Set(),
 ): { ok: true; deferred: string[] } | { ok: false; message: string; unknown?: string[] } {
 	if (!Array.isArray(input)) return { ok: false, message: "deferred 必须是字符串数组" };
 	if (input.length > 64) return { ok: false, message: "deferred 最多 64 项" };
@@ -132,8 +135,12 @@ export function sanitizeDeferredList(
 	for (const item of input) {
 		if (typeof item !== "string") return { ok: false, message: "deferred 元素必须是字符串" };
 		if (!known.has(item)) {
-			if (!unknown.includes(item)) unknown.push(item);
-			continue;
+			// 历史配置里已有、当前暂未注册的名字要保留：关掉某个能力会让对应工具暂时消失，
+			// 不该因为拨了另一个工具的开关就被 400 拒掉、连带丢掉这些按需设置。
+			if (!existing.has(item)) {
+				if (!unknown.includes(item)) unknown.push(item);
+				continue;
+			}
 		}
 		if (!seen.has(item)) {
 			seen.add(item);
@@ -156,6 +163,8 @@ export function sanitizeDeferredList(
 
 export interface ToolPoolTool {
 	name: string;
+	/** 功能分组（2026-12-02 工具页左清单右详情；表在 tool-groups.ts）。 */
+	group: string;
 	/** 摘要（列表行里那行小字，最多 80 字）。 */
 	summary: string;
 	/** 描述原文（展开行看全文用；2026-11-17 加，别让列表只能看截断版）。 */
@@ -173,6 +182,8 @@ export interface ToolPoolPayload {
 	ok: true;
 	/** 按需池总闸投影（AGENT_TOOL_INDEX 2026-11-21 退役，恒 true；字段留给旧客户端）。 */
 	enabled: boolean;
+	/** 功能分组的固定顺序（2026-12-02；空组由前端自行跳过）。 */
+	groups: string[];
 	/** 文件里的配置值。 */
 	deferred: string[];
 	/** 代码默认值（一键恢复用）。 */
@@ -205,6 +216,7 @@ export function toolPoolPayload(deps: ToolPoolDeps): ToolPoolPayload {
 		});
 		return {
 			name: tool.name,
+			group: toolGroupOf(tool.name),
 			summary: deps.summaryOf(tool.description),
 			description: tool.description,
 			parameters: tool.parameters,
@@ -216,6 +228,7 @@ export function toolPoolPayload(deps: ToolPoolDeps): ToolPoolPayload {
 	return {
 		ok: true,
 		enabled: true,
+		groups: [...TOOL_GROUPS],
 		deferred: configured,
 		defaults: [...DEFAULT_DEFERRED_TOOL_NAMES],
 		applied: runtime,
@@ -232,15 +245,18 @@ export function mountToolPoolRoutes(app: Hono, deps: ToolPoolDeps): void {
 	});
 	app.put("/api/v1/agent/tool-pool", async (c) => {
 		const body = (await c.req.json().catch(() => null)) as { deferred?: unknown } | null;
+		const env = deps.env ?? process.env;
 		const known = new Set(deps.catalog().map((tool) => tool.name));
-		const result = sanitizeDeferredList(body?.deferred, known);
+		// 允许沿用历史配置里已有、当前未注册的名字（工具会随能力开关暂时消失）。
+		const existing = new Set(readDeferredToolNames(env));
+		const result = sanitizeDeferredList(body?.deferred, known, existing);
 		if (!result.ok) {
 			return c.json(
 				{ error: "bad_request", message: result.message, ...(result.unknown ? { unknown: result.unknown } : {}) },
 				400,
 			);
 		}
-		writeDeferredToolNames(result.deferred, deps.env ?? process.env);
+		writeDeferredToolNames(result.deferred, env);
 		c.header("cache-control", "no-store");
 		return c.json(toolPoolPayload(deps));
 	});

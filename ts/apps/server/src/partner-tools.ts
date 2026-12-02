@@ -16,6 +16,7 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { lifediaryExt } from "./agent/lifecycle-harness.ts";
 import { CTX } from "./agent/shared.ts";
 import type { PartnerRow } from "./partner-types.ts";
+import { TOOL_GROUPS, toolGroupOf } from "./tool-groups.ts";
 
 export interface PartnerToolItem {
 	name: string;
@@ -77,49 +78,8 @@ export function modelToolCatalog(
 	return tools;
 }
 
-/** 组的固定顺序。 */
-export const PARTNER_TOOL_GROUPS = [
-	"文件与命令",
-	"记忆",
-	"派活与任务",
-	"资料与技能",
-	"执事与群组",
-	"其他",
-] as const;
-
-const TOOL_GROUP_OF: Record<string, string> = {
-	// 文件与命令
-	read: "文件与命令",
-	write: "文件与命令",
-	edit: "文件与命令",
-	bash: "文件与命令",
-	powershell: "文件与命令",
-	// 记忆
-	remember: "记忆",
-	recall: "记忆",
-	recall_sessions: "记忆",
-	// 派活与任务
-	delegate: "派活与任务",
-	propose_project: "派活与任务",
-	routine_manage: "派活与任务",
-	set_reminder: "派活与任务",
-	report_progress: "派活与任务",
-	ask_user: "派活与任务",
-	// 资料与技能
-	web_search: "资料与技能",
-	skill: "资料与技能",
-	save_skill_advice: "资料与技能",
-	partner_skill_write: "资料与技能",
-	// 执事与群组
-	partner_manage: "执事与群组",
-	group_manage: "执事与群组",
-	send_to_agent: "执事与群组",
-};
-
-/** 未知工具一律归「其他」。 */
-export function toolGroupOf(name: string): string {
-	return TOOL_GROUP_OF[name] ?? "其他";
-}
+/** 分组表与工具池共用（2026-12-02 抽到 tool-groups.ts，避免 tool-pool → partner-tools 的环）。 */
+export { TOOL_GROUPS as PARTNER_TOOL_GROUPS, toolGroupOf };
 
 /** 勾选列表的一行说明：去掉 Markdown 强调 / 行内码标记，取第一行 / 第一句，trim，超 80 字截断加 `…`。 */
 export function toolSummaryOf(description: string): string {
@@ -150,7 +110,7 @@ export function partnerToolsView(partner: PartnerRow): PartnerToolsView {
 		enabled: partnerToolsEnabled(),
 		disabled,
 		promoted,
-		groups: [...PARTNER_TOOL_GROUPS],
+		groups: [...TOOL_GROUPS],
 		tools,
 	};
 }

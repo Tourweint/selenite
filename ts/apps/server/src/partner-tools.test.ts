@@ -71,21 +71,29 @@ test("modelToolCatalog：deferred 包含（带标记）/ 只过滤 callers 不�
 
 // ── 组与摘要 ──────────────────────────────────────────
 
-test("PARTNER_TOOL_GROUPS 固定六组顺序；toolGroupOf 未知归其他", () => {
+test("PARTNER_TOOL_GROUPS 固定顺序；toolGroupOf 未知归其他、MCP 单列", () => {
 	assert.deepEqual([...PARTNER_TOOL_GROUPS], [
 		"文件与命令",
 		"记忆",
 		"派活与任务",
+		"会话与任务",
 		"资料与技能",
-		"执事与群组",
+		"执事与人设",
+		"上下文与用量",
+		"外部 MCP",
 		"其他",
 	]);
 	assert.equal(toolGroupOf("read"), "文件与命令");
 	assert.equal(toolGroupOf("powershell"), "文件与命令");
 	assert.equal(toolGroupOf("recall"), "记忆");
+	assert.equal(toolGroupOf("memory_delete"), "记忆");
 	assert.equal(toolGroupOf("delegate"), "派活与任务");
+	assert.equal(toolGroupOf("task_control"), "会话与任务");
 	assert.equal(toolGroupOf("web_search"), "资料与技能");
-	assert.equal(toolGroupOf("send_to_agent"), "执事与群组");
+	assert.equal(toolGroupOf("send_to_agent"), "执事与人设");
+	assert.equal(toolGroupOf("persona_edit"), "执事与人设");
+	assert.equal(toolGroupOf("context_usage"), "上下文与用量");
+	assert.equal(toolGroupOf("mcp__fixture__a"), "外部 MCP");
 	assert.equal(toolGroupOf("brand_new_tool"), "其他");
 });
 

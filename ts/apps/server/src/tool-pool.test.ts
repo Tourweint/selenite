@@ -82,6 +82,14 @@ test("校验：非数组 / 非字符串 / 超 64 / 未知名 / tool_search 进�
 		assert.deepEqual(unknown.unknown, ["nope"]);
 		assert.match(unknown.message, /未知工具：nope/);
 	}
+	// 历史配置里已有、当前未注册的名字保留：关掉某个能力时工具暂时消失，不能连带丢配置。
+	assert.deepEqual(sanitizeDeferredList(["routine_manage", "nope"], known, new Set(["nope"])), {
+		ok: true,
+		deferred: ["routine_manage", "nope"],
+	});
+	// 已有名单里的 tool_search 仍要拒绝自锁。
+	const selfLockExisting = sanitizeDeferredList(["tool_search"], known, new Set(["tool_search"]));
+	assert.equal(selfLockExisting.ok, false);
 	const selfLock = sanitizeDeferredList(["tool_search"], known);
 	assert.equal(selfLock.ok, false);
 	if (!selfLock.ok) assert.match(selfLock.message, /tool_search 不能设为按需/);
@@ -120,6 +128,9 @@ test("payload：目录含 deferred 配置、token 口径、restartPending", () =
 	const payload = toolPoolPayload(deps);
 	assert.equal(payload.tools.length, 2);
 	assert.equal(payload.tools[0]?.deferred, false);
+	assert.equal(payload.tools[0]?.group, "文件与命令", "带功能分组（工具页左清单用）");
+	assert.equal(payload.tools[1]?.group, "派活与任务");
+	assert.equal(payload.groups.at(-1), "其他", "分组顺序随 payload 下发");
 	assert.equal(payload.tools[1]?.deferred, true);
 	assert.equal(payload.tools[1]?.description, "管理例行规则。", "带描述原文（展开行用）");
 	assert.deepEqual(payload.tools[1]?.parameters, { type: "object", properties: {} }, "带参数 JSON Schema");
@@ -161,6 +172,16 @@ test("端点：GET 形状 + PUT 落盘 / 400 校验 / 开关关时拒写", async
 	});
 	assert.equal(put.status, 200);
 	assert.deepEqual(readDeferredToolNames(env), ["routine_manage"], "去重后落盘");
+
+	// 历史配置里的未注册名保留：能力开关关掉时工具暂时消失，不能被一次无关保存清掉。
+	writeDeferredToolNames(["legacy_tool"], env);
+	const keepExisting = await app.request("/api/v1/agent/tool-pool", {
+		method: "PUT",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ deferred: ["routine_manage", "legacy_tool"] }),
+	});
+	assert.equal(keepExisting.status, 200);
+	assert.deepEqual(readDeferredToolNames(env), ["routine_manage", "legacy_tool"]);
 
 	const bad = await app.request("/api/v1/agent/tool-pool", {
 		method: "PUT",
