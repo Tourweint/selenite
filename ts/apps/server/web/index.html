@@ -481,9 +481,12 @@
 
           <button class="send" id="send" type="submit" aria-label="发送" disabled>
             <svg class="ico-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>
-            <!-- 停止方块按 CINDY SendButton 规格：10×10 圆角 1.5（24 视框里 rect 9x9 @ 7.5,7.5）
-                 —— 官方 square 占视框 75% 太大，发送钮里它就该是小小一枚 -->
-            <svg class="ico-stop" viewBox="0 0 24 24" aria-hidden="true"><rect width="9" height="9" x="7.5" y="7.5" rx="1.5" fill="currentColor"/></svg>
+            <!-- 停止方块（2026-11-29 调大）：24 视框里 rect 12×12 @ (6,6) rx 2，占视框一半。
+                 原先是 9×9（CINDY 的 10×10 折算），落在 13px 的图标上只渲染 ~4.9px，
+                 2026-11-28 发送钮缩到 26px 后更显小（用户报「中间的方块太小」）。
+                 现在约 7.5px（`.ico-stop` 单独 15px 一档），四周仍有 9px+ 边距；
+                 发送箭头与 13px 通用尺寸都不动。 -->
+            <svg class="ico-stop" viewBox="0 0 24 24" aria-hidden="true"><rect width="12" height="12" x="6" y="6" rx="2" fill="currentColor"/></svg>
           </button>
         </div>
       </div>
