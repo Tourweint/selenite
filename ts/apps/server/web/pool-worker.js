@@ -1,16 +1,19 @@
 /**
- * 二级页 · 派活工人（池）（2026-11-23）
+ * 二级页 · 派活工人（池 / 宿主内）（2026-11-23 起；2026-12-05 双运行时）
  *
- * 普通助手（worker 会话）退役后，本机唯一可配的工人就是「派活工人（池）」。
- * 这一页把池工人的可调面一次摆清：
- *   人设正文  → GET/PUT /api/v1/agent/worker-persona（与旧 worker 共用同一份文件，可改）
- *   工具      → GET/PUT /api/v1/agent/worker-tools（四件勾选；上报恒开，不可勾）
- *   模型/权限 → 只读，来自 GET /api/v1/agent/executor 的 profiles.pool；改去「派活 → 执行器」
- *   上下文    → 只读，来自 GET /api/v1/agent/context-defaults?role=dispatch-worker 的九段；
- *              逐段看原文去「注入 → 上下文」
+ * 同一页按 runtime 渲染两份配置，不复制第二份页面逻辑：
+ *   人设正文  → GET/PUT /api/v1/agent/worker-persona?runtime=pool|host（各存各的文件，可改）
+ *   工具      → GET/PUT /api/v1/agent/worker-tools?runtime=pool|host（四件勾选；上报恒开）
+ *   模型/权限 → 只读，来自 GET /api/v1/agent/executor 的 profiles.pool / profiles.host；
+ *              改去「派活 → 执行器」
+ *   上下文    → 只读，来自 GET /api/v1/agent/context-defaults?role=dispatch-worker[-host]
+ * 同步按钮（2026-12-05 双运行时 §七）：host 页「从池同步」、池页「同步到宿主」，
+ * 都是 GET pool 的 persona + tools → 确认弹层（覆盖、不可撤销）→ PUT host。两次写请求，
+ * 源读失败不动目标。
  *
- * 入口 #/settings/partners/pool（旧 #/settings/partners/worker 由 settings-router 改写到这）。
- * 读不到就整段不占位：除人设外的三块都是增强信息，任何一块 404 都不能挡人设编辑。
+ * 入口 #/settings/partners/pool 与 #/settings/partners/host（旧 #/settings/partners/worker
+ * 由 settings-router 改写到 pool）。读不到就整段不占位：除人设外的三块都是增强信息，
+ * 任何一块 404 都不能挡人设编辑。
  */
 
 import { el } from "./dom.js";
@@ -21,17 +24,47 @@ import { currentPartnerProfileId } from "./route.js";
 import { switchMarkup, setSwitchChecked } from "./settings-atoms.js";
 import { openModal, toast, openConfirm } from "./ui-atoms.js";
 
-const POOL_PROFILE_ID = "pool";
 const PW_PERSONA = "/api/v1/agent/worker-persona";
 const PW_TOOLS = "/api/v1/agent/worker-tools";
 const PW_EXECUTOR = "/api/v1/agent/executor";
-const PW_CONTEXT = "/api/v1/agent/context-defaults?role=dispatch-worker";
+const PW_CONTEXT = "/api/v1/agent/context-defaults";
 const PW_CHEV = chevSvg("chev wf-chev");
-const PW_CONTEXT_HASH = "#/settings/context?role=dispatch-worker";
 const PW_EXECUTOR_HASH = "#/settings/agent";
+// 同步恒为池 → 宿主内（2026-12-05 方案 §七）：两页按钮方向不同，源和目标只有一个。
+const PW_SYNC_SOURCE = "pool";
+const PW_SYNC_TARGET = "host";
 
-const PW_TOOLS_TIP =
-  "本机池工人的四件工具按这里勾选；外部 CLI 用它们自己的工具，不在此列。上报（escalate）恒开。";
+/** runtime → 页面文案 / 端点参数 / 上下文角色。池保持旧路径不带 query。 */
+function pwCopy(runtime) {
+  const isHost = runtime === "host";
+  return {
+    profileId: isHost ? "host" : "pool",
+    name: isHost ? "宿主内" : "池",
+    short: isHost ? "宿" : "池",
+    title: isHost ? "派活工人（宿主内）" : "派活工人（池）",
+    contextRole: isHost ? "dispatch-worker-host" : "dispatch-worker",
+    syncLabel: isHost ? "从池同步" : "同步到宿主",
+    syncTip: isHost
+      ? "把池工人当前的人设与工具覆盖到宿主内；覆盖后不能撤销"
+      : "把池工人当前的人设与工具覆盖到宿主内；宿主内启用后下一单生效",
+    personaTip: isHost
+      ? "宿主内工人单独一份「你是谁」；保存后下一单生效"
+      : "池工人与外部 CLI 共用这一份「你是谁」；保存后下一单生效",
+    toolsTip: `本机${isHost ? "宿主内" : "池"}工人的四件工具按这里勾选；外部 CLI 用它们自己的工具，不在此列。上报（escalate）恒开。`,
+    toolsAria: `调整${isHost ? "宿主内" : "池"}工人工具`,
+    toolsModal: isHost ? "宿主内工人工具" : "池工人工具",
+  };
+}
+
+/** 池保持旧端点（不带 query），host 才附加 runtime。 */
+function pwApi(path, runtime) {
+  return runtime === "host" ? `${path}?runtime=host` : path;
+}
+
+function pwContextApi(runtime) {
+  const role = pwCopy(runtime).contextRole;
+  return `${PW_CONTEXT}?role=${encodeURIComponent(role)}`;
+}
 
 function pwLockIcon() {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -39,29 +72,31 @@ function pwLockIcon() {
     <rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>`;
 }
 
-function pwMarkup(data) {
+function pwMarkup(data, copy) {
   const readOnly = data.editable === false;
   return `
   <div class="pf">
     <button class="pf-back" type="button" id="pw-back">← 总管与执事</button>
     <header class="pf-hero">
-      <span class="pt-avatar wf-ava" aria-hidden="true">池</span>
+      <span class="pt-avatar wf-ava" aria-hidden="true">${copy.short}</span>
       <div class="pf-hero-main">
-        <h1 class="pf-title">派活工人（池）</h1>
+        <h1 class="pf-title">${copy.title}</h1>
       </div>
     </header>
 
     <section class="pf-sec">
       <div class="pf-sec-head">
-        <h2 class="pf-sec-title" data-tip="池工人与外部 CLI 共用这一份「你是谁」；保存后下一单生效">人设正文</h2>
+        <h2 class="pf-sec-title" data-tip="${esc(copy.personaTip)}">人设正文</h2>
         <span class="pf-sec-note" id="pw-count">${Number(data.chars) || 0} 字</span>
       </div>
       <div class="card pf-panel">
-        <textarea class="pf-soul" id="pw-text" spellcheck="false" aria-label="池工人人设正文"
+        <textarea class="pf-soul" id="pw-text" spellcheck="false" aria-label="${esc(copy.title)}人设正文"
                   ${readOnly ? "readonly" : ""}>${esc(data.persona)}</textarea>
         <div class="pf-foot">
           <button class="ghost" type="button" id="pw-reset" disabled>撤销</button>
           <button class="ghost" type="button" id="pw-default" ${readOnly ? "disabled" : ""}>恢复默认</button>
+          <button class="ghost" type="button" id="pw-sync"
+                  data-tip="${esc(copy.syncTip)}" ${readOnly ? "disabled" : ""}>${copy.syncLabel}</button>
           <button class="btn-primary" type="button" id="pw-save" disabled>保存</button>
         </div>
         <p class="pf-hint" id="pw-hint">
@@ -72,16 +107,16 @@ function pwMarkup(data) {
 
     <section class="pf-sec" id="pw-tools-sec" hidden>
       <div class="pf-sec-head">
-        <h2 class="pf-sec-title" data-tip="${esc(PW_TOOLS_TIP)}">工具</h2>
+        <h2 class="pf-sec-title" data-tip="${esc(copy.toolsTip)}">工具</h2>
         <span class="pf-sec-note">四件可勾 · 上报恒开</span>
       </div>
       <div class="card pf-panel wf-rows">
         <div class="pf-row" id="pw-tools-row" hidden>
-          <span class="pf-row-label" data-tip="${esc(PW_TOOLS_TIP)}">可用工具</span>
+          <span class="pf-row-label" data-tip="${esc(copy.toolsTip)}">可用工具</span>
           <span class="wf-row-tail">
             <span class="wf-chips" id="pw-tool-chips"></span>
             <button class="wf-more" type="button" id="pw-tools-edit"
-                    aria-label="调整池工人工具" data-tip="调整">⋯</button>
+                    aria-label="${esc(copy.toolsAria)}" data-tip="调整">⋯</button>
           </span>
         </div>
         <div class="pf-row">
@@ -102,7 +137,7 @@ function pwMarkup(data) {
           <span class="wf-row-tail"><span class="wf-row-value" id="pw-model"></span>${PW_CHEV}</span>
         </button>
         <div class="pf-row">
-          <span class="pf-row-label" data-tip="池与本机内核同档：权限由本机权限策略管，不在这里单独设">权限</span>
+          <span class="pf-row-label" data-tip="权限由本机权限策略管，不在这里单独设">权限</span>
           <span class="wf-row-tail"><span class="wf-fixed" role="button" aria-disabled="true">${pwLockIcon()}本机策略管</span></span>
         </div>
         <button class="pf-row wf-link" type="button" id="pw-executor-row">
@@ -114,7 +149,7 @@ function pwMarkup(data) {
 
     <section class="pf-sec" id="pw-context-sec" hidden>
       <div class="pf-sec-head">
-        <h2 class="pf-sec-title" data-tip="池工人不是会话：每张单按这套固定段装配；只有「人设」这一段能改">上下文（一单的固定段）</h2>
+        <h2 class="pf-sec-title" data-tip="${esc(`${copy.name}工人不是会话：每张单按这套固定段装配；只有「人设」这一段能改`)}">上下文（一单的固定段）</h2>
         <span class="pf-sec-note" id="pw-context-note"></span>
       </div>
       <div class="card pf-panel wf-rows" id="pw-sections"></div>
@@ -122,19 +157,21 @@ function pwMarkup(data) {
   </div>`;
 }
 
-function pwRenderError(root, message) {
+function pwRenderError(root, message, runtime) {
+  const copy = pwCopy(runtime);
   root.innerHTML = `<div class="pf">
     <button class="pf-back" type="button" id="pw-back">← 总管与执事</button>
-    <p class="set-hint is-error">读不到池工人人设：${esc(message)}</p>
+    <p class="set-hint is-error">读不到${copy.name}工人人设：${esc(message)}</p>
     <button class="ghost" type="button" id="pw-retry">重试</button>
   </div>`;
   root.querySelector("#pw-back")?.addEventListener("click", () => {
     location.hash = "#/settings/partners";
   });
-  root.querySelector("#pw-retry")?.addEventListener("click", () => void renderPoolWorkerPage());
+  root.querySelector("#pw-retry")?.addEventListener("click", () => void renderPoolWorkerPage(runtime));
 }
 
-async function renderPoolWorkerPage() {
+async function renderPoolWorkerPage(runtime = "pool") {
+  const copy = pwCopy(runtime);
   const root = el.settingsInner;
   if (!root) return;
   root.classList.add("is-partner-profile");
@@ -142,18 +179,18 @@ async function renderPoolWorkerPage() {
 
   let data;
   try {
-    const response = await request(PW_PERSONA, { cache: "no-store" });
+    const response = await request(pwApi(PW_PERSONA, runtime), { cache: "no-store" });
     data = await response.json().catch(() => ({}));
     if (!response.ok || data.ok !== true) throw new Error(String(response.status));
   } catch (error) {
     if (error.message === "forbidden") return;
-    if (currentPartnerProfileId() !== POOL_PROFILE_ID) return;
-    pwRenderError(root, error.message);
+    if (currentPartnerProfileId() !== copy.profileId) return;
+    pwRenderError(root, error.message, runtime);
     return;
   }
-  if (currentPartnerProfileId() !== POOL_PROFILE_ID) return;
+  if (currentPartnerProfileId() !== copy.profileId) return;
 
-  root.innerHTML = pwMarkup(data);
+  root.innerHTML = pwMarkup(data, copy);
 
   const text = root.querySelector("#pw-text");
   const count = root.querySelector("#pw-count");
@@ -161,6 +198,7 @@ async function renderPoolWorkerPage() {
   const reset = root.querySelector("#pw-reset");
   const restore = root.querySelector("#pw-default");
   const save = root.querySelector("#pw-save");
+  const sync = root.querySelector("#pw-sync");
   let loaded = String(data.persona ?? "");
   const editable = data.editable !== false;
   let saving = false;
@@ -189,7 +227,7 @@ async function renderPoolWorkerPage() {
     refresh();
     if (hint) hint.textContent = "保存中…";
     try {
-      const response = await request(PW_PERSONA, {
+      const response = await request(pwApi(PW_PERSONA, runtime), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ persona: text.value }),
@@ -206,7 +244,7 @@ async function renderPoolWorkerPage() {
       autoGrow();
       refresh();
       // 上下文段里的「人设」字数跟着变，重拉一次固定段（读不到就保持现状）
-      void pwLoadSections(root);
+      void pwLoadSections(root, runtime);
       return true;
     } catch (error) {
       if (error.message === "forbidden") return false;
@@ -258,6 +296,7 @@ async function renderPoolWorkerPage() {
     autoGrow();
   });
   save?.addEventListener("click", () => void saveNow());
+  sync?.addEventListener("click", () => void syncFromPool(sync));
   root.querySelector("#pw-model-row")?.addEventListener("click", () => {
     location.hash = PW_EXECUTOR_HASH;
   });
@@ -265,15 +304,108 @@ async function renderPoolWorkerPage() {
     location.hash = PW_EXECUTOR_HASH;
   });
 
+  /** 同步：恒 pool → host。先读源（失败不动目标），确认后两次 PUT（人设、工具）。 */
+  async function syncFromPool(button) {
+    if (!button || button.disabled || saving) return;
+    const syncName = button.textContent;
+    let sourcePersona;
+    let sourceTools;
+    button.disabled = true;
+    button.textContent = "读取中…";
+    try {
+      sourcePersona = await pwReadJson(pwApi(PW_PERSONA, PW_SYNC_SOURCE));
+      sourceTools = await pwReadJson(pwApi(PW_TOOLS, PW_SYNC_SOURCE));
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = syncName;
+      if (error.message !== "forbidden") toast(`读不到池配置，未同步：${error.message}`);
+      return;
+    }
+    button.textContent = syncName;
+    button.disabled = false;
+
+    const personaChars = Number(sourcePersona.chars) || String(sourcePersona.persona ?? "").length;
+    const toolCount = Array.isArray(sourceTools.granted) ? sourceTools.granted.length : 0;
+    const proceed = await openConfirm({
+      title: runtime === "host" ? "从池同步" : "同步到宿主内",
+      message: "会用池工人当前的人设与工具覆盖宿主内工人的配置；覆盖后不能撤销。",
+      detail: `人设 ${personaChars} 字 · 工具 ${toolCount} 件`,
+      confirmText: "覆盖并同步",
+      cancelText: "取消",
+      danger: true,
+    });
+    if (!proceed) return;
+
+    button.disabled = true;
+    button.textContent = "同步中…";
+    try {
+      await pwPutJson(pwApi(PW_PERSONA, PW_SYNC_TARGET), {
+        persona: String(sourcePersona.persona ?? ""),
+      });
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = syncName;
+      if (error.message !== "forbidden") toast(`同步失败（人设），宿主内未改：${error.message}`);
+      return;
+    }
+    try {
+      await pwPutJson(pwApi(PW_TOOLS, PW_SYNC_TARGET), {
+        disabled: Array.isArray(sourceTools.disabled) ? [...sourceTools.disabled] : [],
+      });
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = syncName;
+      if (error.message !== "forbidden") {
+        toast(`人设已同步，工具没存成：${error.message}`);
+      }
+      return;
+    }
+
+    button.textContent = syncName;
+    // 当前页就是 host：目标配置已变，重画看新值；池页同步的是另一档，保留草稿不重画。
+    if (runtime === "host") {
+      toast("已从池同步，下一单生效");
+      void renderPoolWorkerPage("host");
+      return;
+    }
+    button.disabled = false;
+    toast("已同步到宿主内；宿主内运行时启用后下一单生效");
+  }
+
   autoGrow();
   refresh();
-  void pwLoadTools(root);
-  void pwLoadExecutor(root);
-  void pwLoadSections(root);
+  void pwLoadTools(root, runtime);
+  void pwLoadExecutor(root, runtime);
+  void pwLoadSections(root, runtime);
+}
+
+/** GET 并校验 ok:true；失败抛 message。 */
+async function pwReadJson(url) {
+  const response = await request(url, { cache: "no-store" });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok || body.ok !== true) {
+    throw new Error(body.message || body.error || `HTTP ${response.status}`);
+  }
+  return body;
+}
+
+/** PUT 并校验 ok:true。 */
+async function pwPutJson(url, payload) {
+  const response = await request(url, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok || body.ok !== true) {
+    throw new Error(body.message || body.error || `HTTP ${response.status}`);
+  }
+  return body;
 }
 
 /** 工具：四件勾选（存取消名单）；上报恒开，不占这四件的开关。读不到就整段不占位。 */
-async function pwLoadTools(root) {
+async function pwLoadTools(root, runtime) {
+  const copy = pwCopy(runtime);
   const section = root.querySelector("#pw-tools-sec");
   const row = root.querySelector("#pw-tools-row");
   const chips = root.querySelector("#pw-tool-chips");
@@ -281,7 +413,7 @@ async function pwLoadTools(root) {
   if (!section || !row || !chips || !edit) return;
   let data;
   try {
-    const response = await request(PW_TOOLS, { cache: "no-store" });
+    const response = await request(pwApi(PW_TOOLS, runtime), { cache: "no-store" });
     if (!response.ok) return;
     data = await response.json().catch(() => ({}));
     if (data?.ok !== true) return;
@@ -306,11 +438,11 @@ async function pwLoadTools(root) {
   paintChips();
   row.hidden = false;
   section.hidden = false;
-  edit.addEventListener("click", () => pwOpenToolsModal(catalog, state, paintChips));
+  edit.addEventListener("click", () => pwOpenToolsModal(catalog, state, paintChips, runtime, copy));
 }
 
-function pwOpenToolsModal(catalog, state, paintChips) {
-  openModal("池工人工具", (body) => {
+function pwOpenToolsModal(catalog, state, paintChips, runtime, copy) {
+  openModal(copy.toolsModal, (body) => {
     const box = document.createElement("div");
     box.className = "wf-tool-modal";
     for (const item of catalog) {
@@ -333,7 +465,7 @@ function pwOpenToolsModal(catalog, state, paintChips) {
           : state.disabled.filter((name) => name !== item.name);
         sw.disabled = true;
         try {
-          const response = await request(PW_TOOLS, {
+          const response = await request(pwApi(PW_TOOLS, runtime), {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ disabled: next }),
@@ -350,7 +482,7 @@ function pwOpenToolsModal(catalog, state, paintChips) {
           toast(
             granted.length
               ? "已保存，下一次派活生效"
-              : "全关了：池工人下次派活没有任何工具",
+              : `全关了：${copy.name}工人下次派活没有任何工具`,
           );
         } catch (error) {
           if (error.message !== "forbidden") toast("没存成，稍后再试");
@@ -370,8 +502,9 @@ function pwOpenToolsModal(catalog, state, paintChips) {
   });
 }
 
-/** 模型 / 权限 / 执行器：只读，读 executor 视图；改去派活 → 执行器。 */
-async function pwLoadExecutor(root) {
+/** 模型 / 权限 / 执行器：只读，读 executor 视图的 profiles[runtime]；改去派活 → 执行器。 */
+async function pwLoadExecutor(root, runtime) {
+  const copy = pwCopy(runtime);
   const section = root.querySelector("#pw-model-sec");
   const model = root.querySelector("#pw-model");
   const running = root.querySelector("#pw-executor");
@@ -387,30 +520,31 @@ async function pwLoadExecutor(root) {
     return;
   }
   const kinds = Array.isArray(data.kinds) ? data.kinds : [];
-  const profile = (data.profiles && data.profiles.pool) || {};
+  const profile = (data.profiles && data.profiles[runtime]) || {};
   const picked = String(profile.model ?? "").trim();
   model.textContent = picked || "跟随默认模型";
   model.title = picked || "留空 = 跟随「设置 → 模型」的默认模型";
   const employee = String(data.employee || "");
   const kind = kinds.find((item) => item && item.id === employee);
   running.textContent = kind?.label || employee || "—";
-  // 默认执行器不是池时给一句实话：新单不会落到池里。
-  if (employee && employee !== "pool") {
-    running.textContent = `${kind?.label || employee}（新单暂不落池）`;
-    running.title = "默认派给谁现在是别的执行器；到「派活 → 执行器」改回池，新单才会落池";
+  // 默认执行器不是本页这一档时给一句实话：新单不会落到这里。
+  if (employee && employee !== runtime) {
+    running.textContent = `${kind?.label || employee}（新单暂不落${copy.name}）`;
+    running.title = `默认派给谁现在是别的执行器；到「派活 → 执行器」改选${copy.name}，新单才会落${copy.name}`;
   }
   section.hidden = false;
 }
 
-/** 上下文：池工人一单的九段（只读）；点任意一行去上下文页看原文。 */
-async function pwLoadSections(root) {
+/** 上下文：本档工人一单的九段（只读）；点任意一行去上下文页看原文。 */
+async function pwLoadSections(root, runtime) {
+  const copy = pwCopy(runtime);
   const section = root.querySelector("#pw-context-sec");
   const box = root.querySelector("#pw-sections");
   const note = root.querySelector("#pw-context-note");
   if (!section || !box) return;
   let data;
   try {
-    const response = await request(PW_CONTEXT, { cache: "no-store" });
+    const response = await request(pwContextApi(runtime), { cache: "no-store" });
     if (!response.ok) return;
     data = await response.json().catch(() => ({}));
     if (!data || data.ok === false) return;
@@ -433,7 +567,7 @@ async function pwLoadSections(root) {
       <span class="wf-row-tail"><span class="wf-row-value">${chars ? `${chars} 字` : "0 字"}</span>${PW_CHEV}</span>`;
     row.dataset.tip = item.text ? String(item.text).slice(0, 300) : "这一段这次是空槽位";
     row.addEventListener("click", () => {
-      location.hash = PW_CONTEXT_HASH;
+      location.hash = `#/settings/context?role=${encodeURIComponent(copy.contextRole)}`;
     });
     box.append(row);
   }

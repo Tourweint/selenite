@@ -465,8 +465,8 @@ el.secChatsMore?.addEventListener("click", () => {
       label: "新建任务",
       kbd: "Ctrl+K",
       run: () => {
-        // 动态 import：tasks-create 依赖弹窗 / 项目 / 会话打开，静态引会把侧栏拖进这张图。
-        void import("./tasks-create.js").then((module) => module.openCreateTaskModal());
+        // 动态 import：tasks-create 依赖项目 / 会话打开，静态引会把侧栏拖进这张图。
+        void import("./tasks-create.js").then((module) => module.openNewTask());
       },
     },
     { label: "搜索旧对话", run: () => go("search") },

@@ -95,6 +95,11 @@ const state = {
   // 新会话屏选的模型（2026-11-19 会话级模型切换）：还没有 conversationId 时先记这里，
   // 第一条消息随建会话带上；不影响全局默认。
   pendingModel: null,
+  // 空白任务页草稿（2026-12-05 新建任务去弹窗）：{ projectId, projectName } | null。
+  // 非空 = 当前屏是"还没有任务"的空白页，第一条文字消息发出时才 POST /agent/tasks。
+  // 只存会话内存，切会话 / 离开 / 建单成功 / 页面卸载都清掉（收口在 chat-open.js 的
+  // discardDraftTask）。刷新即丢，不持久化。
+  draftTask: null,
   // 设置页供应商投影（批次五）：GET /agent/providers
   providers: [],
   // 搜索源投影（2026-11-12 多供应商）：GET /agent/search-provider

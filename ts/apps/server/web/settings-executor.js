@@ -18,11 +18,11 @@
  * 加载 / 移除 / 自定义 CRUD 走独立端点（load / unload / custom），扫描走 doctor。
  *
  * 页面结构（2026-12-05）：
- *   ① 默认派给谁（只列已加载且运行时允许的条目）
+ *   ① 默认派给谁（服务端给「可设为默认」标记的条目；2026-12-05 起含 host）
  *   ② 本机 CLI 体检（进页自动扫未加载项；按钮「扫描本机」扫全部）
  *   ③ 已加载的执行器：模型 / 权限卡片；Qoder 多一个「命令路径」；右上「移除 / 编辑 / 删除」
  *   ④ 未加载 / 可添加：名称、来源徽标、扫描状态、「添加」（自定义可「删除定义」）
- *   标题右侧「+ 添加 CLI」打开自定义模板表单。
+ *   标题右侧「高级 / 自定义 CLI」展开后，才显示「+ 添加 CLI」自定义模板入口（2026-12-05 收口）。
  *   没有保存按钮（2026-11-26 用户口径）：改了就自动存——权限 / 默认派给谁立即提交，
  *   模型 / 命令路径停手 450ms 提交；下一次派活生效（续跑沿用原单快照）。
  */
@@ -31,7 +31,7 @@ import { chevDownSvg, chevSvg } from "./icons.js";
 import { esc, attr } from "./markdown.js";
 import { request } from "./net.js";
 import { mountSegmented, sectionMarkup, syncSegmented } from "./settings-atoms.js";
-import { closeModal, openConfirm, openModal } from "./ui-atoms.js";
+import { closeModal, openConfirm, openModal, toast } from "./ui-atoms.js";
 
 const PERMISSION_LABEL = {
   read: "只读",
@@ -115,14 +115,28 @@ export function executorSectionMarkup() {
         </div>
       </div>
       <div class="executor-unloaded-list" id="executor-unloaded-list"></div>
+    </div>
+    <!-- 2026-12-05 页面收口：技术表单入口收进「高级」，默认收起；
+         普通场景用上面的未加载/可添加行，或让总管在对话里安排。 -->
+    <div class="card executor-advanced" id="executor-advanced" hidden>
+      <div class="row">
+        <div class="row-main">
+          <div class="row-label" data-tip="用通用模板添加一个本机 CLI：命令 + 参数 + 输出解析；创建后立即加载。只取最终回答，不支持会话续跑。">自定义 CLI</div>
+        </div>
+        <div class="row-control">
+          <button class="ghost executor-add-custom" id="executor-add-custom" type="button" disabled
+                  data-tip="用通用模板添加一个本机 CLI：命令 + 参数 + 输出解析；创建后立即加载。">+ 添加 CLI</button>
+        </div>
+      </div>
     </div>`,
     "",
     // 2026-11-26：原来的「保存」按钮退役，这个位置只回自动保存的状态；
-    // 2026-12-05：「+ 添加 CLI」挂到标题右侧（自定义模板入口）。
+    // 2026-12-05：常驻的「+ 添加 CLI」改成「高级 / 自定义 CLI」开关（表单入口移进展开区）。
     `<span class="executor-head-actions">
        <span class="executor-save-status" id="executor-save-status" hidden></span>
-       <button class="ghost executor-add-custom" id="executor-add-custom" type="button" disabled
-               data-tip="用通用模板添加一个本机 CLI：命令 + 参数 + 输出解析；创建后立即加载。">+ 添加 CLI</button>
+       <button class="ghost executor-advanced-toggle" id="executor-advanced-toggle" type="button"
+               aria-expanded="false" aria-controls="executor-advanced"
+               data-tip="自定义命令模板 / 输出解析这类高级配置。普通场景直接用上面的「未加载 / 可添加」，或在对话里让总管安排。">高级 / 自定义 CLI</button>
      </span>`,
   );
 }
@@ -148,6 +162,8 @@ export async function wireExecutorSettings() {
   const unloadedCard = document.getElementById("executor-unloaded");
   const unloadedList = document.getElementById("executor-unloaded-list");
   const addCustomButton = document.getElementById("executor-add-custom");
+  const advancedToggle = document.getElementById("executor-advanced-toggle");
+  const advancedPanel = document.getElementById("executor-advanced");
   const root = profiles.closest(".set-sec") || document;
 
   /** 行内小字只放状态与报错；解释一律进 data-tip。 */
@@ -312,7 +328,12 @@ export async function wireExecutorSettings() {
     if (unloadedCard) unloadedCard.hidden = false;
 
     const loaded = kinds.filter(
-      (kind) => kind.loaded === true && kind.origin !== "deployment",
+      (kind) =>
+        kind.loaded === true &&
+        kind.origin !== "deployment" &&
+        // 本机运行时（pool / host）卡片只在运行时已开时展示；host 恒可设为默认，
+        // 但 WORKER_RUNTIME 没开时它只是下拉里的选项，不占已加载卡片（方案 §七）。
+        (kind.origin !== "runtime" || kind.selectable === true),
     );
     const unloaded = kinds.filter(
       (kind) => kind.loaded !== true && kind.origin !== "deployment",
@@ -324,7 +345,7 @@ export async function wireExecutorSettings() {
     // 本机池的供应商 id 挂在 input 上（2026-11-19）；保存时原样带回，回显时用来对勾。
     for (const input of profiles.querySelectorAll("[data-model]")) {
       const kind = input.dataset.model || "";
-      if (kind === "pool") input.dataset.providerId = data.profiles?.[kind]?.providerId || "";
+      if (kind === "pool" || kind === "host") input.dataset.providerId = data.profiles?.[kind]?.providerId || "";
     }
     for (const seg of profiles.querySelectorAll(".segmented")) mountSegmented(seg);
 
@@ -652,13 +673,16 @@ export async function wireExecutorSettings() {
   }
 
   /* ── 默认派给谁：自绘面板（2026-11-21 箭头统一批）──
-     面板行 = 只列 selectable（已加载且运行时允许）；未加载项在下面的两段里管。 */
+     面板行 = 服务端 `defaultable` 标记的条目（2026-12-05 双运行时 §七）：
+     host 即使 WORKER_RUNTIME 没开也恒为 true，选中后服务端自动写 both；
+     卡片区仍按 `loaded` 展示，两者不要混用。 */
+  const canBeDefault = (kind) => kind.defaultable === true;
   const renderKindMenu = () => {
     const menu = document.getElementById("executor-kind-menu");
     if (!menu || menu.hidden || !current) return;
     menu.replaceChildren();
     const kinds = Array.isArray(current.kinds)
-      ? current.kinds.filter((kind) => kind.selectable === true)
+      ? current.kinds.filter(canBeDefault)
       : [];
     for (const kind of kinds) {
       const row = document.createElement("div");
@@ -773,7 +797,7 @@ export async function wireExecutorSettings() {
     const target = event.target;
     if (!isProfileField(target)) return;
     // 手打模型名 = 供应商不再确定；从清单点选时会在 dispatch 之后补回 providerId。
-    if (target.dataset.model === "pool") delete target.dataset.providerId;
+    if (target.dataset.model === "pool" || target.dataset.model === "host") delete target.dataset.providerId;
     // 打字期间按「停手」提交；离开输入框 / 回车则立即落盘，避免改完就走被 450ms 吞掉。
     scheduleSave();
   });
@@ -787,6 +811,14 @@ export async function wireExecutorSettings() {
     if (event.key === "Enter" && isProfileField(event.target)) {
       scheduleSave({ immediate: true });
     }
+  });
+
+  // 「高级 / 自定义 CLI」展开状态只活在这一次进页的 DOM 里：默认收起，刷新/重进自然复位。
+  advancedToggle?.addEventListener("click", () => {
+    if (!advancedPanel) return;
+    const open = advancedPanel.hidden;
+    advancedPanel.hidden = !open;
+    advancedToggle.setAttribute("aria-expanded", String(open));
   });
 
   addCustomButton?.addEventListener("click", () => openCustomEditor(null));
@@ -843,7 +875,11 @@ function executorPayload() {
   if (!employee) return null;
   const payload = { employee, profiles: {} };
   const loaded = (Array.isArray(current.kinds) ? current.kinds : []).filter(
-    (kind) => kind.loaded === true && kind.origin !== "deployment",
+    (kind) =>
+      kind.loaded === true &&
+      kind.origin !== "deployment" &&
+      // 卡片没画出来的运行时（host 未启用）不进载荷，避免用空串冲掉它已存的模型。
+      (kind.origin !== "runtime" || kind.selectable === true),
   );
   for (const kind of loaded) {
     // 本机池也存 model（2026-11-16 批1）；2026-11-19 起留空 = 跟随默认模型，
@@ -851,7 +887,7 @@ function executorPayload() {
     const input = document.querySelector(`[data-model="${cssEscape(kind.id)}"]`);
     const seg = document.querySelector(`[data-perm="${cssEscape(kind.id)}"]`);
     const profile = { model: input?.value ?? "" };
-    if (kind.id === "pool") profile.providerId = input?.dataset.providerId || "";
+    if (kind.id === "pool" || kind.id === "host") profile.providerId = input?.dataset.providerId || "";
     const checked = seg?.querySelector('button[aria-checked="true"]');
     if (checked?.dataset.value) {
       profile.permission = checked.dataset.value;
@@ -915,6 +951,13 @@ async function flushSave() {
     // 只更新内存里的基准值；后续载荷照旧从 DOM 读。
     current = body;
     setSaveStatus("已保存");
+    // 2026-12-05 双运行时：选中 host 而 WORKER_RUNTIME 原本不允许时，服务端会切到 both
+    // 并在响应里给 runtimeChanged / restartRequired——前端只认响应，不自己推断。
+    const changed = typeof body.runtimeChanged === "string" ? body.runtimeChanged : "";
+    if (body.restartRequired === true || changed) {
+      const target = changed === "both" ? "都开（池 + 宿主内）" : changed || "都开";
+      toast(`宿主内运行时已切到${target}，重启服务后生效`);
+    }
   } catch (error) {
     if (error.message !== "forbidden") setSaveStatus("没存成，稍后再试", true);
   } finally {
@@ -964,13 +1007,14 @@ async function ensurePoolCatalog() {
     };
   } finally {
     poolCatalogPending = false;
-    if (openMenu?.kind === "pool") renderModelMenu("pool");
+    // pool / host 共用同一份已连接供应商目录（2026-12-05：host 与池同一套模型分工）。
+    if (openMenu?.kind === "pool" || openMenu?.kind === "host") renderModelMenu(openMenu.kind);
   }
 }
 
 /** 拉清单（空 model = 只列清单，不真调模型）；同一 kind 并发去重。 */
 async function ensureList(kind) {
-  if (kind === "pool") {
+  if (kind === "pool" || kind === "host") {
     void ensurePoolCatalog();
     return;
   }
@@ -1042,7 +1086,7 @@ function renderModelMenu(kind) {
   const menu = document.querySelector(`[data-model-menu="${cssEscape(kind)}"]`);
   if (!menu || menu.hidden) return;
   const input = document.querySelector(`[data-model="${cssEscape(kind)}"]`);
-  if (kind === "pool") renderPoolModelMenu(menu, input);
+  if (kind === "pool" || kind === "host") renderPoolModelMenu(menu, input);
   else renderCliModelMenu(menu, kind, input);
 }
 
@@ -1275,11 +1319,19 @@ function profileCard(kind, profile, isCurrent) {
            <div class="row-label" data-tip="${attr(
              kind.id === "pool"
                ? "权限由池内工具白名单管：read / write / edit / bash / escalate。"
-               : kind.note || "",
+               : kind.id === "host"
+                 ? "宿主内运行时与宿主同进程：权限由本机权限策略管，不在这里单独设。"
+                 : kind.note || "",
            )}">权限</div>
          </div>
          <div class="row-control"><span class="set-hint">${esc(
-           kind.id === "pool" ? "池白名单管" : isCustom ? "不追加参数" : "固定全权",
+           kind.id === "pool"
+             ? "池白名单管"
+             : kind.id === "host"
+               ? "本机策略管"
+               : isCustom
+                 ? "不追加参数"
+                 : "固定全权",
          )}</span></div>
        </div>`;
 
@@ -1287,7 +1339,7 @@ function profileCard(kind, profile, isCurrent) {
   // 本机池的留空语义由服务端 kind.note 给（2026-11-19 模型分工），别在两端各写一份。
   const labelTips = [];
   if (kind.note) labelTips.push(kind.note);
-  if (kind.id !== "pool") labelTips.push("模型留空 = 跟随该 CLI 自己的配置。");
+  if (kind.id !== "pool" && kind.id !== "host") labelTips.push("模型留空 = 跟随该 CLI 自己的配置。");
 
   const badges = `<span class="flag-tag accent" data-current-tag${isCurrent ? "" : " hidden"}>当前</span>${
     isCustom ? '<span class="flag-tag core">自定义</span>' : ""
@@ -1305,18 +1357,18 @@ function profileCard(kind, profile, isCurrent) {
 
   const modelInput = `<input class="set-input executor-model" data-model="${attr(kind.id)}"
           value="${attr(profile.model ?? "")}"
-          placeholder="${attr(kind.id === "pool" ? "留空跟随默认模型" : kind.modelHint || "留空跟随 CLI 配置")}"
+          placeholder="${attr(kind.id === "pool" || kind.id === "host" ? "留空跟随默认模型" : kind.modelHint || "留空跟随 CLI 配置")}"
           aria-label="${attr(kind.label)} 的模型"
           autocomplete="off" spellcheck="false" />`;
 
   const modelRow = isCustom
     ? `<div class="executor-model-row">${modelInput}${actions}</div>`
-    : kind.id === "pool"
+    : kind.id === "pool" || kind.id === "host"
       ? `<div class="executor-model-row">
            <div class="executor-model-box" data-model-box="${attr(kind.id)}">
              ${modelInput}
              <button class="executor-model-toggle" type="button" data-model-toggle="${attr(kind.id)}"
-                     aria-label="展开本机执行器池的模型清单"
+                     aria-label="展开${attr(kind.label)}的模型清单"
                      data-tip="从已连接的供应商里选干活模型；第一行「跟随默认模型」= 跟设置 → 模型的默认。清单永远列全部">${ARROW_SVG}</button>
              <div class="executor-model-menu" data-model-menu="${attr(kind.id)}" hidden></div>
            </div>
@@ -1350,7 +1402,7 @@ function profileCard(kind, profile, isCurrent) {
     : "";
 
   const probeStatus =
-    !isCustom && kind.id !== "pool"
+    !isCustom && kind.id !== "pool" && kind.id !== "host"
       ? `<div class="set-hint executor-probe-status" data-probe-status="${attr(kind.id)}" hidden></div>`
       : "";
 

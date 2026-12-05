@@ -166,9 +166,10 @@ void (async () => {
       }
     } else {
       // 普通助手（worker）2026-11-23 退役：`?view=new` 曾经是「开一个新对话」，
-      // 现在只剩一种新建——建一张派给池的任务票（弹窗与侧栏 ⋯ / Ctrl+K 同一份）。
+      // 现在只剩一种新建——建一张派给池的任务票（2026-12-05 起先进空白任务页，
+      // 与侧栏 ⋯ / Ctrl+K / 托盘菜单同一入口）。
       go("chat");
-      void import("./tasks-create.js").then((module) => module.openCreateTaskModal());
+      void import("./tasks-create.js").then((module) => module.openNewTask());
     }
     // 用掉就清掉，否则以后每次刷新都被它拽回同一个地方
     const clean = new URL(location.href);

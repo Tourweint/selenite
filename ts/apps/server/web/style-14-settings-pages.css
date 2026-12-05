@@ -963,6 +963,32 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
 .executor-head-actions { display: flex; align-items: center; gap: 8px; }
 .set-sec-head > .executor-head-actions { margin-block: -6px; }
 .executor-add-custom { height: 28px; padding: 0 11px; font-size: 12.5px; }
+/* 2026-12-05 页面收口：设置页「高级」折叠区（<details>），默认收起。
+   摘要与 .mcp-advanced summary 同一套 12px 灰字 + chevron，不新造视觉语言。 */
+.settings-advanced { margin-top: 2px; }
+.settings-advanced > summary {
+  display: flex; align-items: center; gap: 6px;
+  width: fit-content;
+  list-style: none; cursor: pointer; user-select: none;
+  font-size: 12px; color: var(--text-3);
+}
+.settings-advanced > summary::-webkit-details-marker { display: none; }
+.settings-advanced > summary:hover { color: var(--text); }
+.settings-advanced > summary:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px;
+}
+.settings-advanced > summary .chev { flex: none; width: 12px; height: 12px; }
+.settings-advanced-body {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-top: 10px;
+}
+/* 执行器页：标题右侧「高级 / 自定义 CLI」开关；展开区是普通 .card，默认 hidden。
+   状态只活在这一页的 DOM 里，不写 localStorage，刷新/重进自然收起。 */
+.executor-advanced-toggle { height: 28px; padding: 0 11px; font-size: 12.5px; }
+.executor-advanced[hidden] { display: none; }
+@media (max-width: 520px) {
+  .executor-head-actions { flex-wrap: wrap; justify-content: flex-end; }
+}
 /* 卡片右上角的动作（移除 / 编辑 / 删除）：与模型输入同一行，flex 不吃宽 */
 .executor-card-action { flex: none; height: 34px; padding: 0 10px; font-size: 12.5px; }
 /* 需要显式命令路径的卡片（Qoder）：输入框走 mono，宽度与模型框同一档 */

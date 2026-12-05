@@ -456,6 +456,12 @@ el.composer.addEventListener("submit", (event) => {
     toast("任务线程先只发文字");
     return;
   }
+  // 空白任务页（2026-12-05 新建任务去弹窗）：建单结果只有一条文字正文，附件没有落点。
+  // 拦在清输入框之前——文字与附件都留在条上，不静默丢。
+  if (state.draftTask && (images.length || files.length)) {
+    toast("新建任务先只发文字：第一条消息就是任务要求");
+    return;
+  }
   el.input.value = "";
   resize();
   clearPendingAttachments();
@@ -561,10 +567,10 @@ el.newChat?.addEventListener("click", () => {
   void openNewTask();
 });
 
-/** 「新建」唯一语义（2026-11-23）：建一张派给池的票；普通助手会话不再生产。 */
+/** 「新建」唯一语义（2026-11-23）：建一张派给池的票；2026-12-05 起先进空白任务页。 */
 async function openNewTask() {
   const module = await import("./tasks-create.js");
-  module.openCreateTaskModal();
+  void module.openNewTask();
 }
 
 // 代码块复制（批次一）：事件挂在 thread 上，消息增删不用重挂；

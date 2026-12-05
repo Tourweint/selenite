@@ -189,12 +189,19 @@ function selectedChatId(choices) {
 }
 
 /** 深链 #/settings/context?role=... 认的角色名（执事另走 partner:<id>）。 */
-const DEEP_LINK_ROLES = new Set(["chief", "dispatch-worker"]);
+const DEEP_LINK_ROLES = new Set(["chief", "dispatch-worker", "dispatch-worker-host"]);
+
+/** 深链角色在服务端 roles 回来前的兜底 label（2026-12-05 双运行时加 host）。 */
+const DEEP_LINK_ROLE_LABELS = {
+	"dispatch-worker": "派活工人（池）",
+	"dispatch-worker-host": "派活工人（宿主内）",
+};
 
 /**
- * 深链 `#/settings/context?role=dispatch-worker` 里的 role（2026-11-22）。
- * 只认 chief / dispatch-worker / partner:<id>；别的值（含 2026-11-24 退役的 worker）
- * 当成没写，回落总管，不弹错。地址里没有 query 时返回空串——旧 hash 的页面行为保持逐字不变。
+ * 深链 `#/settings/context?role=dispatch-worker` 里的 role（2026-11-22；2026-12-05 加 host）。
+ * 只认 chief / dispatch-worker / dispatch-worker-host / partner:<id>；别的值（含 2026-11-24
+ * 退役的 worker）当成没写，回落总管，不弹错。地址里没有 query 时返回空串——旧 hash 的页面
+ * 行为保持逐字不变。
  */
 function deepLinkRoleFromHash() {
 	const hash = location.hash.replace(/^#/, "");
@@ -225,11 +232,13 @@ function deepLinkRoleFromHash() {
 function withDeepLinkRole(roles, roleId) {
 	if (!roleId || roles.some((role) => role.id === roleId)) return roles;
 	const partnerId = roleId.startsWith("partner:") ? roleId.slice("partner:".length) : "";
-	const label = partnerId ? partnerName(partnerId) || "执事" : "派活工人（池）";
+	const label = partnerId
+		? partnerName(partnerId) || "执事"
+		: DEEP_LINK_ROLE_LABELS[roleId] || "派活工人（池）";
 	return [...roles, { id: roleId, label }];
 }
 
-/** 默认开销的角色：总管 → 活跃执事 → 派活工人（池）兜底。服务端还会回一份完整 roles，用于校正这里的花名册。 */
+/** 默认开销的角色：总管 → 活跃执事 → 派活工人（池 / 宿主内）兜底。服务端还会回一份完整 roles，用于校正这里的花名册。 */
 function defaultRoleChoices() {
 	const roles = [{ id: "chief", label: "总管" }];
 	for (const partner of state.partners || []) {
@@ -237,8 +246,9 @@ function defaultRoleChoices() {
 		roles.push({ id: `partner:${partner.id}`, label: partner.name || "执事" });
 	}
 	// 2026-11-22：深链 #/settings/context?role=dispatch-worker 要在服务端 roles 回来前就能选中，
-	// 先摆一个兜底项；真名册回来后由 syncRoleOptions 换掉。
-	roles.push({ id: "dispatch-worker", label: "派活工人（池）" });
+	// 先摆一个兜底项；真名册回来后由 syncRoleOptions 换掉。2026-12-05 双运行时同样给 host 兜底。
+	roles.push({ id: "dispatch-worker", label: DEEP_LINK_ROLE_LABELS["dispatch-worker"] });
+	roles.push({ id: "dispatch-worker-host", label: DEEP_LINK_ROLE_LABELS["dispatch-worker-host"] });
 	return roles;
 }
 

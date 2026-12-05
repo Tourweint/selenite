@@ -321,8 +321,8 @@ function renderRailChatsCard() {
   menu.append(railCardFoot([
     ["新建任务", () => {
       closeRailCards();
-      // 普通助手（worker）2026-11-23 退役：新建只剩派给池的任务票。
-      void import("./tasks-create.js").then((module) => module.openCreateTaskModal());
+      // 普通助手（worker）2026-11-23 退役：新建只剩派给池的任务票（2026-12-05 起先进空白任务页）。
+      void import("./tasks-create.js").then((module) => module.openNewTask());
     }],
     ["搜索旧对话", () => {
       closeRailCards();

@@ -946,42 +946,9 @@ async function runMemoryConsolidateAll(gen, people) {
   }
 }
 
-async function loadMemoryExternal(gen) {
-  const section = document.getElementById("mem-a-external");
-  if (!section) return;
-  try {
-    const response = await request("/api/v1/agent/memory/external", { cache: "no-store" });
-    if (!memoryPageAlive(gen)) return;
-    if (response.status === 404) {
-      section.hidden = true;
-      return;
-    }
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.message || String(response.status));
-    section.hidden = false;
-    const line = document.getElementById("mem-a-external-line");
-    const open = document.getElementById("mem-a-ext-open");
-    const lines = Array.isArray(data.catalog?.lines) ? data.catalog.lines : [];
-    memoryPageState.externalLines = lines;
-    if (line) {
-      // 页脚只留库的规模；来源/常提的人等细节收进「查看」弹层，别在页面上铺一长行。
-      if (data.ready) line.textContent = (lines[0] || "已连接").split("；")[0];
-      else if (!data.configured) line.textContent = "未接入 · 在记忆库卡填 MCP server 配置";
-      else if (data.reason === "disabled") line.textContent = "已关闭 · MEMORY_BANK_MCP=false";
-      else line.textContent = "连不上 · 检查 MCP server 的 command / cwd / env";
-    }
-    if (open) open.hidden = lines.length <= 1;
-  } catch (error) {
-    if (!memoryPageAlive(gen) || error.message === "forbidden") return;
-    section.hidden = false;
-    const line = document.getElementById("mem-a-external-line");
-    if (line) line.textContent = "读取失败";
-  }
-}
-
 /* 头像预设图库（2026-11-06 落地，2026-11-07 改挂到「人设」弹窗里）：
  * 30 张 PNG（10 男 / 20 女）由 web.ts 的 /assets/preset/:file 白名单路由供图。
  * 原来这里还有一整页「设置 → 头像」（选对象 + 网格 + 上传 + 保存），
  * 2026-11-07 合并进人设弹窗后整页删除——头像不是独立设置项，是这个角色的一部分。 */
 
-export { applyMemoryProposalA, clearMemoryProposalCard, dismissMemoryProposalA, forgetMemoryItem, loadMemoryExternal, loadMemoryGroup, loadMemoryReviewState, memoryItemMarkupA, memoryProposalMarkupA, openMemoryConsolidateDialog, openMemoryItemFull, openMemorySplitDialog, refreshMemoryGroups, renderMemoryProposalCards, renderMemoryReviewState, runMemoryConsolidateA, supersedeMemoryItem };
+export { applyMemoryProposalA, clearMemoryProposalCard, dismissMemoryProposalA, forgetMemoryItem, loadMemoryGroup, loadMemoryReviewState, memoryItemMarkupA, memoryProposalMarkupA, openMemoryConsolidateDialog, openMemoryItemFull, openMemorySplitDialog, refreshMemoryGroups, renderMemoryProposalCards, renderMemoryReviewState, runMemoryConsolidateA, supersedeMemoryItem };

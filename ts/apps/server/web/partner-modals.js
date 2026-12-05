@@ -119,8 +119,9 @@ async function loadPartners() {
 function renderPartnerList(box, partners) {
   box.replaceChildren();
 
-  // 派活工人（池）（2026-11-23）：普通助手（worker 会话）退役后，置顶这张卡就是本机工人的配置入口。
-  // 全局一份人设 / 工具 / 模型，不是执事行——不进 hasButlers、没有 ⋯ / 暂停 / 状态徽章。
+  // 派活工人（池 / 宿主内）（2026-11-23；2026-12-05 双运行时）：普通助手（worker 会话）
+  // 退役后，置顶这两张卡就是本机两档工人的配置入口。全局各一份人设 / 工具 / 模型，不是执事行
+  // ——不进 hasButlers、没有 ⋯ / 暂停 / 状态徽章。两张卡都不受 WORKER_RUNTIME 限制。
   const workerCard = document.createElement("div");
   workerCard.className = "card pt-card";
   workerCard.setAttribute("role", "button");
@@ -143,6 +144,31 @@ function renderPartnerList(box, partners) {
     openWorker();
   });
   box.append(workerCard);
+
+  // 派活工人（宿主内）（2026-12-05 双运行时）：池卡旁边第二张，不受 WORKER_RUNTIME
+  // 限制——没启用也能先改配置；池卡与它都不是执事行，不进 hasButlers。
+  const hostCard = document.createElement("div");
+  hostCard.className = "card pt-card";
+  hostCard.setAttribute("role", "button");
+  hostCard.tabIndex = 0;
+  hostCard.setAttribute("aria-label", "打开派活工人（宿主内）设置");
+  hostCard.innerHTML = `
+    <span class="pt-avatar pt-card-avatar" data-worker-avatar aria-hidden="true"></span>
+    <div class="pt-card-main">
+      <div class="pt-card-name-row">
+        <span class="row-label pt-name">派活工人（宿主内）</span>
+      </div>
+    </div>`;
+  paintAvatar(hostCard.querySelector("[data-worker-avatar]"), null, "宿");
+  const openHost = () => { location.hash = "#/settings/partners/host"; };
+  hostCard.addEventListener("click", openHost);
+  hostCard.addEventListener("keydown", (event) => {
+    if (event.target !== hostCard) return;
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    openHost();
+  });
+  box.append(hostCard);
 
   if (!partners.length) {
     const empty = document.createElement("div");

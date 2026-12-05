@@ -101,13 +101,21 @@ async function readJson(response) {
  */
 function resolveTarget({ key, text, roleId, partnerId }) {
 	if (key === "persona") {
-		if (roleId === "worker" || roleId === "dispatch-worker") {
+		if (roleId === "worker" || roleId === "dispatch-worker" || roleId === "dispatch-worker-host") {
+			const isHost = roleId === "dispatch-worker-host";
 			const raw = unwrapTag(text, "persona");
 			return {
 				kind: "worker-persona",
-				title: roleId === "dispatch-worker" ? "派活工人人设" : "普通 worker 人设",
-				note:
-					roleId === "dispatch-worker"
+				// 2026-12-05 双运行时：host 角色保存到同一端点带 runtime=host；池不带 query。
+				runtime: isHost ? "host" : "pool",
+				title: isHost
+					? "派活工人（宿主内）人设"
+					: roleId === "dispatch-worker"
+						? "派活工人人设"
+						: "普通 worker 人设",
+				note: isHost
+					? "宿主内工人有一份独立人设；保存后下一单生效。"
+					: roleId === "dispatch-worker"
 						? "派活工人与普通助手共用这一份人设；保存后下一单生效。"
 						: "所有普通 worker 共用这一份；保存后下一轮生效。",
 				value:
@@ -226,10 +234,15 @@ async function saveTarget(target, value, extra) {
 	}
 	if (target.kind === "worker-persona") {
 		await readJson(
-			await request("/api/v1/agent/worker-persona", {
-				method: "PUT",
-				body: JSON.stringify({ persona: value }),
-			}),
+			await request(
+				target.runtime === "host"
+					? "/api/v1/agent/worker-persona?runtime=host"
+					: "/api/v1/agent/worker-persona",
+				{
+					method: "PUT",
+					body: JSON.stringify({ persona: value }),
+				},
+			),
 		);
 		return;
 	}

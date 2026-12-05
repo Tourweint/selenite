@@ -52,18 +52,28 @@ const state = {
 /** 每次读取 / 落盘配置都换一代；读响应回来时对不上就丢弃，避免旧数据盖掉刚保存的。 */
 let payloadEpoch = 0;
 
-/** 页面骨架：标题 + 顶部状态 + 服务列表；右上「导入 / 添加」。 */
+/** 页面骨架：标题 + 顶部轻提示 + 状态 + 服务列表；技术入口收进底部「高级」（2026-12-05）。 */
 function mcpMarkup() {
   return sectionMarkup(
     `<span data-tip="MCP 服务 = 外部的工具服务：本机命令或远程地址。工具和自带工具一样能被调用；保存后重启服务生效。">MCP 服务</span>`,
-    `<p class="set-hint" id="mcp-summary" hidden></p>
+    `<p class="set-hint mcp-chat-hint">也可以在对话里让总管帮你加</p>
+     <p class="set-hint" id="mcp-summary" hidden></p>
      <p class="set-hint mcp-pending" id="mcp-pending" hidden></p>
      <p class="set-hint is-error mcp-error" id="mcp-error" hidden></p>
-     <div class="card mcp-card" id="mcp-card"><div class="use-loading">读取中…</div></div>`,
+     <div class="card mcp-card" id="mcp-card"><div class="use-loading">读取中…</div></div>
+     <details class="settings-advanced mcp-advanced-entry">
+       <summary>高级${chevSvg("chev")}</summary>
+       <div class="settings-advanced-body">
+         <button class="ghost" type="button" id="mcp-import" disabled>从 Claude / Cursor 配置导入</button>
+         <button class="btn-primary" type="button" id="mcp-add" disabled>添加</button>
+       </div>
+     </details>`,
     "",
+    // 2026-12-05：默认视图只留「刷新」（重读已配置服务与状态，不扫描本机）；
+    // 添加 / 导入收进上面的「高级」。
     `<span class="mcp-head-actions">
-       <button class="ghost" type="button" id="mcp-import" disabled>从 Claude / Cursor 配置导入</button>
-       <button class="btn-primary" type="button" id="mcp-add" disabled>添加</button>
+       <button class="ghost mcp-refresh" type="button" id="mcp-refresh"
+               data-tip="重新读取已配置的 MCP 服务与连接状态；不扫描本机安装包、不起新进程。">刷新</button>
      </span>`,
   );
 }
@@ -243,9 +253,10 @@ function renderPage() {
     pending.textContent = state.restartPending ? "已保存，重启服务生效" : "";
   }
   if (!state.servers.length) {
+    // 2026-12-05 收口：添加入口统一进底部「高级」，空态只留指路文案（功能不删）。
     card.innerHTML = `<div class="use-empty">
       <div class="use-empty-title">还没有 MCP 服务</div>
-      <button class="btn-primary mcp-empty-add" type="button" data-mcp-add>添加</button>
+      <div class="use-empty-hint">到下方「高级」里添加，或在对话里让总管帮你加。</div>
     </div>`;
     return;
   }
@@ -964,6 +975,7 @@ function wireMcp() {
 
   add?.addEventListener("click", () => openEditor(blankDraft()));
   importButton?.addEventListener("click", openImportModal);
+  document.getElementById("mcp-refresh")?.addEventListener("click", () => void loadMcp());
 
   card.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target : null;

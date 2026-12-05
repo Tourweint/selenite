@@ -7,6 +7,7 @@
  * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
  */
 
+import { discardDraftTask } from "./chat-open.js";
 import { el } from "./dom.js";
 import { stopGroupPulse } from "./groups-base.js";
 import { openGroupsView } from "./groups-list.js";
@@ -219,6 +220,9 @@ function applyRoute() {
   closeRailCardsForRoute();
   hideHoverTip();
   const route = currentRoute();
+  // 空白任务页草稿（2026-12-05 新建任务去弹窗）：离开对话页就收掉。切会话 / 建新会话
+  // 的收口在 chat-open.js（openChat / startNewChat），这里只管"返回 / 去任务中心 / 设置"。
+  if (route !== "chat") discardDraftTask();
   // 设置页是独立整页：侧栏不占位，侧栏开关只在设置页之外出现；
   // 任务中心保留侧栏（入口就在侧栏底部，也能顺手回对话）。
   document.documentElement.dataset.route = route;

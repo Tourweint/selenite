@@ -364,8 +364,9 @@ async function openChat(conversationId, { anchor = null, deep = false, force = f
   const token = ++state.navToken; // 作废还在飞的 open / 上一次 openChat
   const owner = () => token === state.navToken && state.conversationId === conversationId;
   state.conversationId = conversationId;
-  // 打开已有会话 = 放弃新会话屏上还没发出去的临时选择。
+  // 打开已有会话 = 放弃新会话屏上还没发出去的临时选择（含空白任务页草稿）。
   state.pendingModel = null;
+  discardDraftTask();
   localStorage.setItem(KEY_CONV, conversationId);
   // 归属标签先收起：上一条会话的项目不能挂在新会话上；回读后再按 chatWorkdir 画。
   clearChatProject();
@@ -531,7 +532,23 @@ async function openChat(conversationId, { anchor = null, deep = false, force = f
   }
 }
 
+/**
+ * 空白任务页草稿的退出收口（2026-12-05 新建任务去弹窗）。
+ * 切会话（openChat）/ 建新会话（startNewChat）/ 离开对话页（route.applyRoute）/
+ * 建单成功 / 页面卸载都走这里，避免草稿散落在多处清理。草稿不持久化。
+ * 若此刻还停在空对话上，标题一并还回普通新对话——否则会留下「新建任务 · X」的旧字。
+ */
+function discardDraftTask() {
+  if (!state.draftTask) return;
+  state.draftTask = null;
+  if (!state.conversationId) {
+    el.title.textContent = state.chatKind === "chief" ? chiefDisplayName() : "普通对话";
+  }
+  syncChatProjectPill();
+}
+
 function startNewChat(kind = "chief") {
+  discardDraftTask();
   state.navToken += 1;
   // 新会话不归上一条会话的后台轮次管：停掉那边的自动重读
   stopRunningWatch();
@@ -566,4 +583,4 @@ function startNewChat(kind = "chief") {
   el.input.focus();
 }
 
-export { CHAT_HISTORY_PAGE_SIZE, clearHistoryTop, jumpToAnchor, loadOlderMessages, openChat, openConversation, prependHistoryMessages, renderHistoryMessages, renderHistoryTop, renderTranscriptMessage, setTaskTranscriptRenderer, startNewChat, stopRunningWatch, watchRunningTurn };
+export { CHAT_HISTORY_PAGE_SIZE, clearHistoryTop, discardDraftTask, jumpToAnchor, loadOlderMessages, openChat, openConversation, prependHistoryMessages, renderHistoryMessages, renderHistoryTop, renderTranscriptMessage, setTaskTranscriptRenderer, startNewChat, stopRunningWatch, watchRunningTurn };

@@ -451,8 +451,9 @@ async function renderSettings() {
     if (tab === "personas") {
       const profileId = currentPartnerProfileId();
       // 池工人配置页（2026-11-23）：普通助手（worker 会话）退役，本机唯一的工人配置就是池。
-      // 旧地址 #/settings/partners/worker 改写到新地址，不弹错、不留死链。
-      if (profileId === "pool" || profileId === "worker") {
+      // 2026-12-05 双运行时：宿主内（host）同页按 runtime 渲染，不复制第二份页面。
+      // 旧地址 #/settings/partners/worker 改写到 pool，不弹错、不留死链。
+      if (profileId === "pool" || profileId === "worker" || profileId === "host") {
         if (profileId === "worker") {
           try {
             history.replaceState(null, "", "#/settings/partners/pool");
@@ -460,7 +461,7 @@ async function renderSettings() {
             /* 地址改不动也照常渲染，页面本身不依赖 id */
           }
         }
-        void renderPoolWorkerPage();
+        void renderPoolWorkerPage(profileId === "host" ? "host" : "pool");
         replayPageEnter();
         return;
       }

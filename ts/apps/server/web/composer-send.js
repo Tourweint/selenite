@@ -26,7 +26,7 @@ import { createStreamRevealer } from "./stream-reveal.js";
 import { isTaskConversation, sendTaskMessage } from "./task-thread.js";
 import { applyTicketEvent } from "./tasks-live.js";
 import { loadPendingApprovals, scheduleTurnReconcile } from "./turn-reconcile.js";
-import { noMotion } from "./ui-atoms.js";
+import { noMotion, toast } from "./ui-atoms.js";
 import { createToolFlow } from "./tool-flow.js";
 
 /**
@@ -174,6 +174,29 @@ async function followUp(text) {
 }
 
 async function send(text, images = [], files = []) {
+  // 空白任务页（2026-12-05 新建任务去弹窗）：第一条消息 = 建单。
+  // 不走进 LLM 流式发送、不建会话；建单端点只有 requirement 一个正文槽，
+  // 附件没有落点——拦下来提示先发文字，不静默丢附件。
+  if (state.draftTask) {
+    if (images.length || files.length) {
+      toast("新建任务先只发文字：第一条消息就是任务要求");
+      return;
+    }
+    const requirement = String(text ?? "").trim();
+    if (!requirement) {
+      toast("先写清楚要办什么。");
+      return;
+    }
+    const { submitDraftTask } = await import("./tasks-create.js");
+    const ok = await submitDraftTask(requirement);
+    // 失败：把话放回输入框（错误卡已由 submitDraftTask 显示），草稿保留可重试。
+    if (!ok && state.draftTask) {
+      el.input.value = requirement;
+      resize();
+      syncSendEnabled();
+    }
+    return;
+  }
   if (state.sending) return;
   // 本地这一轮马上有自己的流：停掉"后台还在跑"的自动重读，免得它插进来重建屏幕
   stopRunningWatch();

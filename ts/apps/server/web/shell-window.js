@@ -83,8 +83,9 @@ el.menuPop.addEventListener("click", (event) => {
   if (item.dataset.action === "settings") {
     go("settings");
   } else if (item.dataset.action === "new") {
-    // 普通助手（worker）2026-11-23 退役：托盘/窗口菜单的「新建」= 建一张派给池的任务票。
-    void import("./tasks-create.js").then((module) => module.openCreateTaskModal());
+    // 普通助手（worker）2026-11-23 退役：托盘/窗口菜单的「新建」= 建一张派给池的任务票
+    // （2026-12-05 起先进空白任务页，首条消息才真正建单）。
+    void import("./tasks-create.js").then((module) => module.openNewTask());
   }
 });
 document.addEventListener("click", (event) => {
