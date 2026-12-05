@@ -349,6 +349,7 @@
 .use-empty { padding: 34px 18px; text-align: center; }
 .use-empty-title { font-size: 13.5px; color: var(--text); }
 .use-empty-hint { margin-top: 6px; font-size: 12px; color: var(--text-3); }
+.use-retry { margin-top: 10px; }
 
 /* 823 窗口实测：五格各 96px，14.5px 的「1,859,482」会被 ellipsis 截成「1,859,4…」，
    统计数字不能省——900 以下把字号与内边距各收一档，五格仍留在一行（不用折成网格，

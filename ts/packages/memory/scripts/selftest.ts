@@ -48,6 +48,7 @@ import {
 	type MemoryRecord,
 	type MemoryScope,
 } from "../src/index.ts";
+import { MAX_FTS_GRAMS, buildFtsMatch } from "../src/store-memory-store.ts";
 
 function assert(condition: unknown, message: string): void {
 	if (!condition) {
@@ -375,6 +376,80 @@ try {
 	console.log("✓ 迁移对账：旧库补建、坏镜像重建");
 } finally {
 	rmSync(tempDir, { recursive: true, force: true });
+}
+
+// 8.8 老库补列：CREATE TABLE IF NOT EXISTS 不会给已有库长列，ensureColumns 必须补上
+// expires_at / usage_count / last_used_at / doc_id / quote* / archived_at，老行按默认值读。
+{
+	const oldDir = mkdtempSync(join(tmpdir(), "lifediary-mem-old-schema-"));
+	const oldDb = join(oldDir, "memory.db");
+	try {
+		const raw = new DatabaseSync(oldDb);
+		raw.exec(`
+CREATE TABLE memories (
+	id               TEXT PRIMARY KEY,
+	kind             TEXT NOT NULL,
+	scope            TEXT NOT NULL,
+	content          TEXT NOT NULL,
+	importance       REAL NOT NULL,
+	veracity         TEXT NOT NULL,
+	source           TEXT NOT NULL,
+	created_at       TEXT NOT NULL,
+	valid_until      TEXT,
+	superseded_by    TEXT,
+	recall_count     INTEGER NOT NULL DEFAULT 0,
+	last_recalled_at TEXT
+)`);
+		raw.prepare(
+			"INSERT INTO memories (id, kind, scope, content, importance, veracity, source, created_at, valid_until, superseded_by, recall_count, last_recalled_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		).run("old-1", "fact", "global", "老库里的记忆", 0.5, "stated", "user", new Date().toISOString(), null, null, 0, null);
+		raw.close();
+
+		const upgraded = new SqliteMemoryStore(oldDb);
+		const record = upgraded.get("old-1");
+		assert(record !== undefined, "老库已有记录应能读出来");
+		assert(record!.content === "老库里的记忆", "老行正文不应被迁移弄丢");
+		assert(record!.usageCount === 0, "新增 usage_count 列按默认 0 读");
+		assert(record!.archivedAt == null, "新增 archived_at 列按 null 读");
+		const probe = new DatabaseSync(oldDb);
+		const names = new Set(
+			(probe.prepare("PRAGMA table_info(memories)").all() as Array<{ name?: unknown }>).map((column) =>
+				String(column.name),
+			),
+		);
+		probe.close();
+		for (const column of [
+			"expires_at",
+			"usage_count",
+			"last_used_at",
+			"doc_id",
+			"quote",
+			"quote_start",
+			"quote_end",
+			"archived_at",
+		]) {
+			assert(names.has(column), `老库应补出 ${column} 列`);
+		}
+		upgraded.close();
+		console.log("✓ 老库补列：8 个新列补齐，老行按默认值可读");
+	} finally {
+		rmSync(oldDir, { recursive: true, force: true });
+	}
+}
+
+// 8.9 FTS 候选截断：查询再长也只取前 MAX_FTS_GRAMS 个 trigram；切不出词项就返回 null。
+// 截断是 `buildFtsMatch` 的硬边界（避免超长 query 让 FTS 表达式无限膨胀）。
+{
+	// 用 60 个不重复汉字构造 >24 个唯一 trigram（重复短语会被 Set 去重，测不到截断）。
+	const longQuery = Array.from({ length: 60 }, (_, index) => String.fromCharCode(0x4e00 + index)).join("");
+	const longMatch = buildFtsMatch(longQuery);
+	assert(longMatch !== null, "长查询应能切出词项");
+	const terms = longMatch!.split(" OR ");
+	assert(terms.length === MAX_FTS_GRAMS, `应截断到 ${MAX_FTS_GRAMS} 个词项，实际 ${terms.length}`);
+	assert(terms.every((term) => term.startsWith('"') && term.endsWith('"')), "每个词项应是 FTS 字符串字面量");
+	assert(buildFtsMatch("ab 端") === null, "全部短于 3 字时没有可用词项");
+	assert(buildFtsMatch("，。！？") === null, "纯标点没有可用词项");
+	console.log(`✓ FTS 候选截断：长查询截到 ${MAX_FTS_GRAMS} 个 trigram，无词项返回 null`);
 }
 
 // ── 9. partner 作用域隔离（2026-11-05 批次B B1）──────────────

@@ -42,6 +42,7 @@ const TOOL_GROUP_OF: Record<string, string> = {
 	recall_sessions: "记忆",
 	memory_list: "记忆",
 	memory_get: "记忆",
+	history_recall: "记忆",
 	memory_delete: "记忆",
 	memory_supersede: "记忆",
 	memory_curation: "记忆",

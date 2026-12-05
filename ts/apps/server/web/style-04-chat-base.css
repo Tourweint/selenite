@@ -21,7 +21,7 @@
   zoom: var(--zoom-settings, 1);
   width: calc(100% / var(--zoom-settings, 1));
 }
-#view-tasks, #view-domains, #view-groups, #view-search {
+#view-tasks, #view-groups, #view-search {
   font-family: var(--font-other, var(--font));
   zoom: var(--zoom-other, 1);
   width: calc(100% / var(--zoom-other, 1));
@@ -31,7 +31,6 @@
 #modal[data-scope="chat"], #chat-settings-drawer { font-family: var(--font-chat, var(--font)); }
 #modal[data-scope="settings"] { font-family: var(--font-settings, var(--font)); }
 #modal[data-scope="tasks"],
-#modal[data-scope="domains"],
 #modal[data-scope="group"],
 #modal[data-scope="search"] { font-family: var(--font-other, var(--font)); }
 @keyframes viewIn {

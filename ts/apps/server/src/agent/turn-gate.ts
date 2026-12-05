@@ -236,6 +236,56 @@ export function stripAskUserAnswerInstruction(text: string): string {
 	return body || text;
 }
 
+// ── 提问超时续跑（2026-12-02）──────────────────────────────
+
+/**
+ * 提问超时后自动提交给会话的 followUp 指令（2026-12-02）。
+ *
+ * 与答复续跑同一形状：固定标记 / 前缀 / 中段 / 尾句只给模型看，回读时折成一行
+ * 「（提问超时：用户 N 秒未回应，模型已自行继续）」。**绝不能走到审批那套语义**：
+ * 这里不是批准，是"人不在了，模型自己拿主意"。
+ *
+ * 第一行是**不可误判的固定标记**（照 `PROACTIVE_HIDDEN_MARKER` 的做法）：正文本身
+ * 以「用户在 」开头，太容易与真实用户粘贴的文本撞车；解析必须先认这行标记，
+ * 再读后面的秒数，否则历史回读会把普通用户消息误折成超时说明。
+ */
+export const ASK_TIMEOUT_MARKER = "[lifediary.ask-timeout]";
+export const ASK_TIMEOUT_PREFIX = "用户在 ";
+export const ASK_TIMEOUT_MIDDLE = " 秒内没有回答你的问题（提问已超时）。";
+export const ASK_TIMEOUT_SUFFIX =
+	"不要再等，也不要重复问；根据已有信息自行判断继续或收尾，并在回复里说明你按什么假设继续的。";
+
+export function askUserTimeoutInstruction(seconds: number): string {
+	return `${ASK_TIMEOUT_MARKER}\n${ASK_TIMEOUT_PREFIX}${seconds}${ASK_TIMEOUT_MIDDLE}${ASK_TIMEOUT_SUFFIX}`;
+}
+
+/**
+ * 从超时指令里取出等待秒数；不是这条指令 → null。
+ *
+ * 判据：必须有一行**恰好是** `ASK_TIMEOUT_MARKER`，且标记之后的第一段正文符合指令形状。
+ * 真实用户消息即使以「用户在 」开头、或正文里含「秒内没有回答你的问题」，只要没有这行
+ * 标记就原样返回；标记出现在行中（不是独立一行）同样不算。
+ */
+export function askUserTimeoutSecondsOfInstruction(text: string): number | null {
+	const lines = text.split("\n");
+	const markerIndex = lines.findIndex((line) => line.trim() === ASK_TIMEOUT_MARKER);
+	if (markerIndex < 0) return null;
+	const body = lines.slice(markerIndex + 1).join("\n").trimStart();
+	if (!body.startsWith(ASK_TIMEOUT_PREFIX)) return null;
+	const rest = body.slice(ASK_TIMEOUT_PREFIX.length);
+	const index = rest.indexOf(ASK_TIMEOUT_MIDDLE);
+	if (index < 0) return null;
+	const seconds = Number(rest.slice(0, index));
+	return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
+
+/** 回读展示 / 搜索索引用：超时指令折成一行可见说明；不是这条指令原样返回。 */
+export function stripAskUserTimeoutInstruction(text: string): string {
+	const seconds = askUserTimeoutSecondsOfInstruction(text);
+	if (seconds === null) return text;
+	return `（提问超时：用户 ${seconds} 秒未回应，模型已自行继续）`;
+}
+
 /**
  * 拒绝后自动提交的 followUp 指令：别卡死，也别原样硬顶。
  *

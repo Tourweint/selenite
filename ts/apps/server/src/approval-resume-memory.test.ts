@@ -32,13 +32,11 @@ process.env.AGENT_POLICY_PATH = join(root, "policy.json");
 process.env.PARTNERS_DB_PATH = join(root, "partners.sqlite");
 process.env.PARTNER_HOMES_ROOT = join(root, "partner-homes");
 process.env.ROUTINES_STATE_PATH = join(root, "routines.json");
-process.env.AUTONOMY_STATE_PATH = join(root, "autonomy-state.json");
 process.env.AGENT_CHAT_META_PATH = join(root, "chat-meta.json");
 process.env.LLM_PROVIDER = "faux";
 process.env.LLM_FAUX_TOOL = "";
 process.env.CHANCELLOR_ENABLED = "false";
 process.env.COMPANIONS_ENABLED = "false";
-process.env.AUTONOMY_ENABLED = "false";
 
 const { Hono } = await import("hono");
 const { mountApprovalApi } = await import("./approval-api.ts");

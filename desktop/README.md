@@ -52,16 +52,20 @@ powershell -ExecutionPolicy Bypass -File .\prepare-mygo.ps1
 go run .
 ```
 
-### mygo 补丁（关 WebView2 自动填充）
+### mygo 补丁（WebView2 自动填充 + FitContent 取整）
 
 `go.mod` 用 `replace github.com/egoist/mygo => ./.mygo`。`.mygo/` 不入库，由
-`prepare-mygo.ps1` 从 Go 模块缓存复制 mygo v0.10.0、再打
-`patches/mygo-0.10.0-webview-autofill.patch` 生成（已在 `desktop/.gitignore`）。
+`prepare-mygo.ps1` 从 Go 模块缓存复制 mygo v0.10.0、再按文件名顺序打
+`patches/mygo-0.10.0-*.patch` 生成（已在 `desktop/.gitignore`）。
 
-补丁只做一件事：关掉 WebView2 的「通用自动填充」（`ICoreWebView2Settings4.
-put_IsGeneralAutofillEnabled`）。不关的话 WebView2 会把页面里输入过的值存进 profile
-（连聊天输入框都存），之后聚焦字段弹下拉；`autocomplete="off"` 拦不住，这是 2026-11-26
-实测结论。回滚：`$env:LIFEDIARY_SHELL_AUTOFILL='on'` 再启动，回到 WebView2 默认行为。
+1. `mygo-0.10.0-webview-autofill.patch`（2026-11-26）：关掉 WebView2 的「通用自动填充」
+   （`ICoreWebView2Settings4.put_IsGeneralAutofillEnabled`）。不关的话 WebView2 会把页面里
+   输入过的值存进 profile（连聊天输入框都存），之后聚焦字段弹下拉；`autocomplete="off"`
+   拦不住，这是实测结论。回滚：`$env:LIFEDIARY_SHELL_AUTOFILL='on'` 再启动，回到 WebView2 默认行为。
+2. `mygo-0.10.0-fit-content-ceil.patch`（2026-12-02）：FitContent 的尺寸零头**只入不舍**
+   （去掉 `ceil(css - 1/128)` 里的减项）。内容高度按未取整的小数宽度量、窗口宽度却被抹掉
+   1/128 DIP 后取整，边界上会把最后一个字折进窗口外的第二行——原生悬停提示尾部缺字 /
+   看起来"两行、下半截被切"。没有运行期开关（向上取整本来就是"装得下"的定义）。
 
 没准备 `.mygo/` 时 `go build` 会直接报 replace 目录不存在（不会静默用回未打补丁的版本）。
 升级 mygo 版本要按新源码重做补丁；脚本会先报版本不匹配。

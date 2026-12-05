@@ -29,10 +29,27 @@ export interface WorkerControlResult {
 }
 
 let poolControl: PoolControl | null = null;
+/**
+ * host 运行时控制面（2026-12-05 双运行时方案 §4.4）：形状与池完全相同，
+ * 但实现是 `HostWorkerSupervisor`（同进程），不能塞进 poolControl——
+ * 那是 `WorkerPoolSupervisor` 的子进程槽位表。按 `ticket.employee` 分派。
+ */
+let hostControl: PoolControl | null = null;
 
 /** 宿主启动时接线（index.ts），与 setPoolClient 并排；传 null 摘线（测试用）。 */
 export function setPoolControl(next: PoolControl | null): void {
 	poolControl = next;
+}
+
+/** host 控制面接线（index.ts）；与 setPoolControl 并排，传 null 摘线。 */
+export function setHostControl(next: PoolControl | null): void {
+	hostControl = next;
+}
+
+function controlFor(kind: string | undefined): PoolControl | null {
+	if (kind === "host") return hostControl;
+	// 历史 native / 没有 employee 字段的老单一律按 pool。
+	return poolControl;
 }
 
 /**
@@ -64,27 +81,37 @@ export function abortTicket(ticketId: string): boolean {
 }
 
 /**
- * 没有票级控制器时的池回落（2026-11-22）：manager 子进程内部建的子单，
+ * 没有票级控制器时的池回落（2026-11-22）：池里子进程内部建的子单，
  * 宿主没有它的 AbortController，但票在宿主 supervisor 的槽位表里——
  * 直接按单号发 `/run/:id/abort`。异步、不挡作废主流程；失败只记枚举式日志。
  */
 export function abortPoolTicket(ticketId: string): void {
-	if (!poolControl) return;
-	void poolControl
+	abortWorkerTicket(undefined, ticketId);
+}
+
+/**
+ * 按执行器取消（2026-12-05 双运行时）：host 与池同形，只是转给各自的控制面。
+ * 没有票级控制器时的回落路径，语义与 `abortPoolTicket` 一致：异步、不挡作废主流程。
+ */
+export function abortWorkerTicket(employeeKind: string | undefined, ticketId: string): void {
+	const control = controlFor(employeeKind);
+	if (!control) return;
+	const where = employeeKind === "host" ? "host" : "池";
+	void control
 		.abort(ticketId)
 		.then((result) => {
 			if (result.ok) {
-				console.log(`[ticket] 池取消已送达 ticket=${ticketId.slice(0, 12)}`);
+				console.log(`[ticket] ${where}取消已送达 ticket=${ticketId.slice(0, 12)}`);
 			} else {
 				console.log(
-					`[ticket] 池取消未送达 ticket=${ticketId.slice(0, 12)} reason=${
+					`[ticket] ${where}取消未送达 ticket=${ticketId.slice(0, 12)} reason=${
 						result.message ? result.message.slice(0, 120) : "unknown"
 					}`,
 				);
 			}
 		})
 		.catch(() => {
-			console.log(`[ticket] 池取消请求异常 ticket=${ticketId.slice(0, 12)}`);
+			console.log(`[ticket] ${where}取消请求异常 ticket=${ticketId.slice(0, 12)}`);
 		});
 }
 
@@ -93,6 +120,8 @@ export function abortPoolTicket(ticketId: string): void {
  *
  * - pool（含历史 native / 没有 employee 字段的老单）：走宿主注入了 supervisor 的
  *   PoolControl.say；池里没有这张单时如实回失败；
+ * - host（2026-12-05 双运行时）：与池同一个控制面形状，宿主把 host 与池的 say / abort
+ *   收在同一个 PoolControl 实现里（见 index.ts 的接线）；这里同一分支转发；
  * - 外部 CLI / MCP / 手机等：没有注入口，如实返回错误，不假装已送达。
  */
 export async function sayWorker(
@@ -104,11 +133,18 @@ export async function sayWorker(
 	// 历史 ticket.json 里可能还是 "native"（2026-11-23 退役），类型上不在 EmployeeKind 里；
 	// 老 ticket（2026-11-16 多执行器之前）甚至没有 employee 字段——两者都按 pool 处理。
 	const kind: string | undefined = employee;
-	if (kind === undefined || kind === "native" || kind === "pool") {
-		if (!poolControl) {
-			return { ok: false, message: "池执行器未接线：宿主没有注入 PoolControl" };
+	if (kind === undefined || kind === "native" || kind === "pool" || kind === "host") {
+		const control = controlFor(kind);
+		if (!control) {
+			return {
+				ok: false,
+				message:
+					kind === "host"
+						? "host 运行时未接线：宿主没有注入 HostControl"
+						: "池执行器未接线：宿主没有注入 PoolControl",
+			};
 		}
-		return poolControl.say(ticketId, text, mode);
+		return control.say(ticketId, text, mode);
 	}
 	return { ok: false, message: "外部 CLI 打手没有注入口" };
 }

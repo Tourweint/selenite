@@ -11,14 +11,14 @@
 import { el } from "./dom.js";
 import { chevSvg } from "./icons.js";
 import { attr, esc } from "./markdown.js";
-import { applyMemoryProposalA, clearMemoryProposalCard, dismissMemoryProposalA, forgetMemoryItem, loadMemoryGroup, loadMemoryReviewState, memoryItemMarkupA, openMemoryConsolidateDialog, openMemorySplitDialog, supersedeMemoryItem } from "./memory-items.js";
+import { applyMemoryProposalA, clearMemoryProposalCard, dismissMemoryProposalA, forgetMemoryItem, loadMemoryGroup, loadMemoryReviewState, memoryItemMarkupA, openMemoryConsolidateDialog, openMemoryItemFull, openMemorySplitDialog, supersedeMemoryItem } from "./memory-items.js";
 import { request } from "./net.js";
 // 提醒沉淀（2026-11-19 批4）：入口动作与建议卡（采纳/忽略）走同一个轻模块。
 import { runReminderDistill } from "./reminder-distill.js";
 import { currentInjectTab, currentSettingsPage } from "./route.js";
 import { sectionMarkup } from "./settings-atoms.js";
 import { MEMORY_KIND_LABEL, MEMORY_KIND_ORDER, MEMORY_KIND_TIPS } from "./settings-memory.js";
-import { closeModal, inShell, openConfirm, openModal, selectDirectory, toast } from "./ui-atoms.js";
+import { closeModal, openConfirm, openModal, toast } from "./ui-atoms.js";
 
 /* ── 记忆页 A 版（2026-11-13）──────────────────────────────
  * 大字概览 + 分类计数片（唯一筛选）+ 搜索 + 分组折叠 + 可恢复的整理状态。
@@ -59,11 +59,10 @@ const memoryPageState = {
   /** "unknown"（还没问） / "enabled"（槽位卡已读回） / "error"（读不到，卡上给重试）。 */
   bankMode: "unknown",
   bankError: "",
-  /** 接入表单：是否展开 / 输入框里上次的值 / 上一次检测结果。 */
+  /** 接入表单：是否展开 / JSON 草稿 / 上一次检测结果。 */
   bankFormOpen: false,
-  bankPath: "",
-  /** 接入表单里「支持向量检索」勾选（2026-11-24）：保存时写 external.vector。 */
-  bankVector: false,
+  /** 一条 MCP server 定义（或 {servers:{id:{...}}}）的 JSON 草稿；vector 也写在 JSON 里。 */
+  bankServerDraft: "",
   bankProbe: null,
   /** 外部库边界原文（GET /bank/catalog，服务端缓存 10 分钟）。 */
   bankCatalog: { loading: false, loaded: false, lines: [], error: "" },
@@ -350,8 +349,7 @@ async function wireMemorySettings({ rerender = null } = {}) {
   memoryPageState.bankMode = "unknown";
   memoryPageState.bankError = "";
   memoryPageState.bankFormOpen = false;
-  memoryPageState.bankPath = "";
-  memoryPageState.bankVector = false;
+  memoryPageState.bankServerDraft = "";
   memoryPageState.bankProbe = null;
   memoryPageState.bankCatalog = { loading: false, loaded: false, lines: [], error: "" };
   memoryPageState.bankSearch = { query: "", running: false, hits: [], note: "", error: "" };
@@ -451,6 +449,11 @@ async function wireMemorySettings({ rerender = null } = {}) {
       void loadMemoryGroup(more.getAttribute("data-mem-more") || "", gen, { append: true });
       return;
     }
+    const view = event.target.closest?.("[data-mem-view]");
+    if (view) {
+      openMemoryItemFull(view.getAttribute("data-mem-view") || "");
+      return;
+    }
     const supersede = event.target.closest?.("[data-mem-supersede]");
     if (supersede) {
       void supersedeMemoryItem(supersede.getAttribute("data-mem-supersede") || "", gen);
@@ -510,20 +513,13 @@ async function wireMemorySettings({ rerender = null } = {}) {
   });
   bankCard?.addEventListener("input", (event) => {
     const target = event.target;
-    if (target?.id === "mem-bank-path") memoryPageState.bankPath = target.value;
+    if (target?.id === "mem-bank-server") memoryPageState.bankServerDraft = target.value;
     else if (target?.id === "mem-bank-q") memoryPageState.bankSearch.query = target.value;
-    else if (target?.id === "mem-bank-vector") memoryPageState.bankVector = target.checked === true;
   });
   bankCard?.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter") return;
-    const target = event.target;
-    if (target?.id === "mem-bank-q") {
-      event.preventDefault();
-      void searchMemoryBank(gen);
-    } else if (target?.id === "mem-bank-path") {
-      event.preventDefault();
-      void probeMemoryBank(gen);
-    }
+    if (event.key !== "Enter" || event.target?.id !== "mem-bank-q") return;
+    event.preventDefault();
+    void searchMemoryBank(gen);
   });
 
   // 先问槽位（2026-11-23）：GET /bank 回话后才知道当前挂哪个库；读不到就按内置态继续。
@@ -538,23 +534,29 @@ async function wireMemorySettings({ rerender = null } = {}) {
   await Promise.all(builtinMemoryJobs(gen));
 }
 
-/* ── 记忆库卡（2026-11-23 外部记忆库接入）────────────────────
+/* ── 记忆库卡（2026-11-23 外部记忆库接入；2026-12-05 改走 MCP）────────
  * 设置 → 注入 → 索引页顶部：原生（本机）/ 外部接入 两态。
  * 切换只换槽位（PUT /bank {active}），工具名不变：recall（读）/ remember（写）。
- * 接入只认目录里的 ask.py（读）/ repair.py（写）；路径由服务端推导校验，页面不传文件。
- * 端点口径见 docs/设计方案/2026-11-23-外部记忆库接入任务书（一读一写·槽位与前端）.md §1.2。
- * 2026-11-24 旧形态退役：槽位卡是记忆库的唯一入口（旧页脚不再渲染）。 */
+ * 外部库 = 一条内嵌 MCP server（stdio / http），页面只传 server 定义；连接与校验归服务端。
+ * 2026-12-05 旧「目录 + ask.py / repair.py」形态退役，不再由页面识别入口文件。
+ * 端点口径见 docs/设计方案/2026-12-05-记忆库槽位改走MCP（退役一读一写）.md。 */
 
 function memoryBankStatusMeta(status) {
 	switch (String(status || "")) {
 		case "ok":
 			return { dot: "ok", text: "可用" };
-		case "missing_ask":
-			return { dot: "error", text: "缺读入口" };
-		case "missing_repair":
-			return { dot: "warn", text: "只读" };
-		case "error":
-			return { dot: "error", text: "检测报错" };
+		case "disabled":
+			return { dot: "idle", text: "已关闭" };
+		case "invalid":
+			return { dot: "error", text: "配置不合法" };
+		case "missing_env":
+			return { dot: "warn", text: "缺环境变量" };
+		case "missing_tool":
+			return { dot: "error", text: "缺工具" };
+		case "timeout":
+			return { dot: "warn", text: "连接超时" };
+		case "failed":
+			return { dot: "error", text: "连接失败" };
 		default:
 			return { dot: "idle", text: "未检测" };
 	}
@@ -598,79 +600,114 @@ function bankCatalogLines(payload) {
   return [];
 }
 
-/** GET /bank 的规范化：认 enabled / active / external{vector,status,capabilities}，其余字段忽略。
- *  2026-11-24：`timeouts` 不再归一化——记忆页已无任何展示 / 编辑消费者（编辑入口迁到
- *  插件 → 工具与命令）；端点仍下发 `timeouts`，那是服务端兼容读（M5 清理），前端不读。 */
+function bankRecord(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+}
+
+function bankStringArray(value) {
+  return Array.isArray(value) ? value.map((item) => String(item)) : [];
+}
+
+function bankStringMap(value) {
+  const source = bankRecord(value);
+  if (!source) return {};
+  const out = {};
+  for (const [key, item] of Object.entries(source)) out[String(key)] = String(item);
+  return out;
+}
+
+/** GET /bank 的规范化（2026-12-05 MCP 形态）：external 视图含 transport / command / args /
+ *  cwd / url / env(***) / headers(***) / capabilities / tools / missingEnv；state 带 legacy。
+ *  同时兼容 PUT /bank 返回的 {bank:{...}} 外壳。 */
 function normalizeBankPayload(raw) {
-  const data = raw && typeof raw === "object" ? raw : {};
-  const nested = [data.external, data.bank].find(
-    (item) => item && typeof item === "object" && !Array.isArray(item),
-  ) || null;
-  const caps =
-    nested?.capabilities && typeof nested.capabilities === "object"
-      ? nested.capabilities
-      : data.capabilities && typeof data.capabilities === "object"
-        ? data.capabilities
-        : null;
-  const external = nested
+  const data = bankRecord(raw) || {};
+  const nested = bankRecord(data.bank);
+  const state = nested && (nested.active !== undefined || nested.external !== undefined || nested.legacy !== undefined)
+    ? nested
+    : data;
+  const rawExternal = data.external !== undefined ? data.external : state.external;
+  const ext = bankRecord(rawExternal);
+  const tools = ext ? bankStringArray(ext.tools) : [];
+  const caps = ext ? bankRecord(ext.capabilities) : null;
+  const env = ext ? bankStringMap(ext.env) : {};
+  const headers = ext ? bankStringMap(ext.headers) : {};
+  const external = ext
     ? {
-        id: String(nested.id || ""),
-        name: String(nested.name || "外部记忆库"),
-        root: String(nested.root || ""),
-        ask: String(nested.ask || ""),
-        repair: String(nested.repair || ""),
-        // 2026-11-24：向量检索能力由库声明；只认真正的 true。
-        vector: nested.vector === true,
-        status: String(nested.status || data.status || ""),
+        id: String(ext.id || ""),
+        name: String(ext.name || "外部记忆库"),
+        transport: ext.transport === "http" ? "http" : "stdio",
+        command: String(ext.command || ""),
+        args: bankStringArray(ext.args),
+        cwd: String(ext.cwd || ""),
+        env,
+        url: String(ext.url || ""),
+        headers,
+        envKeys: Array.isArray(ext.envKeys) ? bankStringArray(ext.envKeys) : Object.keys(env),
+        headerKeys: Array.isArray(ext.headerKeys) ? bankStringArray(ext.headerKeys) : Object.keys(headers),
+        vector: ext.vector === true,
+        origin: String(ext.origin || ""),
+        addedAt: String(ext.addedAt || ""),
+        status: String(ext.status || ""),
         capabilities: {
-          read: caps ? caps.read !== false : true,
-          write: caps ? caps.write === true : Boolean(nested.repair),
-          catalog: caps ? caps.catalog === true : true,
+          read: caps ? caps.read === true : (tools.length ? tools.includes("recall") : true),
+          write: caps ? caps.write === true : tools.includes("remember"),
+          catalog: caps ? caps.catalog === true : (tools.length ? tools.includes("catalog") : true),
         },
+        tools,
+        missingEnv: bankStringArray(ext.missingEnv),
       }
     : null;
   return {
-    enabled: data.enabled !== false,
-    active: external && data.active === "external" ? "external" : "builtin",
+    enabled: state.enabled !== false,
+    active: external && state.active === "external" ? "external" : "builtin",
     external,
-    tools: data.tools && typeof data.tools === "object" ? data.tools : null,
+    legacy: state.legacy === true,
+    tools: bankRecord(state.tools) ? state.tools : null,
   };
 }
 
-/** POST /bank/probe 的规范化：缺 ok 时按 ask.py / 状态字段推断（只读库也算检测通过）。 */
-function normalizeBankProbe(raw, root) {
-  const data = raw && typeof raw === "object" ? raw : {};
-  const nested = [data.external, data.bank, data.result].find(
-    (item) => item && typeof item === "object" && !Array.isArray(item),
-  );
-  const source = nested || data;
-  const status = String(source.status || data.status || "");
-  const ask = String(source.ask || data.ask || "");
-  const repair = String(source.repair || data.repair || "");
-  const failed = data.ok === false || status === "missing_ask" || status === "error";
-  const ok =
-    !failed &&
-    (data.ok === true || status === "ok" || status === "missing_repair" || Boolean(ask) || Boolean(source.id));
-  const fromData = bankCatalogLines(data);
-  const catalog = fromData.length ? fromData : bankCatalogLines(source);
+/** probe 失败时给人看的原因：message 优先，其次字段级 errors，最后才是 error 码。 */
+function bankProbeErrorText(source, fallback) {
+  const data = bankRecord(source) || {};
+  const message = String(data.message || "").trim();
+  const errors = Array.isArray(data.errors)
+    ? data.errors
+        .map((error) => {
+          const row = bankRecord(error);
+          if (!row) return String(error || "").trim();
+          return [row.field, row.message].filter(Boolean).map(String).join("：");
+        })
+        .filter(Boolean)
+        .join("；")
+    : "";
+  const parts = [];
+  if (message) parts.push(message);
+  if (errors && !message.includes(errors)) parts.push(errors);
+  if (!parts.length && data.error) parts.push(String(data.error));
+  return parts.join("；") || fallback;
+}
+
+/** POST /bank/probe 的规范化（2026-12-05 MCP 形态）：
+ *  read = tools 含 recall、write = tools 含 remember；缺 recall = 检测未通过。
+ *  catalog 行来自 catalog.lines；错误原因取 message / error / errors。 */
+function normalizeBankProbe(raw) {
+  const data = bankRecord(raw) || {};
+  const source = bankRecord(data.probe) || bankRecord(data.result) || bankRecord(data.external) || data;
+  const tools = bankStringArray(source.tools);
+  const read = tools.includes("recall");
+  const write = tools.includes("remember");
+  const catalog = bankCatalogLines(source.catalog);
+  const ok = source.ok === true && read;
   return {
     status: ok ? "ok" : "error",
     ok,
-    root,
-    name: String(source.name || data.name || ""),
-    ask,
-    repair,
-    bankStatus: status,
-    read: ok,
-    write: ok && status !== "missing_repair" && Boolean(repair),
+    bankStatus: String(source.status || ""),
+    tools,
+    read,
+    write,
     catalog,
-    error: ok
-      ? ""
-      : String(
-          data.message ||
-            data.error ||
-            (status === "missing_ask" ? "这个目录里找不到读入口" : "检测没通过"),
-        ),
+    message: ok ? String(source.message || "") : "",
+    error: ok ? "" : bankProbeErrorText(source, "检测没通过"),
   };
 }
 
@@ -724,7 +761,7 @@ function memoryBankSegMarkup(bank) {
   </div>`;
 }
 
-function memoryBankStatusLine({ dot, name, hint = "", tip = "", root = "", actions = "", idle = false }) {
+function memoryBankStatusLine({ dot, name, hint = "", tip = "", sub = "", actions = "", idle = false }) {
 	return `<div class="mem-bank-line${idle ? " is-idle" : ""}">
     <span class="status-dot ${dot}" aria-hidden="true"></span>
     <div class="mem-bank-line-main">
@@ -732,10 +769,17 @@ function memoryBankStatusLine({ dot, name, hint = "", tip = "", root = "", actio
         <span class="mem-bank-name">${esc(name)}</span>
         ${hint ? `<span class="mem-bank-hint"${tip ? ` data-tip="${attr(tip)}"` : ""}>${esc(hint)}</span>` : ""}
       </div>
-      ${root ? `<div class="mem-bank-path" title="${attr(root)}">${esc(root)}</div>` : ""}
+      ${sub ? `<div class="mem-bank-endpoint" title="${attr(sub)}">${esc(sub)}</div>` : ""}
     </div>
     ${actions}
   </div>`;
+}
+
+/** stdio 显示 command + args，http 显示 url；完整值放 title，行内靠 CSS 省略。 */
+function bankEndpointText(external) {
+	if (external.transport === "http") return external.url ? `http · ${external.url}` : "http";
+	const tail = [external.command, ...(external.args || [])].filter(Boolean).join(" ");
+	return tail ? `stdio · ${tail}` : "stdio";
 }
 
 function memoryBankExternalLine(external, active) {
@@ -744,41 +788,55 @@ function memoryBankExternalLine(external, active) {
 	const writeOn = external.capabilities.write === true;
 	const hint = !active
 		? "未启用"
-		: external.status === "missing_ask"
-			? "缺读入口"
-			: external.status === "error"
-				? "检测报错"
-				: !readOn
-					? "读已关闭"
-					: writeOn
-						? "可用"
-						: "只读";
-	// 向量检索是库声明的能力（2026-11-24）：勾了就标在状态后面，省得点开表单才看见。
+		: external.status !== "ok"
+			? meta.text
+			: !readOn
+				? "读已关闭"
+				: writeOn
+					? "可用"
+					: "只读";
+	// 向量检索是库声明的能力：JSON 里 vector=true 就标在状态后面，省得点开表单才看见。
 	const vectorHint = active && external.vector === true ? " · 向量检索" : "";
 	return memoryBankStatusLine({
 		dot: active ? meta.dot : "idle",
 		name: external.name,
 		hint: `${hint}${vectorHint}`,
-		tip: active && readOn && !writeOn ? "这个库没有写入口：remember 不能写。" : "",
-		root: external.root,
+		tip: active && readOn && !writeOn ? "这个库没有 remember 工具：remember 不能写。" : "",
+		sub: bankEndpointText(external),
 		idle: !active,
 		actions: memoryBankLinks([
-			memoryBankLink("form", "更换目录"),
+			memoryBankLink("form", "更换配置"),
 			memoryBankLink("remove", "移除", "is-danger"),
 		]),
 	});
+}
+
+function memoryBankLegacyLine() {
+	return `<div class="mem-bank-line is-idle mem-bank-legacy">
+    <span class="status-dot idle" aria-hidden="true"></span>
+    <div class="mem-bank-line-main">
+      <div class="mem-bank-line-title">
+        <span class="mem-bank-hint">旧版 ask/repair 配置已退役，请按 MCP server 重新接入</span>
+      </div>
+    </div>
+    ${memoryBankLinks([memoryBankLink("form", "接入外部库")])}
+  </div>`;
 }
 
 function memoryBankStateMarkup(bank) {
 	const external = bank?.external;
 	if (memoryBankActiveExternal(bank)) return memoryBankExternalLine(external, true);
 	// 原生是当前库时只给一行；外部库已接入但没启用 = 第二行灰态，切不切由上方「外部」段决定。
+	// legacy 配置（旧 root / ask / repair）external 为空：原生行下面只提示重新接入，不画空外部行。
+	const legacy = !external && bank?.legacy === true;
 	const builtin = memoryBankStatusLine({
 		dot: "ok",
 		name: "内置库（本机）",
-		actions: external ? "" : memoryBankLinks([memoryBankLink("form", "接入外部库")]),
+		actions: external || legacy ? "" : memoryBankLinks([memoryBankLink("form", "接入外部库")]),
 	});
-	return [builtin, external ? memoryBankExternalLine(external, false) : ""].filter(Boolean).join("");
+	return [builtin, legacy ? memoryBankLegacyLine() : "", external ? memoryBankExternalLine(external, false) : ""]
+		.filter(Boolean)
+		.join("");
 }
 
 function memoryBankProbeMarkup(probe) {
@@ -791,9 +849,12 @@ function memoryBankProbeMarkup(probe) {
       <div class="set-hint is-error">检测没通过：${esc(probe.error || "未知原因")}</div>
     </div>`;
 	}
+	const tools = probe.tools?.length ? `<div class="mem-bank-result-meta">工具：${esc(probe.tools.join(" / "))}</div>` : "";
 	return `<div class="mem-bank-result">
     <div class="mem-bank-result-title">检测通过</div>
-    <div class="mem-bank-result-meta">读入口 ✓${probe.write ? " · 写入口 ✓" : " · 只读（没有写入口）"}</div>
+    <div class="mem-bank-result-meta">读（recall）✓${probe.write ? " · 写（remember）✓" : " · 只读（没有 remember）"}</div>
+    ${tools}
+    ${probe.message ? `<div class="mem-bank-result-meta">${esc(probe.message)}</div>` : ""}
     ${
 			probe.catalog.length
 				? `<details class="mem-bank-result-details"><summary>边界预览</summary><pre class="mem-bank-result-catalog">${esc(
@@ -802,6 +863,70 @@ function memoryBankProbeMarkup(probe) {
 				: ""
 		}
   </div>`;
+}
+
+const BANK_SERVER_EXAMPLE = {
+	id: "memory-lab",
+	name: "memory-lab",
+	transport: "stdio",
+	command: "C:\\Users\\you\\AppData\\Local\\Programs\\Python\\Python311\\python.exe",
+	args: ["-m", "service.mcp_server"],
+	cwd: "D:\\Projects\\projects\\memory-lab",
+	env: { DASHSCOPE_API_KEY: "${DASHSCOPE_API_KEY}" },
+	vector: true,
+};
+const BANK_SERVER_EXAMPLE_TEXT = JSON.stringify(BANK_SERVER_EXAMPLE, null, 2);
+
+/** 接受一条 server、{server:{...}} 或 {servers:{id:{...}}}（恰好一条）。
+ *  JSON / 形状错误直接抛出中文原因；调用方 toast 后不发请求。 */
+function parseBankServerJson(text) {
+	const sourceText = String(text ?? "").trim();
+	if (!sourceText) throw new Error("先填一条 MCP server 配置（JSON）");
+	let parsed;
+	try {
+		parsed = JSON.parse(sourceText);
+	} catch (error) {
+		throw new Error(`JSON 解析失败：${error instanceof Error ? error.message : String(error)}`);
+	}
+	const root = bankRecord(parsed);
+	if (!root) throw new Error("JSON 顶层必须是对象");
+	let server = root;
+	if (root.server !== undefined) {
+		if (!bankRecord(root.server)) throw new Error("server 必须是对象");
+		server = root.server;
+	} else if (root.servers !== undefined) {
+		const servers = bankRecord(root.servers);
+		if (!servers) throw new Error("servers 必须是对象");
+		const entries = Object.entries(servers);
+		if (entries.length !== 1) throw new Error(`servers 里要恰好一条 server（当前 ${entries.length} 条）`);
+		const [id, entry] = entries[0];
+		const definition = bankRecord(entry);
+		if (!definition) throw new Error("servers 里的 server 定义必须是对象");
+		server = { ...definition, id: String(definition.id || id) };
+	}
+	if (!bankRecord(server)) throw new Error("server 定义必须是对象");
+	return server;
+}
+
+/** 更换配置：把 GET /bank 的 external 视图还原成一份可再提交的 server 定义。
+ *  env / headers 的值是 `***`，原样带上；服务端按同一个 id 还原旧值。 */
+function bankServerFromExternal(external) {
+	const server = {
+		id: external.id,
+		name: external.name,
+		transport: external.transport === "http" ? "http" : "stdio",
+	};
+	if (server.transport === "http") {
+		if (external.url) server.url = external.url;
+	} else {
+		if (external.command) server.command = external.command;
+		if (external.args?.length) server.args = [...external.args];
+		if (external.cwd) server.cwd = external.cwd;
+	}
+	if (Object.keys(external.env).length) server.env = { ...external.env };
+	if (Object.keys(external.headers).length) server.headers = { ...external.headers };
+	server.vector = external.vector === true;
+	return server;
 }
 
 function memoryBankFormMarkup() {
@@ -819,23 +944,16 @@ function memoryBankFormMarkup() {
 				bankButton("form-cancel", "取消"),
 			];
 	return `<div class="mem-bank-form">
-    <div class="mem-bank-form-row">
-      <input class="set-input mem-bank-input" id="mem-bank-path" type="text" spellcheck="false"
-        placeholder="外部记忆库目录（绝对路径）"
-        value="${attr(memoryPageState.bankPath)}" aria-label="外部记忆库目录">
-      ${bankButton("pick", "选择目录")}
-    </div>
-    <div class="mem-bank-form-row">
-      <label class="mem-bank-check">
-        <input type="checkbox" id="mem-bank-vector"${memoryPageState.bankVector ? " checked" : ""}>
-        <span>支持向量检索（这个库理解 --vector）</span>
-      </label>
-      <span class="mem-bank-form-note">检索密钥由记忆库自己保管，Lifediary 不存。</span>
-    </div>
+    <div class="mem-bank-form-head">MCP server 配置（一条定义，或 {servers:{id:{...}}}）</div>
+    <textarea class="set-input mem-bank-json" id="mem-bank-server" spellcheck="false"
+      rows="9" placeholder="${attr(BANK_SERVER_EXAMPLE_TEXT)}"
+      aria-label="MCP server 配置（JSON）">${esc(memoryPageState.bankServerDraft)}</textarea>
     <div class="mem-bank-form-foot">
-      <span class="mem-bank-form-note">两个入口文件：ask（读，必填）+ repair（写，可选）。</span>
+      <span class="mem-bank-form-note">stdio 用 command / args / cwd，http 用 url / headers；vector 也写在 JSON 里。
+        env 支持 \${VAR} 占位符；密钥归库自己保管，Lifediary 不读不存。</span>
       <span class="mem-bank-form-actions">${actions.join("")}</span>
     </div>
+    <div class="mem-bank-form-note">检测 = 连接 + tools/list + 调一次 catalog；最低需要 catalog + recall，缺 remember = 只读库。</div>
     ${memoryBankProbeMarkup(probe)}
   </div>`;
 }
@@ -887,28 +1005,36 @@ function memoryBankToolsMarkup() {
   </div>`;
 }
 
-// 操作手册（2026-11-23 收口，同日扩多语言入口）：入口文件不限语言，按扩展名选运行器。
-const BANK_MANUAL_TEXT = `外部记忆库接入 · 两个入口文件
+// 操作手册（2026-12-05 MCP 版）：外部库 = 一个 MCP server。
+const BANK_MANUAL_TEXT = `外部记忆库接入 · MCP server
 
-目录里放两个入口文件（名字固定，扩展名决定怎么跑）：
-1) 读入口 ask（必填）
-   接收：<问题> --json --limit N [--vector]
-   输出 JSON：{"groups":{"<组名>":[{"id":"...","date":"...","text":"...","why":"..."}]},"unknown":"查不到 ≠ 没有"}
-   另需支持：--catalog-only → stdout 纯文本，≤20 行（库的边界）
-2) 写入口 repair（可选）
-   接收：statement <原话> --why <原因>
-   写进你的一张表；同一 body 幂等；没有写入口 = 只读库
+外部库是一个 MCP server（stdio 或 http）。Lifediary 只连接、tools/list、tools/call，
+不打开你的数据库、不跑 SQL、不知道表名。
 
-运行器按扩展名自动选：
-  .py → python（PERSONA_PYTHON）  .js/.mjs/.cjs → node
-  .sh → bash   .ps1 → powershell   其他/无扩展名 → 直接执行该文件
+工具面（五个，按需实现）：
+  catalog   必填 · 库的规模 / 层（counts / layers / note）
+  recall    必填 · 按 query / scope / mode / limit / date_from / date_to 召回；
+            返回 evidence[]，每项至少 id
+  get       可选 · 按 id 回读全文（harness 不注册成模型工具）
+  graph     可选 · 从人 / 事件 / 主题种子取邻域（同上）
+  remember  可选 · 生成待批准提案；缺 = 只读库，仍可接入
 
-· --vector 只在接入时勾了「支持向量检索」才会附在末尾；不认识就别勾（Python argparse 会直接退出码 2；
-  勾了但库不认，Lifediary 会自动去掉它重试一次普通检索并留痕）。
-· 检索密钥（如 embedding 的 API key）由库自己保管，Lifediary 不读不存不传。
-· 表结构归你；建议定时内化；这张表要进读入口的召回。
-· 工具名不变：recall 读、remember 写；切换只换后面的库。
-· 工作目录 = 库根目录，入口里用相对路径没问题。`;
+协议：stdio；newline-delimited JSON-RPC 2.0；UTF-8。
+  stdout 只写协议，日志 / 意外 print 一律走 stderr。
+  initialize → notifications/initialized → tools/list → tools/call。
+
+检测：连接 + tools/list + 真调一次 catalog；通过才保存，不自动切换。
+  最低需要 catalog + recall；缺 recall 不通过；缺 remember 只读；catalog 超时 / 报错不通过。
+
+配置：
+  id / name / transport / vector 照填；stdio 给 command + args（+ cwd），http 给 url + headers。
+  env 从 harness 的 process.env 展开 \${VAR}；展开不到 = missing_env，GET /bank 的 missingEnv 会列出。
+  key 归库自己保管：Lifediary 只存 \${VAR} 占位符，不读不存不传；env / headers 回显一律 ***，
+  再次保存时原样保留 ***，服务端会还原旧值。
+  vector=true → recall mode=hybrid；false → keyword；轻召回永远 keyword。
+
+切换：工具名不变（recall / remember）；「原生 / 外部」只换后面的库。
+只读库：没有 remember 工具；remember 回「只读」，其余能力不变。`;
 
 function openBankManual() {
 	openModal("外部记忆库 · 操作手册", (body) => {
@@ -946,7 +1072,7 @@ function renderMemoryBank() {
       <span class="status-dot error" aria-hidden="true"></span>
       <div class="mem-bank-line-main">
         <div class="mem-bank-line-title"><span class="mem-bank-name">记忆库状态读不到</span></div>
-        <div class="mem-bank-path">${esc(memoryPageState.bankError || "服务端没回话")}</div>
+        <div class="mem-bank-endpoint">${esc(memoryPageState.bankError || "服务端没回话")}</div>
       </div>
       ${memoryBankLinks([memoryBankLink("retry", "重试")])}
     </div>`;
@@ -1075,78 +1201,65 @@ async function loadMemoryBankCatalog(gen) {
   }
 }
 
-function readBankPathInput() {
-  const input = document.getElementById("mem-bank-path");
-  const value = String(input?.value ?? memoryPageState.bankPath ?? "").trim();
-  memoryPageState.bankPath = value;
+function readBankServerInput() {
+  const input = document.getElementById("mem-bank-server");
+  const value = String(input?.value ?? memoryPageState.bankServerDraft ?? "").trim();
+  memoryPageState.bankServerDraft = value;
   return value;
 }
 
-async function pickBankDirectory() {
-  if (!inShell()) {
-    toast("浏览器里没有目录选择器，直接填绝对路径");
-    document.getElementById("mem-bank-path")?.focus();
-    return;
+/** 解析失败只 toast，不改变检测态、不发请求。 */
+function readBankServerDefinition() {
+  try {
+    return parseBankServerJson(readBankServerInput());
+  } catch (error) {
+    toast(error instanceof Error ? error.message : String(error));
+    document.getElementById("mem-bank-server")?.focus();
+    return null;
   }
-  const path = await selectDirectory();
-  if (!path) return; // 用户取消
-  memoryPageState.bankPath = path;
-  const input = document.getElementById("mem-bank-path");
-  if (input) input.value = path;
 }
 
-/** POST /bank/probe：只识别 + 跑一次 --catalog-only，不落盘。 */
+/** POST /bank/probe：连接 + tools/list + 调一次 catalog，不落盘。body {server}。 */
 async function probeMemoryBank(gen, button) {
   if (!memoryPageAlive(gen)) return;
-  const root = readBankPathInput();
-  if (!root) {
-    toast("先选或填一个外部记忆库目录");
-    document.getElementById("mem-bank-path")?.focus();
-    return;
-  }
+  const server = readBankServerDefinition();
+  if (!server) return;
   if (button) {
     button.disabled = true;
     button.textContent = "检测中…";
   }
-  memoryPageState.bankProbe = { status: "loading", root };
+  memoryPageState.bankProbe = { status: "loading", tools: [], read: false, write: false, catalog: [], message: "", error: "" };
   renderMemoryBank();
   try {
     const response = await request("/api/v1/agent/memory/bank/probe", {
       method: "POST",
-      body: JSON.stringify({ root }),
+      body: JSON.stringify({ server }),
     });
     const data = await response.json().catch(() => ({}));
     if (!memoryPageAlive(gen)) return;
     if (!response.ok) {
+      const source = bankRecord(data.probe) || data;
       memoryPageState.bankProbe = {
         status: "error",
-        root,
-        error: String(data.message || data.error || `检测失败：HTTP ${response.status}`),
+        error: bankProbeErrorText(source, `检测失败：HTTP ${response.status}`),
       };
     } else {
-      memoryPageState.bankProbe = normalizeBankProbe(data, root);
+      memoryPageState.bankProbe = normalizeBankProbe(data);
     }
     renderMemoryBank();
   } catch (error) {
     if (error.message === "forbidden" || !memoryPageAlive(gen)) return;
-    memoryPageState.bankProbe = { status: "error", root, error: `检测失败：${error.message}` };
+    memoryPageState.bankProbe = { status: "error", error: `检测失败：${error.message}` };
     renderMemoryBank();
   }
 }
 
-/** PUT /bank/external：探测通过才保存；成功后**不自动切换**，由用户点「切换到此库」。 */
+/** PUT /bank/external：探测通过才保存；成功后**不自动切换**，由用户点「外部」启用。body {server}。 */
 async function saveBankExternal(gen, button) {
   if (!memoryPageAlive(gen)) return;
-  const root = readBankPathInput();
-  if (!root) {
-    toast("先选或填一个外部记忆库目录");
-    document.getElementById("mem-bank-path")?.focus();
-    return;
-  }
+  const server = readBankServerDefinition();
+  if (!server) return;
   const wasActive = memoryBankActiveExternal(memoryPageState.bank);
-  const vectorInput = document.getElementById("mem-bank-vector");
-  const vector = vectorInput ? vectorInput.checked === true : memoryPageState.bankVector === true;
-  memoryPageState.bankVector = vector;
   if (button) {
     button.disabled = true;
     button.textContent = "接入中…";
@@ -1154,25 +1267,25 @@ async function saveBankExternal(gen, button) {
   try {
     const response = await request("/api/v1/agent/memory/bank/external", {
       method: "PUT",
-      body: JSON.stringify({ root, vector }),
+      body: JSON.stringify({ server }),
     });
     const data = await response.json().catch(() => ({}));
     if (!memoryPageAlive(gen)) return;
     if (!response.ok) {
-      const message = String(data.message || data.error || `接入失败：HTTP ${response.status}`);
-      memoryPageState.bankProbe = { ...(memoryPageState.bankProbe || {}), status: "error", root, error: message };
+      const source = bankRecord(data.probe) || data;
+      const message = bankProbeErrorText(source, `接入失败：HTTP ${response.status}`);
+      memoryPageState.bankProbe = { status: "error", error: message };
       renderMemoryBank();
       toast(message);
       return;
     }
     memoryPageState.bankFormOpen = false;
     memoryPageState.bankProbe = null;
-    memoryPageState.bankPath = "";
-    memoryPageState.bankVector = false;
+    memoryPageState.bankServerDraft = "";
     // 换了库：边界原文与搜索结果都属于旧库，全部作废。
     memoryPageState.bankCatalog = { loading: false, loaded: false, lines: [], error: "" };
     memoryPageState.bankSearch = { query: "", running: false, hits: [], note: "", error: "" };
-    toast(wasActive ? "已更新外部记忆库目录" : "已接入外部记忆库；点上方「外部」启用");
+    toast(wasActive ? "已更新外部记忆库配置" : "已接入外部记忆库；点上方「外部」启用");
     await loadMemoryBank(gen);
     if (memoryPageAlive(gen) && memoryBankActiveExternal(memoryPageState.bank)) {
       void loadMemoryBankCatalog(gen);
@@ -1180,7 +1293,7 @@ async function saveBankExternal(gen, button) {
   } catch (error) {
     if (error.message === "forbidden" || !memoryPageAlive(gen)) return;
     const message = `接入失败：${error.message}`;
-    memoryPageState.bankProbe = { ...(memoryPageState.bankProbe || {}), status: "error", root, error: message };
+    memoryPageState.bankProbe = { status: "error", error: message };
     renderMemoryBank();
     toast(message);
   }
@@ -1217,7 +1330,7 @@ async function switchMemoryBank(active, gen) {
   }
 }
 
-/** DELETE /bank/external：只删配置，不碰库目录；当前是 external 时服务端先切回 builtin。 */
+/** DELETE /bank/external：只删这份 MCP server 配置，不碰库里的数据；当前是 external 时服务端先切回 builtin。 */
 async function removeBankExternal(gen) {
   if (!memoryPageAlive(gen)) return;
   const external = memoryPageState.bank?.external;
@@ -1227,8 +1340,8 @@ async function removeBankExternal(gen) {
     title: "移除外接记忆库",
     message: `移除「${external.name}」的接入？`,
     detail: wasActive
-      ? "当前正在用它；移除后会先切回内置库。库目录和里面的文件都不会动。"
-      : "只删掉这份接入配置；库目录和里面的文件都不会动。",
+      ? "当前正在用它；移除后会先切回内置库。库里的数据不会动。"
+      : "只删掉这份 MCP server 接入配置；库里的数据不会动。",
     confirmText: "移除",
     danger: true,
   });
@@ -1252,7 +1365,7 @@ async function removeBankExternal(gen) {
   }
 }
 
-/** POST /bank/search：页面搜索只展示 ask.py 返回的片段（不提供 get / 全文回读）。 */
+/** POST /bank/search：页面搜索只展示 MCP recall 返回的片段（不提供 get / 全文回读）。 */
 async function searchMemoryBank(gen, button) {
   if (!memoryPageAlive(gen)) return;
   const input = document.getElementById("mem-bank-q");
@@ -1310,10 +1423,10 @@ async function handleBankAction(action, button, gen) {
       if (next === "external" && !memoryPageState.bank?.external) {
         memoryPageState.bankFormOpen = true;
         memoryPageState.bankProbe = null;
-        memoryPageState.bankVector = false;
+        memoryPageState.bankServerDraft = "";
         renderMemoryBank();
-        toast("先选一个目录接入外部记忆库");
-        document.getElementById("mem-bank-path")?.focus();
+        toast("先把 MCP server 配置填进来，检测通过后接入");
+        document.getElementById("mem-bank-server")?.focus();
         return;
       }
       await switchMemoryBank(next, gen);
@@ -1323,10 +1436,13 @@ async function handleBankAction(action, button, gen) {
       const external = memoryPageState.bank?.external;
       memoryPageState.bankFormOpen = true;
       memoryPageState.bankProbe = null;
-      if (!memoryPageState.bankPath && external?.root) memoryPageState.bankPath = external.root;
-      memoryPageState.bankVector = external?.vector === true;
+      // 「更换配置」带上当前 external（env / headers 的值是 ***，服务端按 id 还原旧值）；
+      // 「接入外部库」给空草稿，占位符就是 memory-lab 示例。
+      memoryPageState.bankServerDraft = external
+        ? JSON.stringify(bankServerFromExternal(external), null, 2)
+        : "";
       renderMemoryBank();
-      document.getElementById("mem-bank-path")?.focus();
+      document.getElementById("mem-bank-server")?.focus();
       return;
     }
     case "form-cancel":
@@ -1336,9 +1452,6 @@ async function handleBankAction(action, button, gen) {
       return;
     case "manual":
       openBankManual();
-      return;
-    case "pick":
-      await pickBankDirectory();
       return;
     case "probe":
       await probeMemoryBank(gen, button);

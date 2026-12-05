@@ -13,6 +13,11 @@ import { request } from "./net.js";
 import { MEMORY_KIND_LABEL } from "./settings-memory.js";
 import { closeModal, openConfirm, openModal, toast } from "./ui-atoms.js";
 
+/* 行内只留预览，全文进「看全文」弹层：建行时记一份，弹层按 id 取。
+   上限 300 条（删最早）：长列表 / 反复翻页也不会无限涨。 */
+const MEMORY_ITEM_FULL_LIMIT = 300;
+const memoryItemFullText = new Map();
+
 async function loadMemoryGroup(kind, gen, { append = false } = {}) {
   if (!kind) return;
   const group = memoryGroupOf(kind);
@@ -48,9 +53,9 @@ async function loadMemoryGroup(kind, gen, { append = false } = {}) {
 
 function memoryItemMarkupA(item) {
   const raw = String(item.content || "");
-  const lines = raw.split("\n");
-  let head = lines[0] || "";
-  const extra = lines.slice(1).filter(Boolean);
+  // 预览只取第一行非空文本；其余行不再在行内铺开
+  const filled = raw.split("\n").filter((line) => line.trim());
+  let head = filled[0] || "";
   let contentDate = "";
   if (item.kind === "episode") {
     const match = /^(\d{4}-\d{2}-\d{2})：\s*/.exec(head);
@@ -67,13 +72,25 @@ function memoryItemMarkupA(item) {
     const days = Math.ceil((Date.parse(item.expiresAt) - Date.now()) / 86_400_000);
     if (Number.isFinite(days)) expiry = days >= 0 ? ` · 还有 ${days} 天` : " · 已过期";
   }
+  // 多行或超长才需要「看全文」，单行短条目不给多余入口
+  const hasMore = filled.length > 1 || raw.length > 120;
+  if (item.id) {
+    // 重渲染同一行时先删再插，把它挪到最新，避免被当成最旧的清掉
+    memoryItemFullText.delete(item.id);
+    memoryItemFullText.set(item.id, { content: raw, when, source });
+    while (memoryItemFullText.size > MEMORY_ITEM_FULL_LIMIT) {
+      memoryItemFullText.delete(memoryItemFullText.keys().next().value);
+    }
+  }
   return `<div class="mem-a-item" data-memory-id="${esc(item.id)}">
     <div class="mem-a-item-main">
       <div class="mem-a-item-text">${esc(head)}</div>
-      ${extra.length ? `<div class="mem-a-item-why">${extra.map((line) => esc(line)).join("<br>")}</div>` : ""}
       <div class="mem-a-item-meta">${esc(when)} · ${esc(source)}${esc(recalled)}${esc(expiry)}</div>
     </div>
     <div class="mem-a-item-actions">
+      ${hasMore ? `<button class="mem-a-icon" type="button" data-mem-view="${esc(item.id)}" title="看全文" aria-label="看全文">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1.8 12s3.7-7 10.2-7 10.2 7 10.2 7-3.7 7-10.2 7S1.8 12 1.8 12z"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>` : ""}
       ${item.docId ? `<button class="mem-a-icon" type="button" data-mem-doc="${esc(item.docId)}" title="看原文" aria-label="看原文">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7z"/></svg>
       </button>` : ""}
@@ -85,6 +102,21 @@ function memoryItemMarkupA(item) {
       </button>
     </div>
   </div>`;
+}
+
+/** 「看全文」：行里只有预览，全文（含多行）走弹层；样式复用原文档案的 meta / body。 */
+function openMemoryItemFull(id) {
+  const entry = memoryItemFullText.get(id);
+  if (!entry) {
+    toast("这条记忆已经不在了");
+    return;
+  }
+  openModal("记忆全文", (body) => {
+    body.innerHTML = `<div class="mem-doc-meta">${esc([entry.when, entry.source].filter(Boolean).join(" · "))}</div>
+      <pre class="mem-doc-body">${esc(entry.content)}</pre>
+      <div class="modal-actions"><button class="modal-primary" type="button" data-modal-ok>关闭</button></div>`;
+    body.querySelector("[data-modal-ok]")?.addEventListener("click", closeModal);
+  }, { className: "modal-doc" });
 }
 
 async function supersedeMemoryItem(id, gen) {
@@ -934,9 +966,9 @@ async function loadMemoryExternal(gen) {
     if (line) {
       // 页脚只留库的规模；来源/常提的人等细节收进「查看」弹层，别在页面上铺一长行。
       if (data.ready) line.textContent = (lines[0] || "已连接").split("；")[0];
-      else if (!data.configured) line.textContent = "未连接 · 在 .env 配 PERSONA_MEMORY_ASK 后重启";
-      else if (data.reason === "disabled") line.textContent = "已关闭 · PERSONA_MEMORY_ENABLED=false";
-      else line.textContent = "连不上 · 检查 PERSONA_PYTHON 与 ask.py 路径";
+      else if (!data.configured) line.textContent = "未接入 · 在记忆库卡填 MCP server 配置";
+      else if (data.reason === "disabled") line.textContent = "已关闭 · MEMORY_BANK_MCP=false";
+      else line.textContent = "连不上 · 检查 MCP server 的 command / cwd / env";
     }
     if (open) open.hidden = lines.length <= 1;
   } catch (error) {
@@ -952,4 +984,4 @@ async function loadMemoryExternal(gen) {
  * 原来这里还有一整页「设置 → 头像」（选对象 + 网格 + 上传 + 保存），
  * 2026-11-07 合并进人设弹窗后整页删除——头像不是独立设置项，是这个角色的一部分。 */
 
-export { applyMemoryProposalA, clearMemoryProposalCard, dismissMemoryProposalA, forgetMemoryItem, loadMemoryExternal, loadMemoryGroup, loadMemoryReviewState, memoryItemMarkupA, memoryProposalMarkupA, openMemoryConsolidateDialog, openMemorySplitDialog, refreshMemoryGroups, renderMemoryProposalCards, renderMemoryReviewState, runMemoryConsolidateA, supersedeMemoryItem };
+export { applyMemoryProposalA, clearMemoryProposalCard, dismissMemoryProposalA, forgetMemoryItem, loadMemoryExternal, loadMemoryGroup, loadMemoryReviewState, memoryItemMarkupA, memoryProposalMarkupA, openMemoryConsolidateDialog, openMemoryItemFull, openMemorySplitDialog, refreshMemoryGroups, renderMemoryProposalCards, renderMemoryReviewState, runMemoryConsolidateA, supersedeMemoryItem };

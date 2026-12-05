@@ -107,6 +107,39 @@ export function parseMentionedIds(text: string, members: GroupMemberLike[]): str
 	return hitIds;
 }
 
+/** 单成员单回合发言次数上限（含基础轮与接力轮）。宿主编排把关，不靠模型纪律。 */
+export const MEMBER_TURN_LIMIT = 2;
+
+/**
+ * 成员发言 → 接力点名的对象（2026-12-04 群内接力）。
+ *
+ * 只认**别的成员**且本回合还没说满两次的人；按正文顺序去重。
+ * 成员回复里的 @ 与用户输入不同——歧义/错名**不能炸整轮**，一律当没点名。
+ * `@所有人` 是用户侧的全员指令，成员用它不该扇出（否则一轮能无限扩散）。
+ */
+export function relayRecipients(
+	text: string,
+	selfId: string,
+	members: GroupMemberLike[],
+	spokenCounts: ReadonlyMap<string, number>,
+): string[] {
+	if (!text.includes("@") || text.includes("@所有人")) return [];
+	let mentioned: string[];
+	try {
+		mentioned = parseMentionedIds(text, members);
+	} catch {
+		// 重名歧义等解析错误：成员发言里按"没点名"处理，不向上抛
+		return [];
+	}
+	const out: string[] = [];
+	for (const id of mentioned) {
+		if (id === selfId || out.includes(id)) continue;
+		if ((spokenCounts.get(id) ?? 0) >= MEMBER_TURN_LIMIT) continue;
+		out.push(id);
+	}
+	return out;
+}
+
 export interface GroupRouteSpec {
 	responderKind: GroupResponderKind;
 	/** kind=member 时的值日执事 id */

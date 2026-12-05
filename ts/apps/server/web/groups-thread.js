@@ -88,6 +88,28 @@ function appendGroupDayDivider(day) {
   el.groupThread.append(divider);
 }
 
+/** 工具步数条（回读侧；流式侧在 groups-composer.js 里就地累加）。 */
+function appendGroupWorkRow(host, items) {
+  if (!items?.length) return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "gmsg-work";
+  button.textContent = `工作 ${items.length} 步`;
+  const list = document.createElement("div");
+  list.className = "gmsg-work-list";
+  list.hidden = true;
+  for (const item of items) {
+    const line = document.createElement("div");
+    line.className = "gmsg-work-item";
+    line.textContent = item.label || item.name || "工具";
+    list.append(line);
+  }
+  button.addEventListener("click", () => {
+    list.hidden = !list.hidden;
+  });
+  host.append(button, list);
+}
+
 /**
  * 追加一条消息（回读与实时追加同一条路）。
  * 合并条件：同作者 + 中间没有别人 + 同一天 + 间隔 <5 分钟；跨天绝不合并（否则会跨过日界）。
@@ -142,6 +164,11 @@ function appendGroupMessageToThread(message) {
   const body = document.createElement("div");
   body.className = "gmsg-body";
   paintMentionText(body, message.content);
+  // 工具步数只在本次页面生命周期内回放：流式时记进 workLog，回读后从这里补上
+  if (!mine && message.roundId) {
+    const work = groups.workLog.get(`${message.roundId}:${message.authorId}`);
+    if (work?.length) appendGroupWorkRow(stack, work);
+  }
   stack.append(body);
   bubble.append(stack);
   el.groupThread.append(bubble);

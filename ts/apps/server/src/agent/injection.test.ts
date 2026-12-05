@@ -9,7 +9,6 @@
  * assist.ts 的 memoryEngine / skillStore 是模块级单例。
  */
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -372,6 +371,8 @@ test("顺序快照：INJECTION_ORDER 是缓存前缀资产（改它 = 有意的�
 		"memory_recall",
 		// 2026-11-22 记忆外挂源批：一生库轻召回（order 105，小库之后、技能斜杠之前）
 		"persona_recall_light",
+		// 2026-12-05 P2b：压缩摘要硬约束账本（order 106，轻召回之后、技能斜杠之前）
+		"hard_constraint_ledger",
 		"skill_slash",
 		"recover_note",
 		"turn_limit_approaching",
@@ -400,62 +401,63 @@ test("顺序快照：INJECTION_ORDER 是缓存前缀资产（改它 = 有意的�
 	assert.equal(new Set(values).size, values.length, "order 不允许重值");
 });
 
-// ── 一生记忆库外挂注入（2026-11-22 记忆外挂源批；2026-11-24 改读槽位）────────────
+// ── 一生记忆库外挂注入（2026-11-22 记忆外挂源批；2026-12-05 槽位改走 MCP）────────────
 
-/** 外接库槽位夹具：真目录 + 真 ask.py（读闸判入口存在）+ active=external 配置。 */
+const BANK_FIXTURE = join(import.meta.dirname, "..", "..", "scripts", "fixtures", "memory-bank-fixture.mjs");
+
+/** 外接库槽位夹具：v2 external（fixture MCP server）+ active=external。 */
 function externalBankFixture(): { configPath: string; env: NodeJS.ProcessEnv } {
 	const bankRoot = join(root, "bank");
 	mkdirSync(bankRoot, { recursive: true });
-	const askPath = join(bankRoot, "ask.py");
-	writeFileSync(askPath, "# fake ask\n", "utf8");
 	const configPath = join(root, "memory-bank.json");
 	writeFileSync(
 		configPath,
 		`${JSON.stringify({
-			v: 1,
+			v: 2,
 			active: "external",
 			external: {
-				id: "bank_probe",
+				id: "memory_lab",
 				name: "探针库",
-				root: bankRoot,
-				ask: "ask.py",
-				repair: "",
-				python: "",
-				origin: "user",
-				addedAt: "2026-11-24T00:00:00+08:00",
+				transport: "stdio",
+				command: process.execPath,
+				args: [BANK_FIXTURE],
+				env: {},
+				headers: {},
 				vector: false,
+				origin: "user",
+				addedAt: "2026-12-05T00:00:00+08:00",
 			},
 			timeouts: { lightMs: 8000, askMs: 15000 },
-		})}\n`,
+		})}
+`,
 		"utf8",
 	);
+	const flagsPath = join(root, `persona-catalog-${process.pid}.json`);
 	return {
 		configPath,
 		env: {
 			...process.env,
 			MEMORY_BANK_PATH: configPath,
-			PERSONA_MEMORY_ASK: askPath,
-			PERSONA_PYTHON: "py3",
-			AGENT_FLAGS_PATH: join(root, `persona-catalog-${process.pid}.json`),
+			MEMORY_BANK_MCP: "",
+			MEMORY_ENABLED: "true",
+			PERSONA_MEMORY_ENABLED: "true",
+			PERSONA_MEMORY_INJECT: "true",
+			AGENT_FLAGS_PATH: flagsPath,
 		},
 	};
 }
 
-/** 假 spawn：catalog 走 --catalog-only，stdout 喂两行边界文本（不真起 python）。 */
-function catalogSpawn(): typeof import("node:child_process").spawn {
-	return ((command: string, args: string[]) => {
-		assert.ok(String(command), "python 命令非空");
-		assert.ok(args.includes("--catalog-only"), "目录走 --catalog-only 入口");
-		const child = new EventEmitter() as EventEmitter & { stdout: EventEmitter; stderr: EventEmitter; kill(): boolean };
-		child.stdout = new EventEmitter();
-		child.stderr = new EventEmitter();
-		child.kill = () => true;
-		queueMicrotask(() => {
-			child.stdout.emit("data", Buffer.from("库里 100 个事件 / 74 个月\n常提的人：a、b\n", "utf8"));
-			child.emit("close", 0);
-		});
-		return child as never;
-	}) as unknown as typeof import("node:child_process").spawn;
+const ENV_KEYS = ["MEMORY_BANK_PATH", "MEMORY_BANK_MCP", "MEMORY_ENABLED", "PERSONA_MEMORY_ENABLED", "PERSONA_MEMORY_INJECT", "AGENT_FLAGS_PATH"] as const;
+
+function saveEnv(): Record<string, string | undefined> {
+	return Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
+}
+
+function restoreEnv(saved: Record<string, string | undefined>): void {
+	for (const key of ENV_KEYS) {
+		if (saved[key] === undefined) delete process.env[key];
+		else process.env[key] = saved[key];
+	}
 }
 
 test("persona_catalog：槽位 external + 成功拉过才注；群聊 / 非 chief 执事 / 未拉过不注", async () => {
@@ -463,14 +465,14 @@ test("persona_catalog：槽位 external + 成功拉过才注；群聊 / 非 chie
 	const { bankCatalogCachedText, refreshBankCatalogInjection, resetMemoryBankCacheForTests } = await import("../memory-bank.ts");
 	const fixture = externalBankFixture();
 	writeFileSync(fixture.env.AGENT_FLAGS_PATH!, "{}\n", "utf8");
-	const savedBankPath = process.env.MEMORY_BANK_PATH;
-	process.env.MEMORY_BANK_PATH = fixture.configPath;
+	const saved = saveEnv();
+	Object.assign(process.env, fixture.env);
 	resetMemoryBankCacheForTests();
 	try {
 		// 还没成功拉过目录：整段不注（不造空标题段）。
 		assert.equal(externalBankCatalogProvider(BASE), undefined, "没拉过目录不注");
 
-		await refreshBankCatalogInjection(fixture.env, { spawnFn: catalogSpawn() });
+		await refreshBankCatalogInjection(fixture.env);
 		assert.ok(bankCatalogCachedText(), "拉取成功进缓存");
 
 		const item = externalBankCatalogProvider(BASE);
@@ -480,6 +482,7 @@ test("persona_catalog：槽位 external + 成功拉过才注；群聊 / 非 chie
 			assert.equal(item.channel, "system");
 			assert.equal(item.scope, "session");
 			assert.match(item.text ?? "", /^以下是当前外部记忆库的边界/);
+			assert.match(item.text ?? "", /events: 3/);
 		}
 		assert.equal(
 			externalBankCatalogProvider({ ...BASE, group: true }),
@@ -502,8 +505,7 @@ test("persona_catalog：槽位 external + 成功拉过才注；群聊 / 非 chie
 		);
 	} finally {
 		resetMemoryBankCacheForTests();
-		if (savedBankPath === undefined) delete process.env.MEMORY_BANK_PATH;
-		else process.env.MEMORY_BANK_PATH = savedBankPath;
+		restoreEnv(saved);
 		rmSync(fixture.env.AGENT_FLAGS_PATH!, { force: true });
 	}
 });
@@ -514,10 +516,8 @@ test("总闸 PERSONA_MEMORY_INJECT=false：catalog 段与轻召回两处净增�
 	const { personaInjectGatesClosed } = await import("../persona-inject.ts");
 	const fixture = externalBankFixture();
 	writeFileSync(fixture.env.AGENT_FLAGS_PATH!, "{}\n", "utf8");
-	const savedBankPath = process.env.MEMORY_BANK_PATH;
-	const savedInject = process.env.PERSONA_MEMORY_INJECT;
-	process.env.MEMORY_BANK_PATH = fixture.configPath;
-	process.env.PERSONA_MEMORY_INJECT = "false";
+	const saved = saveEnv();
+	Object.assign(process.env, fixture.env, { PERSONA_MEMORY_INJECT: "false" });
 	resetMemoryBankCacheForTests();
 	try {
 		const offEnv: NodeJS.ProcessEnv = { ...fixture.env, PERSONA_MEMORY_INJECT: "false" };
@@ -539,10 +539,7 @@ test("总闸 PERSONA_MEMORY_INJECT=false：catalog 段与轻召回两处净增�
 		);
 	} finally {
 		resetMemoryBankCacheForTests();
-		if (savedBankPath === undefined) delete process.env.MEMORY_BANK_PATH;
-		else process.env.MEMORY_BANK_PATH = savedBankPath;
-		if (savedInject === undefined) delete process.env.PERSONA_MEMORY_INJECT;
-		else process.env.PERSONA_MEMORY_INJECT = savedInject;
+		restoreEnv(saved);
 		rmSync(fixture.env.AGENT_FLAGS_PATH!, { force: true });
 	}
 });

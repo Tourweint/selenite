@@ -58,6 +58,8 @@ export interface CodeBuddyCall {
   resumeSessionId?: string | null;
   /** 模型（2026-11-16 多 CLI 设置）：不给 = 用 env 缺省。 */
   model?: string;
+  /** 命令路径覆盖（2026-12-05）：优先于 env / 默认常量，仍走 npm shim 解析。 */
+  bin?: string;
   signal?: AbortSignal;
 }
 
@@ -149,7 +151,8 @@ export async function runCodeBuddy(
 ): Promise<CodeBuddyResult> {
   let launcher: CodeBuddyLauncher;
   try {
-    launcher = resolveCodeBuddyLauncher();
+    // profile.bin > env / 默认（2026-12-05）。
+    launcher = resolveCodeBuddyLauncher(call.bin?.trim() || CODEBUDDY_BIN);
   } catch (error) {
     return emptyResult({ error: messageOf(error) });
   }
@@ -200,6 +203,7 @@ export function createCodeBuddyEmployee(
       model: profile.model,
       // 旧配置没有 permission = full，行为与 2026-11-23 之前一致。
       permission: profile.permission ?? "full",
+      ...(profile.bin ? { bin: profile.bin } : {}),
       ...(sessionId ? { resumeSessionId: sessionId } : {}),
       signal,
     });

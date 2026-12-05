@@ -16,6 +16,7 @@
 import { partnersStore } from "../partners.ts";
 import {
 	closeHarnessForMaintenance,
+	deleteCompactionArchives,
 	getHarness,
 	getHarnessForMaintenance,
 	runExclusiveMaintenance,
@@ -200,6 +201,8 @@ export async function deletePartnerSession(
 		} finally {
 			await db.close();
 		}
+		// 压缩摘要归档（2026-12-04 P0）：独立库，删会话后 best-effort 清；失败只留孤儿。
+		deleteCompactionArchives(subtreeIds);
 		console.log(
 			`[partner-session-delete] 已删除分支会话：conversations=${deleted.conversations} entries=${deleted.entries} ` +
 				`tasks=${deleted.tasks} submissions=${deleted.submissions} root=${externalId}`,

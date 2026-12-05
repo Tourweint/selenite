@@ -10,7 +10,6 @@
 import { openConversation } from "./chat-open.js";
 import { el } from "./dom.js";
 import { request } from "./net.js";
-import { refreshRosterDomains } from "./partner-roster.js";
 import { openAddProjectModal, openCreateProjectModal, setModalHint } from "./project-modal.js";import { currentRoute, currentTicketId, go, tasksHash } from "./route.js";
 import { openSecMenu } from "./sec-menu.js";
 import { state } from "./state.js";
@@ -173,11 +172,12 @@ function autoSyncTick() {
       if (currentRoute() === "review") renderReview();
     });
   }
-  // E4：花名册的 activeTickets 来自 domains（派生自任务单），低频一并刷新。
-  // 2026-11-24：只刷数字（/domains），不重拉带头像 base64 的整份 /partners——
-  // 否则每拍轮询都会让侧栏头像重新加载。
-  void refreshRosterDomains();
 }
+
+/* 切回页面立刻补一拍（2026-12-05 从领域概览页迁来：该页删除后这条监听无别处承载）。 */
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) autoSyncTick();
+});
 
 /* 侧栏分区头的入口（2026-11-07 统一批 / 2026-11-14 ⋯ 菜单）：
    任务中心 —— 原在「打开任务中心 →」链接（2026-11-21 链接退役，入口收进分区头 ⋯ 菜单，见 shell.js）。

@@ -133,7 +133,6 @@ function startServer(): ChildProcess {
 			LLM_MODEL_FAST: "fake-fast",
 			AGENT_TOKEN: "",
 			AGENT_DB_PATH: DB,
-			AUTONOMY_ENABLED: "false", // 探针显式关（默认已于 2026-11-13 翻成开）
 			MEMORY_DB_PATH: MEMORY_DB,
 			// 播种会写 providers.json；探针必须隔离，别碰真实 .data
 			PROVIDERS_PATH: PROVIDERS_DB,

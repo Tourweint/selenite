@@ -3,6 +3,7 @@ import path from "node:path";
 import { EMPLOYEE, cliStreamEventsEnabled, externalResumeEnabled } from "./config.ts";
 import {
   capabilitiesOf,
+  createCustomEmployee,
   createEmployee,
   resumeEmployee,
   type Employee,
@@ -17,6 +18,7 @@ import { ensureDir, readJson, writeJson, writeText } from "./store.ts";
 import { buildWorkerPrompt, renderUpstream } from "./worker-prompt.ts";
 import type {
   AttentionKind,
+  CustomEmployeeSpec,
   DependencyReport,
   EmployeeProfile,
   PlannedTask,
@@ -47,6 +49,11 @@ export interface DispatchOptions {
   employeeKind?: WorkerKind;
   /** 模型 / 权限（2026-11-16）；不传 = 各 CLI 的 env 缺省。 */
   employeeProfile?: EmployeeProfile;
+  /**
+   * 自定义 CLI 执行器定义（2026-12-05）。不传时回落到票面快照
+   * `ticket.options.customEmployee`（续跑 / 崩溃恢复都靠它，不依赖当前配置）。
+   */
+  customEmployee?: CustomEmployeeSpec;
   /** 有值时走 resume；默认实现就是重新 run。 */
   resumeAnswer?: string;
   /** 隔离执行的项目副本 / 项目根；不传就是老行为（task 目录即工作目录）。 */
@@ -137,9 +144,17 @@ export interface ResumeDecision {
 
 /**
  * 续跑分档：能力看雇员档的 `resumeWithSession`，不硬编码名字。
+ * 自定义 CLI（2026-12-05）一律重派：没有会话号协议、也不看能力表。
  * 闸门优先——关掉后连能力也不看，外部单一律重派。
  */
-export function decideResume(kind: WorkerKind, sessionId: string | null): ResumeDecision {
+export function decideResume(
+  kind: WorkerKind,
+  sessionId: string | null,
+  custom?: CustomEmployeeSpec,
+): ResumeDecision {
+  if (custom && custom.id === kind) {
+    return { mode: "redispatch", notice: RESUME_NOTICE_UNSUPPORTED };
+  }
   if (!isExternalCli(kind)) return { mode: "employee", notice: null };
   if (!externalResumeEnabled()) {
     return { mode: "redispatch", notice: RESUME_NOTICE_DISABLED };
@@ -209,12 +224,23 @@ export async function dispatchTask(
   );
   writeText(path.join(dir, "TASK.md"), prompt);
 
-  const employee = options.employeeFactory?.(kind) ?? createEmployee(kind);
+  // 自定义 CLI（2026-12-05）：派单参数优先，其次票面快照（续跑 / 崩溃恢复不依赖当前配置）。
+  const customEmployee =
+    options.customEmployee ??
+    (ticket.options.customEmployee &&
+    ticket.options.customEmployee.id === kind
+      ? ticket.options.customEmployee
+      : undefined);
+  const employee = customEmployee
+    ? createCustomEmployee(customEmployee)
+    : (options.employeeFactory?.(kind) ?? createEmployee(kind));
   const resumeAnswer = options.resumeAnswer;
   // 会话号只从落盘读：进程重启后同一张单续跑仍拿得到（2026-11-08 8f）。
   const storedSessionId = resumeAnswer === undefined ? null : readSessionId(dir);
   const resumeDecision =
-    resumeAnswer === undefined ? null : decideResume(kind, storedSessionId);
+    resumeAnswer === undefined
+      ? null
+      : decideResume(kind, storedSessionId, customEmployee);
   const employeeTask = {
     instruction: task.instruction,
     doneWhen: task.done_when,

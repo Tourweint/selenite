@@ -62,9 +62,9 @@ function unattendedForcedByEnv(env: NodeJS.ProcessEnv = process.env): boolean {
 /**
  * 例行轮（authority=autonomous）标记。
  *
- * 刻意不复用 `autonomy-state.ts` 的 Set：那个 Set 受 `AUTONOMY_ENABLED` 总闸控制
- * （默认关），而例行任务本身在执事能力开的时候照常跑。无人值守要判的是
- * "这一轮是不是例行任务唤醒的"，与观察/主动性总闸无关。
+ * 刻意不复用 `autonomy-state.ts` 的 Set：那个 Set 由「自主轮」与「例行轮」两类
+ * 来源共用；无人值守要判的是"这一轮是不是没人看着"，例行任务在执事能力开的时候照常跑，
+ * 判定必须自己成立，不依赖别的模块登记。
  */
 const routineTurns = new Set<number>();
 
@@ -154,7 +154,7 @@ export function unattendedDenyReason(tool: string): string {
 /**
  * 这一轮是不是"没人看着"：
  *   - 例行任务轮（`authority=autonomous` 的进程内标记）；
- *   - 自主轮标记（`autonomy-state.ts`，AUTONOMY_ENABLED 开时才有）；
+ *   - 自主轮标记（`autonomy-state.ts`；2026-12-02 起无条件登记）；
  *   - `task-` 前缀会话（任务专线 / 例行 fresh 专线）；
  *   - 显式 `AGENT_UNATTENDED=1`（一键全开）。
  */

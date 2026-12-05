@@ -2,7 +2,7 @@
 
 /* 2026-11-13 按职责整段切到同目录的多个文件；本文件只做 re-export，保持原路径的导入方零改动。 */
 
-export { applyChatMode, chatKindOf, chatKindOfInternal, configureJudgeChat, configureTaskChat, conversationThinkingLevel, externalChatIds, forkForEdit, openChat, openOrCreateChat, sessionModelInfo, startChatCompaction, waitChatCompaction } from "./session-open.ts";
+export { applyChatMode, chatKindOf, chatKindOfInternal, configureJudgeChat, configureTaskChat, conversationThinkingLevel, externalChatIds, truncateForEdit, openChat, openOrCreateChat, sessionModelInfo, startChatCompaction, waitChatCompaction } from "./session-open.ts";
 export type { CompactTaskId } from "./session-open.ts";
 export { chatStream, conversationIsBusy, stopChat } from "./session-stream.ts";
 export type { ChatStreamEvent, ChatStreamInput } from "./session-stream.ts";

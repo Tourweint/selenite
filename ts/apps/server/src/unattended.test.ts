@@ -38,12 +38,11 @@ test("开关：默认关；只有 1/true/on 才生效", () => {
 
 test("isUnattended：例行轮 / 自主轮 / task- 会话 / AGENT_UNATTENDED=1 四种来源", () => {
 	resetUnattendedState();
-	const previous = process.env.AUTONOMY_ENABLED;
 	try {
 		assert.equal(isUnattended(11, {}), false);
 
 		markRoutineTurn(11);
-		assert.equal(isUnattended(11, {}), true, "例行轮必须算没人看着（不依赖 AUTONOMY_ENABLED）");
+		assert.equal(isUnattended(11, {}), true, "例行轮必须算没人看着（不依赖任何总开关）");
 		unmarkRoutineTurn(11);
 		assert.equal(isUnattended(11, {}), false);
 
@@ -51,16 +50,13 @@ test("isUnattended：例行轮 / 自主轮 / task- 会话 / AGENT_UNATTENDED=1 �
 		assert.equal(isUnattended(12, {}), true, "task- 专线必须算没人看着");
 		assert.equal(isTaskSession(12), true);
 
-		process.env.AUTONOMY_ENABLED = "true";
 		markAutonomyTurn(13);
-		assert.equal(isUnattended(13, {}), true, "既有自主轮标记同样生效");
+		assert.equal(isUnattended(13, {}), true, "自主轮标记同样生效（2026-12-02 起无条件登记）");
 		unmarkAutonomyTurn(13);
 
 		assert.equal(isUnattended(99, { AGENT_UNATTENDED: "1" }), true, "一键全开");
 		assert.equal(isUnattended(99, { AGENT_UNATTENDED: "0" }), false);
 	} finally {
-		if (previous === undefined) delete process.env.AUTONOMY_ENABLED;
-		else process.env.AUTONOMY_ENABLED = previous;
 		resetUnattendedState();
 	}
 });

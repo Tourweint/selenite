@@ -8,7 +8,6 @@
  */
 
 import { el } from "./dom.js";
-import { openDomains } from "./domains.js";
 import { stopGroupPulse } from "./groups-base.js";
 import { openGroupsView } from "./groups-list.js";
 import { hideHoverTip } from "./hover-tip.js";
@@ -34,7 +33,6 @@ function currentRoute() {
   // 今日回顾（2026-11-13 批 1）：任务中心的日报视图，与 /tasks 分开一条路由
   if (hash.startsWith("/review")) return "review";
   if (hash.startsWith("/tasks")) return "tasks";
-  if (hash.startsWith("/domains")) return "domains";
   // 会话画板（2026-11-17 画板批）：#/map/<会话 id>，只画这一条会话的回合与分支
   if (hash.startsWith("/map/")) return "map";
   // 群组两条路由（2026-11-06 群组方案批二）：#/groups 列表、#/group/<id> 会话视图
@@ -60,7 +58,7 @@ function groupRouteId() {
  * 轨道圆圈与展开侧栏的行选中共用一份口径：
  *   普通会话 → 对话；执事专线 → 执事；群列表 / 群会话 → 群组；
  *   总管会话 → 都不亮（用户拍板：选了总管本身就看得出，不再给黄块）；
- *   任务 / 回顾 / 搜索 / 领域 / 设置没有对应轨道钮，不亮。
+ *   任务 / 回顾 / 搜索 / 设置没有对应轨道钮，不亮。
  * 之前只判 route === "chat"，而总管会话 / 执事专线也走 chat 路由，
  * 轨道「对话」就一直亮着——用户报的「无论咋着它一直是黄的」就是这里。 */
 function currentRailSection() {
@@ -196,7 +194,6 @@ function go(route, page) {
   else if (route === "search") next = "#/search";
   else if (route === "tasks") next = tasksHash();
   else if (route === "review") next = "#/review";
-  else if (route === "domains") next = "#/domains";
   else if (route === "groups") next = "#/groups";
   if (location.hash === next) return;
   state.selfNavHash = next;
@@ -229,7 +226,6 @@ function applyRoute() {
   el.viewSettings.hidden = route !== "settings";
   el.viewTasks.hidden = route !== "tasks";
   el.viewReview.hidden = route !== "review";
-  el.viewDomains.hidden = route !== "domains";
   el.viewGroups.hidden = route !== "group";
   el.viewSearch.hidden = route !== "search";
   // 搜索页：进页就把光标放进输入框（从侧栏/设置点进来马上能打字）
@@ -247,7 +243,6 @@ function applyRoute() {
   if (route === "settings") void renderSettings();
   else if (route === "tasks") openTasks();
   else if (route === "review") openReview();
-  else if (route === "domains") openDomains();
   else if (route === "group") void openGroupsView();
   else if (route === "map") {
     // 画板自己管焦点与数据加载（chat-map.js 听 hashchange）；

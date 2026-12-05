@@ -5,6 +5,7 @@ import {
 	abortTicket,
 	registerTicketAbort,
 	sayWorker,
+	setHostControl,
 	setPoolControl,
 	unregisterTicketAbort,
 } from "./worker-control.ts";
@@ -88,4 +89,40 @@ test("sayWorker：历史 native 单 / 无 employee 字段的老单并入 pool", 
 	} finally {
 		setPoolControl(null);
 	}
+});
+
+test("sayWorker：host 走 host 控制面，不落到池（2026-12-05 双运行时）", async () => {
+	const poolCalls: string[] = [];
+	const hostCalls: string[] = [];
+	setPoolControl({
+		abort: async () => ({ ok: true }),
+		say: async (ticketId) => {
+			poolCalls.push(ticketId);
+			return { ok: true };
+		},
+	});
+	setHostControl({
+		abort: async () => ({ ok: true }),
+		say: async (ticketId, text, mode) => {
+			hostCalls.push(`${ticketId}:${mode}:${text}`);
+			return { ok: true };
+		},
+	});
+	try {
+		assert.deepEqual(await sayWorker("host", "T-host-1", "[插话]\n换成 B", "steer"), {
+			ok: true,
+		});
+		assert.deepEqual(hostCalls, ["T-host-1:steer:[插话]\n换成 B"]);
+		assert.deepEqual(poolCalls, [], "host 票不该落到池控制面");
+	} finally {
+		setPoolControl(null);
+		setHostControl(null);
+	}
+});
+
+test("sayWorker：host 未接线时如实返回错误", async () => {
+	setHostControl(null);
+	const result = await sayWorker("host", "T-host-2", "在吗", "steer");
+	assert.equal(result.ok, false);
+	assert.match(result.message ?? "", /host 运行时未接线/);
 });

@@ -4,7 +4,11 @@ import type { Conversation } from "@earendil-works/pi-durable";
 import { redactSecrets } from "@lifediary/memory";
 import { PROACTIVE_HIDDEN_MARKER } from "@lifediary/shared";
 import { CTX, Chats } from "./shared.ts";
-import { stripAskUserAnswerInstruction } from "./turn-gate.ts";
+import {
+	askUserTimeoutSecondsOfInstruction,
+	stripAskUserAnswerInstruction,
+	stripAskUserTimeoutInstruction,
+} from "./turn-gate.ts";
 import { stripScheduledRunHeader } from "../scheduled-run-context.ts";
 import { flagEnabled } from "../flags.ts";
 
@@ -326,8 +330,17 @@ export async function readTranscriptSources(
 			const conversation = await reader.conversation(internalId as never, CTX);
 			if (!conversation) continue;
 			const view = await conversation.context(CTX);
+			// 2026-12-02 编辑重发：截断标记用 edits.omit 切掉被编辑消息及其后内容；
+			// 搜索绕开 fold 直读 entries，必须按同一份 omit 过滤，否则旧分支能被搜出来。
+			const omitted = new Set<number>();
+			for (const entry of view.entries) {
+				for (const edit of entry.edits ?? []) {
+					if (edit.action === "omit") omitted.add(edit.target);
+				}
+			}
 			const lines: TranscriptLine[] = [];
 			for (const entry of view.entries) {
+				if (omitted.has(entry.id)) continue;
 				if (entry.kind !== "pi.user" && entry.kind !== "pi.assistant") continue;
 				const message = entry.model?.[0];
 				if (!message) continue;
@@ -343,14 +356,32 @@ export async function readTranscriptSources(
 				continue;
 			}
 			// 可见的定时轮只索引用户写的那段指令，不把模型侧技术头带进搜索结果；
-			// 答复提问的续跑指令同理，只索引答案本身（2026-11-25）。
+			// 答复提问的续跑指令同理，只索引答案本身（2026-11-25）；
+			// 提问超时的续跑指令折成一行可见说明，且按 assistant 标记（不是主人发言，2026-12-02）。
+			const timeoutSeconds =
+				entry.kind === "pi.user"
+					? askUserTimeoutSecondsOfInstruction(
+							stripAskUserAnswerInstruction(stripScheduledRunHeader(raw)),
+						)
+					: null;
 			const text =
 				entry.kind === "pi.user"
-					? stripAskUserAnswerInstruction(stripScheduledRunHeader(raw))
+					? stripAskUserTimeoutInstruction(
+							stripAskUserAnswerInstruction(stripScheduledRunHeader(raw)),
+						)
 					: raw;
 			if (!text) continue;
 			const at = typeof message.timestamp === "number" ? message.timestamp : 0;
-			lines.push({ role: entry.kind === "pi.user" ? "user" : "assistant", text, at });
+			lines.push({
+				role:
+					entry.kind === "pi.user"
+						? timeoutSeconds !== null
+							? "assistant"
+							: "user"
+						: "assistant",
+				text,
+				at,
+			});
 			}
 			if (lines.length === 0) continue;
 			sources.push({

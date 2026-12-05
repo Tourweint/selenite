@@ -585,6 +585,8 @@
   font-size: 14.5px; line-height: 1.6; font-weight: 500;
   color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere;
 }
+/* 提问的真实等待时间（2026-12-02）：到点模型自己继续，不是审批倒计时 */
+.ask-remain { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--text-3); }
 .ask-options { display: flex; flex-direction: column; gap: 2px; }
 .ask-option {
   display: flex; align-items: flex-start; gap: 10px;

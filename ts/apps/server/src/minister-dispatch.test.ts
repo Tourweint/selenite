@@ -1,21 +1,17 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setMinisterDispatchAuthority } from "./partner-manage.ts";
-import {
-	ministerDispatchAllowed,
-	ministerDispatchMasterEnabled,
-	PartnersStore,
-} from "./partners.ts";
+import { PartnersStore } from "./partners.ts";
 
 /**
  * 执事派发权开关单测（2026-11-06，方案：设计方案/2026-11-06-执事派发权开关*.md）。
  *
- * 覆盖方案验证表：默认关、开/关切换、无 domain 拒切、重启持久、
- * 闸门纯函数（总闸 / 每执事 / 查无执事）。端点映射在 companion-api，
- * 工具包装在 tools.ts，核心都在这里验证。
+ * 覆盖：默认关、开/关切换、无 domain 拒切、重启持久。
+ * 2026-12-05 撤分管：ministerDispatchAllowed / ministerDispatchMasterEnabled 已删除，
+ * 对应「闸门纯函数」用例随之移除；落库层与工具/端点共用的 setMinisterDispatchAuthority 保留。
  */
 
 function tempStore() {
@@ -99,50 +95,6 @@ test("setMinisterDispatchAuthority：执事可切、普通执事拒、查无拒"
 			false,
 		);
 	} finally {
-		ctx.cleanup();
-	}
-});
-
-test("ministerDispatchAllowed：默认关、开了放行、查无执事不放行", () => {
-	const ctx = tempStore();
-	try {
-		const minister = ctx.store.create("小明", { domain: "frontend" });
-		// 默认关
-		assert.equal(ministerDispatchAllowed(ctx.store, "frontend"), false);
-		ctx.store.setDispatchAuthority(minister.id, true);
-		assert.equal(ministerDispatchAllowed(ctx.store, "frontend"), true);
-		// 关回去
-		ctx.store.setDispatchAuthority(minister.id, false);
-		assert.equal(ministerDispatchAllowed(ctx.store, "frontend"), false);
-		// 查无执事
-		assert.equal(ministerDispatchAllowed(ctx.store, "no-such-domain"), false);
-	} finally {
-		ctx.cleanup();
-	}
-});
-
-test("ministerDispatchAllowed：env 总闸关 = 一律不放行（回滚开关）", () => {
-	const ctx = tempStore();
-	const saved = process.env.MINISTER_DISPATCH_AUTHORITY;
-	const savedPath = process.env.AGENT_FLAGS_PATH;
-	try {
-		const minister = ctx.store.create("小明", { domain: "frontend" });
-		ctx.store.setDispatchAuthority(minister.id, true);
-		process.env.AGENT_FLAGS_PATH = join(ctx.root, "flags.json");
-		writeFileSync(process.env.AGENT_FLAGS_PATH, "{}", "utf8");
-		process.env.MINISTER_DISPATCH_AUTHORITY = "false";
-		assert.equal(ministerDispatchAllowed(ctx.store, "frontend"), false);
-		assert.equal(ministerDispatchMasterEnabled(), false);
-		delete process.env.MINISTER_DISPATCH_AUTHORITY;
-		assert.equal(ministerDispatchAllowed(ctx.store, "frontend"), true);
-		// 明确写 0 也关
-		process.env.MINISTER_DISPATCH_AUTHORITY = "0";
-		assert.equal(ministerDispatchMasterEnabled(), false);
-	} finally {
-		if (saved === undefined) delete process.env.MINISTER_DISPATCH_AUTHORITY;
-		else process.env.MINISTER_DISPATCH_AUTHORITY = saved;
-		if (savedPath === undefined) delete process.env.AGENT_FLAGS_PATH;
-		else process.env.AGENT_FLAGS_PATH = savedPath;
 		ctx.cleanup();
 	}
 });

@@ -15,13 +15,11 @@ import {
   selectMcpTool,
 } from "./employee/index.ts";
 import { recoverDelegations, runChancellor } from "./index.ts";
-import { listManagers, managersRoot } from "./manager/registry.ts";
 import { sanitizeLine } from "./report.ts";
 import { listFiles, readJson, Store } from "./store.ts";
 import type {
   ChancellorEvent,
   ChancellorRequest,
-  ManagerRunRecord,
   PlannedTask,
   Ticket,
 } from "./types.ts";
@@ -35,7 +33,6 @@ interface RunArgs {
   dry: boolean;
   verbose: boolean;
   maxTasks: number;
-  domain?: string;
   idempotencyKey?: string;
   resumeTicketId?: string;
   answer?: string;
@@ -54,8 +51,6 @@ async function main(argv: string[]): Promise<number> {
       return cmdStatus(rest);
     case "show":
       return cmdShow(rest);
-    case "managers":
-      return cmdManagers(rest);
     case "doctor":
       return cmdDoctor(rest);
     default:
@@ -88,7 +83,6 @@ async function cmdRun(rest: string[]): Promise<number> {
     dry: args.dry,
     workRoot,
     ...(args.requirement ? { requirement: args.requirement } : {}),
-    ...(args.domain ? { domain: args.domain } : {}),
     ...(args.idempotencyKey ? { idempotencyKey: args.idempotencyKey } : {}),
     ...(args.resumeTicketId ? { resumeTicketId: args.resumeTicketId } : {}),
     ...(args.answer ? { answer: args.answer } : {}),
@@ -254,8 +248,6 @@ function cmdShow(rest: string[]): number {
     tasks?: PlannedTask[];
     error?: string | null;
     employee?: string;
-    domain?: string;
-    manager?: ManagerRunRecord;
   }>(path.join(dir, "plan.json"));
   if (!plan) {
     process.stdout.write("（没有 plan.json）\n");
@@ -263,37 +255,6 @@ function cmdShow(rest: string[]): number {
   }
   if (plan.ok === false) {
     process.stdout.write(`拆单失败：${plan.error ?? "未知"}\n`);
-    return EXIT_OK;
-  }
-
-  if (plan.domain) {
-    process.stdout.write(`## 分管领域\n${plan.domain}\n`);
-    process.stdout.write(
-      `领域目录：${path.join(managersRoot(cliWorkRoot()), plan.domain)}\n\n`,
-    );
-  }
-  if (plan.manager) {
-    const manager = plan.manager;
-    process.stdout.write("## 分管宰相\n");
-    process.stdout.write(`结论：${manager.line ?? "（无）"}\n`);
-    const exitCode = manager.exit_code === null ? "null" : String(manager.exit_code);
-    const marks = [
-      manager.timed_out ? "超时" : "",
-      manager.aborted ? "已停止" : "",
-    ]
-      .filter((item) => item !== "")
-      .join("、");
-    process.stdout.write(`进程：退出码=${exitCode}${marks ? `，${marks}` : ""}\n`);
-    const conversationId =
-      manager.conversation_id === null ? "（无）" : String(manager.conversation_id);
-    const reuse =
-      manager.reused === null
-        ? ""
-        : manager.reused
-          ? `，续用${manager.history === null ? "" : `，历史 ${manager.history} 条`}`
-          : "，新建";
-    process.stdout.write(`会话：${conversationId}${reuse}\n`);
-    if (manager.error) process.stdout.write(`错误：${manager.error}\n`);
     return EXIT_OK;
   }
 
@@ -321,61 +282,12 @@ function cmdShow(rest: string[]): number {
   return EXIT_OK;
 }
 
-function cmdManagers(rest: string[]): number {
-  if (rest.length > 0) {
-    process.stderr.write("用法：node src/main.ts managers\n");
-    return EXIT_USAGE;
-  }
-  const workRoot = cliWorkRoot();
-  const entries = listManagers(workRoot);
-  if (entries.length === 0) {
-    process.stdout.write(`（暂无分管领域；目录：${managersRoot(workRoot)}）\n`);
-    return EXIT_OK;
-  }
-  for (const entry of entries) {
-    const meta = entry.meta;
-    const last = meta?.updated_at ? formatWhen(meta.updated_at) : "（无 meta）";
-    const conversation =
-      meta?.conversation_id === null || meta?.conversation_id === undefined
-        ? "-"
-        : String(meta.conversation_id);
-    const db = entry.db_exists ? formatBytes(entry.db_bytes) : "缺失";
-    const idle = idleDays(meta?.updated_at);
-    const flags = [
-      entry.error,
-      idle !== null && idle > 30 ? `⚠ ${idle} 天未用` : null,
-    ]
-      .filter((item): item is string => Boolean(item))
-      .join("；");
-    process.stdout.write(
-      `${entry.domain.padEnd(14)} 最后使用 ${last}  会话 ${conversation}  db ${db}${
-        flags ? `  ${flags}` : ""
-      }\n`,
-    );
-  }
-  return EXIT_OK;
-}
-
-function idleDays(iso: string | undefined): number | null {
-  if (!iso) return null;
-  const time = new Date(iso).getTime();
-  if (Number.isNaN(time)) return null;
-  return Math.floor((Date.now() - time) / 86_400_000);
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes}B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
-}
-
 function parseRunArgs(
   args: string[],
 ): { ok: true; value: RunArgs } | { ok: false; error: string } {
   let dry = false;
   let verbose = false;
   let maxTasks = MAX_TASKS_DEFAULT;
-  let domain: string | undefined;
   let idempotencyKey: string | undefined;
   let resumeTicketId: string | undefined;
   let answer: string | undefined;
@@ -399,15 +311,6 @@ function parseRunArgs(
       const parsed = parseMaxTasks(arg.slice("--max-tasks=".length));
       if (parsed === null) return { ok: false, error: "--max-tasks 必须是 1-5 的整数" };
       maxTasks = parsed;
-    } else if (arg === "--domain") {
-      const next = args[index + 1];
-      if (next === undefined || next.startsWith("--")) {
-        return { ok: false, error: "--domain 需要一个领域名" };
-      }
-      domain = next.trim();
-      index += 1;
-    } else if (arg.startsWith("--domain=")) {
-      domain = arg.slice("--domain=".length).trim();
     } else if (arg === "--key" || arg === "--idempotency-key") {
       const next = args[index + 1];
       if (next === undefined || next.trim() === "" || next.startsWith("--")) {
@@ -453,7 +356,6 @@ function parseRunArgs(
   }
 
   const requirement = words.join(" ").trim();
-  if (domain === "") return { ok: false, error: "--domain 不能为空" };
   if (resumeTicketId) {
     if (requirement !== "") {
       return { ok: false, error: "resume 不接需求原话；续跑只认 --resume + --answer" };
@@ -468,7 +370,6 @@ function parseRunArgs(
         maxTasks,
         resumeTicketId,
         answer,
-        ...(domain ? { domain } : {}),
         ...(idempotencyKey ? { idempotencyKey } : {}),
       },
     };
@@ -482,7 +383,6 @@ function parseRunArgs(
       dry,
       verbose,
       maxTasks,
-      ...(domain ? { domain } : {}),
       ...(idempotencyKey ? { idempotencyKey } : {}),
     },
   };
@@ -536,15 +436,13 @@ function printUsage(): void {
   process.stdout.write(`chancellor · 一句话需求 → 一群 worker → 一行汇报
 
 用法：
-  node src/main.ts run "<需求>" [--dry] [--verbose] [--max-tasks N] [--domain <领域>] [--key <幂等key>]
+  node src/main.ts run "<需求>" [--dry] [--verbose] [--max-tasks N] [--key <幂等key>]
   node src/main.ts run --resume <ticket> --answer "<回答>"
   node src/main.ts status
   node src/main.ts show <ticket>
-  node src/main.ts managers
   node src/main.ts doctor
 
-  带 --domain 时交给该领域的分管宰相（managers/<领域>/，会话续用）；
-  不带时跟 v0.3 一样，总管直接拆单派 worker。
+  总管直接拆单派 worker。
   带 --key（或 --idempotency-key）时，同一个 key 只产生一张单，重复派活直接返回旧单。
   --resume 接着一张 needs_you 的旧单往下跑，不重新拆单、不新建 ticket。
   doctor 报当前雇员的能力、MCP 连通性、工具清单和本次会选哪个工具。
@@ -565,8 +463,6 @@ function printUsage(): void {
   CHANCELLOR_MCP_TOOL        指定任务提交工具（Mika 为 mika_run_task）；不给时只有单工具才自动挑
   CHANCELLOR_MCP_TASK_BUDGET_MS  一个 Mika 任务最多等多久（默认 10 分钟）
   CHANCELLOR_WORKER_TIMEOUT_MS
-  MANAGER_CONTEXT_WINDOW         负责人上下文窗口（默认 131072）
-  MANAGER_CONTEXT_ROTATE_RATIO   到窗口这个比例自动换段/压缩（默认 0.60）
   DELEGATION_RESUME_POLICY       崩溃恢复：auto-before-merge（默认）/ always-ask / never
 `);
 }

@@ -25,7 +25,12 @@ import { stripScheduledRunHeader } from "../scheduled-run-context.ts";import { c
 import { isRelayEntryKind, relayDisplayText, relayFromOf } from "../partner-relay.ts";
 import { externalChatIds, openChat } from "./session-open.ts";
 import { chatStream } from "./session-stream.ts";
-import { ASK_ANSWER_PREFIX, stripAskUserAnswerInstruction } from "./turn-gate.ts";
+import {
+	ASK_ANSWER_PREFIX,
+	askUserTimeoutSecondsOfInstruction,
+	stripAskUserAnswerInstruction,
+	stripAskUserTimeoutInstruction,
+} from "./turn-gate.ts";
 
 /**
  * 会话是否还在（2026-11-19 批5：后台任务唤醒的目标存在性检查）。
@@ -222,7 +227,17 @@ export function foldTranscriptEntries(
 	/** 已发出、还没补成正文的提问（读到答案时插回它该在的位置） */
 	let pendingQuestion: { text: string; at: number; index: number } | null = null;
 
+	// 2026-12-02 编辑重发：截断标记用 `edits.omit` 把被编辑消息及其后内容切掉。
+	// 模型上下文由内核按同一份 edits 过滤，回读/搜索也必须同判据，否则旧分支会"复活"。
+	const omitted = new Set<number>();
 	for (const entry of entries) {
+		for (const edit of entry.edits ?? []) {
+			if (edit.action === "omit") omitted.add(edit.target);
+		}
+	}
+	const visible = omitted.size > 0 ? entries.filter((entry) => !omitted.has(entry.id)) : entries;
+
+	for (const entry of visible) {
 		// 2026-11-15：递话条目同样是一轮的开头（它触发一轮 run），只是作者不是主人。
 		// 不认它的话，`relay.message` 会落进下面所有分支的 continue 里——整条从历史消失。
 		const isRelay = isRelayEntryKind(entry.kind);
@@ -242,13 +257,19 @@ export function foldTranscriptEntries(
 			// 2026-11-15：来信展示时剥掉模型侧那三段说明（抬头已写清谁发来的）；存储与模型上下文不动
 			// 2026-11-17：定时轮（例行/可见主动轮）的技术头也是给模型看的，回读时剥掉，
 			// 只留用户写的那段指令；隐藏触发整条不 push（见下）。
+			// 2026-12-02：提问超时的续跑指令折成一行说明（不是用户发言，按 assistant 落），
+			// 与答复续跑外壳在同一位置处理。
+			const stripped = isRelay
+				? ""
+				: stripAskUserAnswerInstruction(stripScheduledRunHeader(manifest.text.trim()));
+			const timeoutSeconds = isRelay ? null : askUserTimeoutSecondsOfInstruction(stripped);
 			const text = isRelay
 				? relayDisplayText(manifest.text)
-				: stripAskUserAnswerInstruction(stripScheduledRunHeader(manifest.text.trim()));
+				: stripAskUserTimeoutInstruction(stripped);
 			const at = typeof message.timestamp === "number" ? message.timestamp : 0;
-			// 读到答复时才把问题补回答案之前（按发出时机插回原位）；悬着的提问不补，卡片会显示。
+			// 读到答复 / 超时续跑时才把问题补回它之前（按发出时机插回原位）；悬着的提问不补，卡片会显示。
 			if (pendingQuestion) {
-				if (!isRelay && raw.startsWith(ASK_ANSWER_PREFIX)) {
+				if (!isRelay && (raw.startsWith(ASK_ANSWER_PREFIX) || timeoutSeconds !== null)) {
 					messages.splice(Math.min(pendingQuestion.index, messages.length), 0, {
 						role: "assistant",
 						text: pendingQuestion.text,
@@ -267,12 +288,17 @@ export function foldTranscriptEntries(
 				.map((part) => ({ mimeType: part.mimeType, data: part.data }));
 			if (!text && images.length === 0 && manifest.files.length === 0) continue;
 			turnStartAt = at || undefined;
-			const outgoing: TranscriptMessage = { role: "user", text, at };
+			const outgoing: TranscriptMessage = {
+				// 超时续跑是我们自己提交的系统说明，不伪装成主人发言。
+				role: timeoutSeconds !== null ? "assistant" : "user",
+				text,
+				at,
+			};
 			if (isRelay) {
-				// 作者进结构；**不给 id** → 前端拿不到可编辑的锚点（服务端 `forkForEdit` 也只认 pi.user）
+				// 作者进结构；**不给 id** → 前端拿不到可编辑的锚点（服务端 `truncateForEdit` 也只认 pi.user）
 				const author = relayAuthorOf(entry);
 				if (author) outgoing.author = author;
-			} else {
+			} else if (timeoutSeconds === null) {
 				outgoing.id = messageIdOf(externalId, Number(entry.id));
 			}
 			if (images.length > 0) outgoing.images = images;

@@ -12,7 +12,7 @@ import { renderAgentMessage } from "./agent-message.js";
 import { clearPendingAttachments, openLightbox } from "./attachments.js";
 import { branchErrorText } from "./branch.js";
 import { hideChatError, scrollToEnd } from "./chat-notice.js";
-import { openChat, openConversation } from "./chat-open.js";
+import { openChat } from "./chat-open.js";
 import { loadChats } from "./chats-list.js";
 import { setSending } from "./composer-send.js";
 import { el } from "./dom.js";
@@ -724,8 +724,8 @@ function openInlineEditor(root, text, messageId) {
 }
 
 /**
- * 提交编辑重发。成功 = 202 + 新 conversationId：立刻切过去（老会话原样留在列表里），
- * 再等这一轮落库把回答补上。
+ * 提交编辑重发（2026-12-02：同一会话内截断，不再开新会话）。
+ * 成功 = 202；服务端已把 active range 截到这条之前，原地重读并等新回答落库。
  */
 async function submitEdit(messageId, text, ui) {
   const conversationId = state.conversationId;
@@ -735,7 +735,7 @@ async function submitEdit(messageId, text, ui) {
       { method: "POST", body: JSON.stringify({ messageId, text }) },
     );
     const data = await response.json().catch(() => ({}));
-    if (!response.ok || !data.conversationId) {
+    if (!response.ok) {
       const why =
         data.message ||
         (response.status === 404
@@ -749,10 +749,9 @@ async function submitEdit(messageId, text, ui) {
       ui.save.textContent = "改并重发";
       return;
     }
-    await openConversation(data.conversationId);
-    // 新会话要立刻出现在侧栏里（与发送路径的 start 帧同一做法）
-    void loadChats();
-    await waitEditedTurn(data.conversationId);
+    // 同一会话：旧回答已从 active range 切走，重读后从这条之前重新长出新回答。
+    await openChat(conversationId, { force: true });
+    await waitEditedTurn(conversationId);
   } catch (error) {
     ui.save.disabled = false;
     ui.cancel.disabled = false;

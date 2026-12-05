@@ -21,7 +21,6 @@ process.env.AGENT_POLICY_PATH = join(root, "policy.json");
 process.env.PARTNERS_DB_PATH = join(root, "partners.sqlite");
 process.env.PARTNER_HOMES_ROOT = join(root, "partner-homes");
 process.env.ROUTINES_STATE_PATH = join(root, "routines.json");
-process.env.AUTONOMY_STATE_PATH = join(root, "autonomy-state.json");
 process.env.LLM_PROVIDER = "faux";
 process.env.MEMORY_ENABLED = "false";
 process.env.CHANCELLOR_ENABLED = "false";
@@ -76,4 +75,49 @@ test("审批投影：全局待办与按会话都透出 origin；普通轮不带�
 	// 2026-11-08 批三：按会话投影也带对外 conversationId（前端据此标「来自 …」）
 	assert.equal(autoPerChat?.conversationId, chat.externalId, "按会话投影透出 conversationId");
 	assert.equal(plainPerChat?.conversationId, chat.externalId);
+});
+
+test("ask_user 答复：超时后 409 明确说明；已答复的重发仍 200（幂等）", async () => {
+	const app = new Hono();
+	mountApprovalApi(app);
+	const store = approvalStore();
+	const chat = await openChat(undefined);
+	assert.ok(chat);
+
+	store.create({
+		callId: "ask-timeout",
+		conversationId: chat.internalId,
+		tool: "ask_user",
+		args: JSON.stringify({ question: "走哪条路？" }),
+		timeoutMs: -1_000,
+		kind: "ask_user",
+	});
+	store.expire("ask-timeout", "timeout");
+	const late = await app.request("/api/v1/agent/approvals/ask-timeout/answer", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ answer: "甲" }),
+	});
+	const lateBody = (await late.json()) as { error?: string; message?: string };
+	assert.equal(late.status, 409);
+	assert.equal(lateBody.error, "ask_user_expired");
+	assert.match(lateBody.message ?? "", /已超时/);
+
+	store.create({
+		callId: "ask-answered",
+		conversationId: chat.internalId,
+		tool: "ask_user",
+		args: JSON.stringify({ question: "再问一次？" }),
+		timeoutMs: 60_000,
+		kind: "ask_user",
+	});
+	store.answer("ask-answered", "乙");
+	const again = await app.request("/api/v1/agent/approvals/ask-answered/answer", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ answer: "又答一次" }),
+	});
+	const againBody = (await again.json()) as { ok?: boolean; status?: string };
+	assert.equal(again.status, 200, "幂等重发保持 200");
+	assert.equal(againBody.status, "answered");
 });

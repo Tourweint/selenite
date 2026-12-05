@@ -13,7 +13,7 @@
  */
 
 import { basename } from "node:path";
-import type { spawn } from "node:child_process";
+import type { PersonaAskResult } from "../bank-types.ts";
 import {
 	INJECTION_ORDER,
 	type InjectionContext,
@@ -48,6 +48,7 @@ import { buildPartnerTurnContext } from "./partner-context.ts";
 import { workSummaryFor } from "../work-record.ts";
 import { takeRecoverNote } from "./recover-note.ts";
 import { toolIndexText } from "../tool-index.ts";
+import { constraintLedgerProvider } from "./constraint-ledger-provider.ts";
 import {
 	personaInjectGatesClosed,
 	EXTERNAL_BANK_CATALOG_TITLE,
@@ -482,29 +483,19 @@ export const PERSONA_RECALL_LIGHT_HEADER =
 export async function personaRecallLightTextFor(
 	ctx: InjectionContext,
 	deps: {
-		spawnFn?: typeof spawn;
+		/** 槽位检索回调（生产 = memory-bank 的 bankAskLight）。 */
+		retrieve: (text: string, options: { limit?: number }) => Promise<PersonaAskResult>;
 		env?: NodeJS.ProcessEnv;
-		command?: string[];
-		cwd?: string;
-		/** 轻召回超时（2026-11-24）：外部槽位传 memory-bank 的 timeouts.lightMs；缺省 8s。 */
-		timeoutMs?: number;
-	} = {},
+	},
 ): Promise<string | undefined> {
 	if (ctx.group) return undefined;
-	// 2026-11-23：外部记忆库槽位用合成 env（bankSpawnEnv）把 ASK / ENABLED / INJECT 钉成
-	// 当前 bank 的值；不传 env 时与今天逐字节一致。
 	if (deps.env ? personaInjectGatesClosed(deps.env) : personaInjectGatesClosed()) return undefined;
 	const text = ctx.userText ?? "";
 	if (!text.trim()) return undefined;
 	const lines = await personaLightRecall(text, {
 		conversationId: ctx.conversationId,
 		env: deps.env ?? process.env,
-		// 传合成 env = 当前外接库：组名不固定，按扁平 hits 处理。
-		anyGroups: Boolean(deps.env),
-		...(deps.command ? { command: deps.command } : {}),
-		...(deps.cwd ? { cwd: deps.cwd } : {}),
-		...(deps.timeoutMs !== undefined ? { timeoutMs: deps.timeoutMs } : {}),
-		...(deps.spawnFn ? { spawnFn: deps.spawnFn } : {}),
+		retrieve: deps.retrieve,
 	});
 	if (lines.length === 0) return undefined;
 	return [PERSONA_RECALL_LIGHT_HEADER, ...lines].join("\n");
@@ -523,6 +514,9 @@ export const LIFECYCLE_MESSAGE_PROVIDERS: readonly InjectionProvider[] = [
 	toolIndexProvider,
 	projectIndexProvider,
 	memoryRecallProvider,
+	// 压缩摘要硬约束账本（2026-12-05 P2b）：order 106，压缩后仍需遵守的端口 / 路径 / 禁止项。
+	// 同步读归档库（`node:sqlite`），开关 / 没库 / 空账本都返回 undefined（不注空块）。
+	constraintLedgerProvider,
 	skillSlashProvider,
 	recoverNoteProvider,
 	turnLimitApproachingProvider,

@@ -1,15 +1,18 @@
 /**
- * 记忆库槽位探针（2026-11-23 外部记忆库接入）。
+ * 记忆库槽位探针（2026-12-05 改走 MCP）。
  *
- * 真起服务、真 HTTP、真子进程：
- *   - 假 ask.py / repair.py 用 JS 写，`PERSONA_PYTHON` 指向 `process.execPath`
- *     （node 把 `.py` 当 CommonJS 跑）——不需要本机 python，也不碰 persona-metric；
- *   - 每个实例的数据目录都在系统临时目录里，跑完清掉。
+ * 真起服务、真 HTTP、真子进程：每个实例的数据目录都在系统临时目录里，跑完清掉。
+ * 外接库 = `scripts/fixtures/memory-bank-fixture.mjs`（零依赖 stdio MCP server）。
  *
- * 验两件事（任务书 §五；2026-11-24 旧形态退役后）：
- *   1. 无 bank env 的隔离实例：active=builtin、external=null，端点可用；
- *   2. 接入链：probe → 保存 → 切 external → recall 返回假命中 → remember 写假文件 → 切回 builtin。
- *  （旧形态实例 C「MEMORY_BANK=false → 端点 404 / persona_recall」已随退役删除。）
+ * 验：
+ *   1. 无配置空态；
+ *   2. probe 不落盘；
+ *   3. PUT external 保存但不自动切换；
+ *   4. 切 external → capabilities / catalog / search；
+ *   5. faux 模型走真 recall 工具（经 MCP recall）；
+ *   6. faux 模型走真 remember 工具（经 MCP remember）；
+ *   7. 切回 builtin；
+ *   8. MEMORY_BANK_MCP=false 回滚（配置仍 active=external，槽位强制 builtin）。
  *
  *   pnpm --filter @lifediary/server memory-bank
  */
@@ -22,11 +25,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 const SERVER_ROOT = join(import.meta.dirname, "..");
 const TSX = join(SERVER_ROOT, "..", "..", "node_modules", "tsx", "dist", "cli.mjs");
 const ROOT = mkdtempSync(join(tmpdir(), "lifediary-bank-probe-"));
-const BANK = join(ROOT, "bank");
 const DATA = join(ROOT, "data");
 const CONFIG = join(ROOT, "memory-bank.json");
-const ASK_LOG = join(BANK, "ask.log");
-const REPAIR_LOG = join(BANK, "repair.log");
+const LOG = join(ROOT, "fixture.log");
+const FIXTURE = join(SERVER_ROOT, "scripts", "fixtures", "memory-bank-fixture.mjs");
 
 let failures = 0;
 function check(ok: boolean, label: string, detail = ""): void {
@@ -38,54 +40,19 @@ function check(ok: boolean, label: string, detail = ""): void {
 	}
 }
 
-mkdirSync(BANK, { recursive: true });
 mkdirSync(DATA, { recursive: true });
 
-// 假外接库：读 = ask.py（catalog / 检索两种模式），写 = repair.py（追加一行 + exit 0）。
-writeFileSync(
-	join(BANK, "ask.py"),
-	`const fs = require("node:fs");
-const path = require("node:path");
-fs.appendFileSync(path.join(__dirname, "ask.log"), JSON.stringify(process.argv.slice(2)) + "\\n");
-if (process.argv.includes("--catalog-only")) {
-  console.log("探针库：2 条记录");
-  console.log("人物：姥姥");
-  process.exit(0);
+function fixtureServer(extraEnv: Record<string, string> = {}): Record<string, unknown> {
+	return {
+		id: "memory_lab",
+		name: "memory-lab",
+		transport: "stdio",
+		command: process.execPath,
+		args: [FIXTURE],
+		env: { MEMORY_BANK_FIXTURE_LOG: LOG, ...extraEnv },
+		headers: {},
+	};
 }
-console.log(JSON.stringify({
-  groups: {
-    memory_day: [{ id: "mem-bank-1", date: "2024-10-06", title: "旧事", body: "探针假命中正文", why: "关键词命中" }]
-  },
-  coverage: { gaps: ["2022-03"] },
-  unknown: "查不到 ≠ 没有这回事"
-}));
-`,
-	"utf8",
-);
-writeFileSync(
-	join(BANK, "repair.py"),
-	`const fs = require("node:fs");
-const path = require("node:path");
-fs.appendFileSync(path.join(__dirname, "repair.log"), JSON.stringify(process.argv.slice(2)) + "\\n");
-console.log("已记：ok");
-`,
-	"utf8",
-);
-
-// 多语言入口（2026-11-23）：.js 入口按扩展名选 node，证明「不一定是 Python」。
-const JSBANK = join(ROOT, "bank-js");
-mkdirSync(JSBANK, { recursive: true });
-writeFileSync(
-	join(JSBANK, "ask.js"),
-	`if (process.argv.includes("--catalog-only")) {
-  console.log("JS 探针库：1 条记录");
-  process.exit(0);
-}
-console.log(JSON.stringify({ groups: { notes: [{ id: "js-1", text: "JS 入口命中" }] }, unknown: "" }));
-`,
-	"utf8",
-);
-writeFileSync(join(JSBANK, "repair.js"), `console.log("已记：ok");`, "utf8");
 
 function isolateEnv(port: number, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 	return {
@@ -104,13 +71,11 @@ function isolateEnv(port: number, extra: NodeJS.ProcessEnv = {}): NodeJS.Process
 		PARTNERS_DB_PATH: join(DATA, "partners.sqlite"),
 		PARTNER_HOMES_ROOT: join(DATA, "partner-homes"),
 		AGENT_POLICY_PATH: join(DATA, "policy.json"),
+		TOOL_POLICY_PATH: join(DATA, "tool-policy.json"),
 		AGENT_LOCAL_SECRET_PATH: join(DATA, "local-secret"),
 		ATTACHMENTS_DIR: join(DATA, "attachments"),
 		AGENT_FLAGS_PATH: join(DATA, "agent-flags.json"),
 		AGENT_SKILLS_STATE_PATH: join(DATA, "skill-state.json"),
-		AUTONOMY_ENABLED: "false",
-		AUTONOMY_OBSERVE_PATH: join(DATA, "autonomy-observe.jsonl"),
-		AUTONOMY_STATE_PATH: join(DATA, "autonomy-state.json"),
 		AGENT_APPROVALS_PATH: join(DATA, "approvals.json"),
 		AGENT_GATE_AUDIT_PATH: join(DATA, "gate-blocks.jsonl"),
 		AGENT_TOOL_USAGE_PATH: join(DATA, "tool-usage.json"),
@@ -128,11 +93,10 @@ function isolateEnv(port: number, extra: NodeJS.ProcessEnv = {}): NodeJS.Process
 		MEMORY_ENABLED: "true",
 		MEMORY_EXTRACT: "rule",
 		MEMORY_BANK_PATH: CONFIG,
-		PERSONA_MEMORY_ASK: "",
+		MEMORY_BANK_MCP: "",
 		PERSONA_MEMORY_ENABLED: "true",
 		PERSONA_MEMORY_INJECT: "true",
 		PERSONA_WRITE_ENABLED: "true",
-		PERSONA_PYTHON: process.execPath,
 		NODE_OPTIONS: "",
 		...extra,
 	};
@@ -196,6 +160,25 @@ function jsonInit(method: string, body: unknown): RequestInit {
 	};
 }
 
+interface LogRow {
+	pid: number;
+	type: string;
+	name?: string;
+	args?: Record<string, unknown>;
+}
+
+function readLog(): LogRow[] {
+	if (!existsSync(LOG)) return [];
+	return readFileSync(LOG, "utf8")
+		.split(/\r?\n/)
+		.filter(Boolean)
+		.map((line) => JSON.parse(line) as LogRow);
+}
+
+function toolCalls(name: string): LogRow[] {
+	return readLog().filter((row) => row.type === "tool" && row.name === name);
+}
+
 /**
  * 发一轮对话，收到指定工具的 end 帧就掐掉流（faux 会一直调工具，不掐会跑满回合）。
  * 返回该帧的 output（工具结果正文）。
@@ -215,7 +198,7 @@ async function chatUntilToolEnd(
 			body: JSON.stringify({ messages: [{ role: "user", content: text }] }),
 			signal: controller.signal,
 		});
-		assertHealthy(response.status, "chat");
+		if (response.status !== 200) throw new Error(`chat 返回 ${response.status}`);
 		const reader = response.body?.getReader();
 		if (!reader) return {};
 		const decoder = new TextDecoder();
@@ -250,36 +233,18 @@ async function chatUntilToolEnd(
 	}
 }
 
-function assertHealthy(status: number, label: string): void {
-	if (status !== 200) throw new Error(`${label} 返回 ${status}`);
-}
-
-function askCalls(): string[][] {
-	if (!existsSync(ASK_LOG)) return [];
-	return readFileSync(ASK_LOG, "utf8")
-		.split(/\r?\n/)
-		.filter(Boolean)
-		.map((line) => JSON.parse(line) as string[]);
-}
-
-function repairCalls(): string[][] {
-	if (!existsSync(REPAIR_LOG)) return [];
-	return readFileSync(REPAIR_LOG, "utf8")
-		.split(/\r?\n/)
-		.filter(Boolean)
-		.map((line) => JSON.parse(line) as string[]);
-}
-
 let serverA: ChildProcess | null = null;
 let serverB: ChildProcess | null = null;
 let serverB2: ChildProcess | null = null;
+let serverA2: ChildProcess | null = null;
+let serverA3: ChildProcess | null = null;
 
 try {
-	// ── 实例 A：无 bank env → builtin / external=null；跑完整接入链 ──
+	// ── 实例 A：无配置空态 → probe → 保存（不切换）→ 切 external → catalog / search ──
 	const PORT_A = Number(process.env.PROBE_PORT ?? 8117);
 	serverA = startServer(PORT_A);
 	await waitForReady(PORT_A);
-	console.log("\n[1] 无外部库 env：builtin 空态 + 接入链");
+	console.log("\n[1] 无配置空态 + probe 不落盘 + 接入不自动切换");
 	{
 		const state = await api(PORT_A, "/api/v1/agent/memory/bank");
 		check(state.status === 200 && state.body.active === "builtin", "GET /bank：active=builtin");
@@ -290,12 +255,21 @@ try {
 			JSON.stringify(state.body.tools),
 		);
 
-		const probe = await api(PORT_A, "/api/v1/agent/memory/bank/probe", jsonInit("POST", { root: BANK }));
+		const probe = await api(
+			PORT_A,
+			"/api/v1/agent/memory/bank/probe",
+			jsonInit("POST", { server: fixtureServer() }),
+		);
 		check(probe.status === 200 && probe.body.ok === true, "POST /bank/probe：探测通过", probe.body.status);
-		check(probe.body.ask === "ask.py" && probe.body.repair === "repair.py", "probe：识别 ask.py + repair.py");
 		check(
-			(probe.body.catalog?.lines ?? []).some((line: string) => line.includes("探针库")),
-			"probe：catalog-only 真跑出了库边界",
+			Array.isArray(probe.body.tools) && probe.body.tools.length === 5,
+			"probe：tools/list 5 个工具",
+			JSON.stringify(probe.body.tools),
+		);
+		check(
+			(probe.body.catalog?.lines ?? []).includes("fixture 记忆库边界"),
+			"probe：真调 catalog 拿到库边界",
+			JSON.stringify(probe.body.catalog?.lines),
 		);
 		const afterProbe = await api(PORT_A, "/api/v1/agent/memory/bank");
 		check(afterProbe.body.external === null, "probe 不落盘");
@@ -303,20 +277,17 @@ try {
 		const saved = await api(
 			PORT_A,
 			"/api/v1/agent/memory/bank/external",
-			jsonInit("PUT", { root: BANK, name: "探针库" }),
+			jsonInit("PUT", { server: fixtureServer(), name: "探针库", vector: true }),
 		);
 		check(saved.status === 200 && saved.body.external?.name === "探针库", "PUT /bank/external：保存成功");
 		check(saved.body.bank.active === "builtin", "保存不自动切换");
+		check(saved.body.external?.vector === true, "vector=true 落盘");
+	}
 
+	console.log("\n[2] 切 external：capabilities / catalog / search（vector → hybrid）");
+	{
 		const switched = await api(PORT_A, "/api/v1/agent/memory/bank", jsonInit("PUT", { active: "external" }));
 		check(switched.status === 200 && switched.body.active === "external", "PUT /bank：切到 external");
-		const stateExternal = await api(PORT_A, "/api/v1/agent/memory/bank");
-		check(stateExternal.body.external?.status === "ok", "GET /bank：external status=ok");
-		check(stateExternal.body.external?.capabilities.read === true, "capabilities.read=true");
-		check(stateExternal.body.external?.capabilities.write === true, "capabilities.write=true（写开关已开）");
-
-		const catalog = await api(PORT_A, "/api/v1/agent/memory/bank/catalog");
-		check(catalog.status === 200 && (catalog.body.lines ?? []).some((l: string) => l.includes("姥姥")), "GET /bank/catalog");
 
 		const search = await api(
 			PORT_A,
@@ -324,96 +295,133 @@ try {
 			jsonInit("POST", { query: "旧事", limit: 5 }),
 		);
 		check(search.status === 200 && search.body.count === 1, "POST /bank/search：1 条命中");
-		check(search.body.hits?.[0]?.text === "探针假命中正文", "search：命中带 text / group", JSON.stringify(search.body.hits?.[0]?.group));
-		check(search.body.unknown === "查不到 ≠ 没有这回事", "search：unknown 透传");
+		check(
+			String(search.body.hits?.[0]?.text ?? "").includes("fixture 命中正文"),
+			"search：命中带 text / group",
+			JSON.stringify(search.body.hits?.[0]?.group),
+		);
+		const recallCall = toolCalls("recall").at(-1);
+		check(recallCall?.args?.mode === "hybrid", "MCP recall：vector=true → hybrid", JSON.stringify(recallCall?.args));
+		check(recallCall?.args?.scope === "all" && recallCall?.args?.limit === 5, "MCP recall：scope=all / limit=5");
 
-		// 多语言入口（2026-11-23）：.js 目录按扩展名选 node 跑，catalog 真通。
-		const jsProbe = await api(PORT_A, "/api/v1/agent/memory/bank/probe", jsonInit("POST", { root: JSBANK }));
-		check(jsProbe.status === 200 && jsProbe.body.ok === true, "JS 入口：probe 通过", jsProbe.body.status);
+		const state = await api(PORT_A, "/api/v1/agent/memory/bank");
+		check(state.body.external?.status === "ok", "GET /bank：external status=ok", state.body.external?.status);
+		check(state.body.external?.capabilities.read === true, "capabilities.read=true");
+		check(state.body.external?.capabilities.write === true, "capabilities.write=true");
 		check(
-			jsProbe.body.ask === "ask.js" && jsProbe.body.repair === "repair.js",
-			"JS 入口：识别 ask.js / repair.js",
-			`${jsProbe.body.ask}/${jsProbe.body.repair}`,
+			(state.body.external?.tools ?? []).includes("recall") && (state.body.external?.tools ?? []).includes("remember"),
+			"GET /bank：连接后缓存工具名",
+			JSON.stringify(state.body.external?.tools),
 		);
+
+		const catalog = await api(PORT_A, "/api/v1/agent/memory/bank/catalog");
 		check(
-			(jsProbe.body.catalog?.lines ?? []).some((line: string) => line.includes("JS 探针库")),
-			"JS 入口：node 真跑出了 catalog",
+			catalog.status === 200 && (catalog.body.lines ?? []).includes("fixture 记忆库边界"),
+			"GET /bank/catalog：MCP catalog",
+			JSON.stringify(catalog.body.lines),
 		);
-		const jsSave = await api(PORT_A, "/api/v1/agent/memory/bank/external", jsonInit("PUT", { root: JSBANK }));
-		check(jsSave.status === 200 && jsSave.body.external?.ask === "ask.js", "JS 入口：接入保存");
-		const jsSearch = await api(
-			PORT_A,
-			"/api/v1/agent/memory/bank/search",
-			jsonInit("POST", { query: "JS", limit: 5 }),
-		);
-		check(
-			jsSearch.status === 200 && jsSearch.body.hits?.[0]?.text === "JS 入口命中",
-			"JS 入口：search 走 node 入口",
-			JSON.stringify(jsSearch.body.hits?.[0] ?? jsSearch.body),
-		);
-		// 复原成 .py 探针库，后面的实例还要用。
-		const restore = await api(PORT_A, "/api/v1/agent/memory/bank/external", jsonInit("PUT", { root: BANK }));
-		check(restore.status === 200 && restore.body.external?.ask === "ask.py", "复原为 .py 探针库");
 	}
 	await stopServer(serverA);
 	serverA = null;
 
-	// ── 实例 B：external + faux 只会调 recall → 工具真走 bank 的 ask.py ──
+	// ── 实例 B：faux 只会调 recall → 工具真走 MCP recall ──
 	const PORT_B = Number(process.env.PROBE_PORT_B ?? 8118);
 	serverB = startServer(PORT_B, { LLM_FAUX_TOOL: "recall", LLM_FAUX_ARGS: '{"query":"旧事","limit":3}' });
 	await waitForReady(PORT_B);
-	console.log("\n[2] 外部槽位：recall / remember 真走 ask.py / repair.py");
+	console.log("\n[3] faux 模型：recall 工具真走 MCP");
 	{
-		const before = askCalls().length;
+		const before = toolCalls("recall").length;
 		const recalled = await chatUntilToolEnd(PORT_B, "帮我回忆一下旧事", "recall");
-		const calls = askCalls();
-		check((recalled.output ?? "").includes("探针假命中正文"), "recall：返回外接库命中（renderPersonaAsk）", (recalled.output ?? "").slice(0, 60));
-		check((recalled.output ?? "").includes("查不到 ≠ 没有这回事"), "recall：unknown 透传");
-		const searchCall = calls.slice(before).find((args) => args[0] === "旧事");
-		check(Boolean(searchCall), "recall：ask.py 收到 query", JSON.stringify(searchCall));
 		check(
-			Boolean(searchCall && searchCall.includes("--json") && searchCall.includes("--limit")),
-			"recall：argv 带 --json / --limit",
+			(recalled.output ?? "").includes("fixture 命中正文"),
+			"recall：返回外接库命中（renderPersonaAsk）",
+			(recalled.output ?? "").slice(0, 80),
 		);
-		check(!calls.some((args) => args.some((arg) => arg.includes("persona.db"))), "ask.py argv 不出现 persona.db");
+		const calls = toolCalls("recall");
+		check(calls.length > before, "recall：MCP server 收到 tools/call");
+		check(calls.at(-1)?.args?.query === "旧事", "recall：query 透传", JSON.stringify(calls.at(-1)?.args));
 	}
 	await stopServer(serverB);
 	serverB = null;
 
-	// ── 实例 B2：faux 只会调 remember → 工具真写 repair.py ──
+	// ── 实例 B2：faux 只会调 remember → 工具真走 MCP remember ──
 	const PORT_B2 = Number(process.env.PROBE_PORT_B2 ?? 8119);
 	serverB2 = startServer(PORT_B2, {
 		LLM_FAUX_TOOL: "remember",
 		LLM_FAUX_ARGS: '{"content":"住院的是我姥姥"}',
 	});
 	await waitForReady(PORT_B2);
+	console.log("\n[4] faux 模型：remember 工具真走 MCP");
 	{
-		const before = repairCalls().length;
+		const before = toolCalls("remember").length;
 		const remembered = await chatUntilToolEnd(PORT_B2, "记一下：住院的是我姥姥", "remember");
-		const calls = repairCalls();
-		check((remembered.output ?? "").includes("外部记忆库只收原话"), "remember：返回「参数未生效」提示", (remembered.output ?? "").slice(0, 80));
-		const writeCall = calls.slice(before).find((args) => args[1] === "住院的是我姥姥");
-		check(Boolean(writeCall), "remember：repair.py 收到 statement", JSON.stringify(writeCall));
 		check(
-			Boolean(writeCall && writeCall[0] === "statement" && writeCall.includes("--why")),
-			"remember：argv = statement <body> --why <原因>",
+			(remembered.output ?? "").includes("已记住：住院的是我姥姥"),
+			"remember：返回「已记住」",
+			(remembered.output ?? "").slice(0, 100),
 		);
+		check(
+			(remembered.output ?? "").includes("prop-fixture-1"),
+			"remember：proposal_id → statementId 透传",
+			(remembered.output ?? "").slice(0, 120),
+		);
+		const calls = toolCalls("remember");
+		check(calls.length > before, "remember：MCP server 收到 tools/call");
+		check(calls.at(-1)?.args?.body === "住院的是我姥姥", "remember：body 原话透传");
+		check(calls.at(-1)?.args?.why === "用户让记住", "remember：固定 why");
 	}
 	await stopServer(serverB2);
 	serverB2 = null;
 
-	// 切回 builtin（直接打端点，用一个新实例省得复用已被 kill 的）
+	// ── 实例 A2：切回 builtin ──
 	const PORT_A2 = Number(process.env.PROBE_PORT_A2 ?? 8120);
-	serverA = startServer(PORT_A2);
+	serverA2 = startServer(PORT_A2);
 	await waitForReady(PORT_A2);
+	console.log("\n[5] 切回 builtin");
 	{
 		const switched = await api(PORT_A2, "/api/v1/agent/memory/bank", jsonInit("PUT", { active: "builtin" }));
 		check(switched.status === 200 && switched.body.active === "builtin", "切回 builtin");
 		const catalog = await api(PORT_A2, "/api/v1/agent/memory/bank/catalog");
 		check(catalog.status === 400 && catalog.body.error === "bank_builtin", "builtin 时 catalog 400");
+		const search = await api(
+			PORT_A2,
+			"/api/v1/agent/memory/bank/search",
+			jsonInit("POST", { query: "旧事" }),
+		);
+		check(search.status === 400 && search.body.error === "bank_builtin", "builtin 时 search 400");
 	}
-	await stopServer(serverA);
-	serverA = null;
+	await stopServer(serverA2);
+	serverA2 = null;
+
+	// 把配置改回 active=external，验证回滚开关优先于文件。
+	const rawConfig = JSON.parse(readFileSync(CONFIG, "utf8")) as Record<string, unknown>;
+	rawConfig.active = "external";
+	writeFileSync(CONFIG, `${JSON.stringify(rawConfig, null, 2)}\n`, "utf8");
+
+	// ── 实例 A3：MEMORY_BANK_MCP=false 回滚 ──
+	const PORT_A3 = Number(process.env.PROBE_PORT_A3 ?? 8121);
+	serverA3 = startServer(PORT_A3, { MEMORY_BANK_MCP: "false" });
+	await waitForReady(PORT_A3);
+	console.log("\n[6] MEMORY_BANK_MCP=false 回滚");
+	{
+		const state = await api(PORT_A3, "/api/v1/agent/memory/bank");
+		check(state.status === 200 && state.body.active === "builtin", "配置 active=external 仍强制 builtin");
+		check(state.body.external?.status === "disabled", "external.status=disabled", state.body.external?.status);
+		const search = await api(
+			PORT_A3,
+			"/api/v1/agent/memory/bank/search",
+			jsonInit("POST", { query: "旧事" }),
+		);
+		check(search.status === 400 && search.body.error === "bank_builtin", "search 400 bank_builtin");
+		const switchBack = await api(
+			PORT_A3,
+			"/api/v1/agent/memory/bank",
+			jsonInit("PUT", { active: "external" }),
+		);
+		check(switchBack.status === 400 && switchBack.body.error === "bank_mcp_disabled", "切 external 被拒");
+	}
+	await stopServer(serverA3);
+	serverA3 = null;
 } catch (error) {
 	failures += 1;
 	console.error(`\n✗ 探针异常：${error instanceof Error ? error.stack ?? error.message : String(error)}`);
@@ -421,6 +429,8 @@ try {
 	await stopServer(serverA);
 	await stopServer(serverB);
 	await stopServer(serverB2);
+	await stopServer(serverA2);
+	await stopServer(serverA3);
 	rmSync(ROOT, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
 }
 

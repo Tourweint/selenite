@@ -1,8 +1,7 @@
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { Type } from "@earendil-works/pi-ai";
 import { approvalStore } from "./approvals.ts";
-import { approvalTimeoutSeconds } from "./approval-policy.ts";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled, flagValue } from "./flags.ts";
 import { emitDelegation } from "./delegation.ts";
 import { encodeToolResult, err, ok } from "./tool-result.ts";
 
@@ -32,6 +31,32 @@ export const ASK_USER_OPTIONS_MAX = 3;
 /** 工具上架开关（默认 true；false / 0 / off → 不注册 = 一行回滚）。 */
 export function askUserEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	return flagEnabled("AGENT_ASK_USER", env);
+}
+
+// ── 提问等待时间（2026-12-02）──────────────────────────────
+
+export const ASK_USER_TIMEOUT_DEFAULT_S = 120;
+export const ASK_USER_TIMEOUT_MAX_S = 1800;
+/** 0 = 不限制：deadlineAt 落到 9999-12-31，扫描器自然永远不会结算这条。 */
+export const ASK_USER_UNLIMITED_DEADLINE_MS = Date.UTC(9999, 11, 31);
+
+/**
+ * 模型用 ask_user 提问后最多等多少秒（0 = 一直等）。
+ *
+ * 与审批超时**分开**：`AGENT_APPROVAL_TIMEOUT_S` 只再管 blocking 审批；
+ * 提问自己有一个可设置的值。每次新建 pending 时懒读（flag hot:true），
+ * 只影响之后新建的提问。clamp 0–1800，非法值回落 120。
+ */
+export function askUserTimeoutSeconds(env: NodeJS.ProcessEnv = process.env): number {
+	const raw = Number(flagValue("AGENT_ASK_USER_TIMEOUT_S", env).trim());
+	if (!Number.isFinite(raw)) return ASK_USER_TIMEOUT_DEFAULT_S;
+	return Math.min(ASK_USER_TIMEOUT_MAX_S, Math.max(0, Math.floor(raw)));
+}
+
+/** 秒 → 落库的 timeoutMs（0 用远期截止时间，不改 ApprovalRecord 的必填字段）。 */
+export function askUserTimeoutMs(seconds: number): number {
+	if (seconds <= 0) return Math.max(0, ASK_USER_UNLIMITED_DEADLINE_MS - Date.now());
+	return seconds * 1000;
 }
 
 /** 挂起后回给模型的那句话：本轮收尾，别重问、别自己替人答。 */
@@ -149,13 +174,13 @@ export function createAskUserPending(input: {
 		return { ok: false, message: "已经有一个问题在等用户回答；一次只问一个，等答复了再问。" };
 	}
 
-	const timeoutS = approvalTimeoutSeconds(process.env);
+	const timeoutS = askUserTimeoutSeconds(process.env);
 	const pending = store.create({
 		callId: input.callId,
 		conversationId: input.conversationId,
 		tool: ASK_USER_TOOL_NAME,
 		args: askUserArgsSummary(validation.value),
-		timeoutMs: timeoutS * 1000,
+		timeoutMs: askUserTimeoutMs(timeoutS),
 		kind: "ask_user",
 	});
 	// 与审批同一通道：客户端把 tool=ask_user 的画成问题卡（SSE 契约不改，question 在 args 里）

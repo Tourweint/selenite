@@ -145,7 +145,13 @@ export class SqliteMemoryStore implements MemoryStore {
 			const match = buildFtsMatch(filter.text);
 			if (match) {
 				try {
-					return this.searchRows(filter, match);
+					// relevance（2026-12-05）：FTS 命中单独按 bm25 取，不吃最近窗口的 LIMIT；
+					// recency 是默认旧行为，不动。
+					return this.searchRows(
+						filter,
+						match,
+						filter.order === "relevance" ? "relevance" : "recency",
+					);
 				} catch {
 					// MATCH 抛错（极端输入 / 老版本 SQLite）→ 静默回落窗口路径
 				}
@@ -161,48 +167,51 @@ export class SqliteMemoryStore implements MemoryStore {
 	private whereOf(
 		filter: SearchFilter,
 		ftsMatch?: string,
+		alias?: string,
 	): { sql: string; params: (string | number)[] } {
 		const where: string[] = [];
 		const params: (string | number)[] = [];
+		// relevance 查询要 JOIN `memory_fts`，两张表都有 `content`：所有正表列统一加别名前缀。
+		const p = alias ? `${alias}.` : "";
 
 		if (ftsMatch) {
-			where.push("id IN (SELECT content_id FROM memory_fts WHERE memory_fts MATCH ?)");
+			where.push(`${p}id IN (SELECT content_id FROM memory_fts WHERE memory_fts MATCH ?)`);
 			params.push(ftsMatch);
 		}
 		if (filter.scopes?.length) {
-			where.push(`scope IN (${filter.scopes.map(() => "?").join(", ")})`);
+			where.push(`${p}scope IN (${filter.scopes.map(() => "?").join(", ")})`);
 			params.push(...filter.scopes);
 		}
 		if (filter.kinds?.length) {
-			where.push(`kind IN (${filter.kinds.map(() => "?").join(", ")})`);
+			where.push(`${p}kind IN (${filter.kinds.map(() => "?").join(", ")})`);
 			params.push(...filter.kinds);
 		}
 		if (filter.excludeKinds?.length) {
-			where.push(`kind NOT IN (${filter.excludeKinds.map(() => "?").join(", ")})`);
+			where.push(`${p}kind NOT IN (${filter.excludeKinds.map(() => "?").join(", ")})`);
 			params.push(...filter.excludeKinds);
 		}
 		if (filter.contains) {
 			// 精确子串（不是 FTS 词袋候选）：设置页搜索要"搜什么有什么"。
-			where.push("instr(lower(content), lower(?)) > 0");
+			where.push(`instr(lower(${p}content), lower(?)) > 0`);
 			params.push(filter.contains);
 		}
 		if (filter.since) {
-			where.push("created_at >= ?");
+			where.push(`${p}created_at >= ?`);
 			params.push(filter.since);
 		}
 		if (filter.minChars !== undefined) {
-			where.push("length(content) >= ?");
+			where.push(`length(${p}content) >= ?`);
 			params.push(filter.minChars);
 		}
 		if (filter.maxChars !== undefined) {
-			where.push("length(content) <= ?");
+			where.push(`length(${p}content) <= ?`);
 			params.push(filter.maxChars);
 		}
 		if (!filter.includeSuperseded) {
-			where.push("superseded_by IS NULL");
+			where.push(`${p}superseded_by IS NULL`);
 		}
 		if (!filter.includeArchived) {
-			where.push("archived_at IS NULL");
+			where.push(`${p}archived_at IS NULL`);
 		}
 
 		return {
@@ -217,14 +226,34 @@ export class SqliteMemoryStore implements MemoryStore {
 	 * superseded 的过滤在外层 `superseded_by IS NULL` —— 被取代的记录即使进了镜像也不进候选。
 	 * FTS 命中 0 时这里返回空数组，**回落窗口路径是 retriever 的事**（它知道"0 命中"不是"没记忆"）。
 	 */
-	private searchRows(filter: SearchFilter, ftsMatch?: string): MemoryRecord[] {
-		const where = this.whereOf(filter, ftsMatch);
-		const params = [...where.params];
-		let sql = `SELECT * FROM memories${where.sql} ORDER BY created_at DESC`;
+	private searchRows(
+		filter: SearchFilter,
+		ftsMatch?: string,
+		order: "recency" | "relevance" = "recency",
+	): MemoryRecord[] {
 		// limit / offset 用参数绑定，别把用户输入拼进 SQL。
 		const limit =
 			filter.limit === undefined ? 0 : Math.max(0, Math.floor(filter.limit));
 		const offset = Math.max(0, Math.floor(filter.offset ?? 0));
+		const params: (string | number)[] = [];
+		let sql: string;
+
+		if (order === "relevance" && ftsMatch) {
+			// 字面相关候选（2026-12-05）：JOIN 虚表按 bm25 排序，LIMIT 只约束这一路，
+			// 不再被 `created_at DESC` 的最近窗口切掉老记录。
+			// `bm25()` 越小越相关，ASC = 最相关在前；同分再按时间新→旧保证确定性。
+			const where = this.whereOf(filter, undefined, "m");
+			params.push(ftsMatch, ...where.params);
+			const extra = where.sql ? where.sql.replace(/^ WHERE /, " AND ") : "";
+			sql =
+				"SELECT m.* FROM memories m JOIN memory_fts ON memory_fts.content_id = m.id" +
+				` WHERE memory_fts MATCH ?${extra} ORDER BY bm25(memory_fts) ASC, m.created_at DESC`;
+		} else {
+			const where = this.whereOf(filter, ftsMatch);
+			params.push(...where.params);
+			sql = `SELECT * FROM memories${where.sql} ORDER BY created_at DESC`;
+		}
+
 		if (limit > 0) {
 			sql += " LIMIT ? OFFSET ?";
 			params.push(limit, offset);

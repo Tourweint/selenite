@@ -632,7 +632,6 @@ async function realSection(): Promise<void> {
 			ATTACHMENTS_DIR: join(dir, "attachments"),
 			PAIRING_STORE_PATH: join(dir, "pairing.json"),
 			USER_PROFILE_PATH: join(dir, "user-profile.md"),
-			AUTONOMY_ENABLED: "false",
 			RELAY_ENABLED: "false",
 			REMINDER_DISTILL_ENABLED: "true",
 		});

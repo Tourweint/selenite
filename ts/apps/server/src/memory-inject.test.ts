@@ -6,6 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { InMemoryStore, MemoryEngine } from "@lifediary/memory";
 import {
 	MEMORY_INJECT_DEFAULTS,
 	memoryInjectDedupeEnabled,
@@ -65,4 +66,42 @@ test("召回后去重开关：默认开，false / 0 / off 关", () => {
 	assert.equal(memoryInjectDedupeEnabled(env({ MEMORY_INJECT_DEDUPE: "off" })), false);
 	assert.equal(memoryInjectDedupeEnabled(env({ MEMORY_INJECT_DEDUPE: "true" })), true);
 	assert.equal(memoryInjectDedupeEnabled(env({ MEMORY_INJECT_DEDUPE: "  " })), true);
+});
+
+test("注入预算：buildContext 真按 16 条 / 2000 字截断；空库返回空串", () => {
+	const at = new Date("2026-12-05T00:00:00.000Z");
+	const remember = (engine: MemoryEngine, content: string): void => {
+		engine.remember({ kind: "fact", scope: { type: "global" }, content });
+	};
+
+	// 条数上限：30 条同话题短记忆，注入只取 16 条。
+	const many = new MemoryEngine({ store: new InMemoryStore(), now: () => at });
+	for (let index = 0; index < 30; index += 1) remember(many, `预算测试第 ${index} 条`);
+	const manyText = many.buildContext(
+		{ text: "预算测试", scopes: ["global"], limit: memoryInjectLimit(env()) },
+		{ maxChars: memoryInjectMaxChars(env()) },
+	);
+	const manyLines = manyText.split("\n").filter((line) => line.startsWith("- "));
+	assert.equal(manyLines.length, 16, "缺省 limit=16");
+
+	// 字数上限：单条 300 字，200 字预算内只保留截断后的一条，正文总长不越界。
+	const long = new MemoryEngine({ store: new InMemoryStore(), now: () => at });
+	for (let index = 0; index < 5; index += 1) {
+		remember(long, `预算测试长文 ${index} ${"细节".repeat(150)}`);
+	}
+	const longText = long.buildContext(
+		{ text: "预算测试", scopes: ["global"], limit: 16 },
+		{ maxChars: 200 },
+	);
+	const longLines = longText.split("\n").filter((line) => line.startsWith("- "));
+	assert.ok(longLines.length >= 1, "预算内至少留一条可读记忆");
+	assert.ok(
+		longLines.reduce((sum, line) => sum + line.length, 0) <= 200,
+		"注入正文总长不超过 maxChars",
+	);
+	assert.ok(longText.includes("…"), "放不下的长条按预算截断，而不是整段丢弃");
+
+	// 空态：没有可注入记忆时返回空串，调用方无需判断。
+	const empty = new MemoryEngine({ store: new InMemoryStore(), now: () => at });
+	assert.equal(empty.buildContext({ text: "预算测试", scopes: ["global"] }), "");
 });

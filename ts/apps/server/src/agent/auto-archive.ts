@@ -28,7 +28,7 @@ import { readConversationActivity } from "./session-index.ts";
  * 开关 `ARCHIVE_AUTO_ENABLED`（默认 true）+ `ARCHIVE_AUTO_DAYS`（默认 30，最小 1），
  * 都是 hot 开关，每轮懒读。
  *
- * **范式**照 autonomy.ts 的 syncSweepTimer（按需开关 + unref）：启动首轮延迟 5 分钟
+ * **范式**：按需开关 + `unref`——启动首轮延迟 5 分钟
  * （setTimeout），之后每小时一轮（setInterval），都 unref。**不走 durable sleepUntil**：
  * 这是低频清扫型任务，不需要"到点必响"的可靠性，错过一轮下轮补上（差异已登记，
  * 不动系统架构 §3 的口径——那说的是触发型提醒）。
@@ -242,7 +242,7 @@ export class AutoArchiveScheduler {
 	}
 
 	/**
-	 * 按需开停定时器（autonomy syncSweepTimer 同款）：开且没定时器才开；
+	 * 按需开停定时器（同提问超时扫描器的范式）：开且没定时器才开；
 	 * 关了就清。启动时调一次；flags 端点写 `ARCHIVE_AUTO_*` 后由 onChange 再调一次，
 	 * 运行中开 / 关都当场生效（否则动态开要等重启，hot 就名不副实）。
 	 */

@@ -15,7 +15,7 @@ import { el } from "./dom.js";
 import { request } from "./net.js";
 import { openCreatePartnerModal } from "./partner-modals.js";
 import { openPartnerSessions } from "./partner-sessions-ui.js";
-import { loadRoster, paintBusyChip, partnerBusyOf, partnerDisplayName, rosterDomain, syncRosterBusy } from "./partners-status.js";
+import { loadRoster, paintBusyChip, partnerBusyOf, partnerDisplayName } from "./partners-status.js";
 import { paintCurrentPill } from "./roster-pill.js";
 import { currentPartnerLineId, currentRoute, go } from "./route.js";
 import { openSecMenu, openMenuAt } from "./sec-menu.js";
@@ -24,40 +24,11 @@ import { updateHomeMode } from "./shell.js";
 import { state } from "./state.js";
 import { inShell, toast } from "./ui-atoms.js";
 
-/** 领域 → 在办单数：整份重绘与轮询就地更新共用一份口径 */
-function activeMapOf(domainRows) {
-  const activeByDomain = new Map();
-  for (const row of domainRows) {
-    const key = String(row.domain || "").trim();
-    if (key) activeByDomain.set(key, Number(row.activeTickets) || 0);
-  }
-  return activeByDomain;
-}
-
-/** 「N 单」按钮：可点进任务中心按领域筛选；没有在办单就整枚不占位 */
-function rosterCountButton(domain, active) {
-  if (!(active > 0)) return null;
-  const count = document.createElement("button");
-  count.type = "button";
-  count.className = "side-count roster-count";
-  count.textContent = `${active} 单`;
-  count.title = `看「${domain}」的任务单`;
-  count.addEventListener("click", (event) => {
-    event.stopPropagation();
-    location.hash = `#/tasks?domain=${encodeURIComponent(domain)}`;
-  });
-  return count;
-}
-
 /** 花名册渲染：box 缺省 = 展开侧栏的花名册；收起轨道的悬停卡传自己的容器
- *  （2026-11-13）——同一份行渲染（头像/领域/派发权/在办单/忙因），行为也一致。 */
-function renderRoster(partners, domainRows, box = el.partnerRoster) {
+ *  （2026-11-13）——同一份行渲染（头像/领域/派发权/忙因），行为也一致。 */
+function renderRoster(partners, box = el.partnerRoster) {
   if (!box) return;
   box.replaceChildren();
-
-  const activeByDomain = activeMapOf(domainRows);
-  // 忙因胶囊在待办快照变化时用同一份数据就地重算（syncRosterBusy），不重绘整份花名册
-  rosterDomain.active = activeByDomain;
 
   // 数据源返回全部（含 chief）；过滤掉 chief 与已归档的
   const roster = partners.filter(
@@ -77,9 +48,8 @@ function renderRoster(partners, domainRows, box = el.partnerRoster) {
     const id = String(partner.id || "");
     const name = String(partner.name || "执事").trim() || "执事";
     const domain = String(partner.domain || "").trim();
-    const active = domain ? activeByDomain.get(domain) || 0 : 0;
     // 忙因算一次、两处用：有胶囊时不再写「空闲」，否则同一行自相矛盾（七原则⑤）
-    const busy = partnerBusyOf(partner, active);
+    const busy = partnerBusyOf(partner);
 
     const row = document.createElement("div");
     row.className = "side-item roster-row";
@@ -129,7 +99,7 @@ function renderRoster(partners, domainRows, box = el.partnerRoster) {
           });
           if (response.ok) {
             partner.dispatchAuthority = next;
-            renderRoster(state.partners, domainRows, box);
+            renderRoster(state.partners, box);
             return;
           }
         } catch { /* 落到下面的提示 */ }
@@ -138,10 +108,6 @@ function renderRoster(partners, domainRows, box = el.partnerRoster) {
       });
       row.append(dispatch);
     }
-
-    // 数字可点 → 任务中心按 domain 筛选（.side-count 与任务中心徽章同款）
-    const count = rosterCountButton(domain, active);
-    if (count) row.append(count);
 
     // 忙因胶囊（批 18 §二）：忙时才占位，空闲不画（七原则⑥）。
     // 2026-11-13 用户口径：状态点、「空闲」、员工档案小图标一律不摆——
@@ -191,51 +157,6 @@ function renderRoster(partners, domainRows, box = el.partnerRoster) {
   // 展开侧栏的当前执事也用一块可滑动的强调底（收起轨道的卡同款，2026-11-26）；
   // 卡里的 list 等打开后由 rail-card 的 railCardShow 再画（隐藏时量不到行位置）。
   if (box === el.partnerRoster) paintCurrentPill(box);
-}
-
-/** 待派数字就地改：行不重建，头像 img 不动（不再重新解码） */
-function syncRosterCounts() {
-  for (const row of document.querySelectorAll("#partner-roster [data-partner-id]")) {
-    const partner = state.partners.find((item) => item.id === row.dataset.partnerId);
-    if (!partner) continue;
-    const domain = String(partner.domain || "").trim();
-    const active = domain ? rosterDomain.active.get(domain) || 0 : 0;
-    const existing = row.querySelector(".roster-count");
-    const next = rosterCountButton(domain, active);
-    if (!next) {
-      existing?.remove();
-      continue;
-    }
-    if (existing) {
-      existing.textContent = next.textContent;
-      existing.title = next.title;
-      continue;
-    }
-    const busyNode = row.querySelector(".roster-busy");
-    if (busyNode) busyNode.before(next);
-    else row.append(next);
-  }
-}
-
-/**
- * 轮询刷新在办单数（2026-11-24）：只走轻量 /api/v1/domains。
- * /api/v1/partners 的每条记录都内联头像 base64，轮询为几个数字反复拉整份花名册
- * 会让人看见头像反复加载。这个函数只更新数字与忙因胶囊，不重绘行、不重解头像；
- * 花名册本身仍在启动 / 改执事 / 改头像时由 loadRoster 重读。
- */
-async function refreshRosterDomains() {
-  let domains = null;
-  try {
-    const response = await request("/api/v1/domains", { cache: "no-store" });
-    if (response.ok) domains = (await response.json().catch(() => ({}))).domains || [];
-  } catch {
-    return;
-  }
-  if (!Array.isArray(domains)) return;
-  rosterDomain.rows = domains;
-  rosterDomain.active = activeMapOf(domains);
-  syncRosterCounts();
-  syncRosterBusy();
 }
 
 /**
@@ -544,4 +465,4 @@ el.secPartnersMore?.addEventListener("click", () => {
   ]);
 });
 
-export { addPartnerOpenError, openConfirmedPartnerCanonical, openPartnerChat, openPartnerProfile, ownsChatResult, partnerConversationExists, partnerConversationId, partnerExistsAfter404, refreshRosterDomains, renderRoster, showPartnerOpenFailure, showPartnerOpenFailureCard };
+export { addPartnerOpenError, openConfirmedPartnerCanonical, openPartnerChat, openPartnerProfile, ownsChatResult, partnerConversationExists, partnerConversationId, partnerExistsAfter404, renderRoster, showPartnerOpenFailure, showPartnerOpenFailureCard };

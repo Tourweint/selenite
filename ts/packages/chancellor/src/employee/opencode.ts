@@ -52,6 +52,8 @@ export interface OpencodeCall {
   timeoutMs: number;
   label: string;
   resumeSessionId?: string | null;
+  /** 命令路径覆盖（2026-12-05）：优先于 env / 默认常量。 */
+  bin?: string;
   signal?: AbortSignal;
   /** 流式事件（2026-11-23）：给回调时逐行映射 tool_use / error。 */
   onStep?: (step: CliStepEvent) => void;
@@ -203,7 +205,7 @@ function parseJsonObject(line: string): Record<string, unknown> | null {
 export async function runOpencode(call: OpencodeCall): Promise<ExternalCliResult> {
   let launcher;
   try {
-    launcher = resolveCliLauncher(OPENCODE_BIN, process.env, "OpenCode");
+    launcher = resolveCliLauncher(call.bin?.trim() || OPENCODE_BIN, process.env, "OpenCode");
   } catch (error) {
     return emptyCliResult({ error: messageOf(error) });
   }
@@ -257,6 +259,7 @@ export function createOpencodeEmployee(
       cwd: task.workDir ?? task.dir,
       model: profile.model ?? "",
       permission: (profile.permission ?? "full") as EmployeePermission,
+      ...(profile.bin ? { bin: profile.bin } : {}),
       timeoutMs: WORKER_TIMEOUT_MS,
       label: path.basename(task.dir),
       ...(sessionId ? { resumeSessionId: sessionId } : {}),

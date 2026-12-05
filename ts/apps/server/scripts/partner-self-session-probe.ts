@@ -47,8 +47,6 @@ function isolatedEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
 		PARTNERS_DB_PATH: join(ROOT, "partners.sqlite"),
 		PARTNER_HOMES_ROOT: join(ROOT, "partner-homes"),
 		ROUTINES_STATE_PATH: join(ROOT, "routines.json"),
-		AUTONOMY_STATE_PATH: join(ROOT, "autonomy-state.json"),
-		AUTONOMY_ENABLED: "false",
 		CHANCELLOR_ENABLED: "false",
 		LLM_PROVIDER: "faux",
 		COMPANIONS_ENABLED: "true",

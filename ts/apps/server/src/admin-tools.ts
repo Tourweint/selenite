@@ -17,7 +17,7 @@ import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { bashJobsDir, killBgJob } from "./bash-background.ts";
 import { chancellorWorkRoot } from "./delegation.ts";
-import { flagEnabled } from "./flags.ts";
+import { chancellorRuntimeEnabled, flagEnabled } from "./flags.ts";
 import { ProjectError, projectsStore } from "./projects.ts";
 import type { Project } from "./projects.ts";
 import type { ReminderRepeat, ReminderVisibility } from "./reminder.ts";
@@ -172,6 +172,11 @@ export function createAdminTools(): ToolRegistration[] {
 			const action = String(args.action ?? "");
 			if (action !== "cancel" && action !== "retry" && action !== "say" && action !== "continue") {
 				return textToolResult(err("bad_request", "action 只能是 cancel / retry / say / continue。"));
+			}
+			// 四档开关（2026-12-05 全关语义）：retry 新建单、continue 续跑都算派活；
+			// cancel（停止）与 say（对已在跑的票通信）保留。
+			if ((action === "retry" || action === "continue") && !chancellorRuntimeEnabled()) {
+				return textToolResult(err("dispatch_disabled", "派活未开启"));
 			}
 			const text = typeof args.text === "string" ? args.text : "";
 			if (text.length > 4_000) {

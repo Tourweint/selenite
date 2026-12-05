@@ -43,7 +43,6 @@ function startServer(): ChildProcess {
 			PROVIDERS_PATH: ".data/chain-probe-providers.json",
 			NODE_OPTIONS: "",
 			CHANCELLOR_ENABLED: "true",
-			AUTONOMY_ENABLED: "false", // 探针显式关（默认已于 2026-11-13 翻成开）
 			CHANCELLOR_EMPLOYEE: process.env.CHANCELLOR_EMPLOYEE?.trim() || "pool",
 			// 池进程隔离到探针自己的目录（2026-11-23）：别和真实服务的 .data/worker-pool 抢库。
 			WORKER_POOL_DB_DIR: POOL_DB,

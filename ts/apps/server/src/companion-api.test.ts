@@ -32,7 +32,6 @@ process.env.DELEGATIONS_DB_PATH = join(root, "delegations.sqlite");
 process.env.AGENT_SSE_SEQ_DB_PATH = join(root, "chat-events.sqlite");
 process.env.AGENT_POLICY_PATH = join(root, "policy.json");
 process.env.ROUTINES_STATE_PATH = join(root, "routines.json");
-process.env.AUTONOMY_STATE_PATH = join(root, "autonomy-state.json");
 // 2026-11-15 按人技能状态：指到临时文件，绝不碰真实 .data/skills-state.json
 process.env.AGENT_SKILLS_STATE_PATH = join(root, "skills-state.json");
 // 2026-11-16 Worker 人设：同样指到临时文件，不碰真实 .data/worker-persona.md
@@ -1376,7 +1375,8 @@ test("GET /partners/:id/tools：默认只关总管专用工具 + 固定形状 + 
 	assert.equal(body.enabled, true);
 	// 2026-11-26：新建执事默认关掉总管专用的两个工具，其余仍全开。
 	assert.deepEqual(body.disabled, ["partner_manage", "group_manage"]);
-	assert.equal(body.groups.length, 6);
+	// 2026-12-05：分组表已扩到 9 组（e7dcd40）
+	assert.equal(body.groups.length, 9);
 	assert.ok(body.tools.length > 0, "真实 extension 已装：目录非空");
 	const reserved = new Set(["partner_manage", "group_manage"]);
 	assert.ok(

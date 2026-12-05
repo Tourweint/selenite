@@ -130,12 +130,34 @@ function hideHoverTip() {
   hoverTipState.anchor = null;
   hoverTipState.x = null;
   hoverTipState.y = null;
+  stopAnchorWatch();
   // 原生提示还开着就收壳那枚（2026-11-19 批1）；scroll/resize 高频收口也走这里
   if (hoverTipState.nativeShown) {
     hoverTipState.nativeShown = false;
     shellHideTip();
   }
   if (el.hoverTip) el.hoverTip.hidden = true;
+}
+
+/* 锚点脱链自愈（2026-12-02）：提示挂着的锚点节点可能被重渲染整块换掉（侧栏项目行、
+ * 设置页轮询重画的设备行、任务行…）。节点被摘掉时浏览器不再从它派发 mouseout，
+ * 「鼠标挪走了、黑卡还钉在屏上」就是这条链路（主对话页 2026-11-26 因此整页退役）。
+ * 提示可见期间盯一次子树的 childList：锚点脱链就收；隐藏即刻断开，不常驻观察。
+ * 只在有提示时观察，流式重绘再密也只是每批 mutation 做一次 isConnected 判断。 */
+let anchorWatcher = null;
+function startAnchorWatch() {
+  if (anchorWatcher || typeof MutationObserver === "undefined" || !document.body) return;
+  anchorWatcher = new MutationObserver(() => {
+    const anchor = hoverTipState.anchor;
+    if (anchor && anchor.isConnected) return;
+    hideHoverTip();
+  });
+  anchorWatcher.observe(document.body, { childList: true, subtree: true });
+}
+
+function stopAnchorWatch() {
+  anchorWatcher?.disconnect();
+  anchorWatcher = null;
 }
 
 /** 让壳收提示：火后不理，失败不打扰（探测过的壳才会走到这）。 */
@@ -181,6 +203,8 @@ function showHoverTip(target) {
   const rail = target.closest(".side-rail");
   if (rail && getComputedStyle(rail).pointerEvents === "none") return;
   hoverTipState.anchor = target;
+  // 从这枚提示挂上到收起的这段时间盯住锚点是否被重渲染摘掉（见 startAnchorWatch）
+  startAnchorWatch();
   // 原生弹出层（2026-11-19 批1）：壳里画 flyout，页面不再建 DOM 小黑签。
   // 不依赖 el.hoverTip 存在——原生路不需要 DOM 签。
   // 探测说有但调用没成（老壳刚被换回、开关刚翻走）就粘性回 DOM 路。
@@ -225,7 +249,12 @@ document.addEventListener("mouseover", (event) => {
     hoverTipState.pressedAnchor = null;
   }
   const target = event.target.closest?.("[data-tip]");
-  if (!target) return;
+  if (!target) {
+    // 提示还挂着、指针已经不在锚点里：锚点可能刚被整块重渲染摘掉（摘掉那一刻
+    // 不会派发 mouseout），这里补收，不等下一次离开事件。
+    if (hoverTipState.anchor && !hoverTipState.anchor.contains(event.target)) hideHoverTip();
+    return;
+  }
   // 主对话页整页退役：连计时器都不起，已经挂着的也顺手收掉
   if (tipSuppressed(target)) {
     clearTimeout(hoverTipState.timer);
@@ -288,6 +317,12 @@ document.addEventListener("focusout", hideHoverTip);
 document.addEventListener("click", hideHoverTip);
 window.addEventListener("resize", hideHoverTip);
 window.addEventListener("scroll", hideHoverTip, true);
+// 切走窗口 / 最小化（2026-12-02）：壳的原生浮签不抢焦点、不会自己收，页面补一手；
+// 否则 Alt+Tab 后那枚黑卡会留在桌面上。
+window.addEventListener("blur", hideHoverTip);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) hideHoverTip();
+});
 
 /**
  * 模型目录投影。

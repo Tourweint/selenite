@@ -19,7 +19,7 @@ import { applySplitPlan, buildSplitPlan, memorySplitEnabled } from "./memory-spl
 import { applySmartSplit, MAX_SMART_SPLIT_RECORDS, resolveSplitModel, runSmartSplit, type SmartSplitRecord } from "./memory-split-smart.ts";
 import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED, partnersStore } from "./partners.ts";
 import { projectsStore } from "./projects.ts";
-import { PERSONA_GROUP_ORDER, type PersonaGroup } from "./persona-ask.ts";
+import { PERSONA_GROUP_ORDER, type PersonaGroup } from "./bank-types.ts";
 import {
 	activeBank,
 	bankAsk,
@@ -389,7 +389,8 @@ export function mountMemoryApi(app: Hono, deps: MemoryApiDeps): void {
 	// ── 记忆库槽位（2026-11-23 外部记忆库接入）──────────────────
 	//
 	// 索引页顶部切换「原生（本机） / 外部接入」。工具名不变：recall 读当前库、
-	// remember 写当前库；外部库只经 ask.py / repair.py 两个子进程，不碰外部数据库。
+	// remember 写当前库；外部库是一个内嵌 MCP server（私有连接，不注册 mcp__ 工具），
+	// 不碰外部数据库。
 	// 2026-11-24 旧形态退役：`MEMORY_BANK` 总闸已删，这一组端点恒在；记忆本身关掉
 	// （MEMORY_ENABLED=false）时仍整组 404。
 	// 静态段一律排在 `DELETE /memory/:id` 之前（Hono 按注册顺序匹配）。
@@ -464,33 +465,38 @@ export function mountMemoryApi(app: Hono, deps: MemoryApiDeps): void {
 		return c.json({ ok: true, active: state.active, timeouts: state.timeouts, bank: state });
 	});
 
-	// 探测目录（识别 ask.py / repair.py + 跑一次 --catalog-only），**不落盘**。
+	// 探测一条内嵌 MCP server（连接 + tools/list + 试调 catalog），**不落盘**。
 	app.post("/api/v1/agent/memory/bank/probe", async (c) => {
 		const refused = bankGuard(c);
 		if (refused) return refused;
-		const body = (await c.req.json().catch(() => null)) as { root?: unknown } | null;
-		const root = typeof body?.root === "string" ? body.root.trim() : "";
-		if (!root) return c.json({ error: "bad_request", message: "需要 root（外部库根目录绝对路径）" }, 400);
-		const probe = await probeBank(root);
+		const body = (await c.req.json().catch(() => null)) as { server?: unknown } | null;
+		if (!body || typeof body.server !== "object" || body.server === null || Array.isArray(body.server)) {
+			return c.json({ error: "bad_request", message: "需要 server（MCP server 定义）" }, 400);
+		}
+		const probe = await probeBank(body.server);
 		return c.json(probe);
 	});
 
-	// 接入 / 更换外接库：探测通过才保存，**不自动切换**。
+	// 接入 / 更换外接库：body {server, name?, vector?}；探测通过才保存，**不自动切换**。
 	app.put("/api/v1/agent/memory/bank/external", async (c) => {
 		const refused = bankGuard(c);
 		if (refused) return refused;
 		const body = (await c.req.json().catch(() => null)) as
-			| { root?: unknown; name?: unknown; vector?: unknown }
+			| { server?: unknown; name?: unknown; vector?: unknown }
 			| null;
-		const root = typeof body?.root === "string" ? body.root.trim() : "";
-		if (!root) return c.json({ error: "bad_request", message: "需要 root（外部库根目录绝对路径）" }, 400);
-		if (body && body.vector !== undefined && typeof body.vector !== "boolean") {
+		if (!body || typeof body.server !== "object" || body.server === null || Array.isArray(body.server)) {
+			return c.json({ error: "bad_request", message: "需要 server（MCP server 定义）" }, 400);
+		}
+		if (body.vector !== undefined && typeof body.vector !== "boolean") {
 			return c.json({ error: "bad_request", message: "vector 只能是 true 或 false" }, 400);
 		}
-		const name = typeof body?.name === "string" ? body.name.trim() : "";
-		const vector = typeof body?.vector === "boolean" ? body.vector : undefined;
+		if (body.name !== undefined && typeof body.name !== "string") {
+			return c.json({ error: "bad_request", message: "name 只能是字符串" }, 400);
+		}
+		const name = typeof body.name === "string" ? body.name.trim() : "";
+		const vector = typeof body.vector === "boolean" ? body.vector : undefined;
 		const result = await setExternalBank({
-			root,
+			server: body.server,
 			...(name ? { name } : {}),
 			...(vector !== undefined ? { vector } : {}),
 		});
@@ -757,9 +763,9 @@ export function mountMemoryApi(app: Hono, deps: MemoryApiDeps): void {
 	});
 
 	// ── 外接记忆库 · 库边界（2026-11-13 A 版页脚）──────────────
-	// 只读：`ask.py --catalog-only`，不碰 persona.db、不调模型。未接入不 spawn。
-	// 2026-11-24 旧形态退役：数据源从 `PERSONA_MEMORY_ASK` 改成**当前槽位**（URL 与响应
-	// 字段不动）——槽位不是 external 时如实回 configured:false，不再看 env 路径。
+	// 只读：当前外接 MCP server 的 `catalog`，不碰 persona.db、不调模型。
+	// 2026-11-24 旧形态退役：数据源只认**当前槽位**（URL 与响应字段不动）——
+	// 槽位不是 external 时如实回 configured:false，不再看任何 env 路径。
 	app.get("/api/v1/agent/memory/external", async (c) => {
 		if (!enabled()) {
 			return c.json({ error: "memory_disabled", message: "记忆未启用（MEMORY_ENABLED=false）" }, 404);

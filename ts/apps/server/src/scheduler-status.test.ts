@@ -17,7 +17,7 @@ import {
 function inputOf(overrides: Partial<SchedulerStatusInput> = {}): SchedulerStatusInput {
 	return {
 		enabled: true,
-		tickets: { max: 3, active: 2, queued: 1, domains: { "frontend": 1 } },
+		tickets: { max: 3, active: 2, queued: 1 },
 		lanes: [
 			{ lane: "native", cap: 4, running: 1, queued: 2, cooldownUntil: null },
 			{ lane: "claude-code", cap: 2, running: 0, queued: 0, cooldownUntil: 1_800_000_000_000 },
@@ -53,7 +53,7 @@ test("装配形状：ok / enabled / tickets / lanes / pool 全在，且不含多
 	assert.deepEqual(status, {
 		ok: true,
 		enabled: true,
-		tickets: { max: 3, active: 2, queued: 1, domains: { frontend: 1 } },
+		tickets: { max: 3, active: 2, queued: 1 },
 		lanes: [
 			{ lane: "native", cap: 4, running: 1, queued: 2, cooldownUntil: null },
 			{
@@ -129,17 +129,9 @@ test("pool 为 null 时结构不变：tickets / lanes 照常，pool 固定 null"
 	const status = buildSchedulerStatus(inputOf({ enabled: false, pool: null }));
 	assert.equal(status.ok, true);
 	assert.equal(status.enabled, false);
-	assert.deepEqual(status.tickets, { max: 3, active: 2, queued: 1, domains: { frontend: 1 } });
+	assert.deepEqual(status.tickets, { max: 3, active: 2, queued: 1 });
 	assert.equal(status.lanes.length, 2);
 	assert.equal(status.pool, null);
-});
-
-test("tickets.domains 为空时不出现这个键（不冒充「有领域占用」）", () => {
-	const status = buildSchedulerStatus(
-		inputOf({ tickets: { max: 3, active: 0, queued: 0, domains: {} } }),
-	);
-	assert.deepEqual(status.tickets, { max: 3, active: 0, queued: 0 });
-	assert.equal("domains" in status.tickets, false);
 });
 
 test("单份快照抛错只让该段为空 / null，其它段照常", () => {

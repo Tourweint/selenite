@@ -73,8 +73,6 @@ function startServer(extraEnv: NodeJS.ProcessEnv = {}): ChildProcess {
 			AGENT_SKILLS_STATE_PATH: ".data/probe-http-skill-state.json",
 			// 主动性三档 / 观察记录（2026-11-09 T2）：探针显式关掉（缺省已是开，2026-11-13 起），
 			// 别读开发机 env、别写真实账本
-			AUTONOMY_ENABLED: "false",
-			AUTONOMY_OBSERVE_PATH: ".data/probe-http-autonomy-observe.jsonl",
 			// 审批 / 闸门审计（2026-11-09）：同样隔离，绝不碰真实 .data/approvals.json
 			AGENT_APPROVALS_PATH: ".data/probe-http-approvals.json",
 			AGENT_GATE_AUDIT_PATH: ".data/probe-http-gate-blocks.jsonl",
@@ -954,13 +952,12 @@ try {
 		llm: string;
 		model: string | null;
 		models: string[];
-		autonomy?: { mode?: string; observeCount24h?: number };
+		autonomy?: unknown;
 	};
 	check(fauxHealth.model === "faux", "faux 下 healthz 报 faux", JSON.stringify(fauxHealth));
 	check(fauxHealth.models.length === 0, "faux 没有可切清单");
-	// 2026-11-09 T2：autonomy 从布尔扩成 { mode, observeCount24h }（纯增量；探针 env 显式关，见 spawn env）
-	check(fauxHealth.autonomy?.mode === "off", "healthz autonomy.mode = off", JSON.stringify(fauxHealth.autonomy));
-	check(fauxHealth.autonomy?.observeCount24h === 0, "healthz autonomy.observeCount24h = 0");
+	// 2026-12-02：观察层整块退役，healthz 不再带 autonomy 字段（只露模型信息）。
+	check(!("autonomy" in fauxHealth), "healthz 不再带 autonomy 字段");
 
 	// faux 下 /mode 是空操作但仍返回 ok（chatModelRef 原样返回，不派生思考变体）
 	const fauxMode = await fetch(
@@ -2435,7 +2432,8 @@ try {
 	rmSync(PARTNER_HOMES, { recursive: true, force: true });
 	server = startServer({
 		...secretEnv,
-		CHANCELLOR_ENABLED: "false",
+		// 2026-12-05：/say 现在按四档开关校验（off 时 400）；18.5 要验任务专线，必须开着。
+		CHANCELLOR_ENABLED: "true",
 		CHANCELLOR_WORK_ROOT: TICKETS_ROOT,
 		DELEGATIONS_DB_PATH: TICKETS_DB,
 	});
@@ -2522,9 +2520,27 @@ try {
 	receipts.close();
 
 	// 领域单：chiefName 按 ticket.options.domain 反查 partners 表的执事名（L1 §2.2）。
-	const { ensureManager } = await import("../../../packages/chancellor/src/manager/registry.ts");
+	// 2026-12-05 C2-2：分管已撤，旧领域目录按磁盘形状手搭（chancellor 只读历史扫描仍认）。
 	const { PartnersStore } = await import("../src/partners.ts");
-	const domainRunsDir = ensureManager(TICKETS_ROOT, "probe-domain").runs_dir;
+	const domainDir = join(TICKETS_BASE, "managers", "probe-domain");
+	const domainRunsDir = join(domainDir, "runs");
+	mkdirSync(domainRunsDir, { recursive: true });
+	const domainMetaNow = new Date().toISOString();
+	writeFileSync(
+		join(domainDir, "meta.json"),
+		JSON.stringify({
+			domain: "probe-domain",
+			created_at: domainMetaNow,
+			updated_at: domainMetaNow,
+			work_dir: join(domainDir, "workspace"),
+			runs_dir: domainRunsDir,
+			db_path: join(domainDir, ".agent.sqlite"),
+			conversation_id: null,
+			rotations: 0,
+			partner_id: null,
+		}),
+		"utf8",
+	);
 	const domainStore = new Store(domainRunsDir);
 	domainStore.saveTicket(
 		fixture("T-domain", {
@@ -3007,82 +3023,103 @@ try {
 	});
 	check(pathMissing.status === 400, "路径不存在 → 400 带说明", String(pathMissing.status));
 
-	// ── 21. 编辑重发（2026-11-08 扫尾批 4a）──────────────────
-	console.log("\n· 21. 编辑重发：fork 出新会话，老会话完好");
+	// ── 21. 编辑重发（2026-11-08 扫尾批 4a；2026-12-02 同会话截断）──────────
+	console.log("\n· 21. 编辑重发：同一会话内截断，旧回答消失");
 	const editSeed = await chat({ messages: [{ role: "user", content: "第一句话" }] });
 	const editConv = editSeed.result.conversationId ?? "";
 	await chat({ conversationId: editConv, messages: [{ role: "user", content: "第二句话" }] });
 	const beforeEdit = await readDetailed(editConv);
-	check(beforeEdit.length >= 4, "老会话有两条问答", `${beforeEdit.length} 条`);
+	check(beforeEdit.length >= 4, "编辑前有两条问答", `${beforeEdit.length} 条`);
 	const secondUser = [...beforeEdit].reverse().find((message) => message.role === "user");
-	check(Boolean(secondUser?.id), "最后一条 user 有 messageId", secondUser?.id ?? "(无)");
+	const secondAnswer = [...beforeEdit].reverse().find((message) => message.role === "assistant");
+	check(
+		Boolean(secondUser?.id) && Boolean(secondAnswer?.id),
+		"最后一条问答都有 messageId",
+	);
+	const chatCountNow = async (): Promise<number> => {
+		const data = (await (await fetch(`${BASE}/api/v1/agent/chats`)).json()) as {
+			chats?: unknown[];
+		};
+		return Array.isArray(data.chats) ? data.chats.length : 0;
+	};
+	const chatsBeforeEdit = await chatCountNow();
+
+	/** 后台轮询直到"指定 user 文本之后出现 assistant"（编辑端点是 202 + 后台跑）。 */
+	const waitEdited = async (id: string, userText: string, timeoutMs = 8000) => {
+		const deadline = Date.now() + timeoutMs;
+		let history = await readDetailed(id);
+		while (Date.now() < deadline) {
+			const lastUserIndex = history.map((message) => message.role).lastIndexOf("user");
+			if (
+				history.some((message) => message.role === "user" && message.text === userText) &&
+				lastUserIndex >= 0 &&
+				history.slice(lastUserIndex + 1).some((message) => message.role === "assistant")
+			) {
+				break;
+			}
+			await sleep(150);
+			history = await readDetailed(id);
+		}
+		return history;
+	};
 
 	const editResponse = await fetch(`${BASE}/api/v1/agent/chat/${editConv}/edit`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ messageId: secondUser?.id, text: "改过的第二句" }),
 	});
-	const edited = (await editResponse.json().catch(() => ({}))) as { conversationId?: string };
-	check(editResponse.status === 202, "受理即回 202", String(editResponse.status));
-	check(
-		Boolean(edited.conversationId) && edited.conversationId !== editConv,
-		"返回的是**新** conversationId",
-		`${edited.conversationId} ≠ ${editConv}`,
-	);
-
-	/** 后台轮询直到新会话里出现第 expectAnswers 条回答（编辑端点是 202 + 后台跑） */
-	const waitAnswers = async (id: string, expectAnswers: number, timeoutMs = 8000) => {
-		const deadline = Date.now() + timeoutMs;
-		let history = await readDetailed(id);
-		while (Date.now() < deadline) {
-			if (history.filter((message) => message.role === "assistant").length >= expectAnswers) break;
-			await sleep(150);
-			history = await readDetailed(id);
-		}
-		return history;
+	const edited = (await editResponse.json().catch(() => ({}))) as {
+		ok?: boolean;
+		conversationId?: string;
 	};
-	const forkedHistory = edited.conversationId
-		? await waitAnswers(edited.conversationId, 2)
-		: [];
-	const forkedUsers = forkedHistory.filter((message) => message.role === "user");
-	check(
-		forkedHistory.length >= 4 && forkedHistory[0]?.text === "第一句话",
-		"分叉点之前的历史完整（第一条 user 仍是原文）",
-		forkedHistory.map((message) => message.role).join(","),
-	);
-	check(
-		forkedUsers.at(-1)?.text === "改过的第二句",
-		"新会话最后一条 user 是新文本",
-		forkedUsers.at(-1)?.text ?? "(无)",
-	);
-	check(
-		forkedHistory.filter((message) => message.role === "assistant").length >= 2,
-		"新会话跑完了一轮（faux 正常回）",
-		`${forkedHistory.filter((message) => message.role === "assistant").length} 条回答`,
-	);
-	const oldAfter = await readDetailed(editConv);
-	check(
-		oldAfter.length === beforeEdit.length && oldAfter[3]?.text === beforeEdit[3]?.text,
-		"老会话原样保留（条数/内容都没被改）",
-		`${beforeEdit.length} → ${oldAfter.length} 条`,
-	);
+	check(editResponse.status === 202, "受理即回 202", String(editResponse.status));
+	check(edited.ok === true, "ok:true");
+	check(!edited.conversationId, "不再下发新 conversationId", edited.conversationId ?? "(无)");
 
-	// 编辑第一条：没有"之前"可分叉 → 走同形态的新会话，首条 user 就是新文本
+	const editedHistory = await waitEdited(editConv, "改过的第二句");
+	const editedUsers = editedHistory.filter((message) => message.role === "user");
+	check(
+		editedUsers.length === 2 &&
+			editedUsers[0]?.text === "第一句话" &&
+			editedUsers[1]?.text === "改过的第二句",
+		"同一会话：第一句保留、第二句换成新文本",
+		JSON.stringify(editedUsers.map((message) => message.text)),
+	);
+	check(
+		!editedHistory.some(
+			(message) => message.role === "user" && message.text === "第二句话",
+		),
+		"被编辑的旧文本不再出现",
+	);
+	check(
+		!editedHistory.some((message) => message.id === secondAnswer?.id),
+		"被编辑那条之后的旧回答 id 消失",
+	);
+	check(
+		editedHistory.filter((message) => message.role === "assistant").length === 2,
+		"回答数回到两条（第一条 + 新回答）",
+		`${editedHistory.filter((message) => message.role === "assistant").length} 条`,
+	);
+	check(await chatCountNow() === chatsBeforeEdit, "会话数量不变（没有新建会话）");
+
+	// 编辑第一条：同一会话里从空上下文重开
 	const firstUser = beforeEdit.find((message) => message.role === "user");
 	const editFirst = await fetch(`${BASE}/api/v1/agent/chat/${editConv}/edit`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ messageId: firstUser?.id, text: "换一个开头" }),
 	});
-	const editedFirst = (await editFirst.json().catch(() => ({}))) as { conversationId?: string };
+	const editedFirst = (await editFirst.json().catch(() => ({}))) as {
+		conversationId?: string;
+	};
 	check(editFirst.status === 202, "编辑第一条也受理", String(editFirst.status));
-	const firstHistory = editedFirst.conversationId
-		? await waitAnswers(editedFirst.conversationId, 1)
-		: [];
+	check(!editedFirst.conversationId, "编辑第一条也不换会话");
+	const firstHistory = await waitEdited(editConv, "换一个开头");
+	const firstUsers = firstHistory.filter((message) => message.role === "user");
 	check(
-		firstHistory[0]?.role === "user" && firstHistory[0]?.text === "换一个开头",
-		"新会话首条 user 就是新文本（旧历史不带过来）",
-		firstHistory[0]?.text ?? "(无)",
+		firstUsers.length === 1 && firstUsers[0]?.text === "换一个开头",
+		"同一会话只剩编辑后的第一条（旧历史全切掉）",
+		JSON.stringify(firstUsers.map((message) => message.text)),
 	);
 
 	// 不属于本会话 / 不是 user：400
@@ -3280,7 +3317,6 @@ try {
 	);
 
 	// 两个开关同一次重启里验完：edit → 404；parts → 400；纯字符串照常
-	// 再加 8g 的 TASK_AS_CONVERSATION=false：回话端点同样 404（未启用）。
 	server.kill();
 	await sleep(800);
 	server = startServer({
@@ -3288,7 +3324,6 @@ try {
 		// 2026-11-13 附件走路径：任意文件入口的上传端点单独一个开关
 		AGENT_FILE_ATTACHMENTS: "false",
 		AGENT_EDIT_RESEND: "false",
-		TASK_AS_CONVERSATION: "false",
 		// 2026-11-08 员工人格化刀一 E1 的回滚开关：写端点 400 带说明（不是 404）
 		PARTNER_CONTRACT: "false",
 		// 2026-11-10 批 25 §2.4：团队包整体关掉 → 两个端点都 404
@@ -3343,17 +3378,6 @@ try {
 		body: JSON.stringify({ messageId: secondUser?.id, text: "关着还想改" }),
 	});
 	check(editOff.status === 404, "AGENT_EDIT_RESEND=false：端点 404", String(editOff.status));
-
-	const sayOff = await fetch(`${BASE}/api/v1/tickets/T-any/say`, {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ text: "在吗" }),
-	});
-	check(
-		sayOff.status === 404,
-		"TASK_AS_CONVERSATION=false：回话端点 404（未启用）",
-		String(sayOff.status),
-	);
 
 	const contractOff = await fetch(`${BASE}/api/v1/partners/${contractPartnerId}/contract`, {
 		method: "PUT",
@@ -3576,7 +3600,9 @@ try {
 		flags: { key: string; value: string; hot: boolean; defaultValue: string }[];
 	};
 	check(
-		flagsList.flags.some((flag) => flag.key === "AUTONOMY_ENABLED" && flag.hot) &&
+		flagsList.flags.some(
+			(flag) => flag.key === "AGENT_ASK_USER_TIMEOUT_S" && flag.hot && flag.defaultValue === "120",
+		) &&
 			flagsList.flags.some((flag) => flag.key === "COMPANIONS_ENABLED" && !flag.hot) &&
 			// 对话逐字浮现（2026-11-13）：web 开新消息时懒读，默认开。
 			flagsList.flags.some(
@@ -3880,6 +3906,8 @@ try {
 	server = startServer({
 		COMPANIONS_ENABLED: "true",
 		AGENT_BASH_BG_TIMEOUT: "",
+		// 2026-12-05：工具超时策略也要关，否则策略默认开会挂载端点
+		TOOL_TIMEOUT_POLICY: "false",
 		PAIR_TWO_STEP: "false",
 	});
 	await waitForReady();

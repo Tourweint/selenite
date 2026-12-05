@@ -1,10 +1,4 @@
-import type {
-  TaskRun,
-  Ticket,
-  TicketOutcomeStatus,
-  TicketStage,
-  TicketStatus,
-} from "./types.ts";
+import type { TaskRun } from "./types.ts";
 
 /**
  * 任务级 stage。规则从上往下读，第一个匹配的生效。
@@ -123,75 +117,4 @@ export function decideOutcome(runs: TaskRun[]): RunOutcomeDecision {
   if (idle.length > 0) return { kind: "idle", runs: idle };
 
   return { kind: "done", runs: [...of("ready"), ...of("dropped")] };
-}
-
-export interface ManagerDecision {
-  status: TicketOutcomeStatus;
-  stage: TicketStage;
-  line: string;
-  error: string | null;
-}
-
-/**
- * 子单的真终态。idle 不在此列（2026-11-08）：idle 是「等下一个触发」，
- * 可续跑（见 store.ts 的快照清理），子单 idle 时父单不能宣布 done。
- */
-const TERMINAL_CHILD_STATUS = new Set<TicketStatus>([
-  "done",
-  "needs_you",
-  "failed",
-  "aborted",
-]);
-
-/**
- * 父单收口闸门（2026-11-04）：负责人说自己 done，但子单里只要有
- * failed / needs_you / aborted，父单就不得进 done——改成 needs_you，
- * 并点名是哪张子单、什么状态、为什么。其余未终态子单沿用旧的 idle，不提前汇报。
- */
-export function enforceChildClosure(
-  decided: ManagerDecision,
-  children: Ticket[],
-  parentId: string,
-): ManagerDecision {
-  if (decided.status !== "done") return decided;
-
-  const unfinished = children.filter(
-    (child) =>
-      child.status === "failed" ||
-      child.status === "needs_you" ||
-      child.status === "aborted",
-  );
-  if (unfinished.length > 0) {
-    const detail = unfinished
-      .map((child) => `${child.id}（${childStatusLabel(child)}${child.error ? `：${oneLine(child.error)}` : ""}）`)
-      .join("、");
-    return {
-      status: "needs_you",
-      stage: "person/blocked",
-      line: `⚠ [${parentId}] 子单没做成：${detail}；父单不进 done，先处理这些子单。`,
-      error: `子单未完成：${detail}`,
-    };
-  }
-
-  const open = children.filter((child) => !TERMINAL_CHILD_STATUS.has(child.status));
-  if (open.length > 0) {
-    return {
-      status: "idle",
-      stage: "idle",
-      line: `⏳ [${parentId}] 还有 ${open.length} 件子任务没终态（${open
-        .map((child) => `${child.id}:${child.status}`)
-        .join("、")}），先不汇报。`,
-      error: "子任务未全部终态",
-    };
-  }
-  return decided;
-}
-
-function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim().slice(0, 80);
-}
-
-/** 给汇报用的中文状态：只有 aborted 需要换词，其余保留内部状态名便于追查。 */
-function childStatusLabel(child: Ticket): string {
-  return child.status === "aborted" ? "已中止" : child.status;
 }

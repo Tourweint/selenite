@@ -27,3 +27,15 @@ export function workerSteerEnabled(env: NodeJS.ProcessEnv = process.env): boolea
 	return raw !== "false" && raw !== "0" && raw !== "off";
 }
 
+/**
+ * 归档任务专线不出现在票据列表（2026-12-05）。默认开。
+ * 口径：chat-meta.archived 含 `task-<票号>` → 该单从 `GET /api/v1/tickets` 消失，
+ * 详情端点不受影响（老链接仍可看）。`TICKETS_HIDE_ARCHIVED=false` / `0` / `off`
+ * → 不过滤，回到改动前形态（一行回滚）。
+ */
+export function ticketsHideArchived(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.TICKETS_HIDE_ARCHIVED ?? "").trim().toLowerCase();
+	if (!raw) return true;
+	return raw !== "false" && raw !== "0" && raw !== "off";
+}
+

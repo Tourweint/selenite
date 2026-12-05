@@ -1,8 +1,10 @@
 import process from "node:process";
-import type {
-  EmployeePermission,
-  EmployeeProfile,
-  WorkerKind,
+import {
+  BUILTIN_EMPLOYEE_KINDS,
+  type CustomEmployeeSpec,
+  type EmployeePermission,
+  type EmployeeProfile,
+  type WorkerKind,
 } from "./types.ts";
 
 /**
@@ -10,24 +12,14 @@ import type {
  * codebuddy（CodeBuddy CLI）、claude-code / codex / opencode（2026-11-16 多 CLI 适配）、
  * doubao（豆包 CLI）、mcp（外部 MCP 服务器，比如 Mika）或 phone（手机主动轮询）。
  * 默认 pool；旧的 native（每票一个裸子进程）已于 2026-11-23 退役。
+ *
+ * 只认内置档：自定义 CLI 执行器由宿主按单下发（`customEmployee`），不从 env 缺省走。
  */
 export const EMPLOYEE: WorkerKind = readEmployee();
 
 function readEmployee(): WorkerKind {
   const raw = process.env.CHANCELLOR_EMPLOYEE?.trim().toLowerCase();
-  if (
-    raw === "mercenary" ||
-    raw === "pool" ||
-    raw === "codebuddy" ||
-    raw === "qoder-intl" ||
-    raw === "qoder-cn" ||
-    raw === "claude-code" ||
-    raw === "codex" ||
-    raw === "opencode" ||
-    raw === "doubao" ||
-    raw === "mcp" ||
-    raw === "phone"
-  ) {
+  if (raw && (BUILTIN_EMPLOYEE_KINDS as readonly string[]).includes(raw)) {
     return raw;
   }
   if (raw === "native") {
@@ -232,20 +224,35 @@ export function defaultProfileFor(kind: WorkerKind): EmployeeProfile {
 
 /** 派单参数 + env 缺省的合并口径：显式给了就用显式的，空串算"跟随 CLI"。 */
 export function resolveProfile(
-  kind: WorkerKind,
+  kind: string,
   profile?: EmployeeProfile,
+  custom?: CustomEmployeeSpec,
 ): EmployeeProfile {
+  // 自定义 CLI（2026-12-05）：不做内置 kind 分支，原样保留给了的 model / permission / bin。
+  // 权限没给就不塞默认 full——自定义执行器是否给权限参数由定义里的 permissions 决定。
+  if (custom && custom.id === kind) {
+    const model = profile?.model !== undefined ? profile.model.trim() : "";
+    const bin = profile?.bin?.trim();
+    const out: EmployeeProfile = {};
+    if (model) out.model = model;
+    if (profile?.permission) out.permission = profile.permission;
+    if (bin) out.bin = bin;
+    return out;
+  }
   // mcp / phone 是部署形态，不吃 profile：别把空 model / 固定权限塞进 ticket 快照。
   if (kind === "mcp" || kind === "phone") return {};
   // 本机池只吃 model / modelRoute（2026-11-19 模型分工）：过去这里直接返回 {}，
   // 把 executor 设置里填的工人模型丢掉了；留空仍然不覆盖池进程的 env 缺省。
-  if (kind === "pool") {
+  // 2026-12-05：host 运行时与池同一套模型分工（同进程、同一个模型层），口径一致。
+  if (kind === "pool" || kind === "host") {
     const model = profile?.model !== undefined ? profile.model.trim() : "";
     const out: EmployeeProfile = {};
     if (model) out.model = model;
     if (profile?.modelRoute && model) out.modelRoute = profile.modelRoute;
     return out;
   }
+  const bin = profile?.bin?.trim();
+  const withBin = bin ? { bin } : {};
   const fallback = defaultProfileFor(kind);
   const model =
     profile?.model !== undefined ? profile.model.trim() : fallback.model ?? "";
@@ -261,14 +268,18 @@ export function resolveProfile(
     kind === "mercenary" ||
     kind === "qoder-cn"
   ) {
-    return { model, permission: profile?.permission ?? fallback.permission ?? "full" };
+    return {
+      model,
+      permission: profile?.permission ?? fallback.permission ?? "full",
+      ...withBin,
+    };
   }
   return { model };
 }
 
 /**
  * 把一次派单的 profile 翻成子进程 env（2026-11-16）：
- * 分管宰相在自己的进程里派子单，只有 env 能跨进程带过去。
+ * 只有 env 能跨进程把模型 / 权限带过去。
  */
 export function profileEnv(
   kind: WorkerKind,
@@ -297,10 +308,11 @@ export function profileEnv(
   } else if (kind === "qoder-cn") {
     if (profile.model !== undefined) env.CHANCELLOR_QODER_CN_MODEL = profile.model;
     if (profile.permission) env.CHANCELLOR_QODER_CN_PERMISSION = profile.permission;
-  } else if (kind === "pool") {
-    // 2026-11-19 模型分工：分管宰相子进程里再派池子单，模型路由只能走 env 继承。
+  } else if (kind === "pool" || kind === "host") {
+    // 2026-11-19 模型分工：worker 子进程里再派池子单，模型路由只能走 env 继承。
     // 2026-11-22：pool 走同一条；另外记下 keyEnv 变量名，池桥把它原样带进 run 载荷，
     // 密钥值仍由池进程从自己的 env 取（值不过 HTTP）。
+    // 2026-12-05：host 与池同一份 profileEnv（同进程 worker 只可能经 manager 子进程继承 env）。
     if (profile.model !== undefined) env.CHANCELLOR_LLM_MODEL = profile.model;
     if (profile.modelRoute) {
       env.CHANCELLOR_LLM_BASE_URL = profile.modelRoute.baseUrl;
@@ -366,12 +378,6 @@ export function cliStreamEventsEnabled(env: NodeJS.ProcessEnv = process.env): bo
   return readBool(env.CHANCELLOR_CLI_STREAM_EVENTS, true);
 }
 
-/** 分管宰相一轮的超时；它可能要派多轮 worker，默认 30 分钟。 */
-export const MANAGER_TIMEOUT_MS = readEnvInt(
-  "CHANCELLOR_MANAGER_TIMEOUT_MS",
-  30 * 60_000,
-);
-
 /** 默认最大任务数。 */
 export const MAX_TASKS_DEFAULT = 5;
 
@@ -391,18 +397,6 @@ export const LEASE_HEARTBEAT_MS = readEnvInt("CHANCELLOR_LEASE_HEARTBEAT_MS", 30
 export const LEASE_STALE_MS = readEnvInt("CHANCELLOR_LEASE_STALE_MS", 5 * 60_000);
 
 /**
- * 负责人上下文窗口（2026-11-03 方案 §5.7）。
- * 只用于负责人会话：换段阈值、pi 自动压缩的预留量都按它算，冒充不了别的模型。
- */
-export const MANAGER_CONTEXT_WINDOW = readEnvInt("MANAGER_CONTEXT_WINDOW", 131_072);
-
-/** 到窗口这个比例就自动换段 / 压缩，默认 60%。 */
-export const MANAGER_CONTEXT_ROTATE_RATIO = readRatio(
-  process.env.MANAGER_CONTEXT_ROTATE_RATIO,
-  0.6,
-);
-
-/**
  * 崩溃恢复策略（2026-11-03 方案 §5.7）：
  * - auto-before-merge（默认）：没跨过「合并进项目」就自动续一次；
  * - always-ask：一律等人确认；
@@ -417,12 +411,6 @@ function readResumePolicy(raw: string | undefined): ResumePolicy {
   const value = raw?.trim().toLowerCase();
   if (value === "always-ask" || value === "never") return value;
   return "auto-before-merge";
-}
-
-function readRatio(raw: string | undefined, fallback: number): number {
-  if (!raw) return fallback;
-  const value = Number(raw);
-  return Number.isFinite(value) && value > 0 && value < 1 ? value : fallback;
 }
 
 function readEnvInt(name: string, fallback: number): number {

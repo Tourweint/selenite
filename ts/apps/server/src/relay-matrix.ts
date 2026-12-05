@@ -27,6 +27,7 @@ import { currentAuthority } from "./delegation-authority.ts";
 import { taskConversationMirror } from "./task-conversation.ts";
 import { projectsStore, resolveDelegationProject, type ProjectRef } from "./projects.ts";
 import { RelayInvokeError, type RelayClient } from "./relay-client.ts";
+import { chancellorRuntimeEnabled } from "./flags.ts";
 import { autoCandidates, queryBusyMaps, selectAutoDevice } from "./relay-auto.ts";
 // 忙碌位附带排队深度（2026-11-22 M4）：纯增量，读不到就退回只报 active 的旧形状。
 import { admissionSnapshot } from "../../../packages/chancellor/src/admission.ts";
@@ -438,8 +439,10 @@ export function createMatrixChannels(): MatrixChannels {
 				throw new RelayInvokeError("bad_request", "accept 载荷不符合契约");
 			}
 			const input = parsed.data;
-			if (process.env.CHANCELLOR_ENABLED?.trim().toLowerCase() === "false") {
-				throw new RelayInvokeError("remote_disabled", "本机未启用派活（CHANCELLOR_ENABLED=false）");
+			if (!chancellorRuntimeEnabled()) {
+				// 四档开关（2026-12-05 全关语义）：WORKER_RUNTIME=off 与存量
+				// CHANCELLOR_ENABLED=false 都按现有「派活关闭」路径拒绝入站单。
+				throw new RelayInvokeError("remote_disabled", "本机未启用派活（WORKER_RUNTIME=off 或 CHANCELLOR_ENABLED=false）");
 			}
 			// 锚点会话：远端单在本机也要有一个家——恢复/看板/汇报机制才能原样工作。
 			const agent = await import("./agent.ts");

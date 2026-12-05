@@ -54,6 +54,8 @@ export interface ClaudeCall {
   label: string;
   /** 非空时带 `--resume <sessionId>`，接上上次会话。 */
   resumeSessionId?: string | null;
+  /** 命令路径覆盖（2026-12-05）：优先于 env / 默认常量。 */
+  bin?: string;
   signal?: AbortSignal;
   /** 流式事件（2026-11-23）：给回调时输出改 stream-json 并逐行映射。 */
   onStep?: (step: CliStepEvent) => void;
@@ -174,7 +176,7 @@ export function isClaudeSuccess(
 export async function runClaude(call: ClaudeCall): Promise<ExternalCliResult> {
   let launcher;
   try {
-    launcher = resolveCliLauncher(CLAUDE_BIN, process.env, "Claude Code");
+    launcher = resolveCliLauncher(call.bin?.trim() || CLAUDE_BIN, process.env, "Claude Code");
   } catch (error) {
     return emptyCliResult({ error: messageOf(error) });
   }
@@ -229,6 +231,7 @@ export function createClaudeEmployee(
       cwd: task.workDir ?? task.dir,
       model: profile.model ?? "",
       permission: (profile.permission ?? "full") as EmployeePermission,
+      ...(profile.bin ? { bin: profile.bin } : {}),
       timeoutMs: WORKER_TIMEOUT_MS,
       label: path.basename(task.dir),
       ...(sessionId ? { resumeSessionId: sessionId } : {}),

@@ -9,6 +9,7 @@
 				"AGENT_EDIT_RESEND",
 				"CURRENT_PROJECT",
 				"AGENT_ASK_USER",
+				"AGENT_ASK_USER_TIMEOUT_S",
 				"AGENT_FILE_ATTACHMENTS",
 				"CHAT_PROJECT_LABEL",
 				"AGENT_STEER_DEFAULT",
@@ -61,12 +62,9 @@
 			"title": "自主与派活",
 			"desc": "没人盯着时它自己能跑多远、能不能把活派给别人。",
 			"keys": [
-				"AUTONOMY_ENABLED",
-				"CHANCELLOR_ENABLED",
-				"CHANCELLOR_DOMAIN_DISPATCH",
+				"WORKER_RUNTIME",
 				"CHANCELLOR_CLI_STREAM_EVENTS",
 				"SCHEDULED_TASK_MODEL_RUN",
-				"MINISTER_DISPATCH_AUTHORITY",
 				"ROUTINE_SELF_SERVICE",
 				"DEVICE_AUTO_DISPATCH",
 				"COMPANIONS_ENABLED",
@@ -142,43 +140,14 @@
 				"AGENT_COMPACT_ENABLED",
 				"AGENT_COMPACT_TRIGGER_MODE",
 				"AGENT_COMPACT_TRIGGER_PERCENT",
-				"AGENT_COMPACT_TRIGGER_K"
+				"AGENT_COMPACT_TRIGGER_K",
+				"COMPACTION_ARCHIVE_ENABLED",
+				"COMPACTION_RECALL_ENABLED",
+				"CONSTRAINT_LEDGER_ENABLED"
 			]
 		}
 	],
 	"flags": [
-		{
-			"key": "AUTONOMY_ENABLED",
-			"label": "自主轮",
-			"summary": "定时任务 / 事件唤醒、没人盯着跑的那一轮；关 = 完全不动。只观察 = 照常判定但只记账、不真的做；开 = 真起轮，卡住 / 等你批 / 出错会提醒你；写文件 / 跑命令 / 派活按全局审批档（完全访问放行，ask 档照问）。默认开。",
-			"group": "autonomy",
-			"scope": "core",
-			"type": "enum",
-			"values": [
-				"true",
-				"false",
-				"observe"
-			],
-			"choices": [
-				{
-					"value": "false",
-					"label": "关"
-				},
-				{
-					"value": "observe",
-					"label": "只观察"
-				},
-				{
-					"value": "true",
-					"label": "开"
-				}
-			],
-			"offValue": "false",
-			"defaultValue": "true",
-			"hot": true,
-			"freq": "常用",
-			"scene": "scene-persona"
-		},
 		{
 			"key": "AGENT_ATTACHMENTS",
 			"label": "附件",
@@ -197,7 +166,7 @@
 		{
 			"key": "AGENT_EDIT_RESEND",
 			"label": "编辑重发",
-			"summary": "自己发过的消息可以改完再重发；关掉就只剩重新发一条。默认开，即时生效。",
+			"summary": "自己发过的最后一条消息可以改完重发。重发仍在同一个会话里：从这条消息之前重新开始，它本身和它后面的回答都不再显示、模型也当作没说过；不新建会话、不切换、不删记录（旧分支留在底层账本里，只是不可见）。只能改最后一条；这一轮还在跑时不能改。关掉就只剩重新发一条。默认开，即时生效。",
 			"group": "chat",
 			"type": "boolean",
 			"values": [
@@ -379,25 +348,6 @@
 			"scene": "scene-memory"
 		},
 		{
-			"key": "MINISTER_DISPATCH_AUTHORITY",
-			"label": "执事派发权",
-			"summary": "执事在自己的领域内可以直派活；关 = 所有活都绕回总管。默认开（2026-11-15 用户口径），改完即时生效。",
-			"group": "autonomy",
-			"type": "boolean",
-			"values": [
-				"true",
-				"false"
-			],
-			"defaultValue": "true",
-			"hot": true,
-			"requires": [
-				"COMPANIONS_ENABLED",
-				"CHANCELLOR_ENABLED"
-			],
-			"freq": "偶尔",
-			"scene": "scene-dispatch"
-		},
-		{
 			"key": "DEVICE_AUTO_DISPATCH",
 			"label": "设备自动派活",
 			"summary": "派活时设备选「自动」就替你挑一台（主机优先）。默认开，即时生效。",
@@ -502,25 +452,46 @@
 			"scene": "scene-persona"
 		},
 		{
-			"key": "CHANCELLOR_ENABLED",
-			"label": "派活（宰相）",
-			"summary": "派活链路的总闸；关掉 = 回到 8 个基础工具，不能把活分出去。默认开，重启服务后生效。",
+			"key": "WORKER_RUNTIME",
+			"label": "派活运行时",
+			"summary": "派活交给哪个本机运行时：只池 = 执行器池（默认）；只宿主 = 宿主内运行时（与宿主同进程，工人崩会带走全部对话）；都开 = 两个都可用，delegate 用 runtime 参数选；关 = 派活工具整体消失（delegate / propose_project 不注册），需要重启服务。改完重启服务后生效。",
 			"group": "autonomy",
 			"scope": "core",
-			"type": "boolean",
+			"type": "enum",
 			"values": [
-				"true",
-				"false"
+				"pool",
+				"host",
+				"both",
+				"off"
 			],
-			"defaultValue": "true",
+			"choices": [
+				{
+					"value": "pool",
+					"label": "只池"
+				},
+				{
+					"value": "host",
+					"label": "只宿主"
+				},
+				{
+					"value": "both",
+					"label": "都开"
+				},
+				{
+					"value": "off",
+					"label": "关"
+				}
+			],
+			"offValue": "off",
+			"defaultValue": "pool",
 			"hot": false,
 			"freq": "常用",
 			"scene": "scene-dispatch"
 		},
 		{
-			"key": "CHANCELLOR_DOMAIN_DISPATCH",
-			"label": "领域派活",
-			"summary": "关（默认）= delegate 不再有 domain 参数，派活一律直派 worker，旧调用带的 domain 也忽略；开 = 恢复领域负责人（分管宰相）路径。代码全保留，回滚就是这一条。工具参数面在服务重开后刷新，派单执行立即生效。",
+			"key": "CHANCELLOR_ENABLED",
+			"label": "派活",
+			"summary": "隐藏的兼容父项：存量的部署 env 与界面覆盖继续生效，插件页改由「派活运行时」展示。默认开，重启服务后生效。",
 			"group": "autonomy",
 			"scope": "core",
 			"type": "boolean",
@@ -528,12 +499,13 @@
 				"true",
 				"false"
 			],
+			"surface": "settings",
 			"requires": [
-				"CHANCELLOR_ENABLED"
+				"WORKER_RUNTIME"
 			],
-			"defaultValue": "false",
-			"hot": true,
-			"freq": "低频",
+			"defaultValue": "true",
+			"hot": false,
+			"freq": "常用",
 			"scene": "scene-dispatch"
 		},
 		{
@@ -637,6 +609,23 @@
 			"defaultValue": "true",
 			"hot": false,
 			"freq": "常用",
+			"scene": "scene-chat"
+		},
+		{
+			"key": "AGENT_ASK_USER_TIMEOUT_S",
+			"label": "提问等待时间",
+			"summary": "模型用 ask_user 问你时最多等多少秒；0 = 一直等；到点它自己往下做。默认 120，即时生效，只影响之后新建的提问。",
+			"group": "chat",
+			"type": "number",
+			"values": [],
+			"defaultValue": "120",
+			"min": 0,
+			"max": 1800,
+			"hot": true,
+			"requires": [
+				"AGENT_ASK_USER"
+			],
+			"freq": "偶尔",
 			"scene": "scene-chat"
 		},
 		{
@@ -793,6 +782,57 @@
 			"hot": true,
 			"requires": [
 				"AGENT_COMPACT_ENABLED"
+			],
+			"freq": "偶尔",
+			"scene": "scene-ui"
+		},
+		{
+			"key": "COMPACTION_ARCHIVE_ENABLED",
+			"label": "压缩摘要归档",
+			"summary": "每次上下文压缩产生的摘要，另存一份到本机归档库（.data/compaction-archive.sqlite，COMPACTION_ARCHIVE_DB_PATH 可改落点），供以后按会话回看；关 = 只停止写入，已有归档不受影响，主对话照跑。默认开，即时生效。",
+			"group": "ui",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"defaultValue": "true",
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-ui"
+		},
+		{
+			"key": "COMPACTION_RECALL_ENABLED",
+			"label": "压缩摘要检索",
+			"summary": "给模型一个只读工具 history_recall：在当前会话已被压缩掉的历史摘要里按关键词找细节（文件路径、报错原文）；查不到会回最近几条。关 = 工具不上架，重启生效。依赖「压缩摘要归档」总闸。默认开。",
+			"group": "ui",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"defaultValue": "true",
+			"hot": false,
+			"requires": [
+				"COMPACTION_ARCHIVE_ENABLED"
+			],
+			"freq": "偶尔",
+			"scene": "scene-ui"
+		},
+		{
+			"key": "CONSTRAINT_LEDGER_ENABLED",
+			"label": "压缩摘要硬约束账本",
+			"summary": "每次压缩后从摘要的「Constraints & Preferences」段抽出端口、路径、禁止项、偏好，按会话单独记账并按 key 去重更新（每会话最多 12 条 active）；关 = 不抽不注入，已有账本保留，主对话照跑。依赖「压缩摘要归档」总闸。默认开，即时生效。",
+			"group": "ui",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"defaultValue": "true",
+			"hot": true,
+			"requires": [
+				"COMPACTION_ARCHIVE_ENABLED"
 			],
 			"freq": "偶尔",
 			"scene": "scene-ui"
@@ -1839,6 +1879,7 @@
 				"AGENT_EDIT_RESEND",
 				"CURRENT_PROJECT",
 				"AGENT_ASK_USER",
+				"AGENT_ASK_USER_TIMEOUT_S",
 				"AGENT_FILE_ATTACHMENTS",
 				"CHAT_PROJECT_LABEL",
 				"AGENT_STEER_DEFAULT",
@@ -1892,10 +1933,8 @@
 			"title": "活怎么派",
 			"desc": "",
 			"keys": [
-				"CHANCELLOR_ENABLED",
-				"CHANCELLOR_DOMAIN_DISPATCH",
+				"WORKER_RUNTIME",
 				"CHANCELLOR_CLI_STREAM_EVENTS",
-				"MINISTER_DISPATCH_AUTHORITY",
 				"DEVICE_AUTO_DISPATCH",
 				"DEVICE_MATRIX_ENABLED",
 				"COMPANION_HOME_ENABLED",
@@ -1915,7 +1954,6 @@
 			"title": "助手什么样",
 			"desc": "",
 			"keys": [
-				"AUTONOMY_ENABLED",
 				"SCHEDULED_TASK_MODEL_RUN",
 				"ROUTINE_SELF_SERVICE",
 				"COMPANIONS_ENABLED",
@@ -1946,7 +1984,10 @@
 				"AGENT_COMPACT_ENABLED",
 				"AGENT_COMPACT_TRIGGER_MODE",
 				"AGENT_COMPACT_TRIGGER_PERCENT",
-				"AGENT_COMPACT_TRIGGER_K"
+				"AGENT_COMPACT_TRIGGER_K",
+				"COMPACTION_ARCHIVE_ENABLED",
+				"COMPACTION_RECALL_ENABLED",
+				"CONSTRAINT_LEDGER_ENABLED"
 			]
 		},
 		{

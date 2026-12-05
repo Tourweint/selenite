@@ -9,7 +9,7 @@ import { POOL_TOOL_NAMES } from "./task-profile.ts";
  * 池工具面的单测：白名单常量 + 路径边界纯函数 + 一条经真实 registry 取出的 beforeTool 用例。
  *
  * 不起 Harness、不连模型、不起真进程：registry 是纯内存结构，`beforeTool` 是纯函数
- * （读 `currentDirs`、看 call），所以"换票后边界跟着换"可以在单测里直接执行钩子验证；
+ * （读 `dirsOf`、看 call），所以"换票后边界跟着换"可以在单测里直接执行钩子验证；
  * 完整工具循环（模型 → 工具 → 回写）仍属探针（接上 pool-main 后真跑一轮）。
  *
  * 路径一律用 path.join / path.resolve 构造，不写死分隔符——Windows 与 POSIX 都要绿。
@@ -129,17 +129,17 @@ test("任务目录往上跳但落回工作目录：放行（两个目录都是�
 	assert.equal(pathBlockReason("write", { path: insideWorkViaTask }, DIRS), undefined);
 });
 
-test("currentDirs 每票现取：换票后旧票目录立刻不再放行（走真实 beforeTool）", () => {
+test("dirsOf 每票现取：换票后旧票目录立刻不再放行（走真实 beforeTool）", () => {
 	// registry 是进程级单例、池跨票串行复用：边界若被闭包成快照，第二票会继续用第一票的
 	// 目录（能写上一票的 worktree）。因此不只断言 getter 语义，而是从 registry 快照里取出
-	// 真的 beforeTool 调——否则"buildPoolRegistry 里提前调一次 currentDirs()"这种回退照样能过。
+	// 真的 beforeTool 调——否则"buildPoolRegistry 里提前调一次 dirsOf()"这种回退照样能过。
 	// 这不需要 Harness / 模型：registry 是纯内存结构，钩子是纯函数（读 getter、看 call）。
 	let dirs: readonly string[] = [TASK_DIR, WORK_DIR];
 	const deps: PoolToolDeps = {
-		currentDirs: () => dirs,
+		dirsOf: () => dirs,
 		bashTimeoutSeconds: 0,
-		submitEscalation: () => ({ ok: true }),
-		emitWork: () => undefined,
+		submitEscalation: (_conversationId, _input) => ({ ok: true }),
+		emitWork: (_conversationId, _step) => undefined,
 	};
 	const beforeTool = beforeToolOf(deps);
 	const read = (target: string): ToolHookCall => ({
@@ -164,14 +164,53 @@ test("currentDirs 每票现取：换票后旧票目录立刻不再放行（走�
 	assert.ok(beforeTool(read("REPORT.md"))?.block, "空闲时路径工具必须全拦");
 });
 
+test("dirsOf 按 conversationId 路由：同一 registry 两个会话各用各的边界", () => {
+	// host 运行时并发多票：registry 只建一次，边界必须由会话号决定，不能取"进程当前票"。
+	// 直接从真实 registry 取 beforeTool 调，假 deps 按会话号返回不同目录（不起 Harness）。
+	const A = path.resolve("pool-test-root", "ticket-a");
+	const B = path.resolve("pool-test-root", "ticket-b");
+	const dirsByConversation = new Map<number, readonly string[]>([
+		[7, [A, WORK_DIR]],
+		[8, [B, WORK_DIR]],
+	]);
+	const deps: PoolToolDeps = {
+		dirsOf: (conversationId) =>
+			conversationId === undefined ? [] : (dirsByConversation.get(conversationId) ?? []),
+		bashTimeoutSeconds: 0,
+		submitEscalation: () => ({ ok: true }),
+		emitWork: () => undefined,
+	};
+	const beforeTool = beforeToolOf(deps);
+	const read = (target: string): ToolHookCall => ({
+		type: "toolCall",
+		id: "call-1",
+		name: "read",
+		arguments: { path: target },
+	});
+
+	assert.equal(beforeTool(read(path.join(A, "a.md")), { conversationId: 7 }), undefined);
+	assert.ok(
+		beforeTool(read(path.join(A, "a.md")), { conversationId: 8 })?.block,
+		"8 号会话不该被放行到 7 号的目录",
+	);
+	assert.equal(beforeTool(read(path.join(B, "b.md")), { conversationId: 8 }), undefined);
+	// 拿不到会话号：交给 dirsOf(undefined)，不猜某个会话的目录
+	assert.ok(beforeTool(read(path.join(A, "a.md")))?.block);
+});
+
 /** 从真实 registry 快照里取出 `beforeTool`（`pool-tools.ts` 里 `hook(ToolTask, …)` 注册的那条）。 */
-function beforeToolOf(deps: PoolToolDeps): (call: ToolHookCall) => { block?: string } | undefined {
+function beforeToolOf(
+	deps: PoolToolDeps,
+): (call: ToolHookCall, api?: { conversationId?: number }) => { block?: string } | undefined {
 	const extension = buildPoolRegistry(deps).snapshot().extension("lifediary-worker-pool");
 	assert.ok(extension, "registry 里缺 lifediary-worker-pool 扩展");
 	const registration = extension.hooks?.find((entry) => entry.task === ToolTask.definition.name);
 	assert.ok(registration, "pi.tool 上缺钩子注册");
 	const handlers = registration.handlers as {
-		beforeTool?: (call: ToolHookCall) => { block?: string } | undefined;
+		beforeTool?: (
+			call: ToolHookCall,
+			api?: { conversationId?: number },
+		) => { block?: string } | undefined;
 	};
 	assert.ok(handlers.beforeTool, "钩子上缺 beforeTool");
 	return handlers.beforeTool;
@@ -194,10 +233,10 @@ test("poolToolCatalog：六件与 POOL_TOOL_NAMES 同序，escalate 描述可读
 test("工作事件：afterTool / afterResponse / write_plan 都走 emitWork", async () => {
 	const emitted: Array<{ type: string; name?: string; detail?: string; steps?: unknown }> = [];
 	const deps: PoolToolDeps = {
-		currentDirs: () => [TASK_DIR, WORK_DIR],
+		dirsOf: () => [TASK_DIR, WORK_DIR],
 		bashTimeoutSeconds: 0,
 		submitEscalation: () => ({ ok: true }),
-		emitWork: (step) => emitted.push(step),
+		emitWork: (_conversationId, step) => emitted.push(step),
 	};
 	const registry = buildPoolRegistry(deps);
 	const extension = registry.snapshot().extension("lifediary-worker-pool");

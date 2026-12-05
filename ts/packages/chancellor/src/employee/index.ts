@@ -1,4 +1,5 @@
 import type {
+  CustomEmployeeSpec,
   EmployeeCapabilities,
   EmployeeKind,
   EmployeeProfile,
@@ -11,6 +12,7 @@ import { assertMcpConfigured } from "../config.ts";
 import { CODEBUDDY_CAPABILITIES, createCodeBuddyEmployee } from "./codebuddy.ts";
 import { CLAUDE_CAPABILITIES, createClaudeEmployee } from "./claude.ts";
 import { CODEX_CAPABILITIES, createCodexEmployee } from "./codex.ts";
+import { createCustomEmployee, CUSTOM_CAPABILITIES } from "./custom.ts";
 import { DOUBAO_CAPABILITIES, createDoubaoEmployee } from "./doubao.ts";
 import { createMcpEmployee, MCP_CAPABILITIES } from "./mcp.ts";
 import { createMercenaryEmployee, MERCENARY_CAPABILITIES } from "./mercenary.ts";
@@ -18,6 +20,7 @@ import { OPENCODE_CAPABILITIES, createOpencodeEmployee } from "./opencode.ts";
 import { createQoderCnEmployee, createQoderIntlEmployee, QODER_CAPABILITIES } from "./qoder.ts";
 import { createPhoneEmployee, PHONE_CAPABILITIES, phoneTransport } from "./phone.ts";
 import { createPoolEmployee, POOL_CAPABILITIES } from "./pool.ts";
+import { createHostEmployee, HOST_CAPABILITIES } from "./host.ts";
 
 export type { EmployeeKind } from "../types.ts";
 
@@ -104,7 +107,12 @@ export function resumeEmployee(
 }
 
 /** 只读能力声明，不连 MCP；doctor 缺配置时也能打印。 */
-export function capabilitiesOf(kind: WorkerKind): EmployeeCapabilities {
+export function capabilitiesOf(
+  kind: WorkerKind,
+  custom?: CustomEmployeeSpec,
+): EmployeeCapabilities {
+  // 2026-12-05 自定义 CLI：命中自定义定义才走通用适配器；未知 id 仍然报错。
+  if (custom && custom.id === kind) return CUSTOM_CAPABILITIES;
   if (kind === "mcp") return MCP_CAPABILITIES;
   if (kind === "phone") return PHONE_CAPABILITIES;
   if (kind === "mercenary") return MERCENARY_CAPABILITIES;
@@ -115,12 +123,14 @@ export function capabilitiesOf(kind: WorkerKind): EmployeeCapabilities {
   if (kind === "opencode") return OPENCODE_CAPABILITIES;
   if (kind === "qoder-intl" || kind === "qoder-cn") return QODER_CAPABILITIES;
   if (kind === "pool") return POOL_CAPABILITIES;
+  if (kind === "host") return HOST_CAPABILITIES;
   throw new Error(`未知雇员：${kind}`);
 }
 
 /** 按配置挑一个 worker 雇员；所有实现产出同一个契约：干完有 REPORT.md。 */
 export function createEmployee(kind: WorkerKind): Employee {
   if (kind === "pool") return createPoolEmployee();
+  if (kind === "host") return createHostEmployee();
   if (kind === "mcp") {
     assertMcpConfigured();
     return createMcpEmployee();
@@ -201,6 +211,15 @@ export {
   type CodexReading,
 } from "./codex.ts";
 export {
+  buildCustomInvocation,
+  createCustomEmployee,
+  CUSTOM_CAPABILITIES,
+  interpretCustomOutput,
+  runCustom,
+  type CustomCall,
+  type CustomInvocation,
+} from "./custom.ts";
+export {
   buildDoubaoInvocation,
   createDoubaoEmployee,
   DOUBAO_CAPABILITIES,
@@ -247,12 +266,16 @@ export {
 } from "./phone.ts";
 export {
   createPoolEmployee,
-  getManagerPoolBridge,
   poolAvailable,
   POOL_CAPABILITIES,
-  setManagerPoolBridge,
   setPoolClient,
   ticketIdOfTask,
-  type ManagerPoolBridge,
   type PoolClient,
 } from "./pool.ts";
+export {
+  createHostEmployee,
+  hostAvailable,
+  HOST_CAPABILITIES,
+  setHostClient,
+  type HostClient,
+} from "./host.ts";

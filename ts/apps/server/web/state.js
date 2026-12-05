@@ -76,6 +76,9 @@ const state = {
   // 「等你回话」按派活人分组后，每个人「还有更早的」展开态：
   // Set of person key（`c:chief` / `p:<partnerId>`），只记会话内存（刷新回默认收起）
   tasksNeedsOlderOpen: new Set(),
+  // 侧栏「任务」各文件夹「查看更多」展开态（2026-12-05）：
+  // Set of folder key（other / chief / partner-<id>），同样只记会话内存，刷新回默认收起
+  chatFoldersMoreOpen: new Set(),
   // 打手手风琴展开态：Set of employee id，只记会话内存
   tasksHitterOpen: new Set(),
   // 「已完结」历史折叠区展开态（2026-11-30）：整区一把开关，刷新回默认收起

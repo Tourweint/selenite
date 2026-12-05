@@ -15,7 +15,7 @@ import { groups, renderGroupRows } from "./groups-base.js";
 import { closeGroupSettingsDrawer } from "./groups-settings.js";
 import { toggleModelMenu } from "./hover-tip.js";
 import { renderRoster } from "./partner-roster.js";
-import { openChiefChat, rosterDomain } from "./partners-status.js";
+import { openChiefChat } from "./partners-status.js";
 import { closeProjectMenu, ensureProjectMenuOpen, placeRailMenu } from "./project-modal.js";
 import { paintCurrentPill } from "./roster-pill.js";
 import { go } from "./route.js";
@@ -192,7 +192,7 @@ function renderRailGroupsCard() {
   menu.append(foot);
 }
 
-/** 执事悬停卡：与展开态花名册同一份行渲染（头像/领域/派发权/在办单全带）。 */
+/** 执事悬停卡：与展开态花名册同一份行渲染（头像/领域/派发权/忙因全带）。 */
 function renderRailPartnersCard() {
   const menu = el.railPartnersMenu;
   if (!menu) return;
@@ -200,7 +200,7 @@ function renderRailPartnersCard() {
   const list = document.createElement("div");
   list.className = "roster";
   menu.append(list);
-  renderRoster(state.partners, rosterDomain.rows, list);
+  renderRoster(state.partners, list);
 }
 
 /** 卡底入口行：与展开态分区底部的 `.sec-foot-link` 同一套皮，可挂多条。 */

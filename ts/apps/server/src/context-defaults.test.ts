@@ -26,7 +26,6 @@ process.env.PROVIDERS_PATH = join(root, "providers.json");
 process.env.DELEGATIONS_DB_PATH = join(root, "delegations.sqlite");
 process.env.AGENT_POLICY_PATH = join(root, "policy.json");
 process.env.ROUTINES_STATE_PATH = join(root, "routines.json");
-process.env.AUTONOMY_STATE_PATH = join(root, "autonomy-state.json");
 process.env.AGENT_SKILLS_STATE_PATH = join(root, "skills-state.json");
 process.env.PARTNER_TOOLS_ENABLED = "true";
 process.env.WORKER_TOOLS_PATH = join(root, "worker-tools.json");

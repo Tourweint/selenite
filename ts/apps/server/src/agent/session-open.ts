@@ -446,14 +446,31 @@ export function chatKindOfInternal(
 	return byInternal[String(internalId)] === "worker" ? "worker" : "chief";
 }
 
-export async function forkForEdit(
+/**
+ * 编辑重发的截断条目（2026-12-02）：用 `edits` 把被编辑消息及其后的所有条目
+ * 从模型上下文里 `omit` 掉；读取侧（回读 / 搜索）同时按同一份 omit 过滤。
+ *
+ * 为什么不用 `head`：内核的 head 语义是"active range 从某条开始到 tail"，只能丢前缀，
+ * 不能"保留前缀、丢掉后缀"。`edits` 可以逐条 omit 任意条目，且账本仍然 append-only
+ * （旧条目留在磁盘上，只是不再进模型上下文与界面）。
+ */
+export const EDIT_CUT_ENTRY_KIND = "lifediary.edit-cut";
+
+/**
+ * 在同一会话里把这条用户消息及其后的内容从 active 视图里切掉（2026-12-02，取代 fork 新会话）。
+ *
+ * 做法：追加一条无 `model` 的标记条目，`edits` 对"这条消息 → 当时的 tail"逐条 `omit`。
+ * 模型上下文由内核 `deriveRange()` 直接按 edits 过滤；界面回读与搜索按同一份 omit 过滤。
+ * 编辑后的文本仍由调用方走 `chatStream` 主链路提交（SSE/用量/记忆全继承）。
+ */
+export async function truncateForEdit(
 	chat: ResolvedChat,
 	messageId: string,
 ): Promise<
-	| { ok: true; chat: ResolvedChat }
+	| { ok: true }
 	| { ok: false; status: 400 | 409; error: string; message: string }
 > {
-	// 会话在跑：与插话同口径（409），不排队——编辑的语义是"替换那一句"，排队会分叉两次
+	// 会话在跑：与插话同口径（409），不排队——编辑的语义是"替换那一句"，排队会切两次
 	if (await conversationIsBusy(chat.conversation)) {
 		return {
 			ok: false,
@@ -478,50 +495,24 @@ export async function forkForEdit(
 		};
 	}
 
-	const harness = await getHarness();
-	const externalId = crypto.randomUUID();
-	const kind = await chatKindOf(chat);
-	const previous = index > 0 ? view.entries[index - 1] : undefined;
-	// 编辑分叉也是"在这个项目下新建的会话"：继承原会话的创建时归属，
-	// 否则项目归档时这条分叉会漏在活跃列表里（2026-11-12 归档模块 §5）。
-	const sourceProjectId =
-		kind === "worker"
-			? (await harness.snapshot(ChatProjects, CTX))?.byInternal?.[String(chat.internalId)]
-			: undefined;
-
-	// 新会话的两张表：对外 uuid ↔ 内部 id、内部 id → 种类。与 openChat 的新建分支同口径，
-	// 写在 fork 的同一个事务里（不会出现"会话建好了但列表里找不到"）。
-	const init = async (tx: Tx, conversationId: number) => {
-		const chats = await tx.doc(Chats);
-		chats.byExternal[externalId] = Number(conversationId);
-		const kinds = await tx.doc(ChatKinds);
-		kinds.byInternal[String(conversationId)] = kind === "worker" ? "worker" : "chief";
-		if (sourceProjectId) {
-			const chatProjects = await tx.doc(ChatProjects);
-			chatProjects.byInternal[String(conversationId)] = sourceProjectId;
-		}
-	};
-
-	const conversation = previous
-		? await chat.conversation.fork(
-				previous.id,
-				{ ownership: { kind: "ownerless" }, init },
-				CTX,
-			)
-		: await harness.createConversation(
-				{
-					ownership: { kind: "ownerless" },
-					// 同模型（含思考档变体）：新会话不是"回到默认模型"，而是"这句话换个说法"
-					agent: { model: (await chat.conversation.agent(CTX)).model },
-					init,
-				},
-				CTX,
-			);
-
-	return {
-		ok: true,
-		chat: { conversation, externalId, internalId: Number(conversation.id) },
-	};
+	// 这条消息及其后的一切（旧回答、旧工具结果）都不再进入模型上下文与回读。
+	// 标记条目自己不带 model，不会成为一条消息；后续 chatStream 的新输入排在它之后，
+	// 不在 omit 名单里。
+	await chat.conversation.submit(
+		{
+			type: "write",
+			entry: {
+				kind: EDIT_CUT_ENTRY_KIND,
+				edits: view.entries.slice(index).map((entry) => ({
+					target: entry.id,
+					action: "omit" as const,
+				})),
+				data: { messageId, at: Date.now() },
+			},
+		},
+		CTX,
+	);
+	return { ok: true };
 }
 
 export { compactModelIgnoredWarned, ensureConversationModel, warnCompactModelIgnored };

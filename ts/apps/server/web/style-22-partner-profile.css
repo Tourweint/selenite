@@ -229,7 +229,7 @@
 .pf-persona-list { display: flex; flex-direction: column; margin-top: 4px; }
 
 /* ── 模块行卡（2026-11-15 改人设页重构）：9 张可编辑模块一行一卡，
-   名字 + 状态摘要 + （挂念子开关）+ 启停开关；能进编辑层的卡 hover 提示可点。 ── */
+   名字 + （挂念子开关）+ 启停开关；能进编辑层的卡 hover 提示可点。 ── */
 .pf-mod-cards { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .pf-mod-card {
   display: flex; align-items: center; gap: 12px;
@@ -241,12 +241,10 @@
 .pf-mod-card.is-clickable:hover { border-color: var(--outline); }
 /* 超链接卡（2026-11-26 技能入口）：anchor 当卡用，去掉链接默认样式 */
 a.pf-mod-card { color: inherit; text-decoration: none; }
-a.pf-mod-card .pf-mod-sum { color: var(--accent); }
 .pf-mod-card .pf-mod-label { flex: 1; min-width: 0; flex-wrap: nowrap; }
-.pf-mod-sum {
-  flex: 1; min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 11.5px; color: var(--text-3); text-align: right;
+/* 名字过长时省略；开关 / 箭头保持最右 */
+.pf-mod-card .pf-mod-name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .pf-mod-card .pf-mod-sub { margin-left: 0; }
 /* 注入内容卡右侧的小箭头（2026-11-15 人设页打磨）：只表示"点得开"，零解释字 */

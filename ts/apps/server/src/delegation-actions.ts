@@ -15,7 +15,7 @@ import { DelegationReceipts, TERMINAL_TICKET_STATUS, requestFingerprint } from "
 import type { DelegationRuntime } from "./delegation.ts";
 import { chancellorWorkRoot, emitDelegation, startDelegation } from "./delegation.ts";
 import { ProjectRef } from "./projects.ts";
-import { ensureTaskConversation, submitTaskReply, taskConversationMirror, taskTicketIdOfConversation } from "./task-conversation.ts";
+import { appendTaskEvent, ensureTaskConversation, submitTaskReply, taskConversationMirror, taskTicketIdOfConversation } from "./task-conversation.ts";
 import { recordWorkSettlement } from "./work-record.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -23,7 +23,7 @@ import { CANCEL_TERMINAL_STATUSES, RETRYABLE_STATUSES } from "./delegation-check
 import type { TicketActionResult } from "./delegation-checks.ts";
 import { readTicketJson } from "./delegation-summary.ts";
 import { findTicket } from "./delegation-mount.ts";
-import { abortPoolTicket, abortTicket, sayWorker } from "./worker-control.ts";
+import { abortWorkerTicket, abortTicket, sayWorker } from "./worker-control.ts";
 import { flagEnabled } from "./flags.ts";
 
 function internalConversationId(
@@ -140,16 +140,19 @@ export function cancelTicketAction(
 		// 外部 CLI），让它停止续行与等待、收完已受理的提交就退。
 		// 没有控制器（已结算 / 旧进程）只记一行，不影响作废本身。
 		// 2026-11-23：native 退役；历史 native 单 / 没有 employee 字段的老单也按池取消，
-		// manager 子进程里建的子单在 supervisor 槽位表里，能收到 /run/:id/abort。
+		// 池里子进程建的子单在 supervisor 槽位表里，能收到 /run/:id/abort。
 		const employeeKind: string | undefined = found.ticket.employee;
 		if (abortTicket(ticketId)) {
 			console.log(`[ticket] 作废终止信号已发 ticket=${ticketId.slice(0, 12)}`);
 		} else if (
 			employeeKind === "pool" ||
 			employeeKind === "native" ||
+			// 2026-12-05 双运行时：host 与池同一个取消回落（各自的 supervisor），
+			// 按 employee 选控制面。
+			employeeKind === "host" ||
 			employeeKind === undefined
 		) {
-			abortPoolTicket(ticketId);
+			abortWorkerTicket(employeeKind, ticketId);
 		} else {
 			console.log(
 				`[ticket] 没有可中止的控制器（可能已结算/旧进程）ticket=${ticketId.slice(0, 12)}`,
@@ -378,7 +381,7 @@ export async function continueTaskReplyAction(
 				body: { ok: false, error: "ticket_canceled", message: "这张单已作废，回话不会送到执行端" },
 			};
 		}
-		// 没有 plan.json 的单没有可续跑的任务：先判掉，别去建专线 / 等模型。
+		// 终态单没有 plan.json 才没有可续跑的任务；非终态仍按旧语义建专线 / 等模型。
 		let hasPlan = false;
 		try {
 			const plan = JSON.parse(
@@ -388,7 +391,7 @@ export async function continueTaskReplyAction(
 		} catch {
 			hasPlan = false;
 		}
-		if (!hasPlan) {
+		if (continueDone && !hasPlan) {
 			return {
 				status: 400,
 				body: {
@@ -438,15 +441,24 @@ export async function continueTaskReplyAction(
 			runtime ?? defaultRetryRuntime(deadLetterStore()),
 		);
 		if (fellBack) {
+			if (continueDone) {
+				return {
+					status: 400,
+					body: {
+						ok: false,
+						error: "continue_rejected",
+						message: "这单没能续跑：原单没有可用的工人会话或任务计划",
+					},
+				};
+			}
+			// 异步收口：回话已记进会话，但执行端没接住——在专线里如实留一句。
+			void appendTaskEvent(ticket.id, {
+				kind: "notice",
+				text: "【系统】这张单已经不在等回答，回话没有送到执行端。",
+			});
 			return {
-				status: 400,
-				body: {
-					ok: false,
-					error: continueDone ? "continue_rejected" : "ticket_not_waiting",
-					message: continueDone
-						? "这单没能续跑：原单没有可用的工人会话或任务计划"
-						: "这单已经不在等回答，回话没有送到执行端",
-				},
+				status: 202,
+				body: { ok: true, ticketId: ticket.id, conversationId: chat.externalId, status: "accepted" },
 			};
 		}
 		console.log(

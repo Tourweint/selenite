@@ -1,12 +1,10 @@
-import type { spawn } from "node:child_process";
 import { flagEnabled } from "./flags.ts";
 import {
-	askPersona,
 	PERSONA_GROUP_ORDER,
-	PERSONA_LIGHT_TIMEOUT_MS,
+	type PersonaAskResult,
 	type PersonaGroup,
 	type PersonaHit,
-} from "./persona-ask.ts";
+} from "./bank-types.ts";
 // 读闸的唯一判据（2026-11-24）。循环 import：memory-bank 也 import 本模块的
 // clearPersonaLightRecall / personaCatalogTrim / personaInjectGatesClosed；两边都只在
 // 函数体内引用（函数声明提升），模块初始化期不取值，ESM 循环安全。
@@ -22,14 +20,16 @@ import { bankReadable } from "./memory-bank.ts";
  *     16 条 / 2000 字预算，分组标题由接线处（lifecycle-injections）拼；
  *   - 库目录 `personaCatalogTrim`：给 memory-bank 的目录缓存做 ≤600 字裁剪。
  *
- * 只读契约（D-甲 / D-丙）不破：唯一入口仍是 ask.py 子进程（经 persona-ask.ts 的
- * askPersona），本模块绝不直接碰 persona.db。
+ * 只读契约（D-甲 / D-丙）不破：唯一入口是当前外接 MCP server 的 `recall`（经 memory-bank
+ * 的槽位路由），本模块绝不直接碰 persona.db，也不自己起进程。
+ *
+ * 2026-12-05：轻召回改为接受注入的 `retrieve` 回调；spawn / env 路径不再出现在这里。
  *
  * 2026-11-24 旧形态退役：轻召回只在**外接库槽位**跑（env 路径已删）；工具面恒为
  * recall / remember，闸门由 memory-bank 的 `bankReadable()` 统一判。
  *
  * 放 server 不放 memory 包：spawn python 是 server 的装配事，依赖方向单向
- * `shared ← memory ← server`，memory 包不 import persona-ask。
+ * `shared ← memory ← server`，memory 包不 import server 的槽位实现。
  *
  * 日志纪律：只记字数 / ok / 组数 / 条数 / 耗时，不记 query 原文与条目正文（硬约束）。
  */
@@ -133,7 +133,7 @@ function hasInformativeMatch(body: string, query: string): boolean {
 
 /**
  * 一条命中渲染成注入行：`- [日期] 正文（组 · 来源）`（方案 §2.2 步骤 7 的示例格式）。
- * fact 组 conf=user 的条目标「用户亲口确认」——mapHit 不透传 conf（persona-ask 的导出
+ * fact 组 conf=user 的条目标「用户亲口确认」——命中映射不透传 conf（bank-types 的导出
  * 形状不动），但这类条目的 why 固定带「用户亲口确认」，用它判别与 conf=user 一一对应。
  * 正文取 text，缺了回落 title（entity / tension 的正文在 title 里）；两者皆空不渲染。
  */
@@ -162,23 +162,13 @@ function renderHitLine(hit: PersonaHit, group: string): string | null {
 export interface PersonaLightRecallOptions {
 	/** 会话 id（必传）：60s 节流按会话记账。 */
 	conversationId: string | number;
-	/** 测试注入口：假 spawn（生产不传）。 */
-	spawnFn?: typeof spawn;
 	/** 测试 / 探针注入 env（生产走 process.env）。 */
 	env?: NodeJS.ProcessEnv;
 	/**
-	 * 外接库模式（2026-11-23）：组名不固定，按扁平 hits 处理；
-	 * 内置 persona 路径不传，保持六组口径。
+	 * 槽位检索回调（2026-12-05）：由接线处注入（生产 = memory-bank 的 bankAskLight），
+	 * 本模块不再拼 spawn 命令、不再认识外部库的进程形态。
 	 */
-	anyGroups?: boolean;
-	/** 多语言入口的启动命令（外接库槽位传；内置 env 路径不传）。 */
-	command?: string[];
-	cwd?: string;
-	/**
-	 * 轻召回自己的超时预算（2026-11-24 两档超时）：缺省 = `PERSONA_LIGHT_TIMEOUT_MS`（8s）。
-	 * 外接库槽位由 memory-bank 的 `timeouts.lightMs` 注入；**永远不传 vector**（轻召回不走向量检索）。
-	 */
-	timeoutMs?: number;
+	retrieve: (text: string, options: { limit?: number }) => Promise<PersonaAskResult>;
 	/** 时间源（测试注入口）。 */
 	now?: () => number;
 }
@@ -212,19 +202,8 @@ export async function personaLightRecall(
 
 	const startedAt = now();
 	const generation = lightGeneration;
-	const task = askPersona(
-		text,
-		{ limit: LIGHT_ASK_LIMIT, anyGroups: options.anyGroups === true },
-		{
-			env,
-			...(options.command ? { command: options.command } : {}),
-			...(options.cwd ? { cwd: options.cwd } : {}),
-			// 两档超时（2026-11-24）：轻召回默认 8s；外接库槽位由调用方传配置里的 lightMs。
-			// 这里刻意不传 vector——每轮注入不走向量检索。
-			timeoutMs: options.timeoutMs ?? PERSONA_LIGHT_TIMEOUT_MS,
-			spawnFn: options.spawnFn,
-		},
-	)
+	const task = options
+		.retrieve(text, { limit: LIGHT_ASK_LIMIT })
 		.then((result) => {
 			const lines = result.ok
 				? result.hits
@@ -245,7 +224,7 @@ export async function personaLightRecall(
 			return lines;
 		})
 		.catch(() => {
-			// askPersona 理论上不抛，兜一层：检索失败也按 60s 记账，别每轮都去撞坏掉的 python。
+			// retrieve 理论上不抛，兜一层：检索失败也按 60s 记账，别每轮都去撞坏掉的外部库。
 			if (generation === lightGeneration) rememberLight(key, now(), []);
 			return [] as string[];
 		})

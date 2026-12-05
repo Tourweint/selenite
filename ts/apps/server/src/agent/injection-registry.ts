@@ -25,6 +25,7 @@ import {
 	verificationIronLawProvider,
 } from "./lifecycle-injections.ts";
 import { memoryRecallProvider, projectIndexProvider } from "./assist.ts";
+import { constraintLedgerProvider } from "./constraint-ledger-provider.ts";
 import { partnerContextInjectionProvider } from "./partner-context.ts";
 
 export const INJECTION_REGISTRY: readonly RegisteredInjection[] = [
@@ -47,6 +48,8 @@ export const INJECTION_REGISTRY: readonly RegisteredInjection[] = [
 	{ source: "lifecycle", provider: skillSlashProvider },
 	{ source: "lifecycle", provider: recoverNoteProvider },
 	{ source: "lifecycle", provider: turnLimitProvider },
+	// 压缩摘要硬约束账本（2026-12-05 P2b）：消息尾部注入；开关关 / 没库 / 空账本时不出现。
+	{ source: "lifecycle", provider: constraintLedgerProvider },
 	// 执事上下文（第 5 处 extra.push）的实际段来自 partner-context，单独挂在下面：
 	// 那里按段（契约 / 目标 / 纪律 / 在办）展开，审计粒度更细；live 路径仍拼成一条消息。
 	// ── assist：负责项目索引 + 记忆召回（任务近况 taskMemoryProvider 已随日记功能线删除 2026-11-26）──

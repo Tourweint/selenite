@@ -49,7 +49,6 @@ export interface SchedulerStatus {
 		max: number | null;
 		active: number;
 		queued: number;
-		domains?: Record<string, number>;
 	};
 	lanes: Array<{
 		lane: string;
@@ -85,10 +84,6 @@ export function buildSchedulerStatus(input: SchedulerStatusInput): SchedulerStat
 			max: Number.isFinite(input.tickets.max) ? input.tickets.max : null,
 			active: input.tickets.active,
 			queued: input.tickets.queued,
-			// 空表不出现这个键：前端 / 人看都是「没有领域占用」，而不是 `domains: {}`。
-			...(input.tickets.domains && Object.keys(input.tickets.domains).length > 0
-				? { domains: { ...input.tickets.domains } }
-				: {}),
 		},
 		lanes: input.lanes.map((lane) => ({
 			lane: lane.lane,

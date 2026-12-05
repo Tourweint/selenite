@@ -6,4 +6,4 @@ export { CHIEF_PARTNER_ID, COMPANIONS_ENABLED, PARTNER_CONTRACT_DECISION_DEFAULT
 export type { GroupMessageRow, GroupResponderKind, GroupRow, ModelChainItemLike, PartnerRow, PartnerSessionLinkRow, PartnerStatus, RoutineDef, RoutineTrigger, RoutineTriggerGates } from "./partner-types.ts";
 export { PartnersStore } from "./partner-store.ts";
 export { chiefSoul, effectivePartnerIdOfSession, ensureChiefPartner, partnersStore, resolvePartnerScope, resolvePersona } from "./partner-rows.ts";
-export { delegationSoulSeed, ministerDispatchAllowed, ministerDispatchMasterEnabled, partnerIdentityForDomain } from "./partner-api.ts";
+export { delegationSoulSeed } from "./partner-api.ts";

@@ -22,6 +22,16 @@ export interface SearchFilter {
 	 */
 	text?: string;
 	/**
+	 * 排序口径（2026-12-05 召回修复）。
+	 *
+	 * - `"recency"`（默认 / 不传）= 现有窗口语义：`ORDER BY created_at DESC LIMIT`，
+	 *   `text` 只是布尔过滤；
+	 * - `"relevance"` = FTS 字面相关候选：按 `bm25()` 排序后取前 N 条，**不受最近窗口截断**。
+	 *   召回层用它单独取「与 query 字面相关的候选」，再与最近窗口两路合并。
+	 *   FTS 不可用 / query 切不出 3-gram / MATCH 抛错时仍回落窗口路径。
+	 */
+	order?: "recency" | "relevance";
+	/**
 	 * 正文子串过滤（2026-11-13 记忆页搜索）。
 	 *
 	 * 与 `text` 的区别：`text` 是 FTS 候选集提示（可能召回词袋噪声），

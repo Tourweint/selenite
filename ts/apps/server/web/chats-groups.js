@@ -41,6 +41,18 @@ function toggleFolder(key) {
 
 /* ── 渲染 ─────────────────────────────────────────────── */
 
+/** 每组默认只露前 3 行，其余收进「查看更多」（2026-12-05，用户拍板）。 */
+const VISIBLE_ROWS = 3;
+
+/** 超出部分的展开态只放会话内存（state.js），刷新回到收起；不写 localStorage。 */
+function moreOpenOf(key) {
+	return state.chatFoldersMoreOpen.has(key);
+}
+
+function moreLabel(restCount, open) {
+	return open ? "收起" : `查看更多（还有 ${restCount} 条）`;
+}
+
 function folderSection(key, name, rows, closed, count) {
 	const wrap = document.createElement("div");
 	wrap.className = "chat-folder";
@@ -71,7 +83,36 @@ function folderSection(key, name, rows, closed, count) {
 	fold.className = "chat-folder-fold";
 	const body = document.createElement("div");
 	body.className = "chat-folder-body";
-	for (const row of rows) body.append(row);
+	for (const row of rows.slice(0, VISIBLE_ROWS)) body.append(row);
+	const rest = rows.slice(VISIBLE_ROWS);
+	if (rest.length > 0) {
+		// 多余行收进隐藏容器，按钮固定落在组底；点一次只切 hidden / aria-expanded / 文案，
+		// 不重渲染整区（文件夹开合仍走上面的 localStorage 逻辑，两套状态互不影响）。
+		const more = document.createElement("div");
+		more.className = "chat-folder-more";
+		more.hidden = !moreOpenOf(key);
+		for (const row of rest) more.append(row);
+
+		const toggle = document.createElement("button");
+		toggle.type = "button";
+		toggle.className = "chat-folder-more-btn";
+		toggle.dataset.folderMore = key;
+		toggle.innerHTML = `${chevSvg("chat-folder-more-caret chev")}<span class="chat-folder-more-label"></span>`;
+		const label = toggle.querySelector(".chat-folder-more-label");
+		const sync = (open) => {
+			more.hidden = !open;
+			toggle.setAttribute("aria-expanded", open ? "true" : "false");
+			label.textContent = moreLabel(rest.length, open);
+		};
+		sync(moreOpenOf(key));
+		toggle.addEventListener("click", () => {
+			const opening = !moreOpenOf(key);
+			if (opening) state.chatFoldersMoreOpen.add(key);
+			else state.chatFoldersMoreOpen.delete(key);
+			sync(opening);
+		});
+		body.append(more, toggle);
+	}
 	fold.append(body);
 	wrap.append(fold);
 	wrap.classList.toggle("is-closed", closed);

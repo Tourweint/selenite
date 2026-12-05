@@ -6,11 +6,9 @@ import { decideResume, parseWorkerReport, readSessionId, taskDirName } from "./d
 import { assertPhoneConfigured } from "./employee/index.ts";
 import { formatStatsLine, mergeToolStats, stepLineOf } from "./employee/steps.ts";
 import type { CliStepEvent, ToolStats } from "./employee/steps.ts";
-import { runManager, type ManagerOutcome } from "./employee/manager.ts";
 import { intake } from "./intake.ts";
-import { ensureManager, listManagers, readManagerMeta } from "./manager/registry.ts";
+import { listManagers } from "./manager/registry.ts";
 import { acquireAdmission, type AdmissionLease } from "./admission.ts";
-import { acquireDomain, type LaneLease } from "./lane.ts";
 import { classifyRunFailure, failureIsRetryable } from "./failure-class.ts";
 import { isPidAlive, releaseStaleLeases } from "./lease.ts";
 import { resolveRequestTasks } from "./plan.ts";
@@ -25,25 +23,18 @@ import {
   renderResultLine,
   sanitizeLine,
 } from "./report.ts";
-import {
-  classifyRun,
-  decideOutcome,
-  enforceChildClosure,
-  runReason,
-  type RunStage,
-} from "./stage.ts";
+import { classifyRun, decideOutcome, runReason } from "./stage.ts";
 import { runScheduledTasks, runSingleTask } from "./scheduler.ts";
 import { readJson, readText, Store, writeJson, type TicketProgress } from "./store.ts";
+import { BUILTIN_EMPLOYEE_KINDS } from "./types.ts";
 import type {
   ChancellorEvent,
   ChancellorOptions,
   ChancellorRequest,
   ChancellorTaskResult,
-  DependencyReport,
+  CustomEmployeeSpec,
   EmployeePermission,
-  EmployeeProfile,
   EventSink,
-  ManagerRunRecord,
   PlannedTask,
   PlannedTaskInfo,
   ProjectRef,
@@ -126,11 +117,14 @@ export async function runChancellor(
     throw new Error("requirement 不能为空（续跑请提供 resumeTicketId + answer）");
   }
   // 2026-11-16 多 CLI：派单可以点名 worker；不点名就按全局 CHANCELLOR_EMPLOYEE。
-  const employee = workerKindOf(req.employee) ?? EMPLOYEE;
+  // 2026-12-05：自定义 CLI 的 id 只要匹配请求里的定义同样放行（只有 custom 命中才放行）。
+  const employee = workerKindOf(req.employee, req.customEmployee) ?? EMPLOYEE;
   // 模型 / 权限按「显式请求 > 该 CLI 的 env 缺省」合并；建单时快照进 ticket.options。
-  const employeeProfile = resolveProfile(employee, req.employeeProfile);
+  const employeeProfile = resolveProfile(employee, req.employeeProfile, req.customEmployee);
   const storedProfile =
-    employeeProfile.model || employeeProfile.permission ? employeeProfile : undefined;
+    employeeProfile.model || employeeProfile.permission || employeeProfile.bin
+      ? employeeProfile
+      : undefined;
   // 配置不全必须在收单前报错；静默退回原生会让人以为活派到手机上了。
   if (employee === "mcp") assertMcpConfigured();
   if (employee === "phone") assertPhoneConfigured();
@@ -164,9 +158,9 @@ export async function runChancellor(
     // 索引和明文都没有：这是该 key 第一次收单。
   }
 
-  // 只有总管明确给了 domain、且没被硬关掉时才走分管；否则完全按 v0.3。
+  // 2026-12-05 C2-2：分管已删除。domain 只作标签落在票上（ticket.options.domain），
+  // 不建领域、不起 manager、不参与路由。
   const domain = typeof req.domain === "string" ? req.domain.trim() : "";
-  const useManager = domain !== "" && req.managers !== false;
   // 项目由总管校验并下发；这里只做形状收敛，不猜路径。
   const project = normalizeProject(req.project);
 
@@ -177,9 +171,11 @@ export async function runChancellor(
       dry,
       maxTasks,
       workRoot,
-      ...(useManager ? { domain } : {}),
+      ...(domain !== "" ? { domain } : {}),
       ...(project ? { project } : {}),
       ...(storedProfile ? { employeeProfile: storedProfile } : {}),
+      // 自定义 CLI 执行器快照（2026-12-05）：整份定义随票落盘，续跑 / 崩溃恢复不读当前配置。
+      ...(req.customEmployee ? { customEmployee: req.customEmployee } : {}),
       // 派给谁（2026-11-30）：只落盘给人看，不参与路由；不传 = 旧 ticket 形状。
       ...(req.worker && typeof req.worker.kind === "string" && req.worker.kind.trim() !== ""
         ? {
@@ -207,7 +203,7 @@ export async function runChancellor(
         ? { isolation: ticketIsolationOf(req.isolation) }
         : {}),
     },
-    useManager ? "manager" : employee,
+    employee,
     idempotencyKey || undefined,
     typeof req.parentTicketId === "string" && req.parentTicketId.trim() !== ""
       ? req.parentTicketId.trim()
@@ -241,16 +237,13 @@ export async function runChancellor(
 
   // 单号必须在第一个 await 之前同步发出：宿主 startDelegation 的 launch 靠同步段拿到
   // ticketId（「立即受理」），否则 delegate 工具会先返回空单号。排队 / 拒绝都是之后的事。
-  emitFor("ticket", {
-    message: useManager ? "收单，交给分管领域" : "收单，开始拆单",
-  });
+  emitFor("ticket", { message: "收单，开始拆单" });
 
   // ticket 准入闸（2026-11-22 M1b）：intake 之后、拆单之前。
   // dry 不派活，也不该占名额；单号已经发出，排队 / 拒绝都能立刻回报宿主。
   let admission: AdmissionLease | null = null;
   if (!dry) {
     admission = await acquireAdmission({
-      domain: useManager ? domain : "",
       priority: req.priority ?? 5,
       ...(signal ? { signal } : {}),
       onWait: (info) =>
@@ -275,30 +268,12 @@ export async function runChancellor(
   }
 
   try {
-  if (useManager) {
-    // 必须 await：直接 return Promise 时 finally 会在 manager 还没跑完就执行，
-    // 准入名额提前放掉，同领域的下一张单会在 manager 进程还活着时挤进来。
-    return await runManagerTicket(
-      ticket,
-      store,
-      requirement,
-      domain,
-      dry,
-      emitFor,
-      signal,
-      employee,
-      employeeProfile,
-      req.managerIdentity,
-      ticket.originConversationId ?? undefined,
-    );
-  }
-
   const ticketDir = store.ticketDir(ticket.id);
 
   /** 一轮 = 拆单 → 执行 → 收口（2026-11-19 起没有验收 / 返工）。 */
   const runRound = async (roundRequirement: string): Promise<TicketResult> => {
     store.setTicketStatus(ticket, "planning");
-    // 2026-11-23 调度简化：不再有拆单器。调用方（总管 / 领域经理）直接给 tasks；
+    // 2026-11-23 调度简化：不再有拆单器。调用方（总管）直接给 tasks；
     // 没给（前端直派 / 手机 / 远端设备）退化成整单一个任务。修复轮不再重拆。
     const resolved = resolveRequestTasks({
       raw: req.tasks,
@@ -447,7 +422,7 @@ export async function runChancellor(
     return { ticketId: ticket.id, status: "failed", line, tasks: [] };
   }
   } finally {
-    // 所有 return（含 manager 分支与 runRound 的 catch）都经过这里，名额不会漏还。
+    // 所有 return（含 runRound 的 catch）都经过这里，名额不会漏还。
     admission?.release();
   }
 }
@@ -651,6 +626,7 @@ function resultFromExistingTicket(store: Store, ticket: Ticket): TicketResult {
   const dir = store.ticketDir(ticket.id);
   const plan = readJson<{
     tasks?: Array<{ title: string; slug: string }>;
+    /** 旧分管单留下的结论行（C2-2 后不再产生）；只用于历史幂等命中时还原汇报。 */
     manager?: { line?: string };
   }>(path.join(dir, "plan.json"));
   const planned = plan?.tasks ?? [];
@@ -884,7 +860,7 @@ async function notifyTicket(entry: RecoveredTicket, onTicket?: TicketCallback): 
   }
 }
 
-/** 顶层 workRoot + 各分管领域自己的 runs 目录。 */
+/** 顶层 workRoot + 旧分管领域自己的 runs 目录（历史单仍要参与崩溃恢复扫描）。 */
 function recoveryRoots(root: string): string[] {
   const roots = [root];
   for (const manager of listManagers(root)) {
@@ -908,7 +884,7 @@ function ticketDirsWithInflight(root: string): string[] {
 }
 
 /**
- * ticket 所在的 workRoot：顶层单就是扫描根；分管单的扫描根是 runs_dir，
+ * ticket 所在的 workRoot：顶层单就是扫描根；旧分管单的扫描根是 runs_dir，
  * 它的 data/ 与 tickets 都在 runs_dir 同级规则下，直接用扫描根即可。
  */
 function rootOf(scanRoot: string): string {
@@ -953,7 +929,8 @@ async function autoResumeTicket(
       await notifyTicket(recoveredEntry(ticket), onTicket);
       return false;
     }
-    const kind = workerKindOf(ticket.employee) ?? EMPLOYEE;
+    const kind =
+      workerKindOf(ticket.employee, ticket.options.customEmployee) ?? EMPLOYEE;
     // 崩溃恢复没有请求参数：沿用建单时的模型 / 权限快照（老单没有就回 env 缺省）。
     const profile = ticket.options.employeeProfile;
     const stored = store.tasksOf(ticket.id);
@@ -1054,7 +1031,8 @@ async function resumeTicket(
   startInflight(ticketDir, ticket.id);
 
 
-  const kind = workerKindOf(ticket.employee) ?? EMPLOYEE;
+  const kind =
+    workerKindOf(ticket.employee, ticket.options.customEmployee) ?? EMPLOYEE;
   // 续跑沿用建单时的模型 / 权限快照；老单没有就回 env 缺省。
   const profile = ticket.options.employeeProfile;
   if (kind === "mcp") assertMcpConfigured();
@@ -1124,16 +1102,20 @@ async function resumeTicket(
   const row = taskRows[blockedIndex]!;
 
   // 分档要在开跑前定：真续接还是重派，必须先算出来，重派时好如实回报（2026-11-08 8f）。
-  const resumeDecision = decideResume(kind, readSessionId(path.join(ticketDir, row.dir)));
+  // 自定义 CLI（2026-12-05）传票面快照：一律重派，不看当前配置。
+  const resumeDecision = decideResume(
+    kind,
+    readSessionId(path.join(ticketDir, row.dir)),
+    ticket.options.customEmployee,
+  );
 
   // 单号必须同步发出（同新单路径）：startDelegation 用「同步段有没有拿到 ticketId」
   // 区分「续跑被拒」与「在排队」；先 await 准入会被误判成续跑被拒，进而改派新单。
   emitFor("ticket", { message: `续跑原单，回答 [${row.dir}] 的问题` });
 
   // ticket 准入（2026-11-22 M1b）：续跑 / 重试也走同一入口，否则重启恢复能绕过所有上限。
-  // 领域沿用原单快照（续跑没有新请求的 domain）；排队中被取消时不占名额。
+  // 排队中被取消时不占名额。
   const admission = await acquireAdmission({
-    domain: ticket.options.domain ?? "",
     priority: req.priority ?? 5,
     ...(signal ? { signal } : {}),
     onWait: (info) =>
@@ -1321,260 +1303,25 @@ function runFromDisk(
   };
 }
 
-function workerKindOf(kind: string | undefined): WorkerKind | null {
+function workerKindOf(
+  kind: string | undefined,
+  custom?: CustomEmployeeSpec,
+): WorkerKind | null {
   // 2026-11-23：native（每票一个裸子进程）退役；历史 ticket.json 里的值映射到 pool，
   // 避免老单恢复时被当前 CHANCELLOR_EMPLOYEE（可能已是外部 CLI）带走。
   if (kind === "native") return "pool";
   // 2026-11-22：池执行器也是宿主可点名的 worker；漏掉这一档会让 req.employee="pool"
   // 静默回落 EMPLOYEE（实测：前端直派任务全跑成 native）。
-  return kind === "pool" ||
-    kind === "mercenary" ||
-    kind === "codebuddy" ||
-    kind === "qoder-intl" ||
-    kind === "qoder-cn" ||
-    kind === "claude-code" ||
-    kind === "codex" ||
-    kind === "opencode" ||
-    kind === "doubao" ||
-    kind === "mcp" ||
-    kind === "phone"
-    ? kind
-    : null;
-}
-
-/**
- * 分管分支：一单只问一个领域，不拆单、不验收——验收由分管宰相自己负责。
- *
- * 它跑在独立进程里，这里只负责起进程、收最后一行、把结论映射成 ticket 状态。
- */
-async function runManagerTicket(
-  ticket: Ticket,
-  store: Store,
-  requirement: string,
-  domain: string,
-  dry: boolean,
-  emitFor: (
-    type: ChancellorEvent["type"],
-    extra?: { seq?: number; slug?: string; message?: string },
-  ) => void,
-  signal: AbortSignal | undefined,
-  /** 分管子单用的 worker 与参数（2026-11-16 多 CLI）；由 manager 子进程的 env 继承。 */
-  employee: WorkerKind,
-  employeeProfile: EmployeeProfile,
-  /** 宿主注入的宰相身份；只透传给子进程，chancellor 不解读（批次D D2）。 */
-  managerIdentity?: { name: string; soul: string },
-  /** 来源宿主对话标识；只透传给子进程，子单据此继承（2026-11-05 跨仓契约）。 */
-  originConversationId?: string,
-): Promise<TicketResult> {
-  // 同领域串行的租约（M1a）：拿到后才允许起 manager；任何出口都释放。
-  let domainLease: LaneLease | null = null;
-  try {
-    if (dry) {
-      const line = `⚠ 这单带的是分管领域「${domain}」，--dry 只能预览直接派工的拆单；去掉 --dry 再跑。`;
-      ticket.stage = "person/blocked";
-      store.setTicketStatus(ticket, "needs_you", "dry 模式下不支持分管宰相");
-      emitFor("finished", { message: line });
-      return { ticketId: ticket.id, status: "needs_you", line, tasks: [] };
-    }
-
-    if (signal?.aborted) {
-      ticket.stage = "aborted";
-      store.setTicketStatus(ticket, "aborted", "已停止");
-      const line = renderAbortedLine(0);
-      emitFor("finished", { message: line });
-      return { ticketId: ticket.id, status: "aborted", line, tasks: [] };
-    }
-
-    // 同领域串行（2026-11-22 M1a）：两个同领域单各起一个 manager 子进程会并发改写
-    // 同一份领域状态；串行化只影响同领域，不同领域照常并行。
-    domainLease = await acquireDomain(domain, {
-      signal,
-      onWait: (info) => emitFor("manager", { message: `同领域排队：${info.running}/${info.cap}` }),
-    });
-    if (!domainLease.granted) {
-      // 等领域时被取消：不占领域、不起 manager，按 aborted 收尾（signal 已是唯一事实）。
-      ticket.stage = "aborted";
-      store.setTicketStatus(ticket, "aborted", "已停止");
-      const line = renderAbortedLine(0);
-      emitFor("finished", { message: line });
-      return { ticketId: ticket.id, status: "aborted", line, tasks: [] };
-    }
-
-    // 只有走到这里才建领域；没有 domain 的调用根本进不来。
-    const manager = ensureManager(store.workRoot, domain);
-    store.setTicketStatus(ticket, "dispatching");
-    emitFor("manager", {
-      message: `领域「${domain}」，进程按需起，会话续用 ${manager.root}`,
-    });
-
-    const outcome = await runManager(
-      {
-        domain,
-        requirement,
-        manager,
-        ...(ticket.options.project ? { project: ticket.options.project } : {}),
-        parentTicketId: ticket.id,
-        employee,
-        employeeProfile,
-        ...(managerIdentity ? { managerIdentity } : {}),
-        ...(originConversationId ? { originConversationId } : {}),
-      },
-      signal,
-    );
-    // 把子进程自己的隔离证据（pid/cwd/db、reused/history）抬到事件流里；
-    // 安静模式仍然只看到最后一行结论。
-    for (const line of outcome.stderrTail.split(/\r?\n/)) {
-      const text = line.trim();
-      if (text.startsWith("[manager]")) emitFor("manager", { message: text });
-    }
-    const conversationId =
-      readManagerMeta(manager.root)?.conversation_id ?? manager.conversation_id;
-    const reuse = parseManagerReuse(outcome.stderrTail);
-
-    const record: ManagerRunRecord = {
-      domain,
-      line: outcome.finalLine,
-      exit_code: outcome.exitCode,
-      timed_out: outcome.timedOut,
-      aborted: outcome.aborted,
-      conversation_id: conversationId,
-      reused: reuse?.reused ?? null,
-      history: reuse?.history ?? null,
-      error: outcome.error,
-    };
-    writeJson(path.join(store.ticketDir(ticket.id), "plan.json"), {
-      ticket: ticket.id,
-      employee: "manager",
-      domain,
-      ok: true,
-      tasks: [],
-      droppedDeps: [],
-      error: null,
-      attempts: [],
-      created_at: new Date().toISOString(),
-      manager: record,
-    });
-
-    let decided = decideManagerResult(outcome, domain, signal?.aborted === true);
-    // 父单完成闸门：子单有 failed/needs_you 时父单不得进 done；没终态的子单沿用 idle。
-    // 分管宰相同步等每个 delegate 返回，正常情况这里永远是 0；这是防「提前收尾」的硬闸。
-    decided = enforceChildClosure(decided, childTickets(manager.runs_dir, ticket.id), ticket.id);
-    ticket.stage = decided.stage;
-    store.setTicketStatus(ticket, decided.status, decided.error);
-    emitFor("finished", { message: decided.line });
-    return {
-      ticketId: ticket.id,
-      status: decided.status,
-      line: decided.line,
-      tasks: [],
-    };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    try {
-      ticket.stage = "failed";
-      store.setTicketStatus(ticket, "failed", message);
-    } catch {
-      /* 记录失败不能覆盖原始错误 */
-    }
-    const line = renderErrorLine(ticket.id, message);
-    emitFor("finished", { message: line });
-    return { ticketId: ticket.id, status: "failed", line, tasks: [] };
-  } finally {
-    // 领域租约在 catch 之后释放：失败路径也要让同领域的下一单进来。
-    domainLease?.release();
+  // 2026-12-05：host 运行时也是宿主可点名的 worker（CHANCELLOR_EMPLOYEE=host）。
+  if (
+    kind !== undefined &&
+    (BUILTIN_EMPLOYEE_KINDS as readonly string[]).includes(kind)
+  ) {
+    return kind;
   }
-}
-
-/** 读父单名下所有子单；存储坏了返回空，不把父单一起判失败。 */
-function childTickets(runsDir: string, parentTicketId: string): Ticket[] {
-  let store: Store | null = null;
-  try {
-    store = new Store(runsDir);
-    return store.childrenOf(parentTicketId);
-  } catch {
-    // 子单存储坏了不能把父单也判失败；父单继续按自己的结论走。
-    return [];
-  } finally {
-    // 必须关：这个库落在 managers/<domain>/data/ 里。不关会一直占着目录句柄，
-    // 宿主 archiveManager 在 Windows 上改名该领域目录就会 EPERM（批次D D2 归档）。
-    store?.close();
-  }
-}
-
-/** 从 manager 子进程的 `[manager] conversation=… reused=… history=…` 日志里取续用证据。 */
-function parseManagerReuse(
-  stderrTail: string,
-): { reused: boolean; history: number } | null {
-  const match = /conversation=\d+\s+reused=(true|false)\s+history=(\d+)/.exec(stderrTail);
-  if (!match) return null;
-  return { reused: match[1] === "true", history: Number(match[2]) };
-}
-
-/** 分管宰相结论只能以 done/blocked/failed 开头；认不出来就不算 done。 */
-function decideManagerResult(
-  outcome: ManagerOutcome,
-  domain: string,
-  abortedBySignal: boolean,
-): { status: TicketOutcomeStatus; stage: TicketStage; line: string; error: string | null } {
-  if (abortedBySignal || outcome.aborted) {
-    return {
-      status: "aborted",
-      stage: "aborted",
-      line: renderAbortedLine(0),
-      error: "已停止",
-    };
-  }
-  if (outcome.timedOut) {
-    return {
-      status: "needs_you",
-      stage: "person/blocked",
-      line: `⚠ 分管宰相（${domain}）超时，没给结论。`,
-      error: outcome.error ?? "分管宰相超时",
-    };
-  }
-  if (!outcome.processOk || outcome.finalLine === null) {
-    const reason =
-      outcome.error ?? `退出码 ${outcome.exitCode === null ? "null" : outcome.exitCode}`;
-    return {
-      status: "failed",
-      stage: "failed",
-      line: `✗ 分管宰相（${domain}）异常退出：${sanitizeLine(reason, 120)}。`,
-      error: reason,
-    };
-  }
-
-  const match = /^(done|blocked|failed)\s*[:：]\s*(.*)$/i.exec(outcome.finalLine.trim());
-  if (!match) {
-    return {
-      status: "needs_you",
-      stage: "person/blocked",
-      line: `⚠ 分管宰相（${domain}）没按格式收尾：${sanitizeLine(outcome.finalLine, 120)}`,
-      error: "分管宰相结论前缀无法识别",
-    };
-  }
-  const prefix = (match[1] ?? "").toLowerCase();
-  if (prefix === "done") {
-    return {
-      status: "done",
-      stage: "done",
-      line: sanitizeLine(outcome.finalLine, 200),
-      error: null,
-    };
-  }
-  if (prefix === "failed") {
-    return {
-      status: "failed",
-      stage: "failed",
-      line: sanitizeLine(outcome.finalLine, 200),
-      error: "分管宰相结论：failed",
-    };
-  }
-  return {
-    status: "needs_you",
-    stage: "person/blocked",
-    line: sanitizeLine(outcome.finalLine, 200),
-    error: "分管宰相结论：blocked",
-  };
+  // 2026-12-05 自定义 CLI：只有请求里带了同 id 的定义才放行；其余未知 id 仍回落。
+  if (kind !== undefined && custom && custom.id === kind) return kind;
+  return null;
 }
 
 function clamp(value: number, min: number, max: number): number {

@@ -102,6 +102,9 @@ export const INJECTION_ORDER = {
 	// 一生记忆库轻召回（2026-11-22 记忆外挂源批）：大库命中行做第二级，紧跟小库
 	// memory_recall 之后（先最近与偏好，再一生库的旧事），独立预算不与 memory 抢。
 	persona_recall_light: 105,
+	// 压缩摘要硬约束账本（2026-12-05 P2b）：紧跟轻召回之后、技能斜杠之前；
+	// 只在请求尾部 user 块里出现（随压缩变化，不能进 system 固定前缀）。
+	hard_constraint_ledger: 106,
 	skill_slash: 110,
 	recover_note: 120,
 	turn_limit_approaching: 125,

@@ -22,7 +22,7 @@
 import { paintAvatar } from "./avatar.js";
 import { el } from "./dom.js";
 // 目标模式（2026-11-25）：当前目标弹层里的状态行与动作按钮；服务端 GOAL_MODE 关着时整段不出
-import { goalActionFor, goalStatusShort, goalStatusText, postGoalAction } from "./goal-status.js";
+import { goalActionFor, goalStatusText, postGoalAction } from "./goal-status.js";
 import { chevSvg } from "./icons.js";
 import { attr, esc } from "./markdown.js";
 import { request } from "./net.js";
@@ -1237,20 +1237,6 @@ async function pfOpenProjectEditor(partnerId, partner, onChanged, host) {
   });
 }
 
-/**
- * 负责项目摘要（2026-11-15 多挂载）：uuid 数组 → 项目名清单。≤2 个连着写，
- * 更多给「首个 等 N 个」——卡片摘要一行放不下整列。已移除的项目给占位词。
- */
-function pfProjectNamesOf(partner, projects) {
-  const mounted = Array.isArray(partner.projectIds) ? partner.projectIds : [];
-  if (mounted.length === 0) return "";
-  const pool = Array.isArray(projects) ? projects : [];
-  const names = mounted.map(
-    (id) => pool.find((project) => project?.id === id)?.name ?? "已移除的项目",
-  );
-  return names.length <= 2 ? names.join("、") : `${names[0]} 等 ${names.length} 个`;
-}
-
 /** 备选模型弹层（原能力卡的备选链折叠搬进来；编辑器 mountChainEditor 原样复用）。 */
 function pfOpenChainModal(partnerId, detail, onChanged, host) {
   pfOpenInto(host, 
@@ -1769,45 +1755,6 @@ async function pfOpenSkillsModal(partnerId, onChanged) {
   render(modalBody);
 }
 
-/** 卡片摘要的异步计数（例行 / 整理记忆 / 技能 / 项目名）：先画"读取中…"，回来就地改字。 */
-async function pfPrefetchCardSummaries(partnerId, partner, apply) {
-  const [routinesRes, remindersRes, skills, projectsRes, nightly, globalSkills] = await Promise.all([
-    request(`/api/v1/routines?partnerId=${encodeURIComponent(partnerId)}`, { cache: "no-store" })
-      .then((r) => r.json())
-      .catch(() => null),
-    request("/api/v1/agent/reminders?includePaused=1", { cache: "no-store" })
-      .then((r) => r.json())
-      .catch(() => null),
-    csLoadProfileSkills(partnerId).catch(() => null),
-    request("/api/v1/projects?includeArchived=1", { cache: "no-store" })
-      .then((r) => r.json())
-      .catch(() => null),
-    pfLoadMemoryNightly(),
-    pfLoadGlobalSkills(partnerId),
-  ]);
-  const routineCount = Array.isArray(routinesRes?.routines) ? routinesRes.routines.length : null;
-  const reminderCount = Array.isArray(remindersRes?.reminders)
-    ? remindersRes.reminders.filter((reminder) => {
-        if (reminder.status === "terminal") return false;
-        if (partnerId === "chief") return !reminder.partnerId || reminder.partnerId === "chief";
-        return reminder.partnerId === partnerId;
-      }).length
-    : 0;
-  apply({
-    routineCount: routineCount === null ? null : routineCount + reminderCount,
-    memorySummary: pfMemorySummaryOf(nightly, partnerId),
-    skillCount: Array.isArray(skills) ? skills.length : null,
-    globalSkillTotal: Array.isArray(globalSkills) ? globalSkills.length : null,
-    globalSkillEnabled: Array.isArray(globalSkills)
-      ? globalSkills.filter((skill) => skill?.enabled === true).length
-      : null,
-    globalSkillOverride: Array.isArray(globalSkills)
-      ? globalSkills.filter((skill) => skill?.partnerOverride === true).length
-      : null,
-    projectName: pfProjectNamesOf(partner, projectsRes?.projects),
-  });
-}
-
 /* ── ①·五 人格模块 · 活状态（2026-11-15 批2）──────────────────
  *
  * 三行活模块的展示与手改：印象（温度 + 全部条目）、心情（状态 + 原因 + 近况）、
@@ -1826,7 +1773,7 @@ function pfShortTime(iso) {
   return `${date.getMonth() + 1}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/** 静态模块卡的状态摘要（口吻 / 里子 / 处境）：已填几项，没有就"没填"。 */
+/** 静态模块（口吻 / 里子 / 处境）有没有内容：草稿影响分类的 hasContent 用。 */
 function pfStaticSummary(key, contents) {
   const data = contents?.[key] ?? {};
   let filled = 0;
@@ -1841,35 +1788,6 @@ function pfStaticSummary(key, contents) {
     }
   }
   return filled ? `已填 ${filled} 项` : "没填";
-}
-
-function pfLivingSummary(kind, living) {
-  if (!living) return "—";
-  if (kind === "impression") {
-    return `${living.ownerTier} · ${living.impressions.length} 条`;
-  }
-  if (kind === "mood") {
-    const reason = living.mood.reason ? ` · ${living.mood.reason}` : "";
-    const at = pfShortTime(living.mood.updatedAt);
-    return `${living.mood.mood}${reason}${at ? ` · ${at}` : ""}`;
-  }
-  if (kind === "heart") {
-    const preview = living.diary.latestText ? ` · ${living.diary.latestText}` : "";
-    return `日记 ${living.diary.count} 条${preview}`;
-  }
-  return "—";
-}
-
-/** 批3 三行的状态摘要（学习 / 主动性 / 人设库）。 */
-function pfModuleStatus(module, persona) {
-  if (module.learning) return `${persona.voice?.ruleCount ?? 0} 条表达习惯`;
-  // 主动性只做追问（2026-11-15 打磨二轮：挂念已拆成独立卡，这里不再报挂念状态）
-  if (module.proactive) return "回话末尾可追问";
-  if (module.profiles) {
-    const count = persona.profiles?.items?.length ?? 0;
-    return `${count}/${persona.profiles?.limit ?? 5} 份`;
-  }
-  return "";
 }
 
 const PF_PRESET_NAMES = { work: "岗位", companion: "陪伴", allrounder: "全才", apprentice: "学徒", custom: "自定义" };
@@ -2435,16 +2353,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   const memoryRecallLock = flagLockOf("PARTNER_MEMORY_RECALL");
   const memoryLock = flagLockOf("MEMORY_ENABLED");
   const projectionLock = flagLockOf("TOOL_PROJECTION");
-  // 卡片摘要的异步计数（例行 / 整理记忆 / 技能 / 项目名）：回来就重画一次
-  const counts = {
-    routineCount: null,
-    memorySummary: "",
-    skillCount: null,
-    globalSkillTotal: null,
-    globalSkillEnabled: null,
-    globalSkillOverride: null,
-    projectName: "",
-  };
 
   const setHint = (text, isError = false) => {
     hint.textContent = text || "";
@@ -2456,23 +2364,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
      discipline/workHistory/currentWork 是纯注入开关（点卡 = 切开关）；纪律卡另外带编辑层。
      row 卡：开关挂在 partner 行字段（PATCH）；plain 卡：无开关，点开即用。 */
   const mod = (id) => PF_PERSONA_MODULES.find((item) => item.id === id);
-
-  const moduleSummary = (module) => {
-    if (!persona) return "—";
-    if (module.editable) return pfStaticSummary(module.editable, persona.contents);
-    if (module.living) return pfLivingSummary(module.living, persona.living);
-    if (module.id === "contract") {
-      if (!("contract" in detail)) return "未启用";
-      return String(detail.contract ?? "").length > 0 ? `${String(detail.contract ?? "").length} 字` : "没写";
-    }
-    if (module.id === "goal") {
-      const goal = String(detail.currentGoal ?? "").trim();
-      const text = goal ? [...goal].slice(0, 14).join("") + (goal.length > 14 ? "…" : "") : "没设";
-      // 目标模式（2026-11-25）：开关关着时详情不带 goal，摘要与之前一字不差
-      return detail.goal ? `${text} · ${goalStatusShort(detail.goal)}` : text;
-    }
-    return pfModuleStatus(module, persona);
-  };
 
   const moduleCard = (module) => {
     const on = persona ? persona.modules?.[module.id] === true : null;
@@ -2504,11 +2395,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       : module.tip;
     name.textContent = module.name;
     label.append(name);
-    const sum = document.createElement("span");
-    sum.className = "pf-mod-sum";
-    const baseSummary = moduleSummary(module);
-    sum.textContent = lock ? `${baseSummary === "—" ? "" : `${baseSummary} · `}关（${flagNameOf(lock)}关闭）` : baseSummary;
-    label.append(sum);
     if (persona) {
       const toggle = document.createElement("button");
       toggle.type = "button";
@@ -2550,10 +2436,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       : def.tip;
     name.textContent = def.name;
     label.append(name);
-    const sum = document.createElement("span");
-    sum.className = "pf-mod-sum";
-    sum.textContent = lock ? `关（${flagNameOf(lock)}关闭）` : def.summary();
-    label.append(sum);
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "switch";
@@ -2580,10 +2462,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     name.dataset.tip = def.tip;
     name.textContent = def.name;
     label.append(name);
-    const sum = document.createElement("span");
-    sum.className = "pf-mod-sum";
-    sum.textContent = def.summary();
-    label.append(sum);
     card.append(label);
     return card;
   };
@@ -2603,10 +2481,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     const name = document.createElement("span");
     name.className = "pf-mod-name";
     name.textContent = "技能";
-    const sum = document.createElement("span");
-    sum.className = "pf-mod-sum";
-    sum.textContent = "去「注入 → 技能」按人调 →";
-    label.append(name, sum);
+    label.append(name);
     const chev = document.createElement("span");
     chev.className = "pf-mod-chev";
     chev.setAttribute("aria-hidden", "true");
@@ -2631,7 +2506,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       id: "projection",
       name: "结果整理",
       tip: "他汇报干活结果时，把工具的原始输出整理成人能读的文件卡 / 改动摘要。子开关，只管他一个：关了就他自己回原始结果；总闸在 设置 → 插件（TOOL_PROJECTION）。",
-      summary: () => (partner.toolProjection === 0 ? "关（只他一个回原始结果）" : "开"),
       checked: () => partner.toolProjection !== 0,
     },
     // 日记执事卡已随日记功能线退役（2026-11-26）。
@@ -2648,20 +2522,17 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       tip: "宿主给了一份默认行为纪律；验证铁律、裁决口径、干活期间的安静、提问纪律等七节在弹层里逐节改，每节单独保存。主人数据红线固定注入，不可覆盖。点开编辑或看默认原文。",
       switchKind: "module",
       switchKey: "discipline",
-      summary: () => (persona ? (persona.modules?.discipline === true ? "开 · 七节" : "关") : ""),
       checked: () => persona?.modules?.discipline === true,
     },
     {
       id: "currentWork",
       name: "在办状态",
       tip: "在办的单、最近一单结果——现查任务记录现拼，固定注入；没活干时整段不出现。点开看现在实际注入的原文。",
-      summary: () => "",
     },
     {
       id: "workHistory",
       name: "履历摘要",
       tip: "近 10 单完成 / 失败 / 中止的条数——从干活记录现查现拼，固定注入；没干过活时整段不出现。点开看现在实际注入的原文。",
-      summary: () => "",
     },
   ];
 
@@ -2671,7 +2542,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     id: "greeting",
     name: "开场问候",
     tip: "新建执事后第一次打开专线时生成一次，跑在隐藏会话里，不属于每轮注入。首条请求是冷前缀（没有缓存可命中），第一次打开会等它写完；只跑这一次。点开看那次请求的系统提示词、消息与用量入口。",
-    summary: () => "第一次打开专线时",
   };
 
   // 按相关度召回（2026-11-15 打磨二轮）：记忆四类 + 挂载项目的记忆。先打分再决定进不进，
@@ -2683,7 +2553,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       tip: "经历 / 事实 / 偏好 / 人和物，加上挂载项目的记忆——每轮按你这句话打分，够相关的才浮出。这是子开关：关了这一位不再自动带（还能用 recall 主动查）；总闸在 设置 → 插件（PARTNER_MEMORY_RECALL）。",
       switchKind: "persona",
       switchKey: "memoryRecallEnabled",
-      summary: () => (persona ? (persona.switches?.memoryRecallEnabled === false ? "关" : "开") : ""),
       checked: () => persona?.switches?.memoryRecallEnabled !== false,
     },
   ];
@@ -2701,10 +2570,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     name.dataset.tip = def.tip;
     name.textContent = def.name;
     label.append(name);
-    const sum = document.createElement("span");
-    sum.className = "pf-mod-sum";
-    sum.textContent = def.summary();
-    label.append(sum);
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "switch";
@@ -2733,10 +2598,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       : def.tip;
     name.textContent = def.name;
     label.append(name);
-    const sum = document.createElement("span");
-    sum.className = "pf-mod-sum";
-    sum.textContent = lock ? `关（${flagNameOf(lock)}关闭）` : def.summary();
-    label.append(sum);
     if (def.switchKey && persona) {
       const toggle = document.createElement("button");
       toggle.type = "button";
@@ -2770,25 +2631,16 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       id: "project",
       name: "负责项目",
       tip: "只管记忆，不限定他能改哪些目录：挂上项目 = ①每轮固定收到一行「你负责的项目：…」（100% 注入）；②这些项目的记忆进召回池，按你这轮的话打分。所有已登记的工作区 / 项目本来就都能读写（文件边界是登记根并集），挂不挂都一样；派出去的 worker 才按单子绑定的项目限定在单个项目里。总闸是部署配置 PARTNER_PROJECT_MEMORY，不在插件页（缺省开）。",
-      summary: () =>
-        (Array.isArray(partner.projectIds) && partner.projectIds.length
-          ? counts.projectName || "挂着"
-          : "没挂"),
     },
     chain: {
       id: "chain",
       name: "备选模型",
       tip: "主模型不可用时按序降级。",
-      summary: () => `${Array.isArray(detail.modelChain) ? detail.modelChain.length : 0} 条`,
     },
     routines: {
       id: "routines",
       name: "定时任务",
       tip: "到点让 TA 自己跑一轮的活：内容、时间、暂停都能改。每晚「整理记忆」也在他名下，但它单独调度，不在这张任务列表里。",
-      summary: () =>
-        counts.routineCount == null
-          ? "读取中…"
-          : `${counts.routineCount} 条 · ${counts.memorySummary || "整理记忆…"}`,
     },
   };
 
@@ -2847,16 +2699,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       "把你写的偏好（称呼、输入习惯、说话禁忌）每轮当固定背景带给他。关掉只是这一位不读，别的内容不受影响；正文在 设置 → 注入 → 偏好 改。";
     name.textContent = "偏好";
     label.append(name);
-    const sum = document.createElement("span");
-    sum.className = "pf-mod-sum";
-    sum.textContent = !prefState.enabled
-      ? "总闸关着"
-      : prefState.busy
-        ? "保存中…"
-        : prefState.read === true
-          ? "开 · 固定注入"
-          : "关";
-    label.append(sum);
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "switch";
@@ -3638,10 +3480,8 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     if (key === "routines") {
       // 每晚整理要先拉一次状态才画得出来；先给一行占位，别让右栏空着。
       paneBody.innerHTML = emptyLine("读取中…");
-      // 列表每次重画都会回一次计数；这里只记数，不能再 paint（会重挂 → 再回报，成死循环）。
-      void pfOpenRoutinesModal(partnerId, (next) => {
-        Object.assign(counts, next);
-      }, paneBody);
+      // 摘要已撤，计数回调只为满足既有签名；不重画，避免重挂成循环。
+      void pfOpenRoutinesModal(partnerId, () => {}, paneBody);
       return;
     }
     if (key === "greeting") pfOpenGreetingRecord(partnerId, paneBody);
@@ -3774,7 +3614,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
         id: "nudge",
         name: "挂念",
         tip: "他会自己想起你提过的事：在你忙完一轮、或者周盘点时，挑一条今天相关的，用他的名字提醒你一句。一天最多一条，默认关。要先有「主动性」才跑得起来。",
-        summary: () => (persona ? (persona.switches?.nudgeEnabled ? "开 · 一天最多一条" : "关") : ""),
         checked: () => persona?.switches?.nudgeEnabled === true,
       }),
     );
@@ -4064,10 +3903,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       } else if (id === "chain") {
         pfOpenChainModal(partnerId, detail, () => paint());
       } else if (id === "routines") {
-        void pfOpenRoutinesModal(partnerId, (next) => {
-          Object.assign(counts, next);
-          paint();
-        });
+        void pfOpenRoutinesModal(partnerId, () => {});
       }
       return;
     }
@@ -4230,12 +4066,8 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     openModuleCard(module);
   });
 
-  // 先画一遍岗位动作卡与能力卡（不等 persona）+ 拉异步计数
+  // 先画一遍岗位动作卡与能力卡（不等 persona）
   paint();
-  void pfPrefetchCardSummaries(partnerId, partner, (next) => {
-    Object.assign(counts, next);
-    paint();
-  });
 
   try {
     const response = await request(`/api/v1/partners/${encodeURIComponent(partnerId)}/persona`, {
@@ -4487,14 +4319,13 @@ async function pfWireTools(root, partnerId) {
   if (!section || !cards) return;
 
   // 2026-11-26：工具也改成超链接——编辑统一在「注入 → 工具」按人三态里做，
-  // 这里只留只读摘要（已开 x / y）+ 直达入口；点它带着这个人过去。
+  // 这里只留直达入口；拉一次工具视图只为判断总开关，关着整段隐藏。
   const card = document.createElement("a");
   card.className = "pf-mod-card is-clickable pf-mod-link";
   card.dataset.pfPane = "tools";
   card.href = "#/settings/tools";
   card.innerHTML = `<div class="pf-mod-label">
     <span class="pf-mod-name" data-tip="去「注入 → 工具」按人调：常驻 / 按需 / 关">工具</span>
-    <span class="pf-mod-sum" id="pf-tools-sum">读取中…</span>
   </div>`;
   const chev = document.createElement("span");
   chev.className = "pf-mod-chev";
@@ -4503,18 +4334,14 @@ async function pfWireTools(root, partnerId) {
   card.append(chev);
   cards.replaceChildren(card);
 
-  const sum = card.querySelector("#pf-tools-sum");
-  const paint = (view, errorText) => {
-    if (errorText) {
-      sum.classList.add("is-error");
-      sum.textContent = errorText;
-      return;
+  // 带上这个人：注入 → 工具 页读到后直接选到他（一次性，读完即删）。
+  card.addEventListener("click", () => {
+    try {
+      sessionStorage.setItem("lifediary.toolPerson", partnerId);
+    } catch {
+      // 隐私模式 / 存储满：退回「全局池」，链接本身照常跳
     }
-    sum.classList.remove("is-error");
-    const tools = Array.isArray(view.tools) ? view.tools : [];
-    const on = tools.filter((tool) => tool.enabled === true).length;
-    sum.textContent = `已开 ${on} / ${tools.length}`;
-  };
+  });
 
   try {
     const view = await pfFetchTools(partnerId);
@@ -4524,22 +4351,10 @@ async function pfWireTools(root, partnerId) {
       return;
     }
     section.hidden = false;
-    paint(view);
-  } catch (error) {
-    if (error.message === "forbidden" || pfRouteId() !== partnerId) return;
-    paint(null, `读不到工具目录：${error.message}`);
+    root.dispatchEvent(new CustomEvent("pf-cards"));
+  } catch {
+    // 读不到工具目录就保持可见：链接本身照常能用，不再额外报错。
   }
-
-  // 带上这个人：注入 → 工具 页读到后直接选到他（一次性，读完即删）。
-  root.dispatchEvent(new CustomEvent("pf-cards"));
-
-  card.addEventListener("click", () => {
-    try {
-      sessionStorage.setItem("lifediary.toolPerson", partnerId);
-    } catch {
-      // 隐私模式 / 存储满：退回「全局池」，链接本身照常跳
-    }
-  });
 }
 
 /* ── 页面装配 ─────────────────────────────────────────────── */

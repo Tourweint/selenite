@@ -1,8 +1,8 @@
 /**
  * 壁纸（2026-11-14 外观页扩展）
  *
- * 设置 → 外观 → 壁纸：一张图铺在主区那张纸上，配「可见度 / 模糊」两条滑杆。
- * 样式在 style-23-appearance.css，按 [data-wallpaper="paper|custom"] 生效；本模块负责三件事：
+ * 设置 → 外观 → 壁纸：一张图按窗口铺，主区裁切显示，配「可见度 / 模糊」两条滑杆。
+ * 样式在 style-23-appearance.css，按 [data-wallpaper="paper|grid|cloud|custom"] 生效；本模块负责三件事：
  *   1. 启动时把 localStorage 的选择写到 <html>（index.html 内联脚本已先写过一遍，防首帧闪）；
  *   2. 在「外观」页「对话外观」那一节里渲染壁纸子块（五格 + 两条滑杆）——
  *      2026-11-25 起不再自己建 <section>、也不再自己找位置插，渲染进 settings-router.js 留的槽位；
@@ -12,8 +12,9 @@
  * 只有图和 mime 在服务端；「用哪张 / 可见度 / 模糊」是这台设备的外观偏好，
  * 跟主题、强调色一样走 localStorage。
  *
- * 一条边界：壁纸只铺主区（.main 那张纸）的底，不动侧栏和标题栏，
- * 气泡/卡片/composer 保持不透明 —— 让"纸"换材质，不让界面变成一层蒙版。
+ * 一条边界：壁纸按视口固定、只由主区（.main）裁切显示，不动侧栏和标题栏；
+ * 自定义照片不随侧栏缩放。有壁纸时气泡底抬到 84% 纸色保证可读，卡片/composer
+ * 仍不透明。让"纸"换材质，不让界面变成一层蒙版。
  */
 
 import { authHeaders } from "./net.js";
@@ -105,32 +106,16 @@ function hasImage(state) {
   return Boolean(state.etag);
 }
 
-const KEY_ASPECT = "lifediary.wallAspect";
-
-/** 主区的宽高比：裁剪框按它走，存下来的图就是"正好铺满、不再二次裁"的比例。
- *  必须在**对话页**那个 .main 上量：切到外观页时 #view-chat 是 hidden（0×0），
- *  而设置页那个 .main 是整窗宽（1280×920），两者比例差很多（1.14 vs 1.39）；
- *  用设置页量出来的比例去裁，图铺回对话页还要再裁一次。
- *  所以：聊天页能看见就现量并记下来，看不见就用上次记的（每次启动默认停在聊天页，必有一次）。 */
-function mainAspect() {
-  const chat = document.getElementById("view-chat");
-  if (chat && chat.clientWidth > 0 && chat.clientHeight > 0) {
-    const ratio = chat.clientWidth / chat.clientHeight;
-    try {
-      localStorage.setItem(KEY_ASPECT, ratio.toFixed(4));
-    } catch {
-      /* 存不进去就现量，不影响这次裁剪 */
-    }
-    return ratio;
-  }
-  const cached = Number(localStorage.getItem(KEY_ASPECT));
-  if (Number.isFinite(cached) && cached > 0.4 && cached < 5) return cached;
-  for (const el of document.querySelectorAll(".main")) {
-    const w = el.clientWidth;
-    const h = el.clientHeight;
-    if (w > 0 && h > 0) return w / h;
-  }
-  return 16 / 9;
+/** 取景框比例 = 窗口比例。自定义照片按视口固定铺（style-23 的
+ *  background-attachment: fixed），主区只负责从窗口里裁一块，所以图裁成窗口
+ *  比例才会"铺满、不再二次裁"。设置页没有侧栏，看到的就是整张；主页面侧栏
+ *  会盖住左边一条，收起时再露出来。
+ *  （2026-12-02 前量的是对话页主区比例：侧栏开合 / 进设置页都会再 cover 一次，
+ *   照片会缩放 15–22%。） */
+function windowAspect() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  return w > 0 && h > 0 ? w / h : 16 / 9;
 }
 
 /**
@@ -138,14 +123,14 @@ function mainAspect() {
  * 不引入第三方库——一张图、一个框、一次 drawImage 就够了。
  * 取消（或 Esc / 点遮罩）返回 null。
  */
-function openCropper(src, aspect = mainAspect()) {
+function openCropper(src, aspect = windowAspect()) {
   return new Promise((resolve) => {
     const overlay = document.createElement("div");
     overlay.className = "crop-overlay";
     overlay.innerHTML = `<div class="crop-card" role="dialog" aria-modal="true" aria-label="调整壁纸">
       <div class="crop-head">
         <h3>调整壁纸</h3>
-        <p>框的比例就是主区的比例：拖动图片选位置，滑杆缩放。确定后只存框里这一块，铺上去正好铺满、不再被二次裁。</p>
+        <p>框的比例就是窗口的比例：拖动图片选位置，滑杆缩放。确定后只存框里这一块，铺上去正好铺满窗口、不再被二次裁。</p>
       </div>
       <div class="crop-frame" data-crop-frame>
         <img alt="" draggable="false" data-crop-img />
@@ -325,7 +310,7 @@ function sectionHtml(state) {
   <input type="file" accept="image/png,image/jpeg,image/webp" hidden data-wall-file />
     <div class="row">
       <div class="row-main">
-        <div class="row-label" data-tip="铺在主区那张纸上；气泡、卡片、输入框保持不透明，只有空隙透出来。自定义图支持 PNG / JPEG / WebP，单张 ≤20 MB，存在本机换成新的会覆盖旧的">壁纸</div>
+        <div class="row-label" data-tip="按窗口铺、主区裁切显示；侧栏不铺。气泡和卡片保持可读的底色，只有空隙透出来。自定义图支持 PNG / JPEG / WebP，单张 ≤20 MB，存在本机换成新的会覆盖旧的">壁纸</div>
       </div>
       <div class="row-control" data-wall-note></div>
     </div>
@@ -442,7 +427,7 @@ function wireNote(section) {
 
 /** 把一张图（本地文件或服务端那张）过一遍裁剪框，确定后上传。 */
 async function cropWallpaper(section, src) {
-  const blob = await openCropper(src, mainAspect());
+  const blob = await openCropper(src, windowAspect());
   if (!blob) return;
   await uploadWallpaper(section, blob);
 }
@@ -637,8 +622,7 @@ function wireSection(section) {
 }
 
 applyState(readState());
-// 启动时顺手量一次对话页比例存起来（这时一般停在聊天页），免得第一次裁剪时量不到
-void mainAspect();
+// 启动时不再量对话页比例：裁剪框按窗口比例走（windowAspect 现量即可）。
 mountSection();
 const host = document.getElementById("settings-inner");
 if (host) {

@@ -241,13 +241,11 @@ async function startServer(extraEnv: Record<string, string>): Promise<ReturnType
 			PROVIDERS_PATH: join(ROOT, "providers.json"),
 			DELEGATIONS_DB_PATH: join(ROOT, "delegations.sqlite"),
 			AGENT_SSE_SEQ_DB_PATH: join(ROOT, "chat-events.sqlite"),
-			AUTONOMY_ENABLED: "false",
 			AGENT_APPROVALS_PATH: join(ROOT, "approvals.json"),
 			AGENT_POLICY_PATH: join(ROOT, "policy.json"),
 			PARTNERS_DB_PATH: join(ROOT, "partners.sqlite"),
 			PARTNER_HOMES_ROOT: join(ROOT, "partner-homes"),
 			ROUTINES_STATE_PATH: join(ROOT, "routines.json"),
-			AUTONOMY_STATE_PATH: join(ROOT, "autonomy-state.json"),
 			CHANCELLOR_ENABLED: "false",
 			COMPANIONS_ENABLED: "true",
 			// 探针默认用系统里可能已有的 .env / 环境：这两个开关一律显式给，不读继承值

@@ -26,7 +26,6 @@ import "./tasks-review.js";
 import "./tasks-kanban.js";
 import "./tasks-detail.js";
 import "./tasks-live.js";
-import "./domains.js";
 import "./net.js";
 import "./chats-list.js";
 import "./partners-status.js";

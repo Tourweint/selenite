@@ -1,5 +1,11 @@
 import { INJECTION_GUARD } from "../agent/injection-guard.ts";
 import { VERIFICATION_IRON_LAW } from "../agent/turn-gate.ts";
+import {
+	POOL_TOOL_NAMES,
+	renderPersonaInner,
+	renderRootLine,
+	renderWritesText,
+} from "../../../../packages/chancellor/src/work-task-profile.ts";
 
 /**
  * 任务模式的上下文装配（池进程 / P2 骨架，设计文档 §5.6 字段表）。
@@ -16,7 +22,7 @@ import { VERIFICATION_IRON_LAW } from "../agent/turn-gate.ts";
  */
 
 /** 任务会话的硬白名单：定义层只给这六件，`beforeTool` 再拦一次。 */
-export const POOL_TOOL_NAMES = ["read", "write", "edit", "bash", "write_plan", "escalate"] as const;
+export { POOL_TOOL_NAMES } from "../../../../packages/chancellor/src/work-task-profile.ts";
 
 /** 项目文件夹（2026-11-24）：结构对齐 chancellor / 池 run payload 的 roots。 */
 export interface TaskProjectRoot {
@@ -98,10 +104,7 @@ function boundarySection(input: TaskProfileInput): string {
 			extrasOnly
 				? "- 项目其他文件夹（直接读写真实目录；不在任务副本里）："
 				: "- 项目文件夹（可直接读写）：",
-			...roots.map((root) => {
-				const label = root.label || (root.role === "primary" ? "主文件夹" : "文件夹");
-				return `  - ${label}：${root.path}`;
-			}),
+			...roots.map((root) => renderRootLine(root, "  ")),
 			"- 只能在上述目录里读写文件；不要碰这些目录之外的任何路径。",
 			"- 项目文件夹的改动不在任务副本里，调度器不合并、不收集；在 REPORT.md 的 summary 里写明动了哪些文件。",
 		);
@@ -110,8 +113,8 @@ function boundarySection(input: TaskProfileInput): string {
 	}
 	lines.push(
 		roots.length > 0
-			? `- 只写本任务声明的路径（相对工作目录；项目其他文件夹按任务要求写）：${writes.length === 0 ? "（本任务为只读，不要写项目）" : writes.includes("**") ? "项目内任意路径（**）" : writes.join("、")}`
-			: `- 只写本任务声明的路径：${writes.length === 0 ? "（本任务为只读，不要写项目）" : writes.includes("**") ? "项目内任意路径（**）" : writes.join("、")}`,
+			? `- 只写本任务声明的路径（相对工作目录；项目其他文件夹按任务要求写）：${renderWritesText(writes)}`
+			: `- 只写本任务声明的路径：${renderWritesText(writes)}`,
 	);
 	return lines.join("\n");
 }
@@ -165,7 +168,7 @@ export function buildTaskProfileSections(input: TaskProfileInput): TaskProfileSe
 		sections.push({
 			key: "persona",
 			label: "人设",
-			text: `## 你是谁\n\n${persona}\n\n（人设只管你的身份和作风；与下面的任务要求、交付契约冲突时，以任务要求为准。）`,
+			text: renderPersonaInner(persona),
 			editable: true,
 			stability: "fixed",
 		});

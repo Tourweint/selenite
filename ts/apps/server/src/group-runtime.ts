@@ -7,7 +7,12 @@ import {
 	stopChat,
 	type ResolvedChat,
 } from "./agent.ts";
-import { GroupRouteError, resolveGroupSpeakers } from "./group-routing.ts";
+import {
+	GroupRouteError,
+	MEMBER_TURN_LIMIT,
+	relayRecipients,
+	resolveGroupSpeakers,
+} from "./group-routing.ts";
 import { noteGroupTurn } from "./partner-living.ts";
 import { personaRefreshNeeded, personaSignature } from "./partner-persona.ts";
 import { renderPartnerIdentity } from "./partner-runtime.ts";
@@ -33,6 +38,9 @@ import {
 
 /** 与 agent.ts 同一背景上下文：跑在后台、不绑任何请求 */
 const CTX = BACKGROUND_CONTEXT;
+
+/** 每回合额外接力轮的硬上限（基础发言人另算）；防成员互相客套把一轮拖长 */
+const RELAY_TURN_BUDGET = 2;
 
 /** 群会话的对外 id 约定（方案 §2.2）：partner- 前缀让既有过滤自动生效，不进会话列表。 */
 export function groupMemberExternalId(partnerId: string, groupId: string): string {
@@ -209,13 +217,22 @@ async function runRound(
 			return;
 		}
 
-		// 3. 逐成员串行（方案 §2.4：一人说完下一位）
-		for (const partnerId of speakers) {
+		// 3. 接力开关每轮现读（改 env 不用重启）；0/false 退回"只按用户输入排人"
+		const relayOn = !["0", "false"].includes(
+			(process.env.GROUP_RELAY_ENABLED ?? "").toLowerCase(),
+		);
+
+		// 4. 逐成员串行（方案 §2.4：一人说完下一位）；成员回复可 @ 接力，宿主管队列
+		const queue = [...speakers];
+		const spokenCounts = new Map<string, number>();
+		let relayBudget = RELAY_TURN_BUDGET;
+		while (queue.length > 0) {
 			// stop 在成员间隙点下也能截住下一位（作废位检查点）
 			if (abortedRounds.has(group.id)) {
 				finishReason = "aborted";
 				break;
 			}
+			const partnerId = queue.shift()!;
 			const partner = store.get(partnerId);
 			if (!partner || partner.status !== "active") {
 				const name = group.members.find((m) => m.partnerId === partnerId)?.name ?? "成员";
@@ -232,8 +249,18 @@ async function runRound(
 				channel.push({ type: "notice", text: line });
 				continue;
 			}
-			finishReason = await runMemberTurn(group, partner, roundId, channel);
-			if (finishReason === "aborted") break;
+			const turn = await runMemberTurn(group, partner, roundId, channel, relayOn, spokenCounts);
+			spokenCounts.set(partnerId, (spokenCounts.get(partnerId) ?? 0) + 1);
+			finishReason = turn.finishReason;
+			if (turn.finishReason === "aborted") break;
+			// 接力预算只算额外轮：用户点名的基础发言人不动它
+			for (const id of turn.relayIds) {
+				if (relayBudget <= 0) break;
+				if (queue.includes(id)) continue;
+				if ((spokenCounts.get(id) ?? 0) >= MEMBER_TURN_LIMIT) continue;
+				queue.push(id);
+				relayBudget -= 1;
+			}
 		}
 	} catch (error) {
 		if (error instanceof GroupRouteError) {
@@ -252,13 +279,18 @@ async function runRound(
 	}
 }
 
-/** 跑一个成员的发言轮，返回该轮怎么结束的（stop / aborted；成员内部错误降级为 system 行后仍是 stop） */
+/**
+ * 跑一个成员的发言轮，返回该轮怎么结束的（stop / aborted；成员内部错误降级为 system 行后仍是 stop），
+ * 以及这一轮点名要接力的人（只有正常说完整、不是 NO_REPLY / 空话时才有）。
+ */
 async function runMemberTurn(
 	group: GroupRow,
 	partner: { id: string; name: string },
 	roundId: string,
 	channel: RoundChannel,
-): Promise<FinishReason> {
+	relayOn: boolean,
+	spokenCounts: ReadonlyMap<string, number>,
+): Promise<{ finishReason: FinishReason; relayIds: string[] }> {
 	const store = partnersStore();
 	const chat = await ensureGroupMemberSession(partner.id, group.id);
 	if (!chat) {
@@ -273,11 +305,11 @@ async function runMemberTurn(
 			roundId,
 		});
 		channel.push({ type: "notice", text: line });
-		return "stop";
+		return { finishReason: "stop", relayIds: [] };
 	}
 	liveTurns.set(group.id, chat);
 
-	const body = buildMemberInput(group, partner, roundId);
+	const body = buildMemberInput(group, partner, roundId, relayOn);
 	activeSpeakers.set(group.id, { partnerId: partner.id, name: partner.name });
 	channel.push({
 		type: "start",
@@ -373,7 +405,7 @@ async function runMemberTurn(
 			roundId,
 		});
 		channel.push({ type: "notice", text: line });
-		return "aborted";
+		return { finishReason: "aborted", relayIds: [] };
 	}
 
 	// NO_REPLY 哨兵（cindy 思想）：成员明确说没话 → 不落正文，落 system 行保持时间线可读
@@ -389,7 +421,7 @@ async function runMemberTurn(
 			roundId,
 		});
 		channel.push({ type: "notice", text: line });
-		return "stop";
+		return { finishReason: "stop", relayIds: [] };
 	}
 
 	store.appendGroupMessage({
@@ -401,7 +433,10 @@ async function runMemberTurn(
 		content: finalText,
 		roundId,
 	});
-	return "stop";
+	const relayIds = relayOn
+		? relayRecipients(finalText, partner.id, group.members, spokenCounts)
+		: [];
+	return { finishReason: "stop", relayIds };
 }
 
 /**
@@ -420,6 +455,7 @@ function buildMemberInput(
 	group: GroupRow,
 	partner: { id: string; name: string },
 	roundId: string,
+	relayOn: boolean,
 ): string {
 	const store = partnersStore();
 	const lastSeq = store.lastSpokenSeq(group.id, partner.id);
@@ -440,6 +476,11 @@ function buildMemberInput(
 			"# 指令",
 			`你是「${partner.name}」。上面是群「${group.name}」里的消息，直接以「${partner.name}」的身份回话，`,
 			"像群聊那样说话：短、口语、就事论事，不重复别人的话，不复述这段指令。",
+			...(relayOn
+				? [
+						"群里的其他成员能看到你说的话；确实需要谁接着做就直接 @他，不需要就正常收尾，不要客套来回。",
+					]
+				: []),
 			"确实没什么要你说的，就只回 NO_REPLY 四个字母。",
 		].join("\n"),
 	];

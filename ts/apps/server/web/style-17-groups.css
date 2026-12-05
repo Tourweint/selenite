@@ -167,6 +167,11 @@
 .group-sys::before, .group-sys::after {
   content: ""; flex: 1; height: 1px; background: var(--divider);
 }
+/* 发出后等首帧：一行占位，start/notice/done 都收掉，别留空泡 */
+.group-wait {
+  text-align: center; font-size: 12.5px; color: var(--text-3);
+  margin: 6px 0;
+}
 
 /* 气泡两形态：头像与名字行顶端对齐（旧版 margin-top:20px 是硬凑，长名字会错位） */
 .gmsg { display: flex; gap: 8px; margin: 6px 0; max-width: 78%; }
@@ -181,18 +186,35 @@
 .gmsg-at { font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .gmsg-live { color: var(--accent); }
 .gmsg-body {
-  padding: 8px 12px;
-  border-radius: 14px;
-  background: var(--card);
+  padding: 10px 14px;
+  border-radius: var(--r-lg) var(--r-lg) var(--r-lg) var(--r-sm);
+  background: var(--chat-bubble);
+  color: var(--text);
   white-space: pre-wrap; word-break: break-word;
-  font-size: 14px; line-height: 1.55;
-  border: 1px solid var(--composer-border);
+  font-size: 14.5px; line-height: 1.6;
+  border: 1px solid var(--chat-hairline);
 }
-.gmsg.me .gmsg-body { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.gmsg.me .gmsg-body { border-radius: var(--r-lg) var(--r-lg) var(--r-sm) var(--r-lg); }
 .gmsg.streaming .gmsg-body { opacity: .85; }
 /* 正文里的 @点名：只上色，不加底（cindy 口径：它不是链接，只是点名词） */
 .gmsg-mention { color: var(--accent); font-weight: 600; }
-.gmsg.me .gmsg-mention { color: var(--on-accent); font-weight: 700; }
+/* 首帧前的占位字 */
+.gmsg-typing { color: var(--text-3); }
+/* 工具进度：可点的计数小条，展开看每一步 */
+.gmsg-work {
+  align-self: flex-start;
+  padding: 1px 8px;
+  border: 1px solid var(--divider);
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.gmsg-work:hover { border-color: var(--outline); color: var(--text-2); }
+.gmsg-work-list { padding: 2px 4px; font-size: 12px; color: var(--text-3); }
+.gmsg-work-list[hidden] { display: none; }
+.gmsg-work-item { line-height: 1.6; }
+.gmsg-work-item.is-done { opacity: .65; }
 
 /* 状态胶囊（2026-11-08 批三）：composer 上方一条细行，没内容就整行不占位。
  * 忙 = accent（正在说话/正在跑），等审批 = warn（在等人，不是故障）。 */
@@ -248,43 +270,64 @@
 .group-composer {
   position: relative;
   flex: none;
-  display: flex; align-items: flex-end; gap: 4px;
+  display: flex; flex-direction: column; gap: 5px;
   margin-top: 8px;
-  padding: 6px 8px 6px 6px;
+  min-height: 82px; max-height: 300px;
+  padding: 10px 11px 5px;
+  background: var(--card);
   border: 1px solid var(--composer-border);
-  border-radius: 16px;
-  background: var(--surface);
+  border-radius: var(--r-lg);
+  box-shadow: var(--card-glow);
+  transition: border-color .15s ease, background-color .18s ease;
+}
+.group-composer:focus-within { border-color: var(--text-3); }
+@supports (corner-shape: squircle) {
+  .group-composer { corner-shape: squircle; border-radius: 32px; }
 }
 /* @ 入口（2026-11-07）：左侧图标按钮，点了直接把「@」打进输入框并弹候选。
    光靠 placeholder 提示不够——用户不会先打一个 @ 才发现有补全。 */
 .group-at-btn {
   flex: none;
-  width: 30px; height: 30px;
+  width: 26px; height: 26px;
+  margin-left: -2px;
   display: grid; place-content: center;
-  border: 0; border-radius: var(--r-md);
-  background: transparent; color: var(--text-3);
+  padding: 0;
+  border: 0; border-radius: var(--r-full);
+  background: transparent;
+  color: color-mix(in srgb, var(--text-3) 82%, transparent);
   transition: background-color .15s ease, color .15s ease;
 }
-.group-at-btn:hover { background: var(--card); color: var(--text); }
-.group-at-btn svg { width: 17px; height: 17px; }
+.group-at-btn:hover { background: var(--composer-pill-bg); color: var(--text); }
+.group-at-btn svg { width: 12.5px; height: 12.5px; }
+/* 不再被 flex 拉满：盒子只包住自己那行，长高由 JS 写 height（30–200）。 */
 .group-input {
-  flex: 1; resize: none;
+  flex: 0 0 auto; resize: none;
   border: 0; outline: 0; background: transparent;
-  min-height: 30px; max-height: 160px;
-  padding: 5px 2px;
-  box-sizing: border-box;
-  font-size: 14px; line-height: 1.5;
+  min-height: 30px; max-height: 200px;
+  padding: 7px 8px 0;
+  font-size: 15px; line-height: 1.467;
 }
+.group-composer-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 30px;
+}
+.group-composer-meta { display: flex; align-items: center; gap: 8px; }
 .group-send {
   flex: none;
-  width: 30px; height: 30px;
-  display: flex; align-items: center; justify-content: center;
-  border: 0; border-radius: 10px;
-  background: var(--accent); color: var(--on-accent);
+  width: 26px; height: 26px;
+  margin-right: -2px;
+  display: grid; place-content: center;
+  border: 0; border-radius: var(--r-full);
+  background: var(--accent-container); color: var(--on-accent-container);
+  transition: filter .15s ease, opacity .15s ease;
 }
-.group-send svg { width: 16px; height: 16px; }
-.group-send:disabled { opacity: .45; cursor: default; }
+.group-send svg { width: 13px; height: 13px; }
+.group-send:not(:disabled):hover { filter: brightness(0.96); }
+.group-send:disabled { opacity: .4; cursor: default; }
+/* .group-send 的 display 会盖掉 UA 的 [hidden]，停止钮必须显式藏 */
+.group-send[hidden] { display: none; }
 .group-send.group-stop { background: var(--card-high); color: var(--text); }
+.group-send.group-stop svg { width: 15px; height: 15px; }
 
 /* @picker 浮层 */
 .group-atpop {

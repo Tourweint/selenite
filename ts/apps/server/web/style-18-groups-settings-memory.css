@@ -67,9 +67,10 @@
 .gs-form .set-input,
 .gs-form textarea.set-input { width: 100%; box-sizing: border-box; }
 .gs-form textarea.set-input { min-height: 92px; resize: vertical; line-height: 1.55; }
+/* .set-input 的 flex 基准（1 1 220px）在纵向字段里是高度基准，会把单行群名撑成 220px 高 */
+.gs-form input.set-input { flex: 0 0 auto; height: 34px; }
 .gs-actions { display: flex; align-items: center; gap: 8px; padding-top: 2px; }
 .gs-actions .btn-primary { margin-left: auto; }
-.gs-pick-note { font-size: 12px; color: var(--text-3); line-height: 1.55; }
 
 /* 成员页：一行一人（头像 + 名字 + 值日标记 + 移出），满员/下限时动作位写清原因 */
 .gs-member-row {

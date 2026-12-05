@@ -206,8 +206,7 @@ function renderGroupSettingsHome(drawer) {
   name.textContent = group.name;
   const meta = document.createElement("div");
   meta.className = "gs-identity-meta";
-  const duty = group.members.find((m) => m.partnerId === group.responderPartnerId);
-  meta.textContent = `${group.members.length} 名成员 · ${gsResponderLabel(group, duty)}`;
+  meta.textContent = `${group.members.length} 名成员`;
   identity.append(avatars, name, meta);
   body.append(identity);
 
@@ -244,7 +243,7 @@ function renderGroupSettingsHome(drawer) {
   };
 
   body.append(
-    row(GS_ICONS.edit, "群资料", "群名和公告，公告随每轮输入带给成员", "查看", () => {
+    row(GS_ICONS.edit, "群资料", null, null, () => {
       gs.page = "basic";
       renderGroupSettings();
     }),
@@ -253,7 +252,7 @@ function renderGroupSettingsHome(drawer) {
       divider.className = "gs-divider";
       return divider;
     })(),
-    row(GS_ICONS.users, "成员", "2–6 名执事；值日执事在不 @ 时回话", `${group.members.length} 人`, () => {
+    row(GS_ICONS.users, "成员", null, `${group.members.length} 人`, () => {
       gs.page = "members";
       renderGroupSettings();
     }),
@@ -262,7 +261,7 @@ function renderGroupSettingsHome(drawer) {
       divider.className = "gs-divider";
       return divider;
     })(),
-    row(GS_ICONS.reply, "回应口径", "不 @ 时谁回：值日 / 全员 / 只回点名", gsResponderShort(group), () => {
+    row(GS_ICONS.reply, "回应口径", null, gsResponderShort(group), () => {
       gs.page = "reply";
       renderGroupSettings();
     }),
@@ -285,12 +284,6 @@ function gsResponderShort(group) {
   if (group.responderKind === "mentions") return "只回点名";
   const duty = group.members.find((m) => m.partnerId === group.responderPartnerId);
   return duty ? `值日 ${duty.name}` : "值日未设";
-}
-
-function gsResponderLabel(group, duty) {
-  if (group.responderKind === "everyone") return "不 @ 时全员按顺序回";
-  if (group.responderKind === "mentions") return "只有 @ 点名才有人回";
-  return duty ? `不 @ 时 ${duty.name} 回` : "值日执事未设";
 }
 
 /** 二级页：群名 + 公告 */
@@ -324,15 +317,12 @@ function renderGroupSettingsBasic(drawer) {
   const noticeInput = document.createElement("textarea");
   noticeInput.className = "set-input";
   noticeInput.maxLength = 500;
-  noticeInput.placeholder = "可选。会随每轮输入带给发言的成员，适合写这个群是干什么的、有什么约定。";
+  noticeInput.placeholder = "";
   noticeInput.value = gs.draft.notice;
   noticeInput.addEventListener("input", () => {
     gs.draft.notice = noticeInput.value;
   });
-  const note = document.createElement("div");
-  note.className = "gs-pick-note";
-  note.textContent = "公告是群级背景，不是指令；它不会给成员任何新权限。";
-  noticeField.append(noticeLabel, noticeInput, note);
+  noticeField.append(noticeLabel, noticeInput);
 
   const actions = document.createElement("div");
   actions.className = "gs-actions";
@@ -381,4 +371,4 @@ function renderGroupSettingsBasic(drawer) {
 
 /** 二级页：成员（一行一人；值日 / 移出各自独立；下方候选加人） */
 
-export { GS_ICONS, GS_MS, closeGroupSettingsDrawer, groupSettingsOpen, gs, gsHead, gsIcon, gsResponderLabel, gsResponderShort, loadGroupPartnerOptions, openGroupSettingsDrawer, renderGroupSettings, renderGroupSettingsBasic, renderGroupSettingsHome };
+export { GS_ICONS, GS_MS, closeGroupSettingsDrawer, groupSettingsOpen, gs, gsHead, gsIcon, gsResponderShort, loadGroupPartnerOptions, openGroupSettingsDrawer, renderGroupSettings, renderGroupSettingsBasic, renderGroupSettingsHome };

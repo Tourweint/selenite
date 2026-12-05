@@ -32,7 +32,7 @@ import {
   chatTitles,
   contextUsageOf,
   externalChatIds,
-  forkForEdit,
+  truncateForEdit,
   getHarness,
   getPolicy,
   listArchivedChats,
@@ -54,7 +54,6 @@ import {
   sayInConversation,
   seedChiefPartner,
   sessionModelInfo,
-  setTurnSettledObserver,
   startChatCompaction,
   turnSettledHandler,
   unarchiveChat,
@@ -96,6 +95,9 @@ import {
   parseExportParts,
 } from "./export-bundle.ts";
 import { ChatEventStore, sseSeqEnabled } from "./chat-events.ts";
+// 压缩摘要归档（2026-12-04 P0）：独立库、独立生命周期；打不开就整块不启用，主对话照跑。
+import { CompactionArchiveStore } from "./compaction-archive.ts";
+import { closeCompactionArchiveStore, setCompactionArchiveStore } from "./agent/lifecycle.ts";
 // stream_stalled 看门狗（2026-11-09 任务书 T3 §4）：只记账，不改行为、不中断。
 import { stallWatchdog } from "./watchdog.ts";
 import { mountOpenAiCompat } from "./openai-compat.ts";
@@ -202,8 +204,10 @@ import { routineEngine } from "./routines.ts";
 // 目标模式（2026-11-25，默认关 GOAL_MODE）：装配 sink、首页主对话轮末结算、Stop 即暂停。
 import { installGoalMode, pauseGoalOnStop, settleGoalForChat } from "./goal-mode.ts";
 import { watchAllEvents } from "./agent.ts";
-import { autonomyMode, autonomyObserver, observeCount24h } from "./autonomy.ts";
 import { mountApprovalApi } from "./approval-api.ts";
+// 提问超时（2026-12-02）：到点结算 ask_user pending 并向会话续跑一轮；审批超时不在此列。
+import { installAskUserTimeoutHandler, startAskUserTimeoutWatcher } from "./ask-user-timeout.ts";
+import { continueConversation } from "./agent/session-transcript.ts";
 // bash 后台任务管理面（2026-11-10 批 21 §二）：列表 / 日志尾部 / kill。
 // 开关沿用 AGENT_BASH_BG_TIMEOUT，关着时整组 404（与 COMPANIONS 同口径）。
 import { mountBgJobs } from "./bg-jobs-api.ts";
@@ -291,13 +295,12 @@ import {
   searchSessionsPage,
   sessionSearchApiEnabled,
 } from "./agent/session-search.ts";
-import { chancellorWorkRoot, emitDelegation } from "./delegation.ts";
+import { chancellorWorkRoot } from "./delegation.ts";
 import { DelegationReceipts } from "./delegation-receipts.ts";
 import { delegationMessages } from "./delegation-messages.ts";
 import { findTicket } from "./delegation-mount.ts";
 import { restoreDelegationWakeQueue, wakeOnDelegationReport } from "./delegation-wake.ts";
 import { listTaskChats } from "./task-chat-index.ts";
-import { appendTaskEvent, taskTicketIdOfConversation } from "./task-conversation.ts";
 import {
 	collectDeadLetters,
 	redeliverUndeliveredReports,
@@ -318,11 +321,14 @@ import { Store } from "../../../packages/chancellor/src/store.ts";
 import { listManagers } from "../../../packages/chancellor/src/manager/registry.ts";
 // 执行器池（2026-11-22 方案 §5.3/§5.4）：池进程由宿主 supervisor 起，client 推给 chancellor。
 // 依赖方向单向：chancellor 不 import 宿主，只收宿主注入的 PoolClient（同 workerPersona 先例）。
-import { setManagerPoolBridge, setPoolClient } from "../../../packages/chancellor/src/employee/pool.ts";
-import { startPoolBridge } from "./pool/bridge.ts";
+import { setPoolClient } from "../../../packages/chancellor/src/employee/pool.ts";
+import { setHostClient } from "../../../packages/chancellor/src/employee/host.ts";
 import { WorkerPoolSupervisor } from "./pool/supervisor.ts";
+// host 运行时（2026-12-05 双运行时方案 §4）：同进程、独立 Harness，懒开——构造不建库。
+import { HostWorkerSupervisor } from "./host-worker/host-worker.ts";
 // 控制面窄桥（2026-11-22 M0）：取消 / 插话 / 上报答复按执行器分派，池走 supervisor。
 import { setPoolControl } from "./worker-control.ts";
+import { setHostControl } from "./worker-control.ts";
 // 调度状态只读投影（2026-11-22 M2b，方案 §5.5）：票据队列 / 车道 / 池快照拼一份给任务中心。
 // 闸门状态只向 chancellor 要（不在宿主重算容量），池状态只向 supervisor 要。
 import { admissionSnapshot } from "../../../packages/chancellor/src/admission.ts";
@@ -381,61 +387,15 @@ if (workerPool.available()) {
 	);
 }
 
-// manager 池桥（2026-11-22「无论谁派活，底层 worker 都进池」）：manager 子进程是独立进程，
-// 拿不到进程内 `setPoolClient`，只能经 loopback HTTP 回到宿主 supervisor。
-// 2026-11-23：native 退役后这是 manager 子单唯一的本机执行路径，`POOL_MANAGER_BRIDGE`
-// 开关随之退役（关掉它 = manager 子单必失败，不是可用的回滚形态）。
-if (workerPool.available()) {
-	const bridge = await startPoolBridge(workerPool, {
-		onEscalation: (ticketId, escalation) => {
-			// 子单是 manager 进程建的；宿主只按单号读回来源会话，把上报送回既有的
-			// escalate 路由（总管/执事代答 → 升级用户 → 答复回 worker）。
-			const found = findTicket(chancellorWorkRoot(), ticketId);
-			if (!found) return;
-			try {
-				const raw = found.ticket.originConversationId;
-				const conversationId =
-					raw !== null && raw !== undefined && /^\d+$/.test(String(raw).trim())
-						? Number(String(raw).trim())
-						: null;
-				if (conversationId === null) return;
-				const options = Array.isArray(escalation.options)
-					? escalation.options.filter((item): item is string => typeof item === "string")
-					: [];
-				const urgency =
-					escalation.urgency === "high" || escalation.urgency === "low"
-						? escalation.urgency
-						: "normal";
-				// 来源会话本身是任务线程：写进线程，不走向上汇报（否则宿主投影模型
-				// 会为它跑一轮，与“执行在池”冲突；2026-11-22 同一批口径）。
-				const originTaskTicket = taskTicketIdOfConversation(conversationId);
-				if (originTaskTicket) {
-					const question = String(escalation.question ?? "");
-					const context = String(escalation.context ?? "");
-					void appendTaskEvent(originTaskTicket, {
-						kind: "notice",
-						text: `【需要你】${question}${context ? `\n背景：${context}` : ""}`,
-					});
-					return;
-				}
-				emitDelegation(conversationId, {
-					type: "escalation",
-					ticketId,
-					domain: String(found.ticket.options?.domain ?? ""),
-					escalationId: String(escalation.escalationId ?? ""),
-					question: String(escalation.question ?? ""),
-					context: String(escalation.context ?? ""),
-					...(options.length > 0 ? { options } : {}),
-					urgency,
-				});
-			} finally {
-				found.store.close();
-			}
-		},
-	});
-	setManagerPoolBridge({ endpoint: bridge.endpoint, token: bridge.token });
-	console.log(`[worker-pool] manager 池桥已接线（仅本机回环）`);
-}
+// host 运行时（2026-12-05 双运行时方案 §4 / §六步 4）：同进程、独立 Harness。
+// 构造不建库、不开 Harness——第一次真跑票才懒开；默认路径（WORKER_RUNTIME=pool）
+// 完全不受影响，回滚就是那一行 env。四档开关见 flags.ts 的 workerRuntime()。
+const workerHost = new HostWorkerSupervisor();
+setHostClient(workerHost);
+setHostControl(workerHost);
+console.log(
+	`[worker-host] 宿主内运行时已接线（懒开 Harness；槽数 ${workerHost.size}；只在 WORKER_RUNTIME=host / both 时使用）`,
+);
 
 const app = new Hono();
 
@@ -663,6 +623,26 @@ const chatEventStoreOf = (): ChatEventStore | undefined => {
   chatEventStore ??= new ChatEventStore();
   return chatEventStore;
 };
+
+// 压缩摘要归档库（2026-12-04 P0）：store 建得起来就注入给 harness 装配；建不起来
+//（坏路径 / 无权限）只 warn 一次，整块不启用——归档是旁路，绝不挡服务启动。
+// 开关 `COMPACTION_ARCHIVE_ENABLED=false` 只停写入（库与已有归档保留），热生效。
+let compactionArchiveStore: CompactionArchiveStore | null = null;
+try {
+  compactionArchiveStore = new CompactionArchiveStore();
+  setCompactionArchiveStore(compactionArchiveStore);
+} catch {
+  console.warn("[archive] 压缩摘要归档库打不开，本次运行不归档（主对话不受影响）");
+}
+if (compactionArchiveStore) {
+  console.log(
+    `[archive] 压缩摘要归档：${flagEnabled("COMPACTION_ARCHIVE_ENABLED") ? "开" : "关（只读已有归档）"}`,
+  );
+  process.once("exit", () => {
+    // 同步：flush 未落库的压缩摘要 + 关库。进程被强杀时走不到这里，靠回填兜底。
+    closeCompactionArchiveStore();
+  });
+}
 const PAIR_OPEN_PATHS = new Set([
   "/api/v1/pair/info",
   "/api/v1/pair/redeem",
@@ -1541,15 +1521,6 @@ app.get("/healthz", (c) => {
     llm: info.model ? "upstream" : "mock",
     model: info.model,
     models: info.models,
-    // E2 #6：只露「自主轮总开关」的档位与计数，不露任何会话/内容信息；
-    // 前端权限卡据此显示开/关（环境变量），读不到 env 的页面也能看状态。
-    // 2026-11-09 T2：扩成三档 + 24h 观察计数（observe 档"这几天它本来会提醒你 N 次"）。
-    // 纯增量：`mode` 是档位，`observeCount24h` 按观察记录文件算（off 时通常为 0）；
-    // 仍不含任何会话/内容信息。
-    autonomy: {
-      mode: autonomyMode(),
-      observeCount24h: observeCount24h(),
-    },
   });
 });
 
@@ -2089,17 +2060,19 @@ app.post("/api/v1/agent/chat", async (c) => {
 });
 
 /**
- * 编辑重发（2026-11-08 扫尾批 4a，方案 §二）。
+ * 编辑重发（2026-11-08 扫尾批 4a；2026-12-02 改为会话内截断）。
  *
  * `POST .../chat/:conversationId/edit`，body `{ messageId, text }`：
- * 校验消息属于本会话且是 user（会话在跑 → 409）→ fork 到**该条之前** →
- * 在**新会话**里走 `chatStream` 主链路提交新文本 → `202 {ok:true, conversationId}`。
+ * 校验消息属于本会话且是 user（会话在跑 → 409）→ 在同一会话里写一条 head marker，
+ * 把 active range 截到**该条之前**（内核 append-only 的原生 head 能力，账本不删）→
+ * 走 `chatStream` 主链路提交新文本 → `202 {ok:true}`。
  *
- * 为什么用 fork 而不是就地改写：内核 append-only、没有 truncate/edit；fork 是一等
- * API、零内核风险，老会话完整保留（列表里多一条分叉前的旧会话是方案登记的已知边界）。
+ * 旧会话就是当前会话：不新建、不切换；被编辑的那条及其后的回答从模型上下文与
+ * `GET /messages` 中一起消失（账本里仍保留，但不可见）。这与 ZCode 的 rewind 同思路：
+ * 持久层留旧分支，读取方只投影 active branch。
  *
  * 提交在后台消费同一条 `chatStream`：记忆抽取挂在 onSettled 上，与 `/chat` 完全同一套；
- * 客户端拿到 202 后 `openConversation(新 id)` 接管，再回读/补读这一轮。
+ * 客户端拿到 202 后原地重读当前会话即可。
  * 回滚：`AGENT_EDIT_RESEND=false` → 端点 404（见接口文档 §6）。
  */
 app.post("/api/v1/agent/chat/:conversationId/edit", async (c) => {
@@ -2119,40 +2092,30 @@ app.post("/api/v1/agent/chat/:conversationId/edit", async (c) => {
   const chat = await openChat(c.req.param("conversationId"));
   if (!chat) return c.json({ error: "unknown_conversation" }, 404);
 
-  // 执事（及一切带身份链接的会话）不提供编辑重发：fork 会克隆不出 partner 链接，
-  // 新会话会丢掉执事身份落成总管会话（D14 身份冻结被 fork 绕道打破）。验收时补的闸。
-  if (partnersStore().partnerIdOfSession(chat.internalId)) {
-    return c.json(
-      { error: "bad_request", message: "执事对话暂不支持编辑重发" },
-      400,
-    );
+  const cut = await truncateForEdit(chat, messageId);
+  if (!cut.ok) {
+    return c.json({ error: cut.error, message: cut.message }, cut.status);
   }
-
-  const forked = await forkForEdit(chat, messageId);
-  if (!forked.ok) {
-    return c.json({ error: forked.error, message: forked.message }, forked.status);
-  }
-  const next = forked.chat;
 
   // 后台跑完整一轮：客户端断开/不读都不影响它跑完并落库（与 /chat 同语义）。
   void (async () => {
     try {
       for await (const _event of chatStream({
-        conversation: next.conversation,
+        conversation: chat.conversation,
         text,
-        onSettled: turnSettledHandler(next, [{ role: "user", content: text }]),
+        onSettled: turnSettledHandler(chat, [{ role: "user", content: text }]),
       })) {
         // 编辑没有客户端读这条流：事件只为驱动主链路，丢弃即可
       }
     } catch (error) {
       // 原始错误只进服务端日志（可能带上游地址）
       console.error(
-        `[edit ${next.externalId}] 生成失败: ${error instanceof Error ? error.message : String(error)}`,
+        `[edit ${chat.externalId}] 生成失败: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
   })();
 
-  return c.json({ ok: true, conversationId: next.externalId }, 202);
+  return c.json({ ok: true }, 202);
 });
 
 /**
@@ -4011,6 +3974,12 @@ serve({ fetch: app.fetch, port }, (info) => {
     });
   // 唤醒队列恢复（2026-11-15 送达兜底 §C）：读回上一次进程没送完的唤醒队列并重排。
   restoreWakeQueue();
+  // 提问超时（2026-12-02）：扫描器到点结算 ask_user pending，并用会话续跑把
+  //「用户没有回应，你自己往下做」交回模型。定时器 unref，不挡探针 / 测试退出。
+  installAskUserTimeoutHandler((conversationId, text) =>
+    continueConversation(conversationId, text),
+  );
+  startAskUserTimeoutWatcher();
   // 目标模式（2026-11-25）：把轮末结算接进 runPartnerTurn。开关关着时 sink 第一行就返回。
   installGoalMode();
   // 例行任务引擎（2026-11-05 批次B B3）：接全局事件口 + 结算遗留 running。
@@ -4019,8 +3988,6 @@ serve({ fetch: app.fetch, port }, (info) => {
     routineEngine().subscribe();
     watchAllEvents((event) => routineEngine().onAgentEvent(event));
   }
-  // 任务观察层（2026-11-05 批次C C1）：AUTONOMY_ENABLED=false 时 subscribe 内部直接返回（零行为）
-  autonomyObserver().subscribe();
   // 自动归档调度器（2026-11-13 批A）：ARCHIVE_AUTO_ENABLED=false/0/off 时不开定时器，零开销（2026-11-15 起默认开）
   autoArchiveScheduler().sync();
   // 每晚记忆整理（2026-11-14）：每天 03:30 对我 + 各在职执事各跑一次"整理建议"。
@@ -4033,11 +4000,6 @@ serve({ fetch: app.fetch, port }, (info) => {
       `[chats] 启动自愈 chat-meta 失败: ${error instanceof Error ? error.message : String(error)}`,
     );
   });
-  // 轮次收尾的观察层口（2026-11-08 批 10-A）：普通轮 / 编辑重发 / 审批续跑共用
-  // agent/settled.ts 的同一个 handler。这里注入而不是让 agent/ 反向 import autonomy（会成环）。
-  setTurnSettledObserver((conversationId, status, reason) =>
-    autonomyObserver().onTurnSettled(conversationId, status, reason),
-  );
   const authLabel = process.env.AGENT_TOKEN?.trim()
     ? "共享令牌 + 配对设备凭据"
     : "未配 AGENT_TOKEN —— 仅本机 / 已配对设备可访问";

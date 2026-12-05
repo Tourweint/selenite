@@ -13,6 +13,8 @@ import {
 	loadFlagOverrides,
 	mountFlags,
 	setFlag,
+	workerRuntime,
+	workerRuntimeAllows,
 } from "./flags.ts";
 
 /**
@@ -30,16 +32,23 @@ test("loadFlagOverrides：核心覆盖进 env，普通插件只留在 JSON、不
 	const path = flagsPath();
 	writeFileSync(
 		path,
-		JSON.stringify({ AUTONOMY_ENABLED: "true", NOT_A_FLAG: "x", MEMORY_EXTRACT: "llm" }),
+		JSON.stringify({
+			MEMORY_ENABLED: "false",
+			WORKER_RUNTIME: "off",
+			NOT_A_FLAG: "x",
+			MEMORY_EXTRACT: "llm",
+		}),
 		"utf8",
 	);
-	cleanupEnv(["AUTONOMY_ENABLED", "MEMORY_EXTRACT"]);
+	cleanupEnv(["MEMORY_ENABLED", "WORKER_RUNTIME", "MEMORY_EXTRACT"]);
 	const applied = loadFlagOverrides();
-	assert.equal(applied, 1, "只有 scope=core 的 AUTONOMY_ENABLED 进 env");
-	assert.equal(process.env.AUTONOMY_ENABLED, "true");
+	assert.equal(applied, 2, "scope=core 的 MEMORY_ENABLED / WORKER_RUNTIME 进 env");
+	assert.equal(process.env.MEMORY_ENABLED, "false");
+	assert.equal(process.env.WORKER_RUNTIME, "off", "四档开关重启后仍按界面恢复");
+	assert.equal(workerRuntime(), "off");
 	assert.equal(process.env.MEMORY_EXTRACT, undefined, "plugin 配置不再灌 env");
 	assert.equal(flagValue("MEMORY_EXTRACT"), "llm", "但运行时从 JSON 读到同一个值");
-	cleanupEnv(["AUTONOMY_ENABLED"]);
+	cleanupEnv(["MEMORY_ENABLED", "WORKER_RUNTIME"]);
 });
 
 test("requires 图：父键都存在且不成环（含多父 / 嵌套）", () => {
@@ -64,33 +73,33 @@ test("requires 图：父键都存在且不成环（含多父 / 嵌套）", () =>
 	assert.deepEqual(byKey.get("MEMORY_INJECT_DEDUPE")?.requires, ["MEMORY_ENABLED", "PARTNER_MEMORY_RECALL"]);
 	assert.deepEqual(byKey.get("ARCHIVE_AUTO_DAYS")?.requires, ["ARCHIVE_AUTO_ENABLED"]);
 	assert.deepEqual(byKey.get("AGENT_COMPACT_TRIGGER_PERCENT")?.requires, ["AGENT_COMPACT_ENABLED"]);
-	// 领域派活入口（2026-11-23）：派活总闸关着时这层没有意义，挂 CHANCELLOR_ENABLED。
-	assert.deepEqual(byKey.get("CHANCELLOR_DOMAIN_DISPATCH")?.requires, ["CHANCELLOR_ENABLED"]);
+	// 压缩摘要检索（2026-12-05 P1）：归档父闸关着时没有可查的库，工具不该上架。
+	assert.deepEqual(byKey.get("COMPACTION_RECALL_ENABLED")?.requires, ["COMPACTION_ARCHIVE_ENABLED"]);
 	// 真实依赖补边（2026-11-25，recon §4.1 G1–G8 + 隐形父 MEMORY_IMPORT 登记）。
 	assert.deepEqual(byKey.get("CHAT_CACHE_STATS")?.requires, ["CHAT_CONTEXT_INSPECT"]);
 	assert.deepEqual(byKey.get("SKILL_ADVICE")?.requires, ["SKILLS_ADMIN"]);
 	assert.deepEqual(byKey.get("MEMORY_PROACTIVE")?.requires, ["MEMORY_ENABLED", "PARTNER_MEMORY_RECALL"]);
 	assert.deepEqual(byKey.get("MEMORY_NIGHTLY_SPLIT")?.requires, ["MEMORY_NIGHTLY_REVIEW", "MEMORY_SPLIT"]);
-	assert.deepEqual(byKey.get("MINISTER_DISPATCH_AUTHORITY")?.requires, ["COMPANIONS_ENABLED", "CHANCELLOR_ENABLED"]);
 	assert.deepEqual(byKey.get("DEVICE_AUTO_DISPATCH")?.requires, ["CHANCELLOR_ENABLED"]);
+	// 四档开关（2026-12-05）：CHANCELLOR_ENABLED 退成隐藏父项，由 WORKER_RUNTIME 兜底。
+	assert.deepEqual(byKey.get("CHANCELLOR_ENABLED")?.requires, ["WORKER_RUNTIME"]);
 	assert.deepEqual(byKey.get("AGENT_VERIFIED_ANSWER")?.requires, ["MEMORY_ENABLED", "AGENT_ASK_USER"]);
 	assert.deepEqual(byKey.get("MEMORY_IMPORT_SOURCES")?.requires, ["MEMORY_ENABLED", "MEMORY_IMPORT"]);
 	assert.deepEqual(byKey.get("MEMORY_IMPORT")?.requires, ["MEMORY_ENABLED"]);
 });
 
-test("scope：系统核心 = 记忆 / 执事体系 / 宰相 / 自主轮 / 目标模式 / 工具权限，其余默认普通插件", () => {
+test("scope：系统核心 = 记忆 / 执事体系 / 派活 / 目标模式 / 工具权限，其余默认普通插件", () => {
 	const coreKeys = FLAG_DEFS.filter((def) => def.scope === "core")
 		.map((def) => def.key)
 		.sort();
 	assert.deepEqual(coreKeys, [
 		"AGENT_TOOL_POLICY",
-		"AUTONOMY_ENABLED",
 		"CHANCELLOR_CLI_STREAM_EVENTS",
-		"CHANCELLOR_DOMAIN_DISPATCH",
 		"CHANCELLOR_ENABLED",
 		"COMPANIONS_ENABLED",
 		"GOAL_MODE",
 		"MEMORY_ENABLED",
+		"WORKER_RUNTIME",
 	].sort());
 	const env: NodeJS.ProcessEnv = { AGENT_FLAGS_PATH: join(root, "scope.json") };
 	const rows = new Map(listFlags(env).flags.map((flag) => [flag.key, flag]));
@@ -100,6 +109,70 @@ test("scope：系统核心 = 记忆 / 执事体系 / 宰相 / 自主轮 / 目标
 	assert.equal(rows.get("TOOL_PROJECTION")?.scope, "plugin");
 	// PARTNER_TEMPLATES 2026-11-21 退役；普通插件样本换 SKILL_USAGE。
 	assert.equal(rows.get("SKILL_USAGE")?.scope, "plugin");
+});
+
+test("WORKER_RUNTIME：四档精确解析，process / 非法 / 空回落 pool；off 让派活父项生效值变 false", () => {
+	const envOf = (value?: string): NodeJS.ProcessEnv => {
+		const env: NodeJS.ProcessEnv = { AGENT_FLAGS_PATH: join(root, "worker-runtime.json") };
+		if (value !== undefined) env.WORKER_RUNTIME = value;
+		return env;
+	};
+	assert.equal(workerRuntime(envOf()), "pool", "没设 = 默认只池");
+	assert.equal(workerRuntime(envOf("pool")), "pool");
+	assert.equal(workerRuntime(envOf("process")), "pool", "旧方案值 process 按 pool");
+	assert.equal(workerRuntime(envOf("HOST")), "pool", "大小写混杂按非法值回落 pool");
+	assert.equal(workerRuntime(envOf(" HOST ")), "pool", "trim 后仍大小写不匹配 → pool");
+	assert.equal(workerRuntime(envOf("host")), "host");
+	assert.equal(workerRuntime(envOf("both")), "both");
+	assert.equal(workerRuntime(envOf("off")), "off");
+	assert.equal(workerRuntime(envOf("bogus")), "pool", "非法值不把派活搞没");
+
+	assert.equal(workerRuntimeAllows("pool", envOf("pool")), true);
+	assert.equal(workerRuntimeAllows("host", envOf("pool")), false);
+	assert.equal(workerRuntimeAllows("pool", envOf("host")), false);
+	assert.equal(workerRuntimeAllows("host", envOf("host")), true);
+	assert.equal(workerRuntimeAllows("pool", envOf("both")), true);
+	assert.equal(workerRuntimeAllows("host", envOf("both")), true);
+	assert.equal(workerRuntimeAllows("pool", envOf("off")), false);
+	assert.equal(workerRuntimeAllows("host", envOf("off")), false);
+
+	// 隐藏父项：off 让 CHANCELLOR_ENABLED 的生效值变 false，所有 requires 它的子项连带关。
+	assert.equal(flagEnabled("CHANCELLOR_ENABLED", envOf("pool")), true);
+	assert.equal(flagEnabled("CHANCELLOR_ENABLED", envOf("off")), false);
+	assert.equal(flagEnabled("DEVICE_AUTO_DISPATCH", envOf("off")), false);
+	// 方案 §2.1：false / 0 不算 off（按 pool）——显式 off 才是关。
+	assert.equal(workerRuntime(envOf("false")), "pool");
+	assert.equal(flagEnabled("CHANCELLOR_ENABLED", envOf("false")), true);
+	// 多档开关的“关”读自己的 offValue（前端 surfaces 按 offValue 判关）。
+	const offRow = listFlags(envOf("off")).flags.find((flag) => flag.key === "WORKER_RUNTIME");
+	assert.equal(offRow?.offValue, "off");
+	assert.equal(offRow?.effectiveValue, "off");
+	const onRow = listFlags(envOf("both")).flags.find((flag) => flag.key === "WORKER_RUNTIME");
+	assert.equal(onRow?.effectiveValue, "both");
+});
+
+test("JSON 清单：WORKER_RUNTIME 四档 / offValue / 默认只池 / 隐藏父项不在插件分组", () => {
+	const byKey = new Map(FLAG_DEFS.map((def) => [def.key, def]));
+	const runtime = byKey.get("WORKER_RUNTIME");
+	assert.ok(runtime);
+	assert.equal(runtime?.label, "派活运行时");
+	assert.equal(runtime?.type, "enum");
+	assert.deepEqual(runtime?.values, ["pool", "host", "both", "off"]);
+	assert.equal(runtime?.offValue, "off");
+	assert.equal(runtime?.defaultValue, "pool");
+	assert.equal(runtime?.hot, false);
+	assert.equal(runtime?.scope, "core");
+	assert.equal(runtime?.group, "autonomy");
+	assert.equal(runtime?.scene, "scene-dispatch");
+	assert.match(runtime?.summary ?? "", /工人崩会带走全部对话/);
+	// CHANCELLOR_ENABLED 条目保留，但退出插件页（surface=settings）。
+	const legacy = byKey.get("CHANCELLOR_ENABLED");
+	assert.ok(legacy, "存量存储值 / env 继续兼容");
+	assert.equal(legacy?.surface, "settings");
+	assert.equal(legacy?.defaultValue, "true");
+	const groupKeys = (listFlags({}).groups.find((group) => group.id === "autonomy")?.keys ?? []);
+	assert.ok(groupKeys.includes("WORKER_RUNTIME"));
+	assert.equal(groupKeys.includes("CHANCELLOR_ENABLED"), false, "由 WORKER_RUNTIME 取代展示");
 });
 
 test("JSON 清单：API 返回名称 / 说明 / 分组 / 档位 / groups，前端不用再维护映射表", async () => {
@@ -143,6 +216,7 @@ test("JSON 清单：API 返回名称 / 说明 / 分组 / 档位 / groups，前�
 	assert.deepEqual(
 		data.flags.filter((flag) => flag.surface === "settings").map((flag) => flag.key),
 		[
+			"CHANCELLOR_ENABLED",
 			"ARCHIVE_AUTO_ENABLED",
 			"ARCHIVE_AUTO_DAYS",
 			"AGENT_COMPACT_ENABLED",
@@ -293,9 +367,10 @@ test("API：GET 列表带 hot/defaultValue，PUT 校验取值，AGENT_FLAGS_UI=f
 		flags: { key: string; hot: boolean; defaultValue: string; scope: string; group?: string }[];
 	};
 	assert.ok(data.flags.length >= FLAG_DEFS.length);
-	const autonomy = data.flags.find((flag) => flag.key === "AUTONOMY_ENABLED");
-	assert.equal(autonomy?.hot, true);
-	assert.equal(autonomy?.scope, "core", "自主轮是系统核心，不是普通插件");
+	const askTimeout = data.flags.find((flag) => flag.key === "AGENT_ASK_USER_TIMEOUT_S");
+	assert.equal(askTimeout?.hot, true, "提问等待时间每次建 pending 时懒读，热生效");
+	assert.equal(askTimeout?.defaultValue, "120");
+	assert.equal(askTimeout?.scope, "plugin");
 	const companions = data.flags.find((flag) => flag.key === "COMPANIONS_ENABLED");
 	assert.equal(companions?.hot, false, "执事总闸是挂载期冻结，标 hot=false");
 	assert.equal(companions?.scope, "core");
@@ -306,10 +381,12 @@ test("API：GET 列表带 hot/defaultValue，PUT 校验取值，AGENT_FLAGS_UI=f
 	const personaExport = data.flags.find((flag) => flag.key === "PERSONA_EXPORT_ENABLED");
 	assert.equal(personaExport?.hot, true, "导出开关每轮 settled 懒读，热生效");
 	assert.equal(personaExport?.defaultValue, "true", "2026-11-16 翻案：对话归档默认开，插件页可关");
-	// 领域派活入口（2026-11-23）：默认关；执行层懒读（参数面随 harness 装载刷新）。
-	const domainDispatch = data.flags.find((flag) => flag.key === "CHANCELLOR_DOMAIN_DISPATCH");
-	assert.equal(domainDispatch?.defaultValue, "false", "默认关：领域派活入口关闭，代码保留");
-	assert.equal(domainDispatch?.hot, true);
+	// 领域派活开关（2026-12-05 C2-2）：分管已删，插件表里不再有这个键。
+	assert.equal(
+		data.flags.some((flag) => flag.key === "CHANCELLOR_DOMAIN_DISPATCH"),
+		false,
+		"领域派活开关已随分管一起删除",
+	);
 	// 对话逐字浮现（2026-11-13）：web 开新消息时懒读，默认开；关掉退回旧整块渲染。
 	const streamReveal = data.flags.find((flag) => flag.key === "CHAT_STREAM_REVEAL");
 	assert.equal(streamReveal?.hot, true);
@@ -514,7 +591,13 @@ function mountCascadeApp(): Hono {
 }
 
 const JSON_HEADERS = { "content-type": "application/json" };
-const CASCADE_KEYS = ["MEMORY_ENABLED", "CHANCELLOR_ENABLED", "COMPANIONS_ENABLED", "FLAG_CASCADE_ENABLE"];
+const CASCADE_KEYS = [
+	"MEMORY_ENABLED",
+	"CHANCELLOR_ENABLED",
+	"WORKER_RUNTIME",
+	"COMPANIONS_ENABLED",
+	"FLAG_CASCADE_ENABLE",
+];
 
 test("级联 enable-plan：多父按拓扑序（父在子前），只读不写", async () => {
 	const path = cascadeFixture("cascade-plan-order.json", { PARTNER_MEMORY_RECALL: "false" });
@@ -575,21 +658,21 @@ test("级联 enable-plan：父锁但 stored 开 → willWrite=false，且不进 
 	}
 });
 
-test("级联 enable-plan：多父不误报复活（COMPANIONS 仍关，执事派发权不进 revive）", async () => {
+test("级联 enable-plan：多父不误报复活（COMPANIONS 仍关，工作履历不进 revive）", async () => {
 	cascadeFixture("cascade-plan-multiparent.json");
 	process.env.CHANCELLOR_ENABLED = "false";
 	process.env.COMPANIONS_ENABLED = "false";
 	try {
 		const rows = new Map(listFlags().flags.map((flag) => [flag.key, flag]));
-		assert.equal(rows.get("MINISTER_DISPATCH_AUTHORITY")?.effectiveValue, "false");
+		assert.equal(rows.get("PARTNER_WORK_RECORD")?.effectiveValue, "false");
 		const plan = (await (
 			await mountCascadeApp().request("/api/v1/agent/flags/DEVICE_AUTO_DISPATCH/enable-plan")
 		).json()) as CascadePlanBody;
 		assert.deepEqual(plan.missing.map((node) => node.key), ["CHANCELLOR_ENABLED"]);
 		assert.equal(
-			plan.revive.some((node) => node.key === "MINISTER_DISPATCH_AUTHORITY"),
+			plan.revive.some((node) => node.key === "PARTNER_WORK_RECORD"),
 			false,
-			"派发权还有另一个父（执事体系）关着，simulateOn 必须把它判成不复活",
+			"工作履历还有另一个父（执事体系）关着，simulateOn 必须把它判成不复活",
 		);
 	} finally {
 		cleanupEnv(CASCADE_KEYS);

@@ -1,33 +1,21 @@
 import path from "node:path";
 import process from "node:process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { mkdir, readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 
-import { Harness, type ConversationId } from "@earendil-works/pi-durable";
+import { Harness } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { serve } from "@hono/node-server";
 
-import { RunQueue, type PoolProjectRoot, type QueuedRun, type RunHandle, type RunResult, type TicketEvent } from "./run-queue.ts";
+import { RunQueue, type QueuedRun, type RunHandle, type RunResult, type TicketEvent } from "./run-queue.ts";
 import { createPoolServer } from "./pool-server.ts";
-import { buildPoolRegistry, poolBoundaryDirs } from "./pool-tools.ts";
-import { buildTaskProfile } from "./task-profile.ts";
-import { bashTimeoutSeconds, poolEscalationWaitMs, poolHarnessSettings } from "./pool-settings.ts";
-import { createPoolModels, configurePoolModel, poolFauxResponseFactory } from "./pool-models.ts";
-import { readWorkerPersona } from "../worker-persona.ts";
-// 续行预算 / 无进展保险丝 / REPORT 状态解析：与 worker-main 共用同一套纯函数
-// （`worker-continue.ts` 是 chancellor 的零 IO 模块，宿主 import 它不破依赖方向）。
-import {
-	NO_PROGRESS_FUSE,
-	buildContinueInput,
-	countToolCallsSince,
-	markReportBlocked,
-	nextNoProgressStreak,
-	planNextRound,
-} from "../../../../packages/chancellor/src/worker-continue.ts";
-import { workerTurnBudget } from "../../../../packages/chancellor/src/escalation-payload.ts";
+import { buildPoolRegistry, releasePoolConversation } from "./pool-tools.ts";
+import { bashTimeoutSeconds, poolHarnessSettings } from "./pool-settings.ts";
+import { createPoolModels, configurePoolModel } from "./pool-models.ts";
+import { runTicketOnHarness, type TicketRunState } from "./run-ticket.ts";
 
 /**
  * 池进程入口（P2 骨架，设计文档 §4.3 / §5.2 / §5.9）。
@@ -46,18 +34,17 @@ const dbDir = process.env.WORKER_POOL_DB_DIR?.trim() || ".data/worker-pool";
 const token = process.env.WORKER_POOL_TOKEN?.trim() ?? "";
 const port = Number(process.env.WORKER_POOL_PORT ?? 0) || 0;
 
-interface CurrentTicket {
-	ticketId: string;
-	dir: string;
-	workDir: string;
-	/** 项目文件夹（2026-11-24）：额外根共享读写真实目录；缺省 = 旧行为。 */
-	roots: PoolProjectRoot[];
+/**
+ * 池进程的"当前票"：共享跑票状态（边界目录 / 上报等待）加上本进程自己的出口与工作目录。
+ * 池串行，一次只有一张；host 运行时并发多票，会把这些按会话号放进 Map。
+ */
+type PoolCurrentTicket = TicketRunState & {
 	emit: (event: TicketEvent) => void;
-	/** escalate 被调用时打个标记：主循环据此进入"等答复"，不接续轮。 */
-	noteEscalation: () => void;
-}
+	/** Harness env 的 cwd 每票现取（同旧 CurrentTicket.workDir）。 */
+	workDir: string;
+};
 /** 正在跑的那一票；工具边界、faux 脚本、escalate 出口都靠它取"当前"。 */
-let current: CurrentTicket | null = null;
+let current: PoolCurrentTicket | null = null;
 
 async function main(): Promise<void> {
 	if (!token) {
@@ -76,20 +63,21 @@ async function main(): Promise<void> {
 	let currentContextWindow = 200_000;
 
 	const registry = buildPoolRegistry({
-		currentDirs: () =>
-			current ? poolBoundaryDirs(current.dir, current.workDir, current.roots) : [],
+		// 池进程串行跑票、一次只有一张"当前票"：忽略会话号，行为与旧的 currentDirs 闭包等价。
+		// host 运行时并发多票时才会按 conversationId 路由（2026-12-05 双运行时方案 §4.3）。
+		dirsOf: () => current?.dirs ?? [],
 		bashTimeoutSeconds: bashTimeoutSeconds(process.env),
-		submitEscalation: (input) => {
+		submitEscalation: (_conversationId, input) => {
 			if (!current) return { ok: false, message: "当前没有在跑的票" };
 			current.emit({
 				type: "escalation",
 				escalation: { ...input, escalationId: randomUUID() },
 			});
 			// 主循环看到这个标记就停在"等答复"，不自动接续轮（与 worker-main 同语义）。
-			current.noteEscalation();
+			current.escalation.pending = true;
 			return { ok: true };
 		},
-		emitWork: (step) => {
+		emitWork: (_conversationId, step) => {
 			current?.emit({ type: "work", work: step });
 		},
 	});
@@ -117,24 +105,11 @@ async function main(): Promise<void> {
 	// 刻意不调 harness.resume()：崩溃后由宿主 supervisor 按票重派，见方案 §4.5。
 
 	const runTicket = async (run: QueuedRun, handle: RunHandle): Promise<RunResult> => {
-		// 上报等待：escalate 之后这一票不接续轮，等答复（say）到了再继续。
-		// 与旧 stdin 等待通道同语义，只是通道换成 HTTP/SSE。
-		let escalationPending = false;
-		let wakeEscalation: (() => void) | null = null;
-		current = {
-			ticketId: run.ticketId,
-			dir: run.dir,
-			workDir: run.workDir,
-			roots: run.roots ?? [],
-			emit: handle.emit,
-			noteEscalation: () => {
-				escalationPending = true;
-			},
-		};
+		// 跨供应商：route 只带 baseUrl + keyEnv，密钥从本进程 env 现读（值不过 HTTP）。
+		// 上下文窗口按**这一票的模型**取供应商目录元数据（写死一个值会让小窗口模型
+		// 永远压不到、最后撞 400）。目录读不到才回落 200000（宿主缺省同值）。
+		// 模型目录是池进程自己的装配面（faux / 真实 provider / 按票 route），共享跑票循环只收结果。
 		try {
-			// 跨供应商：route 只带 baseUrl + keyEnv，密钥从本进程 env 现读（值不过 HTTP）。
-			// 上下文窗口按**这一票的模型**取供应商目录元数据（写死一个值会让小窗口模型
-			// 永远压不到、最后撞 400）。目录读不到才回落 200000（宿主缺省同值）。
 			const windowModelId =
 				(run.model ?? "").trim() ||
 				(process.env.CHANCELLOR_LLM_MODEL ?? process.env.LLM_MODEL ?? "deepseek-v4.1-flash").trim();
@@ -146,194 +121,30 @@ async function main(): Promise<void> {
 				run.modelRoute,
 				currentContextWindow,
 			);
-			// faux 自测：每票换一份新脚本（步数从 1 起）。
-			armFaux?.(poolFauxResponseFactory(() => run.dir));
-
-			const profile = buildTaskProfile({
-				persona: readWorkerPersona(process.env),
-				instruction: run.instruction,
-				doneWhen: run.doneWhen,
-				...(run.upstream ? { upstream: run.upstream } : {}),
-				...(run.writes ? { writes: run.writes } : {}),
-				...(run.roots?.length ? { roots: run.roots } : {}),
-				taskDir: run.dir,
-				workDir: run.workDir,
-			});
-
-			// 工具面（2026-11-22）：宿主把 worker 勾选（canonical 四件）随票带下来。
-			// 没带 = 池默认全开（旧行为）；带了就按交集，但 escalate / write_plan 恒开——
-			// 前者是上报通道，后者是目标卡通道，都不能被"取消勾选"掉。
-			const wanted = Array.isArray(run.tools) ? new Set(run.tools) : null;
-			const registrations = registry
-				.snapshot()
-				.tools()
-				.map((entry) => entry.tool)
-				.filter(
-					(tool) =>
-						profile.tools.includes(tool.name) &&
-						(wanted === null ||
-							wanted.has(tool.name) ||
-							tool.name === "escalate" ||
-							tool.name === "write_plan"),
-				);
-
-			// 续跑同一个池会话（2026-12-02）：上一轮落过 conversation id 就重新打开；
-			// 读不到（老单 / 换了池库）才新建——新建时第一条输入仍是主人的返工说明。
-			let conversation = run.resumeConversationId
-				? await harness.conversation(run.resumeConversationId as ConversationId, CTX)
-				: undefined;
-			const resumed = conversation !== undefined;
-			if (!conversation) {
-				conversation = await harness.createConversation(
-					{
-						ownership: { kind: "ownerless" },
-						agent: { model: currentModel, tools: registrations, instructions: profile.systemPrompt },
-					},
-					CTX,
-				);
-			}
-			// 落盘给下一轮续跑用：会话号 + 槽位。写失败不挡这一票。
-			try {
-				writeFileSync(
-					path.join(run.dir, "session.json"),
-					JSON.stringify({
-						conversationId: conversation.id,
-						poolIndex,
-						updatedAt: new Date().toISOString(),
-						...(resumed && run.resumeConversationId ? { resumedFrom: run.resumeConversationId } : {}),
-					}),
-				);
-			} catch {
-				// 展示层续跑元数据：写不进去最多退化成新会话
-			}
-
-			const submitAndWait = async (content: string, whenBusy?: "steer" | "followUp"): Promise<void> => {
-				const submission = await conversation.submit(
-					whenBusy === undefined
-						? { type: "input", content }
-						: { type: "input", content, whenBusy },
-					CTX,
-				);
-				await submission.wait(CTX);
-			};
-
-			const first = submitAndWait(run.resumeText?.trim() || "开始");
-
-			// 插话走队列 → runTicket 的 onSay → 同一会话（steer 打断当前输出 / followUp 排后面）。
-			// 上报等待中的第一条消息即答复：解除等待，主循环接着判断要不要续轮。
-			handle.onSay((text, mode) => {
-				if (escalationPending) {
-					escalationPending = false;
-					wakeEscalation?.();
-					wakeEscalation = null;
-				}
-				void conversation
-					.submit({ type: "input", content: text, whenBusy: mode }, CTX)
-					.catch((error: unknown) => {
-						console.error(
-							`[pool] 插话没有进会话: ${error instanceof Error ? error.message : String(error)}`,
-						);
-					});
-			});
-
-			handle.signal.addEventListener(
-				"abort",
-				() => {
-					wakeEscalation?.();
-					wakeEscalation = null;
-					void conversation.abort(CTX).catch(() => undefined);
-				},
-				{ once: true },
-			);
-
-			await first;
-
-			// ── 续行主循环（与 worker-main 同口径，2026-11-22 P6）─────────
-			// 上报等待中：不接续轮；答复（say）或 abort 唤醒后再判断。
-			// 2026-11-23 M4：等待有上限（默认 10 分钟）。超时把 REPORT 改 blocked 后正常退场，
-			// 槽位让给下一票；人回来在任务线程回话走宿主既有 resume 链路续跑。
-			const maxBudget = workerTurnBudget(process.env);
-			const escalationWaitMs = poolEscalationWaitMs(process.env);
-			let usedBudget = 0;
-			let noProgressStreak = 0;
-			while (true) {
-				if (handle.signal.aborted) break;
-				if (escalationPending) {
-					console.log(`[pool] ticket=${run.ticketId} 上报等待答复中`);
-					const timedOut = await new Promise<boolean>((resolve) => {
-						let settled = false;
-						let timer: NodeJS.Timeout | null = null;
-						const finish = (value: boolean): void => {
-							if (settled) return;
-							settled = true;
-							if (timer !== null) clearTimeout(timer);
-							resolve(value);
-						};
-						wakeEscalation = () => finish(false);
-						if (escalationWaitMs > 0) {
-							timer = setTimeout(() => finish(true), escalationWaitMs);
-							timer.unref?.();
-						}
-						if (handle.signal.aborted) finish(false);
-					});
-					if (timedOut) {
-						escalationPending = false;
-						ensureBlockedReport(
-							run.dir,
-							`等待答复超过 ${Math.round(escalationWaitMs / 60_000)} 分钟，已释放池槽位；回答后从任务线程续跑。`,
-						);
-						console.log(`[pool] ticket=${run.ticketId} 上报等待超时，已释放槽位`);
-						break;
-					}
-					continue;
-				}
-				const report = readReportJson(run.dir);
-				const decision = planNextRound({
-					reportStatus: report.status,
-					usedBudget,
-					maxBudget,
-					noProgressStreak,
-				});
-				if (decision.kind === "stop") {
-					if (decision.reason === "fuse") {
-						markReportBlocked(
-							run.dir,
-							`续行保险丝触发：连续 ${NO_PROGRESS_FUSE} 个续行轮没有一次工具调用，停止续行（需要人接管）。`,
-						);
-						console.log(`[pool] ticket=${run.ticketId} 续行保险丝触发，REPORT 已改 blocked`);
-					} else if (decision.reason === "budget") {
-						console.log(`[pool] ticket=${run.ticketId} 续行预算用尽（${usedBudget}/${maxBudget}）`);
-					}
-					break;
-				}
-				usedBudget += 1;
-				const before = (await conversation.context(CTX)).messages.length;
-				await submitAndWait(buildContinueInput(usedBudget, report.summary), "followUp");
-				const messages = (await conversation.context(CTX)).messages;
-				noProgressStreak = nextNoProgressStreak(
-					noProgressStreak,
-					countToolCallsSince(messages, before),
-				);
-				console.log(
-					`[pool] ticket=${run.ticketId} 续行轮 ${usedBudget}/${maxBudget} 无进展连击=${noProgressStreak}`,
-				);
-			}
-
-			// 读 REPORT 发给宿主；正文只进事件与宿主日志，这里只记字数。
-			const reportPath = path.join(run.dir, "REPORT.md");
-			const raw = await readFileOrNull(reportPath);
-			if (raw !== null) handle.emit({ type: "report", raw });
-			console.log(
-				`[pool] ticket=${run.ticketId} settled report=${raw === null ? "missing" : `${raw.length}字`}`,
-			);
-			return { ok: true };
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			console.error(`[pool] ticket=${run.ticketId} failed: ${message.slice(0, 200)}`);
 			return { ok: false, reason: message.slice(0, 200) };
-		} finally {
-			current = null;
 		}
+		return runTicketOnHarness({
+			harness,
+			registry,
+			ctx: CTX,
+			run,
+			handle,
+			model: currentModel,
+			logPrefix: "[pool]",
+			bind: (_conversationId, state) => {
+				current = { ...state, emit: handle.emit, workDir: run.workDir };
+			},
+			unbind: (conversationId) => {
+				current = null;
+				releasePoolConversation(registry, conversationId);
+			},
+			sessionExtra: { poolIndex },
+			...(armFaux ? { armFaux } : {}),
+			sessionDir: run.dir,
+		});
 	};
 
 	const queue = new RunQueue({
@@ -421,67 +232,6 @@ function contextWindowOf(modelId: string): number {
 		if (typeof window === "number" && Number.isFinite(window) && window > 0) return window;
 	}
 	return 200_000;
-}
-
-async function readFileOrNull(file: string): Promise<string | null> {
-	try {
-		return await readFile(file, "utf8");
-	} catch {
-		return null;
-	}
-}
-
-/**
- * 读 REPORT.md 的第一个 ```json 块，取 status / summary。
- * 读不到 / 没有 json 块 → `{status:null, summary:null}`（续行判定把 null 当"还想干"，
- * 与 worker-continue 的 `planNextRound` 同口径）。
- */
-function readReportJson(taskDir: string): { status: string | null; summary: string | null } {
-	try {
-		const raw = readFileSync(path.join(taskDir, "REPORT.md"), "utf8");
-		const match = /```json\s*([\s\S]*?)```/i.exec(raw);
-		if (!match?.[1]) return { status: null, summary: null };
-		const data = JSON.parse(match[1]) as { status?: unknown; summary?: unknown };
-		return {
-			status: typeof data.status === "string" ? (data.status === "done" ? "ready" : data.status) : null,
-			summary: typeof data.summary === "string" ? data.summary : null,
-		};
-	} catch {
-		return { status: null, summary: null };
-	}
-}
-
-/**
- * 上报等待超时：把结论改成 blocked 后正常退场（2026-11-23 M4）。
- *
- * 有合法 REPORT 就沿用 `markReportBlocked` 保留 worker 写的 summary/artifacts；
- * 没有 REPORT（worker 上报后还没写交付物）就补一份最小 blocked 报告——
- * 不能让调度层把"等待超时"误判成 report_missing 失败。
- */
-function ensureBlockedReport(taskDir: string, note: string): void {
-	const existing = readReportJson(taskDir);
-	if (existing.status !== null) {
-		markReportBlocked(taskDir, note);
-		return;
-	}
-	const json = JSON.stringify(
-		{
-			status: "blocked",
-			summary: note,
-			artifacts: [],
-			attention: {
-				kind: "need_input",
-				question: "任务在等你的答复；回答后从任务线程继续。",
-			},
-		},
-		null,
-		2,
-	);
-	try {
-		writeFileSync(path.join(taskDir, "REPORT.md"), `## 结论\n\n${note}\n\n\`\`\`json\n${json}\n\`\`\`\n`, "utf8");
-	} catch {
-		// 写不进去就按原 REPORT 结论走；不能因为兜底报告让池进程崩掉。
-	}
 }
 
 main().catch((error: unknown) => {

@@ -35,10 +35,6 @@ async function openCreateGroupModal() {
   }
   groups.picked = [];
   openModal("新建群组", (body) => {
-    const desc = document.createElement("p");
-    desc.className = "modal-desc";
-    desc.textContent = "拉 2–6 位成员进同一条会话。不 @ 就发给值日，@名字 点名谁回。";
-
     // ── 群名 ──
     const nameField = document.createElement("label");
     nameField.className = "modal-field";
@@ -182,7 +178,7 @@ async function openCreateGroupModal() {
     noticeInput.className = "modal-input";
     noticeInput.type = "text";
     noticeInput.maxLength = 500;
-    noticeInput.placeholder = "一句话说清这个群是干什么的";
+    noticeInput.placeholder = "";
     noticeField.append(noticeLabel, noticeInput);
 
     // ── 动作条 ──
@@ -240,7 +236,7 @@ async function openCreateGroupModal() {
 
     nameInput.addEventListener("input", () => clearModalHint(hint));
     row.append(hint, cancel, submit);
-    body.append(desc, nameField, memberField, noticeField, row);
+    body.append(nameField, memberField, noticeField, row);
     renderRows();
     nameInput.focus();
   });

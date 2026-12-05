@@ -72,6 +72,17 @@ function approvalPopRemainText(deadlineAt) {
   return left > 0 ? `剩余 ${left} 秒，超时按拒绝处理` : "已超时";
 }
 
+/** 提问的剩余时间（2026-12-02）：与审批分开——到点模型自己继续，不按拒绝处理。 */
+const ASK_UNLIMITED_LEFT_S = 86_400 * 365;
+function askUserRemainText(deadlineAt) {
+  const deadline = Date.parse(deadlineAt || "");
+  if (!Number.isFinite(deadline)) return "";
+  const left = Math.round((deadline - Date.now()) / 1000);
+  if (left > ASK_UNLIMITED_LEFT_S) return "不限制";
+  if (left <= 0) return "已超时，模型已继续";
+  return `剩余 ${left} 秒`;
+}
+
 /** 这一批卡的内容指纹：轮询回来一模一样就一个节点都别动 */
 function approvalPopFingerprint(items) {
   return items
@@ -137,7 +148,9 @@ function bindApprovalPopDraft(area, callId) {
 /** 列表里一行的问题口径：提问卡给问题正文，审批给「要执行 X」 */
 function approvalPopItemText(item) {
   if (item.tool === "ask_user" || item.kind === "ask_user") {
-    return parseAskUserPayload(item.args).question || "（问题正文缺失）";
+    const question = parseAskUserPayload(item.args).question || "（问题正文缺失）";
+    const remain = askUserRemainText(item.deadlineAt);
+    return remain ? `${question} · ${remain}` : question;
   }
   return `要执行 ${item.tool || "工具"}，需要你确认`;
 }
@@ -326,6 +339,7 @@ function approvalPopupCard(item) {
 /** 提问的浮窗卡（2026-11-09 §3）：选项即答复，也可以自己写；选项与对话流卡片同一套 A/B/C。 */
 function askUserPopupCard(card, item, source) {
   const payload = parseAskUserPayload(item.args);
+  const deadline = Date.parse(item.deadlineAt || "");
   const rows = payload.options
     .map((text, index) => {
       const badge =
@@ -350,6 +364,9 @@ function askUserPopupCard(card, item, source) {
         <textarea class="ask-input" rows="1" placeholder="或者自己写…"></textarea>
         <button class="ask-send" type="button" data-answer-send="1">回答</button>
       </div>
+    </div>
+    <div class="approval-pop-foot">
+      <span class="approval-pop-time" data-ask="1" data-deadline="${Number.isFinite(deadline) ? deadline : ""}">${esc(askUserRemainText(item.deadlineAt))}</span>
     </div>`;
   card.querySelectorAll("[data-answer]").forEach((button, index) => {
     button.addEventListener("click", () =>
@@ -380,9 +397,10 @@ function syncApprovalPopTicker() {
     approvalPopTicker = setInterval(() => {
       for (const node of document.querySelectorAll(".approval-pop-time")) {
         const deadline = Number(node.dataset.deadline);
-        node.textContent = Number.isFinite(deadline) && deadline
-          ? approvalPopRemainText(new Date(deadline).toISOString())
-          : approvalPopRemainText("");
+        const text = node.dataset.ask === "1"
+          ? askUserRemainText(Number.isFinite(deadline) && deadline ? new Date(deadline).toISOString() : "")
+          : approvalPopRemainText(Number.isFinite(deadline) && deadline ? new Date(deadline).toISOString() : "");
+        node.textContent = text;
       }
     }, 1000);
   } else if (!need && approvalPopTicker) {

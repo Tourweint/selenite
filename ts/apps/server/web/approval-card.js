@@ -93,6 +93,19 @@ function askOptionLetter(index) {
   return String.fromCharCode(65 + index);
 }
 
+/** 剩余时间过大 = 0（不限制）：9999 年截止不能显示成"剩余 2500 亿秒" */
+const ASK_UNLIMITED_LEFT_S = 86_400 * 365;
+
+/** 提问卡的剩余时间文案（2026-12-02）：到点模型会自己继续，不按拒绝处理 */
+function askUserRemainText(deadlineAt) {
+  const deadline = Date.parse(deadlineAt || "");
+  if (!Number.isFinite(deadline)) return "";
+  const left = Math.round((deadline - Date.now()) / 1000);
+  if (left > ASK_UNLIMITED_LEFT_S) return "不限制";
+  if (left <= 0) return "已超时，模型已继续";
+  return `剩余 ${left} 秒；到点 TA 自己往下做`;
+}
+
 function currentChatIs(conversationId) {
   return Boolean(conversationId) && String(state.conversationId) === String(conversationId);
 }
@@ -174,6 +187,7 @@ async function watchAnsweredTurn(conversationId, sinceAt, note) {
 function settleAnsweredQuestion(callId, answer, conversationId, question = "") {
   const entry = approvalCards.get(callId);
   const card = entry?.root ?? null;
+  if (entry?.timer) clearInterval(entry.timer);
   if (entry) approvalCards.delete(callId);
   if (!currentChatIs(conversationId)) {
     card?.remove();
@@ -227,6 +241,12 @@ function renderAskUserCard(card, event) {
   question.className = "ask-question";
   question.textContent = payload.question || "（问题正文缺失）";
   card.append(question);
+
+  // 提问有真实的等待时间（2026-12-02）：120 秒（可设置）内不答，模型会自己继续。
+  // 这不是审批：到点绝不自动批准任何操作，只是不再等。
+  const remain = document.createElement("p");
+  remain.className = "ask-remain";
+  card.append(remain);
 
   const options = document.createElement("div");
   options.className = "ask-options";
@@ -304,7 +324,34 @@ function renderAskUserCard(card, event) {
   options.append(custom);
   send.addEventListener("click", () => void answer(input.value));
 
-  approvalCards.set(event.callId, { root: card, timer: null });
+  // 倒计时到 0：卡片留着说明"已超时，模型已继续"，按钮全部禁掉（晚到的答复服务端会 409）。
+  const deadline = Date.parse(event.deadlineAt || "");
+  let timer = null;
+  const lockInputs = () => {
+    for (const button of optionButtons) button.disabled = true;
+    send.disabled = true;
+    input.disabled = true;
+  };
+  const tick = () => {
+    remain.textContent = askUserRemainText(event.deadlineAt);
+    if (!Number.isFinite(deadline)) return;
+    const left = Math.round((deadline - Date.now()) / 1000);
+    if (left <= 0) {
+      lockInputs();
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    }
+  };
+  tick();
+  if (Number.isFinite(deadline)) {
+    const left = Math.round((deadline - Date.now()) / 1000);
+    // 0 = 不限制（9999 年）：没有倒计时的必要
+    if (left <= ASK_UNLIMITED_LEFT_S) timer = setInterval(tick, 1000);
+  }
+
+  approvalCards.set(event.callId, { root: card, timer });
   return card;
 }
 

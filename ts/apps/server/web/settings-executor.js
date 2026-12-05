@@ -1,7 +1,11 @@
 /**
- * 设置 → 派活（2026-11-16 多 CLI 打手适配；同日二改：模型换自定义下拉 + 文案收口）
+ * 设置 → 派活（2026-11-16 多 CLI 打手适配；2026-12-05 可插拔执行器）
  *
- * 用户口径：桌面端要能选"默认派给谁"，并给每个 CLI 配模型 / 权限。
+ * 用户口径：桌面端要能选"默认派给谁"，并给每个 CLI 配模型 / 权限；
+ * 2026-12-05 起执行器是「已加载 / 未加载」两段：本机扫到的 CLI 可以加进注册表，
+ * 也可以随时移除再添加。自定义 CLI 走通用模板（命令 + 参数 + 输出解析），
+ * 创建即加载；只取最终回答，不支持会话续跑。
+ *
  * 「执行器」这个词太硬——它就是一个普通工人，界面统一说「默认派给谁」；
  * 解释性文字不常驻，全收进标签的 data-tip（全局 hover-tip 小黑块）。
  *
@@ -10,21 +14,24 @@
  * 与 hover-tip 同一个绕法。清单来自 probe 端点（空 model = 只拉清单，不耗模型额度），
  * 点箭头或点「检测」才拉，不在进页时自动跑。
  *
- * 数据：`GET/PUT /api/v1/agent/executor`（落 `.data/executor.json`，见 executor-config.ts）。
+ * 数据：`GET/PUT /api/v1/agent/executor`（落 `.data/executor.json`，见 executor-config.ts）；
+ * 加载 / 移除 / 自定义 CRUD 走独立端点（load / unload / custom），扫描走 doctor。
  *
- * 页面结构：
- *   ① 默认派给谁（下拉；phone/mcp 锁定只读）
- *   ② 每个可选 CLI 一张卡：模型输入 + 清单下拉 + 权限档（按该 CLI 实际支持的档位画；
- *     2026-11-23 起用服务端 `permissionOptions`，没有该字段回落旧的 `permissions`）
- *   ③ 没有保存按钮（2026-11-26 用户口径）：改了就自动存——权限 / 默认派给谁立即提交，
- *     模型输入停手 450ms 提交；标题右侧的空位只回「已保存」/ 错误，下一次派活生效
- *     （续跑沿用原单快照）。
+ * 页面结构（2026-12-05）：
+ *   ① 默认派给谁（只列已加载且运行时允许的条目）
+ *   ② 本机 CLI 体检（进页自动扫未加载项；按钮「扫描本机」扫全部）
+ *   ③ 已加载的执行器：模型 / 权限卡片；Qoder 多一个「命令路径」；右上「移除 / 编辑 / 删除」
+ *   ④ 未加载 / 可添加：名称、来源徽标、扫描状态、「添加」（自定义可「删除定义」）
+ *   标题右侧「+ 添加 CLI」打开自定义模板表单。
+ *   没有保存按钮（2026-11-26 用户口径）：改了就自动存——权限 / 默认派给谁立即提交，
+ *   模型 / 命令路径停手 450ms 提交；下一次派活生效（续跑沿用原单快照）。
  */
 
 import { chevDownSvg, chevSvg } from "./icons.js";
 import { esc, attr } from "./markdown.js";
 import { request } from "./net.js";
 import { mountSegmented, sectionMarkup, syncSegmented } from "./settings-atoms.js";
+import { closeModal, openConfirm, openModal } from "./ui-atoms.js";
 
 const PERMISSION_LABEL = {
   read: "只读",
@@ -50,6 +57,11 @@ let poolCatalogPending = false;
 /** 当前打开的 { menu, kind, trigger, box }；面板挂在 body 下，关 = 藏起来。
  *  trigger = 开它的按钮（aria-expanded 挂这上面）；box = 触发区域（点里面不算外点）。 */
 let openMenu = null;
+/**
+ * 本机扫描结果（2026-12-05）：id → doctor 条目（status / version / path / detail…）。
+ * 只存在页面内存，不落盘；刷新页面后重新扫。进页自动扫「未加载」、按钮扫全部。
+ */
+const scanResults = new Map();
 
 export function executorSectionMarkup() {
   // 2026-11-18：左栏分区已经写着「派活」，节标题改成这一页真正的对象「执行器」，
@@ -79,22 +91,39 @@ export function executorSectionMarkup() {
     <div class="card executor-doctor">
       <div class="row">
         <div class="row-main">
-          <div class="row-label" data-tip="逐个跑一次 --version，看派活能不能找到并起这些 CLI。解析口径与派活完全相同（含 npm shim 解开），显示的是实际会 spawn 的文件。只证明能起、能报版本，不代表已登录或模型可用——那要点下面每张卡的「检测」真调一次。不写任何配置。">本机 CLI 体检</div>
+          <div class="row-label" data-tip="扫描本机所有内置 CLI（含未加载的 Qoder）与已定义的自定义执行器，逐个跑一次 --version，看派活能不能找到并起它们。解析口径与派活完全相同（含 npm shim 解开），显示的是实际会 spawn 的文件。只证明能起、能报版本，不代表已登录或模型可用——那要点内置 CLI 卡上的「检测」真调一次。不写任何配置。">本机 CLI 体检</div>
           <button class="executor-doctor-toggle" id="executor-doctor-toggle" type="button" aria-expanded="false" hidden>
             <span id="executor-doctor-summary"></span>${chevSvg("chev")}
           </button>
           <div class="row-hint" id="executor-doctor-hint" hidden></div>
         </div>
         <div class="row-control">
-          <button class="ghost executor-doctor-run" id="executor-doctor-run" type="button">检测本机</button>
+          <button class="ghost executor-doctor-run" id="executor-doctor-run" type="button"
+                  data-tip="扫一遍本机所有内置 CLI（含未加载的 Qoder）与自定义执行器，逐个跑 --version；不调模型、不耗额度、不写配置">扫描本机</button>
         </div>
       </div>
       <div class="executor-doctor-list" id="executor-doctor-list" hidden></div>
     </div>
-    <div class="executor-profiles" id="executor-profiles"></div>`,
+    <div class="executor-group-head" id="executor-loaded-group">
+      <h3 class="executor-group-title">已加载的执行器</h3>
+    </div>
+    <div class="executor-profiles" id="executor-profiles"></div>
+    <div class="card executor-unloaded" id="executor-unloaded">
+      <div class="row">
+        <div class="row-main">
+          <div class="row-label" data-tip="没加载的执行器不参与派活。扫描到路径后点「添加」即可加入；自定义项还可以直接删除定义。卸载只影响新单，老任务照旧跑完。">未加载 / 可添加</div>
+        </div>
+      </div>
+      <div class="executor-unloaded-list" id="executor-unloaded-list"></div>
+    </div>`,
     "",
-    // 2026-11-26：原来的「保存」按钮退役，这个位置只回自动保存的状态。
-    `<span class="executor-save-status" id="executor-save-status" hidden></span>`,
+    // 2026-11-26：原来的「保存」按钮退役，这个位置只回自动保存的状态；
+    // 2026-12-05：「+ 添加 CLI」挂到标题右侧（自定义模板入口）。
+    `<span class="executor-head-actions">
+       <span class="executor-save-status" id="executor-save-status" hidden></span>
+       <button class="ghost executor-add-custom" id="executor-add-custom" type="button" disabled
+               data-tip="用通用模板添加一个本机 CLI：命令 + 参数 + 输出解析；创建后立即加载。">+ 添加 CLI</button>
+     </span>`,
   );
 }
 
@@ -103,7 +132,7 @@ export async function wireExecutorSettings() {
   const kindLabel = document.getElementById("executor-kind-label");
   const profiles = document.getElementById("executor-profiles");
   const hint = document.getElementById("executor-hint");
-  // 本机 CLI 体检是独立卡，不依赖「默认派给谁」是否读成功，先接上（2026-11-27）。
+  // 本机 CLI 体检独立于「默认派给谁」，先接上（2026-11-27）。
   wireDoctor();
   if (!select || !kindLabel || !profiles || !hint) return;
   // 上一次进页可能把默认派给谁的面板关在 body 下（closeModelMenu 只藏不回盒）：
@@ -115,71 +144,130 @@ export async function wireExecutorSettings() {
   poolCatalog = null;
   poolCatalogPending = false;
 
+  const loadedGroup = document.getElementById("executor-loaded-group");
+  const unloadedCard = document.getElementById("executor-unloaded");
+  const unloadedList = document.getElementById("executor-unloaded-list");
+  const addCustomButton = document.getElementById("executor-add-custom");
+  const root = profiles.closest(".set-sec") || document;
+
   /** 行内小字只放状态与报错；解释一律进 data-tip。 */
   const setHint = (text) => {
     hint.hidden = text === "";
     hint.textContent = text;
   };
 
+  const kindOf = (id) => current?.kinds?.find((kind) => kind.id === id) || null;
+
+  /* ── 本机扫描（2026-12-05）──────────────────────────────
+   * 结果只存 scanResults（内存）；未加载行与体检明细共用这一份。
+   * 进页自动扫「未加载」：异步、失败静默、不挡渲染；手动按钮扫全部。 */
+
+  function mergeScanResults(results) {
+    for (const entry of Array.isArray(results) ? results : []) {
+      if (entry && typeof entry.id === "string") scanResults.set(entry.id, entry);
+    }
+  }
+
+  function refreshScanRow(id) {
+    const badge = document.querySelector(`[data-scan-for="${cssEscape(id)}"]`);
+    if (!badge) return;
+    const meta = scanMetaOf(id);
+    badge.textContent = meta.text;
+    badge.classList.remove("is-ok", "is-bad", "is-warn");
+    if (meta.cls) badge.classList.add(meta.cls);
+    if (meta.title) badge.title = meta.title;
+    else badge.removeAttribute("title");
+    const warn = document.querySelector(`[data-scan-warn="${cssEscape(id)}"]`);
+    if (warn) warn.hidden = !(kindOf(id)?.requiresBin === true && meta.state === "missing");
+    const input = document.querySelector(`[data-bin-add="${cssEscape(id)}"]`);
+    if (
+      input instanceof HTMLInputElement &&
+      !input.value.trim() &&
+      meta.state === "ok" &&
+      meta.entry?.path
+    ) {
+      input.value = String(meta.entry.path);
+    }
+  }
+
+  function refreshScanRows() {
+    for (const badge of document.querySelectorAll("[data-scan-for]")) {
+      refreshScanRow(badge.getAttribute("data-scan-for") || "");
+    }
+  }
+
   /**
-   * 本机 CLI 体检（2026-11-27）：只读、手动触发。
-   * 上次结果存 localStorage：进页把摘要亮出来、列表默认收起；点摘要行展开。
-   * 点完检测的结果直接展开一次（用户刚主动要的），刷新后回到收起态。
+   * 调体检端点。`scope` 交给服务端过滤（当前服务端忽略未知字段，扫全部也安全）：
+   * all = 手动「扫描本机」；unloaded = 进页自动扫。
    */
-  function wireDoctor() {
+  async function scanScope(scope, { silent = false } = {}) {
     const run = document.getElementById("executor-doctor-run");
     const status = document.getElementById("executor-doctor-hint");
-    const list = document.getElementById("executor-doctor-list");
-    const toggle = document.getElementById("executor-doctor-toggle");
-    const summary = document.getElementById("executor-doctor-summary");
-    if (!(run instanceof HTMLButtonElement) || !status || !list) return;
-    if (!(toggle instanceof HTMLButtonElement) || !summary) return;
-
-    const setExpanded = (open) => {
-      list.hidden = !open;
-      toggle.setAttribute("aria-expanded", String(open));
-    };
-
-    const showReport = (report, expand) => {
-      renderDoctor(list, report.results);
-      summary.textContent = doctorSummary(report.results, report.checkedAt);
-      toggle.hidden = false;
-      setExpanded(expand);
-    };
-
-    toggle.addEventListener("click", () => setExpanded(list.hidden));
-
-    const cached = readDoctorCache();
-    if (cached) showReport(cached, false);
-
-    run.addEventListener("click", async () => {
+    if (!run || !status) return;
+    if (!silent) {
       run.disabled = true;
       status.hidden = false;
-      status.textContent = "检测中…（逐档跑一次 --version，几秒内完成）";
-      try {
-        const response = await request("/api/v1/agent/executor/doctor", {
-          method: "POST",
-          body: "{}",
-        });
-        const body = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          status.textContent = body.message || `体检失败：HTTP ${response.status}`;
-          return;
+      status.classList.remove("is-error");
+      status.textContent = "扫描中…（逐档跑一次 --version，几秒内完成）";
+    }
+    try {
+      const response = await request("/api/v1/agent/executor/doctor", {
+        method: "POST",
+        body: JSON.stringify({ scope }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (!silent) {
+          status.textContent = body.message || `扫描失败：HTTP ${response.status}`;
+          status.classList.add("is-error");
         }
-        const report = {
-          checkedAt: Number(body.checkedAt) || Date.now(),
-          results: Array.isArray(body.results) ? body.results : [],
-        };
+        return;
+      }
+      const report = {
+        checkedAt: Number(body.checkedAt) || Date.now(),
+        results: Array.isArray(body.results) ? body.results : [],
+      };
+      mergeScanResults(report.results);
+      refreshScanRows();
+      if (!silent) {
         writeDoctorCache(report);
-        showReport(report, true);
+        showDoctorReport(report, true);
         status.hidden = true;
         status.textContent = "";
-      } catch (error) {
-        if (error.message !== "forbidden") status.textContent = "体检失败，稍后再试";
-      } finally {
-        run.disabled = false;
       }
+    } catch (error) {
+      if (!silent && error.message !== "forbidden") {
+        status.hidden = false;
+        status.textContent = "扫描失败，稍后再试";
+        status.classList.add("is-error");
+      }
+    } finally {
+      if (!silent) run.disabled = false;
+    }
+  }
+
+  /**
+   * 本机 CLI 体检卡（2026-11-27）：只读。
+   * 上次结果存 localStorage：进页把摘要亮出来、列表默认收起；点摘要行展开。
+   * 点完「扫描本机」的结果直接展开一次（用户刚主动要的），刷新后回到收起态。
+   */
+  function wireDoctor() {
+    const toggle = document.getElementById("executor-doctor-toggle");
+    const cached = readDoctorCache();
+    if (cached) {
+      mergeScanResults(cached.results);
+      showDoctorReport(cached, false);
+    }
+    toggle?.addEventListener("click", () => {
+      const list = document.getElementById("executor-doctor-list");
+      if (!list || !toggle) return;
+      const open = list.hidden;
+      list.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
     });
+    document
+      .getElementById("executor-doctor-run")
+      ?.addEventListener("click", () => void scanScope("all"));
   }
 
   const paint = (data) => {
@@ -199,25 +287,38 @@ export async function wireExecutorSettings() {
     }
 
     const kinds = Array.isArray(data.kinds) ? data.kinds : [];
-    const selectable = kinds.filter((kind) => kind.selectable);
     // 2026-11-21（箭头统一批）：原生 select → 自绘按钮。当前值落在按钮 dataset 与
     // 文字上；phone / mcp 这类部署形态锁定时按钮禁用、文字照常显示当前项。
     const employeeKind = kinds.find((kind) => kind.id === data.employee);
-    select.dataset.value = data.employee;
-    kindLabel.textContent = employeeKind?.label || data.employee;
+    select.dataset.value = data.employee || "";
+    kindLabel.textContent = employeeKind?.label || data.employee || "执行器池";
     select.disabled = data.locked === true || data.enabled === false;
     setHint("");
+    if (addCustomButton instanceof HTMLButtonElement) {
+      addCustomButton.disabled = data.locked === true || data.enabled === false;
+    }
 
     if (data.locked) {
       setHint(data.lockedReason || "默认派给谁由 .env 指定，界面不改。");
+      if (loadedGroup) loadedGroup.hidden = true;
+      if (unloadedCard) unloadedCard.hidden = true;
       profiles.innerHTML = `<div class="card"><div class="row"><div class="row-main">
         <div class="row-label">当前默认</div>
         <div class="row-hint">${esc(data.lockedReason || "由 .env 指定")}</div>
       </div></div></div>`;
       return;
     }
+    if (loadedGroup) loadedGroup.hidden = false;
+    if (unloadedCard) unloadedCard.hidden = false;
 
-    profiles.innerHTML = selectable
+    const loaded = kinds.filter(
+      (kind) => kind.loaded === true && kind.origin !== "deployment",
+    );
+    const unloaded = kinds.filter(
+      (kind) => kind.loaded !== true && kind.origin !== "deployment",
+    );
+
+    profiles.innerHTML = loaded
       .map((kind) => profileCard(kind, data.profiles?.[kind.id] || {}, kind.id === data.employee))
       .join("");
     // 本机池的供应商 id 挂在 input 上（2026-11-19）；保存时原样带回，回显时用来对勾。
@@ -226,57 +327,36 @@ export async function wireExecutorSettings() {
       if (kind === "pool") input.dataset.providerId = data.profiles?.[kind]?.providerId || "";
     }
     for (const seg of profiles.querySelectorAll(".segmented")) mountSegmented(seg);
-    for (const seg of profiles.querySelectorAll("[data-perm]")) {
-      for (const button of seg.querySelectorAll("button")) {
-        button.addEventListener("click", () => {
-          for (const other of seg.querySelectorAll("button")) {
-            other.setAttribute("aria-checked", String(other === button));
-          }
-          syncSegmented(seg);
-          scheduleSave({ immediate: true });
-        });
-      }
+
+    if (unloadedList) {
+      unloadedList.innerHTML = unloaded.length
+        ? unloaded
+            .map((kind) =>
+              unloadedRow(
+                kind,
+                data.profiles?.[kind.id] || {},
+                data.enabled === false,
+              ),
+            )
+            .join("")
+        : `<div class="executor-empty-row set-hint">没有可添加的执行器。</div>`;
     }
-    for (const input of profiles.querySelectorAll("[data-model]")) {
-      input.addEventListener("input", () => {
-        // 手打模型名 = 供应商不再确定；从清单点选时会在 dispatch 之后补回 providerId。
-        if (input.dataset.model === "pool") delete input.dataset.providerId;
-        // 打字期间按「停手」提交；离开输入框 / 回车则立即落盘，避免改完就走被 450ms 吞掉。
-        scheduleSave();
-      });
-      input.addEventListener("change", () => scheduleSave({ immediate: true }));
-      input.addEventListener("blur", () => scheduleSave({ immediate: true }));
-      input.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") scheduleSave({ immediate: true });
-      });
-    }
-    for (const button of profiles.querySelectorAll("[data-model-toggle]")) {
-      button.addEventListener("click", () => {
-        const kind = button.dataset.modelToggle || "";
-        if (openMenu?.kind === kind) {
-          closeModelMenu();
-          return;
-        }
-        openModelMenu(kind);
-      });
-    }
-    for (const button of profiles.querySelectorAll("[data-probe]")) {
-      button.addEventListener("click", () => void runProbe(button));
-    }
+
     if (data.enabled === false) {
       setHint("派活设置已关闭（EXECUTOR_CONFIG=false），当前值由 .env 决定。");
-      for (const input of profiles.querySelectorAll("[data-model]")) input.disabled = true;
-      for (const button of profiles.querySelectorAll("[data-perm] button")) button.disabled = true;
-      for (const button of profiles.querySelectorAll("[data-probe]")) button.disabled = true;
-      for (const button of profiles.querySelectorAll("[data-model-toggle]")) button.disabled = true;
+      for (const control of profiles.querySelectorAll("input, button")) {
+        control.disabled = true;
+      }
+      for (const control of unloadedList?.querySelectorAll("input, button") || []) {
+        control.disabled = true;
+      }
       select.disabled = true;
+      if (addCustomButton instanceof HTMLButtonElement) addCustomButton.disabled = true;
     }
   };
 
-  /**
-   * 检测：填了模型 = 真跑一次极小请求验证；留空 = 只拉清单。
-   * 显式人工动作；填了模型可能消耗一次很小的模型调用；结果只回分类，不回原始 stderr。
-   */
+  /** 检测：填了模型 = 真跑一次极小请求验证；留空 = 只拉清单。
+   *  显式人工动作；填了模型可能消耗一次很小的模型调用；结果只回分类，不回原始 stderr。 */
   const runProbe = async (button) => {
     const kind = button.dataset.probe || "";
     const input = profiles.querySelector(`[data-model="${cssEscape(kind)}"]`);
@@ -325,14 +405,261 @@ export async function wireExecutorSettings() {
     }
   };
 
+  /* ── 加载 / 移除 / 自定义 CRUD（2026-12-05）──────────────── */
+
+  async function postJson(path, body) {
+    const response = await request(path, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
+    return data;
+  }
+
+  async function addExecutor(id) {
+    const kind = kindOf(id);
+    if (!kind) return;
+    const binInput = root.querySelector(`[data-bin-add="${cssEscape(id)}"]`);
+    // 只有需要显式路径的条目（Qoder）才把扫描结果写进配置；其它内置留空走 PATH。
+    const bin = kind.requiresBin
+      ? binInput instanceof HTMLInputElement
+        ? binInput.value.trim()
+        : scanMetaOf(id).entry?.path?.trim() || ""
+      : "";
+    try {
+      const view = await postJson("/api/v1/agent/executor/load", {
+        id,
+        ...(bin ? { bin } : {}),
+      });
+      paint(view);
+      setSaveStatus("已添加");
+    } catch (error) {
+      if (error.message !== "forbidden") setSaveStatus(`添加失败：${error.message}`, true);
+    }
+  }
+
+  async function removeExecutor(id) {
+    const kind = kindOf(id);
+    if (!kind) return;
+    const confirmed = await openConfirm({
+      title: "移除执行器",
+      message: `把「${kind.label || id}」从已加载里移除？`,
+      detail: "只影响新单；模型 / 权限 / 命令路径都保留，之后能再加回来。",
+      confirmText: "移除",
+    });
+    if (!confirmed) return;
+    try {
+      const view = await postJson("/api/v1/agent/executor/unload", { id });
+      paint(view);
+      setSaveStatus("已移除");
+    } catch (error) {
+      if (error.message !== "forbidden") setSaveStatus(`移除失败：${error.message}`, true);
+    }
+  }
+
+  async function deleteCustomExecutor(id) {
+    const kind = kindOf(id);
+    if (!kind) return;
+    const confirmed = await openConfirm({
+      title: "删除自定义执行器",
+      message: `删除「${kind.label || id}」的定义？`,
+      detail: "会同时从已加载里移除，并清掉它保存的模型 / 权限；老任务按票面快照照旧跑完。",
+      confirmText: "删除",
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      const response = await request(
+        `/api/v1/agent/executor/custom/${encodeURIComponent(id)}`,
+        { method: "DELETE" },
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
+      paint(data);
+      setSaveStatus("已删除");
+    } catch (error) {
+      if (error.message !== "forbidden") setSaveStatus(`删除失败：${error.message}`, true);
+    }
+  }
+
+  /* ── 自定义 CLI 表单（2026-12-05）──────────────────────────
+   * 与供应商 / MCP 弹层同一套：openModal + .modal-field + .field；
+   * 字段口径见 custom-executor.parseCustomExecutorInput；服务端 400 文案原样显示。 */
+
+  function openCustomEditor(def) {
+    const isNew = !def;
+    const editingId = def?.id || "";
+    openModal(
+      isNew ? "添加 CLI" : "编辑 CLI",
+      (body) => {
+        body.innerHTML = customFormHtml(def);
+        const form = body.querySelector(".executor-form");
+        if (!form) return;
+        const promptSeg = form.querySelector("#ex-prompt-mode");
+        const outputSeg = form.querySelector("#ex-output");
+        mountSegmented(promptSeg);
+        mountSegmented(outputSeg);
+        const syncOutputField = () => {
+          const field = form.querySelector("#ex-output-field");
+          if (field instanceof HTMLInputElement) {
+            field.hidden = segmentValue(outputSeg, "output-format") !== "json";
+          }
+        };
+        syncOutputField();
+        promptSeg?.addEventListener("click", (event) => {
+          const target = event.target instanceof Element ? event.target : null;
+          const button = target?.closest("[data-prompt-mode]");
+          if (!button) return;
+          setSegment(promptSeg, "prompt-mode", button.getAttribute("data-prompt-mode") || "");
+        });
+        outputSeg?.addEventListener("click", (event) => {
+          const target = event.target instanceof Element ? event.target : null;
+          const button = target?.closest("[data-output-format]");
+          if (!button) return;
+          setSegment(outputSeg, "output-format", button.getAttribute("data-output-format") || "");
+          syncOutputField();
+        });
+        body.querySelector("#ex-cancel")?.addEventListener("click", closeModal);
+        body
+          .querySelector("#ex-test")
+          ?.addEventListener("click", () => void testCustom(form, body, editingId));
+        body
+          .querySelector("#ex-save")
+          ?.addEventListener("click", () =>
+            void saveCustom(form, body, { isNew, editingId }),
+          );
+      },
+      { className: "modal-wide" },
+    );
+  }
+
+  async function testCustom(form, body, editingId) {
+    showFormError(body, "");
+    const result = body.querySelector("#ex-test-result");
+    let payload;
+    try {
+      payload = readCustomForm(form);
+    } catch (error) {
+      showFormError(body, error.message);
+      return;
+    }
+    if (editingId) payload.id = editingId;
+    const button = body.querySelector("#ex-test");
+    if (button instanceof HTMLButtonElement) button.disabled = true;
+    if (result) {
+      result.hidden = false;
+      result.classList.remove("is-error");
+      result.textContent = "测试中…（只跑体检参数，不派活）";
+    }
+    try {
+      const response = await request("/api/v1/agent/executor/custom/test", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (result) {
+          result.classList.add("is-error");
+          result.textContent = data.message || `测试失败：HTTP ${response.status}`;
+        }
+        return;
+      }
+      const parts = [data.ok === true ? "检测通过" : data.message || "检测失败"];
+      if (data.version) parts.push(String(data.version));
+      if (data.path) parts.push(String(data.path));
+      if (Number.isFinite(Number(data.elapsedMs))) parts.push(`${data.elapsedMs} ms`);
+      if (result) {
+        result.textContent = parts.join(" · ");
+        result.classList.toggle("is-error", data.ok !== true);
+      }
+    } catch (error) {
+      if (error.message !== "forbidden" && result) {
+        result.hidden = false;
+        result.classList.add("is-error");
+        result.textContent = "测试失败，稍后再试";
+      }
+    } finally {
+      if (button instanceof HTMLButtonElement) button.disabled = false;
+    }
+  }
+
+  async function saveCustom(form, body, { isNew, editingId }) {
+    showFormError(body, "");
+    let payload;
+    try {
+      payload = readCustomForm(form);
+    } catch (error) {
+      showFormError(body, error.message);
+      return;
+    }
+    const saveButton = body.querySelector("#ex-save");
+    if (saveButton instanceof HTMLButtonElement) saveButton.disabled = true;
+    try {
+      const path = isNew
+        ? "/api/v1/agent/executor/custom"
+        : `/api/v1/agent/executor/custom/${encodeURIComponent(editingId)}`;
+      const response = await request(path, {
+        method: isNew ? "POST" : "PUT",
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        showFormError(body, data.message || `没存成：HTTP ${response.status}`);
+        return;
+      }
+      // 服务端生成 id：从写接口回的视图里找「之前不存在的自定义项」。
+      const before = new Set(
+        (current?.kinds || [])
+          .filter((kind) => kind.origin === "custom")
+          .map((kind) => kind.id),
+      );
+      const created = isNew && Array.isArray(data.kinds)
+        ? data.kinds.find((kind) => kind.origin === "custom" && !before.has(kind.id))
+        : null;
+      const makeDefault =
+        isNew && form.querySelector("#ex-default")?.checked === true && Boolean(created?.id);
+      let view = data;
+      let defaultError = "";
+      try {
+        const fresh = await request("/api/v1/agent/executor", { cache: "no-store" });
+        if (fresh.ok) view = await fresh.json();
+      } catch {
+        // 用写接口回的视图兜底
+      }
+      if (makeDefault) {
+        try {
+          const responsePut = await request("/api/v1/agent/executor", {
+            method: "PUT",
+            body: JSON.stringify({ employee: created.id }),
+          });
+          const putBody = await responsePut.json().catch(() => ({}));
+          if (responsePut.ok) view = putBody;
+          else defaultError = putBody.message || `HTTP ${responsePut.status}`;
+        } catch (error) {
+          if (error.message !== "forbidden") defaultError = error.message;
+        }
+      }
+      closeModal();
+      paint(view);
+      if (defaultError) setSaveStatus(`已添加，但设为默认失败：${defaultError}`, true);
+      else setSaveStatus(isNew ? "已添加 CLI" : "已保存");
+    } catch (error) {
+      if (error.message !== "forbidden") showFormError(body, `没存成：${error.message}`);
+    } finally {
+      if (saveButton instanceof HTMLButtonElement) saveButton.disabled = false;
+    }
+  }
+
   /* ── 默认派给谁：自绘面板（2026-11-21 箭头统一批）──
-     面板行 = kinds 逐个一项：selectable 的可点；phone / mcp 摆进来让用户看见当前项
-     但点不了（部署形态固定，跟旧 select 的 disabled option 同义）。 */
+     面板行 = 只列 selectable（已加载且运行时允许）；未加载项在下面的两段里管。 */
   const renderKindMenu = () => {
     const menu = document.getElementById("executor-kind-menu");
     if (!menu || menu.hidden || !current) return;
     menu.replaceChildren();
-    const kinds = Array.isArray(current.kinds) ? current.kinds : [];
+    const kinds = Array.isArray(current.kinds)
+      ? current.kinds.filter((kind) => kind.selectable === true)
+      : [];
     for (const kind of kinds) {
       const row = document.createElement("div");
       row.className = "model-row";
@@ -345,22 +672,23 @@ export async function wireExecutorSettings() {
       name.className = "model-name";
       name.textContent = kind.label || kind.id;
       item.append(name);
-      if (kind.selectable === true) {
-        item.addEventListener("click", () => {
-          select.dataset.value = kind.id;
-          kindLabel.textContent = kind.label || kind.id;
-          for (const other of menu.querySelectorAll(".model-item")) {
-            other.setAttribute("aria-checked", String(other === item));
-          }
-          scheduleSave({ immediate: true });
-          closeModelMenu();
-        });
-      } else {
-        item.disabled = true;
-        item.title = "部署形态固定，界面不改";
-      }
+      item.addEventListener("click", () => {
+        select.dataset.value = kind.id;
+        kindLabel.textContent = kind.label || kind.id;
+        for (const other of menu.querySelectorAll(".model-item")) {
+          other.setAttribute("aria-checked", String(other === item));
+        }
+        scheduleSave({ immediate: true });
+        closeModelMenu();
+      });
       row.append(item);
       menu.append(row);
+    }
+    if (!menu.childElementCount) {
+      const empty = document.createElement("div");
+      empty.className = "executor-model-note";
+      empty.textContent = "没有已加载的执行器。";
+      menu.append(empty);
     }
   };
 
@@ -384,10 +712,91 @@ export async function wireExecutorSettings() {
     openKindMenu();
   });
 
+  /* ── 页内事件委派（卡片每次重画，不逐节点挂）──────────────── */
+
+  root.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const load = target.closest("[data-load-executor]");
+    if (load) {
+      void addExecutor(load.getAttribute("data-load-executor") || "");
+      return;
+    }
+    const unload = target.closest("[data-unload]");
+    if (unload) {
+      void removeExecutor(unload.getAttribute("data-unload") || "");
+      return;
+    }
+    const edit = target.closest("[data-edit-custom]");
+    if (edit) {
+      const kind = kindOf(edit.getAttribute("data-edit-custom") || "");
+      if (kind?.custom) openCustomEditor(kind.custom);
+      return;
+    }
+    const remove = target.closest("[data-delete-custom]");
+    if (remove) {
+      void deleteCustomExecutor(remove.getAttribute("data-delete-custom") || "");
+      return;
+    }
+    const probe = target.closest("[data-probe]");
+    if (probe instanceof HTMLButtonElement) {
+      void runProbe(probe);
+      return;
+    }
+    const toggle = target.closest("[data-model-toggle]");
+    if (toggle) {
+      const kind = toggle.getAttribute("data-model-toggle") || "";
+      if (openMenu?.kind === kind) {
+        closeModelMenu();
+        return;
+      }
+      openModelMenu(kind);
+      return;
+    }
+    const permButton = target.closest("[data-perm] button");
+    if (permButton) {
+      const seg = permButton.closest("[data-perm]");
+      if (!seg) return;
+      for (const other of seg.querySelectorAll("button")) {
+        other.setAttribute("aria-checked", String(other === permButton));
+      }
+      syncSegmented(seg);
+      scheduleSave({ immediate: true });
+    }
+  });
+
+  const isProfileField = (target) =>
+    target instanceof HTMLInputElement &&
+    (target.dataset.model !== undefined || target.dataset.bin !== undefined);
+
+  root.addEventListener("input", (event) => {
+    const target = event.target;
+    if (!isProfileField(target)) return;
+    // 手打模型名 = 供应商不再确定；从清单点选时会在 dispatch 之后补回 providerId。
+    if (target.dataset.model === "pool") delete target.dataset.providerId;
+    // 打字期间按「停手」提交；离开输入框 / 回车则立即落盘，避免改完就走被 450ms 吞掉。
+    scheduleSave();
+  });
+  root.addEventListener("change", (event) => {
+    if (isProfileField(event.target)) scheduleSave({ immediate: true });
+  });
+  root.addEventListener("focusout", (event) => {
+    if (isProfileField(event.target)) scheduleSave({ immediate: true });
+  });
+  root.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && isProfileField(event.target)) {
+      scheduleSave({ immediate: true });
+    }
+  });
+
+  addCustomButton?.addEventListener("click", () => openCustomEditor(null));
+
   try {
     const response = await request("/api/v1/agent/executor", { cache: "no-store" });
     if (!response.ok) throw new Error(String(response.status));
     paint(await response.json());
+    // 进页自动扫一次「未加载」：Qoder 等扫到就能直接添加；异步、失败静默、不挡渲染。
+    if (current?.locked !== true) void scanScope("unloaded", { silent: true });
   } catch (error) {
     if (error.message === "forbidden") return;
     setHint("读不到派活设置，稍后再试。");
@@ -396,9 +805,10 @@ export async function wireExecutorSettings() {
 }
 
 /* ---- 自动保存（2026-11-26 用户口径：保存按钮退役，改完就存） ----
-   立即提交：默认派给谁、权限档、清单里点选、模型框回车 / 失焦；
-   模型框打字走「停手 450ms」。载荷在安排保存时就冻结——定时器可能在离开设置页之后
-   才响，那时卡片 DOM 已经没了。连续改动只发一轮：在飞时把最新载荷挂 pending，落地再补发。 */
+   立即提交：默认派给谁、权限档、清单里点选、模型 / 命令路径回车或失焦；
+   模型 / 命令路径打字走「停手 450ms」。自 2026-12-05 起只遍历已加载条目。
+   载荷在安排保存时就冻结——定时器可能在离开设置页之后才响，那时卡片 DOM 已经没了。
+   连续改动只发一轮：在飞时把最新载荷挂 pending，落地再补发。 */
 
 const SAVE_DEBOUNCE_MS = 450;
 let saveTimer = null;
@@ -432,7 +842,10 @@ function executorPayload() {
   const employee = select?.dataset.value || current.employee || "";
   if (!employee) return null;
   const payload = { employee, profiles: {} };
-  for (const kind of current.kinds.filter((item) => item.selectable)) {
+  const loaded = (Array.isArray(current.kinds) ? current.kinds : []).filter(
+    (kind) => kind.loaded === true && kind.origin !== "deployment",
+  );
+  for (const kind of loaded) {
     // 本机池也存 model（2026-11-16 批1）；2026-11-19 起留空 = 跟随默认模型，
     // 选中清单里的模型时再带供应商 id（只给服务端解析 baseUrl/keyEnv 用）。
     const input = document.querySelector(`[data-model="${cssEscape(kind.id)}"]`);
@@ -447,6 +860,11 @@ function executorPayload() {
       // 保存时原样带回，避免「只改了模型」却把权限静默改成 env 缺省（2026-11-23）。
       const previous = current.profiles?.[kind.id]?.permission;
       if (previous) profile.permission = previous;
+    }
+    // 2026-12-05：Qoder 等需要显式命令路径的条目，输入框原样带回（空串 = 清掉覆盖）。
+    if (kind.requiresBin) {
+      const binInput = document.querySelector(`[data-bin="${cssEscape(kind.id)}"]`);
+      profile.bin = binInput?.value ?? "";
     }
     payload.profiles[kind.id] = profile;
   }
@@ -816,9 +1234,16 @@ window.addEventListener(
   true,
 );
 
+/**
+ * 已加载执行器的一张卡（2026-12-05）：
+ * - 内置 CLI：模型 + 清单箭头 + 检测 + 右上「移除」；Qoder 多一行命令路径；
+ * - 自定义：模型（手填，候选来自定义）+「编辑 / 删除」；
+ * - pool / host：只有模型；权限档固定或由池白名单管。
+ */
 function profileCard(kind, profile, isCurrent) {
   // 2026-11-23 按厂商收口：优先用服务端给的 permissionOptions（value 仍是内部三值，
   // label 是该 CLI 自己的档名）；没有该字段时回落旧的 permissions 三段，行为不变。
+  const isCustom = kind.origin === "custom";
   const options =
     Array.isArray(kind.permissionOptions) && kind.permissionOptions.length > 0
       ? kind.permissionOptions
@@ -854,7 +1279,7 @@ function profileCard(kind, profile, isCurrent) {
            )}">权限</div>
          </div>
          <div class="row-control"><span class="set-hint">${esc(
-           kind.id === "pool" ? "池白名单管" : "固定全权",
+           kind.id === "pool" ? "池白名单管" : isCustom ? "不追加参数" : "固定全权",
          )}</span></div>
        </div>`;
 
@@ -864,52 +1289,397 @@ function profileCard(kind, profile, isCurrent) {
   if (kind.note) labelTips.push(kind.note);
   if (kind.id !== "pool") labelTips.push("模型留空 = 跟随该 CLI 自己的配置。");
 
+  const badges = `<span class="flag-tag accent" data-current-tag${isCurrent ? "" : " hidden"}>当前</span>${
+    isCustom ? '<span class="flag-tag core">自定义</span>' : ""
+  }`;
+
+  const actions = isCustom
+    ? `<button class="ghost executor-card-action" type="button" data-edit-custom="${attr(kind.id)}"
+               data-tip="改命令 / 参数 / 权限参数；id 不变，已建的单不受影响">编辑</button>
+       <button class="ghost executor-card-action" type="button" data-delete-custom="${attr(kind.id)}"
+               data-tip="删除定义并从已加载里移除；保存的模型 / 权限一起清掉，老任务照旧跑完">删除</button>`
+    : kind.removable === true
+      ? `<button class="ghost executor-card-action" type="button" data-unload="${attr(kind.id)}"
+                 data-tip="从已加载里移除；模型 / 权限 / 命令路径保留，之后能再加回来。只影响新单">移除</button>`
+      : "";
+
+  const modelInput = `<input class="set-input executor-model" data-model="${attr(kind.id)}"
+          value="${attr(profile.model ?? "")}"
+          placeholder="${attr(kind.id === "pool" ? "留空跟随默认模型" : kind.modelHint || "留空跟随 CLI 配置")}"
+          aria-label="${attr(kind.label)} 的模型"
+          autocomplete="off" spellcheck="false" />`;
+
+  const modelRow = isCustom
+    ? `<div class="executor-model-row">${modelInput}${actions}</div>`
+    : kind.id === "pool"
+      ? `<div class="executor-model-row">
+           <div class="executor-model-box" data-model-box="${attr(kind.id)}">
+             ${modelInput}
+             <button class="executor-model-toggle" type="button" data-model-toggle="${attr(kind.id)}"
+                     aria-label="展开本机执行器池的模型清单"
+                     data-tip="从已连接的供应商里选干活模型；第一行「跟随默认模型」= 跟设置 → 模型的默认。清单永远列全部">${ARROW_SVG}</button>
+             <div class="executor-model-menu" data-model-menu="${attr(kind.id)}" hidden></div>
+           </div>
+           ${actions}
+         </div>`
+      : `<div class="executor-model-row">
+           <div class="executor-model-box" data-model-box="${attr(kind.id)}">
+             ${modelInput}
+             <button class="executor-model-toggle" type="button" data-model-toggle="${attr(kind.id)}"
+                     aria-label="展开${attr(kind.label)}的模型清单"
+                     data-tip="拉取该 CLI 的完整模型清单（清单命令不耗模型额度）；清单永远列全部">${ARROW_SVG}</button>
+             <div class="executor-model-menu" data-model-menu="${attr(kind.id)}" hidden></div>
+           </div>
+           <button class="ghost executor-probe executor-probe-btn" type="button" data-probe="${attr(kind.id)}"
+                   data-tip="填了模型就真调一次该 CLI 验证可用性（很小的请求，可能耗一点额度）；留空只拉清单">检测</button>
+           ${actions}
+         </div>`;
+
+  const binRow = kind.requiresBin
+    ? `<div class="divider"></div>
+       <div class="row">
+         <div class="row-main">
+           <div class="row-label" data-tip="该 CLI 需要绝对路径才能起：扫描到就填好，也可以手改；留空则走 PATH / 环境变量">命令路径</div>
+         </div>
+         <div class="row-control">
+           <input class="set-input executor-bin" data-bin="${attr(kind.id)}"
+                  value="${attr(profile.bin ?? "")}" placeholder="留空跟随 PATH / 环境变量"
+                  autocomplete="off" spellcheck="false" />
+         </div>
+       </div>`
+    : "";
+
+  const probeStatus =
+    !isCustom && kind.id !== "pool"
+      ? `<div class="set-hint executor-probe-status" data-probe-status="${attr(kind.id)}" hidden></div>`
+      : "";
+
   return `<div class="card executor-card" data-executor-card="${attr(kind.id)}">
     <div class="row">
       <div class="row-main">
-        <div class="row-label" data-tip="${attr(labelTips.join("\n"))}">${esc(kind.label)}<span class="flag-tag accent" data-current-tag${isCurrent ? "" : " hidden"}>当前</span></div>
+        <div class="row-label" data-tip="${attr(labelTips.join("\n"))}">${esc(kind.label)}${badges}</div>
       </div>
-      <div class="row-control">
-        ${
-          kind.id === "pool"
-            ? `<div class="executor-model-row">
-                 <div class="executor-model-box" data-model-box="${attr(kind.id)}">
-                   <input class="set-input executor-model" data-model="${attr(kind.id)}"
-                          value="${attr(profile.model ?? "")}"
-                          placeholder="留空跟随默认模型"
-                          aria-label="${attr(kind.label)} 的模型"
-                          autocomplete="off" spellcheck="false" />
-                   <button class="executor-model-toggle" type="button" data-model-toggle="${attr(kind.id)}"
-                           aria-label="展开本机执行器池的模型清单"
-                           data-tip="从已连接的供应商里选干活模型；第一行「跟随默认模型」= 跟设置 → 模型的默认。清单永远列全部">${ARROW_SVG}</button>
-                   <div class="executor-model-menu" data-model-menu="${attr(kind.id)}" hidden></div>
-                 </div>
-               </div>`
-            : `<div class="executor-model-row">
-                 <div class="executor-model-box" data-model-box="${attr(kind.id)}">
-                   <input class="set-input executor-model" data-model="${attr(kind.id)}"
-                          value="${attr(profile.model ?? "")}"
-                          placeholder="${attr(kind.modelHint || "留空跟随 CLI 配置")}"
-                          aria-label="${attr(kind.label)} 的模型"
-                          autocomplete="off" spellcheck="false" />
-                   <button class="executor-model-toggle" type="button" data-model-toggle="${attr(kind.id)}"
-                           aria-label="展开${attr(kind.label)}的模型清单"
-                           data-tip="拉取该 CLI 的完整模型清单（清单命令不耗模型额度）；清单永远列全部">${ARROW_SVG}</button>
-                   <div class="executor-model-menu" data-model-menu="${attr(kind.id)}" hidden></div>
-                 </div>
-                 <button class="ghost executor-probe executor-probe-btn" type="button" data-probe="${attr(kind.id)}"
-                         data-tip="填了模型就真调一次该 CLI 验证可用性（很小的请求，可能耗一点额度）；留空只拉清单">检测</button>
-               </div>`
-        }
-      </div>
+      <div class="row-control">${modelRow}</div>
     </div>
-    ${
-      kind.id === "pool"
-        ? ""
-        : `<div class="set-hint executor-probe-status" data-probe-status="${attr(kind.id)}" hidden></div>`
-    }
+    ${probeStatus}
+    ${binRow}
     ${permissionRow}
   </div>`;
+}
+
+/** 未加载 / 可添加的一行（2026-12-05）：来源徽标 + 扫描状态 + 路径输入 + 添加。 */
+function unloadedRow(kind, profile, disabled) {
+  const isCustom = kind.origin === "custom";
+  const scan = scanMetaOf(kind.id);
+  const originTag = `<span class="flag-tag core">${isCustom ? "自定义" : "内置"}</span>`;
+  const warn =
+    kind.requiresBin && scan.state === "missing"
+      ? `<div class="executor-agent-warn" data-scan-warn="${attr(kind.id)}">没找到命令；直接添加的话派活会失败，可以先填命令路径。</div>`
+      : kind.requiresBin
+        ? `<div class="executor-agent-warn" data-scan-warn="${attr(kind.id)}" hidden>没找到命令；直接添加的话派活会失败，可以先填命令路径。</div>`
+        : "";
+  const pathValue =
+    scan.state === "ok" && scan.entry?.path
+      ? String(scan.entry.path)
+      : profile?.bin || "";
+  const binInput = kind.requiresBin
+    ? `<input class="set-input executor-bin-add" data-bin-add="${attr(kind.id)}"
+              value="${attr(pathValue)}" placeholder="留空跟随 PATH / 环境变量"
+              autocomplete="off" spellcheck="false"${disabled ? " disabled" : ""} />`
+    : "";
+  return `<div class="executor-agent-row" data-agent-id="${attr(kind.id)}">
+    <div class="executor-agent-main">
+      <div class="executor-agent-name">${esc(kind.label)}${originTag}</div>
+      <div class="executor-agent-meta">
+        <span class="executor-scan-badge ${scan.cls}" data-scan-for="${attr(kind.id)}"${
+          scan.title ? ` title="${attr(scan.title)}"` : ""
+        }>${esc(scan.text)}</span>
+      </div>
+      ${warn}
+    </div>
+    <div class="executor-agent-controls">
+      ${binInput}
+      ${
+        isCustom
+          ? `<button class="ghost executor-row-btn" type="button" data-delete-custom="${attr(kind.id)}"${
+              disabled ? " disabled" : ""
+            } data-tip="删除定义并从已加载里移除；保存的模型 / 权限一起清掉">删除定义</button>`
+          : ""
+      }
+      <button class="ghost executor-row-btn" type="button" data-load-executor="${attr(kind.id)}"${
+        disabled ? " disabled" : ""
+      } data-tip="${
+        kind.requiresBin
+          ? "把路径写进配置并加载；模型 / 权限可在上面的卡片再改"
+          : "加入已加载；模型 / 权限沿用保留的配置"
+      }">添加</button>
+    </div>
+  </div>`;
+}
+
+/** 未加载行的扫描摘要：ok / missing / error / 未扫描（只读模块级 scanResults）。 */
+function scanMetaOf(id) {
+  const entry = scanResults.get(id) || null;
+  if (!entry) return { state: "none", text: "未扫描", cls: "", title: "", entry: null };
+  if (entry.status === "ok") {
+    const parts = ["已检测到"];
+    if (entry.version) parts.push(String(entry.version));
+    if (entry.path) parts.push(String(entry.path));
+    const text = parts.join(" · ");
+    return { state: "ok", text, cls: "is-ok", title: text, entry };
+  }
+  if (entry.status === "missing") {
+    return {
+      state: "missing",
+      text: "未检测到",
+      cls: "is-bad",
+      title: entry.detail ? String(entry.detail) : "未检测到",
+      entry,
+    };
+  }
+  return {
+    state: "error",
+    text: "检测失败",
+    cls: "is-warn",
+    title: entry.detail ? String(entry.detail) : "检测失败",
+    entry,
+  };
+}
+
+/* ── 自定义 CLI 表单（2026-12-05）──────────────────────────
+ * 视觉复用 .field / .modal-* / .segmented；字段与校验口径对齐
+ * custom-executor.parseCustomExecutorInput。客户端只拦必填与 {prompt}/{model}
+ * 这类会立刻失败的错，其余服务端 400 文案原样显示。 */
+
+function customFormHtml(def) {
+  const d = def || {};
+  const isNew = !def;
+  const args = Array.isArray(d.args) ? d.args : [];
+  const modelArgs = Array.isArray(d.modelArgs) ? d.modelArgs : [];
+  const permissions =
+    d.permissions && typeof d.permissions === "object" ? d.permissions : {};
+  const output = d.output && d.output.format === "json" ? d.output : { format: "text" };
+  const models = Array.isArray(d.models) ? d.models : [];
+  const doctorArgs = Array.isArray(d.doctorArgs) ? d.doctorArgs : [];
+  const promptMode = d.promptMode === "stdin" ? "stdin" : "arg";
+  const stdoutFile = d.stdout === "file";
+  const timeout = d.timeoutS !== undefined && d.timeoutS !== null ? String(d.timeoutS) : "";
+  const permLines = (tier) =>
+    Array.isArray(permissions[tier]) ? permissions[tier].join("\n") : "";
+  const json = output.format === "json";
+
+  return `<div class="executor-form">
+    <div class="executor-form-grid">
+      <div class="field">
+        <span>名称</span>
+        <input class="modal-input" id="ex-label" type="text" maxlength="40" spellcheck="false"
+               autocomplete="off" value="${attr(d.label || "")}" placeholder="例如：My CLI" />
+      </div>
+      <div class="field">
+        <span>命令</span>
+        <input class="modal-input is-mono" id="ex-command" type="text" spellcheck="false"
+               autocomplete="off" value="${attr(d.command || "")}" placeholder="mycli 或绝对路径" />
+      </div>
+    </div>
+
+    <div class="field">
+      <span>参数模板（一行一个；{prompt} 表示把提示词拼进参数）</span>
+      <textarea class="modal-input executor-textarea" id="ex-args" rows="4" spellcheck="false"
+                placeholder="-p&#10;{prompt}&#10;--output-format&#10;json">${esc(args.join("\n"))}</textarea>
+    </div>
+
+    <div class="field">
+      <span>提示词方式</span>
+      <div class="segmented slide" id="ex-prompt-mode" role="radiogroup" aria-label="提示词方式">
+        <button type="button" role="radio" data-prompt-mode="arg" aria-checked="${promptMode === "arg"}">拼进参数</button>
+        <button type="button" role="radio" data-prompt-mode="stdin" aria-checked="${promptMode === "stdin"}">写进 stdin</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <span>模型参数模板（一行一个；填了就要有一行含 {model}）</span>
+      <textarea class="modal-input executor-textarea" id="ex-model-args" rows="2" spellcheck="false"
+                placeholder="--model&#10;{model}">${esc(modelArgs.join("\n"))}</textarea>
+    </div>
+
+    <div class="field">
+      <span>权限档追加参数（每行一个；留空 = 该档不追加）</span>
+      <div class="executor-form-grid-3">
+        <div class="field">
+          <span>只读</span>
+          <textarea class="modal-input executor-textarea executor-textarea-sm" rows="2"
+                    data-perm-lines="read" spellcheck="false"
+                    placeholder="--read-only">${esc(permLines("read"))}</textarea>
+        </div>
+        <div class="field">
+          <span>可改</span>
+          <textarea class="modal-input executor-textarea executor-textarea-sm" rows="2"
+                    data-perm-lines="edit" spellcheck="false"
+                    placeholder="--sandbox">${esc(permLines("edit"))}</textarea>
+        </div>
+        <div class="field">
+          <span>全权</span>
+          <textarea class="modal-input executor-textarea executor-textarea-sm" rows="2"
+                    data-perm-lines="full" spellcheck="false"
+                    placeholder="--dangerously-skip-permissions">${esc(permLines("full"))}</textarea>
+        </div>
+      </div>
+    </div>
+
+    <div class="field">
+      <span>输出格式</span>
+      <div class="segmented slide" id="ex-output" role="radiogroup" aria-label="输出格式">
+        <button type="button" role="radio" data-output-format="text" aria-checked="${!json}">文本</button>
+        <button type="button" role="radio" data-output-format="json" aria-checked="${json}">JSON</button>
+      </div>
+      <input class="modal-input is-mono" id="ex-output-field" type="text" maxlength="100"
+             spellcheck="false" autocomplete="off" value="${attr(json ? output.field || "" : "")}"
+             placeholder="JSON 字段，例如 result"${json ? "" : " hidden"} />
+    </div>
+
+    <div class="executor-form-grid">
+      <div class="field">
+        <span>模型候选（一行一个，可留空）</span>
+        <textarea class="modal-input executor-textarea executor-textarea-sm" id="ex-models" rows="3"
+                  spellcheck="false" placeholder="my-model&#10;my-fast-model">${esc(models.join("\n"))}</textarea>
+      </div>
+      <div class="field">
+        <span>体检参数（一行一个，默认 --version）</span>
+        <textarea class="modal-input executor-textarea executor-textarea-sm" id="ex-doctor-args" rows="3"
+                  spellcheck="false" placeholder="--version">${esc(doctorArgs.join("\n"))}</textarea>
+      </div>
+    </div>
+
+    <div class="executor-form-grid">
+      <div class="field">
+        <span>超时（秒，30–7200；留空用服务端默认）</span>
+        <input class="modal-input" id="ex-timeout" type="number" min="30" max="7200" step="1"
+               value="${attr(timeout)}" placeholder="1800" />
+      </div>
+      <div class="field">
+        <span>输出方式</span>
+        <label class="executor-form-check">
+          <input type="checkbox" id="ex-stdout"${stdoutFile ? " checked" : ""} />
+          <span>stdout 走文件（Windows 管道异常时勾选）</span>
+        </label>
+      </div>
+    </div>
+
+    <p class="modal-hint" id="ex-test-result" hidden></p>
+    <p class="modal-hint is-error" id="ex-form-msg" hidden></p>
+    <div class="modal-actions">
+      ${
+        isNew
+          ? `<label class="executor-form-default">
+               <input type="checkbox" id="ex-default" checked />
+               <span>添加后设为默认</span>
+             </label>`
+          : ""
+      }
+      <button class="ghost" type="button" id="ex-cancel">取消</button>
+      <button class="ghost" type="button" id="ex-test">测试命令</button>
+      <button class="modal-primary" type="button" id="ex-save">保存</button>
+    </div>
+  </div>`;
+}
+
+function segmentValue(root, key) {
+  const active = root?.querySelector(`button[data-${key}][aria-checked="true"]`);
+  return active?.getAttribute(`data-${key}`) || "";
+}
+
+function setSegment(root, key, value) {
+  if (!root || !value) return;
+  for (const button of root.querySelectorAll("button")) {
+    button.setAttribute(
+      "aria-checked",
+      String(button.getAttribute(`data-${key}`) === value),
+    );
+  }
+  syncSegmented(root);
+}
+
+function showFormError(body, message) {
+  const line = body.querySelector("#ex-form-msg");
+  if (!line) return;
+  line.hidden = !message;
+  line.textContent = message || "";
+}
+
+/** 表单 → 服务端定义（只做会立刻失败的客户端校验；其余交给服务端 400）。 */
+function readCustomForm(form) {
+  const value = (selector) => {
+    const field = form.querySelector(selector);
+    return field && "value" in field ? String(field.value) : "";
+  };
+  const lines = (selector) =>
+    value(selector)
+      .split(/\r?\n/)
+      .filter((line) => line.trim().length > 0);
+
+  const label = value("#ex-label").trim();
+  if (!label) throw new Error("名称不能为空");
+  const command = value("#ex-command").trim();
+  if (!command) throw new Error("命令不能为空");
+
+  const args = lines("#ex-args");
+  const promptMode = segmentValue(form.querySelector("#ex-prompt-mode"), "prompt-mode") || "arg";
+  const promptHits = args.filter((arg) => arg.includes("{prompt}")).length;
+  if (promptMode === "arg" && promptHits !== 1) {
+    throw new Error("「拼进参数」方式下，参数模板要恰好有一行包含 {prompt}");
+  }
+  if (promptMode === "stdin" && promptHits > 0) {
+    throw new Error("「写进 stdin」方式下，参数里不能出现 {prompt}");
+  }
+
+  const modelArgs = lines("#ex-model-args");
+  if (modelArgs.length > 0 && !modelArgs.some((arg) => arg.includes("{model}"))) {
+    throw new Error("模型参数里要有一行包含 {model}");
+  }
+
+  const permissions = {};
+  for (const tier of ["read", "edit", "full"]) {
+    const tierLines = lines(`[data-perm-lines="${tier}"]`);
+    if (tierLines.length > 0) permissions[tier] = tierLines;
+  }
+
+  const format =
+    segmentValue(form.querySelector("#ex-output"), "output-format") === "json"
+      ? "json"
+      : "text";
+  const outputField = value("#ex-output-field").trim();
+  if (format === "json" && !outputField) {
+    throw new Error("输出格式选了 JSON，字段名不能为空");
+  }
+
+  const models = lines("#ex-models");
+  const doctorArgs = lines("#ex-doctor-args");
+
+  const timeoutRaw = value("#ex-timeout").trim();
+  let timeoutS;
+  if (timeoutRaw) {
+    const timeout = Number(timeoutRaw);
+    if (!Number.isInteger(timeout) || timeout < 30 || timeout > 7200) {
+      throw new Error("超时要在 30–7200 秒之间");
+    }
+    timeoutS = timeout;
+  }
+
+  const stdout = form.querySelector("#ex-stdout")?.checked === true ? "file" : "";
+
+  return {
+    label,
+    command,
+    args,
+    promptMode,
+    output: format === "json" ? { format: "json", field: outputField } : { format: "text" },
+    ...(modelArgs.length > 0 ? { modelArgs } : {}),
+    ...(Object.keys(permissions).length > 0 ? { permissions } : {}),
+    ...(models.length > 0 ? { models } : {}),
+    ...(doctorArgs.length > 0 ? { doctorArgs } : {}),
+    ...(timeoutS !== undefined ? { timeoutS } : {}),
+    ...(stdout ? { stdout } : {}),
+  };
 }
 
 function cssEscape(value) {
@@ -977,6 +1747,19 @@ function formatDoctorTime(ms) {
   const date = new Date(ms);
   const pad = (value) => String(value).padStart(2, "0");
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** 体检明细卡：摘要 + 可展开列表（进页用缓存、点「扫描本机」后展开）。 */
+function showDoctorReport(report, expand) {
+  const list = document.getElementById("executor-doctor-list");
+  const toggle = document.getElementById("executor-doctor-toggle");
+  const summary = document.getElementById("executor-doctor-summary");
+  if (!list || !toggle || !summary) return;
+  renderDoctor(list, report.results);
+  summary.textContent = doctorSummary(report.results, report.checkedAt);
+  toggle.hidden = false;
+  list.hidden = !expand;
+  toggle.setAttribute("aria-expanded", String(expand));
 }
 
 function renderDoctor(list, results) {

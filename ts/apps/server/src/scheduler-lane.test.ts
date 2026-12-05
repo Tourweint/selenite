@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
-	acquireDomain,
 	acquireLane,
 	FifoGate,
 	laneCooldown,
@@ -13,7 +12,6 @@ import {
 	recordLaneOutcome,
 	resetSchedulingForTest,
 	setLaneCooldown,
-	type DomainWaitInfo,
 	type GateWaitInfo,
 	type LaneLease,
 } from "../../../packages/chancellor/src/lane.ts";
@@ -31,7 +29,7 @@ import type {
 } from "../../../packages/chancellor/src/types.ts";
 
 /**
- * 任务级车道帽 + 同领域串行（2026-11-22 M1a）。
+ * 任务级车道帽（2026-11-22 M1a；2026-12-05 C2-2 删同领域串行）。
  * 这些都是进程内状态，测试必须自己清闸门并还原 env，避免互相污染。
  */
 
@@ -184,68 +182,7 @@ test("FifoGate：排队中取消 → granted=false，不占槽也不误放行别
 	assert.deepEqual(gate.snapshot(), { cap: 1, running: 0, queued: 0 });
 });
 
-test("acquireDomain：排队中取消不占用领域", async () => {
-	const saved = saveEnv(["CHANCELLOR_SCHEDULER", "CHANCELLOR_MAX_ACTIVE_PER_DOMAIN"]);
-	try {
-		delete process.env.CHANCELLOR_SCHEDULER;
-		delete process.env.CHANCELLOR_MAX_ACTIVE_PER_DOMAIN;
-		resetSchedulingForTest();
-		const first = await acquireDomain("shop");
-		const controller = new AbortController();
-		const waiting = acquireDomain("shop", { signal: controller.signal });
-		controller.abort();
-		const cancelled = await waiting;
-		assert.equal(cancelled.granted, false);
-		first.release();
-		const next = await acquireDomain("shop");
-		assert.equal(next.granted, true, "取消者不能把领域名额一直占着");
-		next.release();
-	} finally {
-		restoreEnv(saved);
-		resetSchedulingForTest();
-	}
-});
-
-test("acquireDomain：同领域串行、不同领域并行、空领域直通", async () => {
-	const saved = saveEnv(["CHANCELLOR_SCHEDULER", "CHANCELLOR_MAX_ACTIVE_PER_DOMAIN"]);
-	try {
-		delete process.env.CHANCELLOR_SCHEDULER;
-		delete process.env.CHANCELLOR_MAX_ACTIVE_PER_DOMAIN;
-		resetSchedulingForTest();
-
-		const shop = await acquireDomain("shop");
-		const blog = await acquireDomain("blog");
-		assert.equal(shop.granted, true);
-		assert.equal(blog.granted, true, "不同领域不该互相排队");
-
-		const waits: DomainWaitInfo[] = [];
-		let secondShopGranted = false;
-		const secondShop = acquireDomain("shop", { onWait: (info) => waits.push(info) }).then(
-			(lease) => {
-				secondShopGranted = true;
-				return lease;
-			},
-		);
-		assert.equal(secondShopGranted, false, "同领域第二单必须等");
-		assert.deepEqual(waits, [{ domain: "shop", position: 1, cap: 1, running: 1 }]);
-
-		shop.release();
-		const shop2 = await secondShop;
-		assert.equal(shop2.granted, true);
-
-		const empty = await acquireDomain("   ");
-		assert.equal(empty.granted, true, "没有分管领域的单不该被领域闸门挡住");
-
-		shop2.release();
-		blog.release();
-		empty.release();
-	} finally {
-		restoreEnv(saved);
-		resetSchedulingForTest();
-	}
-});
-
-test("CHANCELLOR_SCHEDULER=false：车道与领域都直通", async () => {
+test("CHANCELLOR_SCHEDULER=false：车道直通", async () => {
 	const saved = saveEnv(["CHANCELLOR_SCHEDULER", "CHANCELLOR_LANE_CAPS"]);
 	try {
 		process.env.CHANCELLOR_SCHEDULER = "false";
@@ -260,12 +197,7 @@ test("CHANCELLOR_SCHEDULER=false：车道与领域都直通", async () => {
 		}
 		assert.deepEqual(laneSnapshot(), [], "直通不该顺手建出闸门");
 
-		const domainA = await acquireDomain("shop");
-		const domainB = await acquireDomain("shop");
-		assert.equal(domainA.granted, true);
-		assert.equal(domainB.granted, true);
-
-		for (const lease of [...lanes, domainA, domainB]) lease.release();
+		for (const lease of lanes) lease.release();
 	} finally {
 		restoreEnv(saved);
 		resetSchedulingForTest();
@@ -273,18 +205,13 @@ test("CHANCELLOR_SCHEDULER=false：车道与领域都直通", async () => {
 });
 
 test("调度：claude-code 车道帽 1 时同票两件活串行，并发出 task-waiting", async () => {
-	const saved = saveEnv([
-		"CHANCELLOR_SCHEDULER",
-		"CHANCELLOR_LANE_CAPS",
-		"CHANCELLOR_MAX_ACTIVE_PER_DOMAIN",
-	]);
+	const saved = saveEnv(["CHANCELLOR_SCHEDULER", "CHANCELLOR_LANE_CAPS"]);
 	const repo = gitRepo();
 	const data = temp("lane-data");
 	const root = temp("lane-runs");
 	const store = new Store(root);
 	try {
 		delete process.env.CHANCELLOR_SCHEDULER;
-		delete process.env.CHANCELLOR_MAX_ACTIVE_PER_DOMAIN;
 		process.env.CHANCELLOR_LANE_CAPS = "claude-code:1";
 		resetSchedulingForTest();
 

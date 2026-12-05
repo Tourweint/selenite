@@ -75,7 +75,10 @@ import {
 	runQoderIntl,
 } from "../../../packages/chancellor/src/employee/qoder.ts";
 import type { ExternalCliResult } from "../../../packages/chancellor/src/types.ts";
-import type { SelectableExecutorKind } from "./executor-config.ts";
+import {
+  readExecutorConfig,
+  type SelectableExecutorKind,
+} from "./executor-config.ts";
 
 export interface ProbeResult {
 	ok: boolean;
@@ -91,11 +94,46 @@ const PROBE_TIMEOUT_MS = 60_000;
 /** 清单缓存时效（2026-11-17 用户口径：模型目录一天变不了两次，每天真拉一次就够）。 */
 const MODEL_LIST_TTL_MS = 24 * 60 * 60 * 1000;
 
+/** 2026-12-05：自定义执行器定义（id 命中才算）；坏定义在配置归一里已丢弃。 */
+function customDefOf(employee: string) {
+	return readExecutorConfig().custom.find((def) => def.id === employee) ?? null;
+}
+
+/** 自定义执行器清单 = 定义里的候选模型；不 spawn、不进缓存。 */
+function listCustomModels(def: NonNullable<ReturnType<typeof customDefOf>>): ProbeResult {
+	const models = def.models ?? [];
+	return {
+		ok: true,
+		models: [...models],
+		message:
+			models.length > 0
+				? `自定义执行器不在本机探测模型；候选来自定义里的 ${models.length} 个，可直接选或手填。`
+				: "自定义执行器不在本机探测模型；请在定义里填候选模型，或直接手填模型名。",
+	};
+}
+
+/** 2026-12-05：命令路径覆盖与派单同序（profile.bin > env / 默认常量）。 */
+function configuredBin(employee: string): string {
+	return readExecutorConfig().profiles[employee]?.bin?.trim() ?? "";
+}
+
 export async function probeExecutor(
 	employee: SelectableExecutorKind,
 	model: string,
 ): Promise<ProbeResult> {
 	const selected = model.trim();
+	// 2026-12-05：自定义执行器不 spawn CLI——清单来自定义，模型由用户手填。
+	const custom = customDefOf(employee);
+	if (custom) {
+		const listed = listCustomModels(custom);
+		if (selected === "") return listed;
+		const probed = await probeModel(employee, selected);
+		return {
+			ok: probed.ok,
+			models: listed.models,
+			message: probed.message,
+		};
+	}
 	const cached = readFreshCache(employee);
 	if (selected === "") {
 		if (cached) {
@@ -169,6 +207,8 @@ export function probeNeedsThrottle(
 	employee: SelectableExecutorKind,
 	model: string,
 ): boolean {
+	// 自定义执行器不 spawn CLI（清单来自定义，模型手填），不需要节流。
+	if (customDefOf(employee)) return false;
 	if (model.trim() !== "") return true;
 	return readFreshCache(employee) === null;
 }
@@ -257,15 +297,25 @@ function maybeCacheList(
 }
 
 async function listModels(employee: SelectableExecutorKind): Promise<ProbeResult> {
-	if (employee === "pool") {
+	const custom = customDefOf(employee);
+	if (custom) return listCustomModels(custom);
+	if (employee === "pool" || employee === "host") {
 		return {
 			ok: true,
 			models: [],
-			message: "本机执行器池不在这里探测；干活模型在派活设置里选，留空跟随默认模型。",
+			message:
+				employee === "host"
+					? "宿主内运行时和执行器池一样不在这里拉清单；干活模型在派活设置里选，留空跟随默认模型。"
+					: "本机执行器池不在这里探测；干活模型在派活设置里选，留空跟随默认模型。",
 		};
 	}
 	if (employee === "opencode") {
-		const captured = await capture(OPENCODE_BIN, ["models"], "OpenCode", 20_000);
+		const captured = await capture(
+			configuredBin(employee) || OPENCODE_BIN,
+			["models"],
+			"OpenCode",
+			20_000,
+		);
 		if (!captured.ok) {
 			return {
 				ok: false,
@@ -289,7 +339,7 @@ async function listModels(employee: SelectableExecutorKind): Promise<ProbeResult
 	if (employee === "doubao") {
 		// 豆包的 stdout 不能接管道（Windows 重叠句柄），清单也走文件再读。
 		const captured = await captureToFile(
-			DOUBAO_BIN,
+			configuredBin(employee) || DOUBAO_BIN,
 			["model", "list", "--output-format", "json"],
 			"豆包",
 			30_000,
@@ -312,7 +362,12 @@ async function listModels(employee: SelectableExecutorKind): Promise<ProbeResult
 		};
 	}
 	if (employee === "codebuddy") {
-		const captured = await capture(CODEBUDDY_BIN, ["--help"], "CodeBuddy", 15_000);
+		const captured = await capture(
+			configuredBin(employee) || CODEBUDDY_BIN,
+			["--help"],
+			"CodeBuddy",
+			15_000,
+		);
 		if (!captured.ok) {
 			return {
 				ok: false,
@@ -370,7 +425,10 @@ async function listModels(employee: SelectableExecutorKind): Promise<ProbeResult
 		};
 	}
 	if (employee === "qoder-intl" || employee === "qoder-cn") {
-		const bin = resolveQoderBinary(employee === "qoder-cn" ? QODER_CN_BIN : QODER_BIN);
+		const bin = resolveQoderBinary(
+			configuredBin(employee) ||
+				(employee === "qoder-cn" ? QODER_CN_BIN : QODER_BIN),
+		);
 		if (!existsSync(bin)) {
 			return {
 				ok: false,
@@ -500,6 +558,10 @@ async function probeModel(
 	employee: SelectableExecutorKind,
 	model: string,
 ): Promise<{ ok: boolean; message: string }> {
+	// 2026-12-05：自定义执行器没有统一的「极小请求」协议，不 spawn。
+	if (customDefOf(employee)) {
+		return { ok: false, message: "自定义执行器不探测模型清单，请手填模型" };
+	}
 	const dir = mkdtempSync(join(tmpdir(), "executor-probe-"));
 	try {
 		// Qoder 首次调用可能冷启动约 100 秒（国内版实测），给 120 秒；其余 60 秒。
@@ -507,12 +569,15 @@ async function probeModel(
 			employee === "qoder-intl" || employee === "qoder-cn"
 				? 120_000
 				: PROBE_TIMEOUT_MS;
+		const bin = configuredBin(employee);
 		const call = {
 			prompt: PROBE_PROMPT,
 			cwd: dir,
 			model,
 			timeoutMs,
 			label: "probe",
+			// 2026-12-05：命令路径覆盖与派单同序（profile.bin > 适配器 env / 默认）。
+			...(bin ? { bin } : {}),
 		};
 		let result: ExternalCliResult;
 		if (employee === "claude-code") {

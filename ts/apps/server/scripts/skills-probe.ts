@@ -83,7 +83,6 @@ function baseEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 		AGENT_SKILLS_STATE_PATH: join(ROOT, "skills-state.json"),
 		AGENT_SKILLS_ADVICE_PATH: join(ROOT, "skills-advice.json"),
 		CHANCELLOR_ENABLED: "false",
-		AUTONOMY_ENABLED: "false",
 		AGENT_TOOL_POLICY: "full",
 		AGENT_SKILLS_DIR: "",
 		// 自加位置登记表（2026-11-23）：指到临时目录，探针不会读 / 写开发机真实的 .data

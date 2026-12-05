@@ -24,7 +24,7 @@ import {
   verificationIronLawProvider,
 } from "./agent/lifecycle-injections.ts";
 import { buildPartnerTurnContext, splitContractSections } from "./agent/partner-context.ts";
-import { CHANCELLOR_ENABLED, PERSONA, memoryEngine, skillStore } from "./agent/assist.ts";
+import { chancellorEnabled, PERSONA, memoryEngine, skillStore } from "./agent/assist.ts";
 import { executorLine } from "./executor-config.ts";
 import { readWorkerPersona } from "./worker-persona.ts";
 import {
@@ -303,7 +303,7 @@ function buildDefaultSections(
   pushField(sections, "injection_guard", providerText(guardProvider, baseCtx));
   pushField(sections, "current_project", providerText(currentProjectProvider, baseCtx));
   // 当前派活执行器（2026-11-16）：与 live 系统提示同一行；默认开销页也要能看见。
-  pushSection(sections, "delegate_executor", CHANCELLOR_ENABLED ? executorLine() : null);
+  pushSection(sections, "delegate_executor", chancellorEnabled() ? executorLine() : null);
 
   // 低频工具索引（2026-11-16 C 段）2026-11-25 起不在 system：默认名单为空 = 全部常驻，
   // 索引段只会在显式 opt-in 的按需池里出现，且走请求尾部消息注入——默认开销页不列它。

@@ -16,7 +16,7 @@ import { ChancellorEvent, ChancellorRequest, TicketResult } from "../../../packa
 import type { EmployeeProfile } from "../../../packages/chancellor/src/types.ts";
 import { TAKEOVER_HINT } from "./agent/turn-gate.ts";
 import type { DelegationSenderKind } from "./delegation-messages.ts";
-import type { ExecutorKind } from "./executor-config.ts";
+import type { CustomExecutorDef, ExecutorKind } from "./executor-config.ts";
 import { CHIEF_PARTNER_ID } from "./partners.ts";
 import { ProjectRef } from "./projects.ts";
 import { taskConversationExternalId } from "./task-conversation.ts";
@@ -178,12 +178,6 @@ export interface DelegationRuntime {
 	/** `DELEGATION_AUTO_REPORT`，默认 true */
 		autoReport: boolean;
 		/**
-		 * 装配/测试缝（批次D D2）：按 domain 反查执事身份。不传 = 不注入身份
-		 * （旧领域、远程锚点会话、以及单元测试都走这条）。只有**本机** delegate 工具装配它，
-		 * 这样「不做跨电脑执事」由装配层保证，内核不查执事库、不在禁用执事时建库。
-		 */
-		identityHitFor?: (domain: string) => { name: string; soul: string } | null;
-		/**
 		 * 作废位查询（2026-11-07 扫尾批 1 A1）：单子被取消后，进度与终局都不再外发/回写。
 		 * 不传 = 没有作废概念（单测与旧调用方零改动）。由装配层读 delegations 库现查，
 		 * 这样取消发生后哪怕单子还在后台跑，也能立刻静默。
@@ -218,8 +212,14 @@ export interface DelegationKickoff {
 	/**
 	 * 强制执行器（2026-11-22 前端直派任务固定 pool）：不传 = 设置里的默认。
 	 * 只对新派生效；续跑按原单快照走。
+	 * 2026-12-05：自定义 CLI 的完整定义随 `custom` 一起带到这里，新单原样交给
+	 * chancellor（`ChancellorRequest.customEmployee`）；没有自定义时形状不变。
 	 */
-	executor?: { employee: ExecutorKind; profile: EmployeeProfile };
+	executor?: {
+		employee: ExecutorKind;
+		profile: EmployeeProfile;
+		custom?: CustomExecutorDef;
+	};
 	/**
 	 * ticket 准入优先级（2026-11-22 M1b）：0 最高，缺省 5。
 	 * 由 delegate 工具按触发来源推导（`priorityOfRunSource`）；不来自模型参数，
@@ -237,12 +237,6 @@ export interface DelegationKickoff {
 	continueDone?: boolean;
 	/** 幂等键；回执先落再入队，重启后同 id 只返回原单号。 */
 	requestId?: string;
-	/**
-	 * 硬开关（2026-11-07 执事直派）：false 时 chancellor 忽略 domain，绝不建分管宰相。
-	 * 只由"执事在自己领域内派活"这一条路由设置——他本来就是该领域的负责人，
-	 * 再起一个分管等于把同一身份跑两遍。缺省 = 走既有分管路径。
-	 */
-	managers?: false;
 	/**
 	 * 这条派活是谁说的（2026-11-07 派活留言）。
 	 *
@@ -436,24 +430,6 @@ export function clarifyContractFor(partnerId: string | null): string | undefined
 	return CLARIFY_CONTRACT;
 }
 
-export const MANAGER_SOUL_LIMIT_BYTES = 4 * 1024;
-
-export function buildManagerIdentity(
-	hit: { name: string; soul: string } | null | undefined,
-): { name: string; soul: string } | undefined {
-	if (!hit) return undefined;
-	return { name: hit.name, soul: truncateUtf8(hit.soul, MANAGER_SOUL_LIMIT_BYTES) };
-}
-
-function truncateUtf8(text: string, maxBytes: number): string {
-	const buf = Buffer.from(text, "utf8");
-	if (buf.length <= maxBytes) return text;
-	let end = maxBytes;
-	// 回退到不切断 UTF-8 多字节序列的边界（续字节 10xxxxxx 一律往回让）。
-	while (end > 0 && ((buf[end] ?? 0) & 0xc0) === 0x80) end -= 1;
-	return buf.subarray(0, end).toString("utf8");
-}
-
 export function formatReport(
 	result: TicketResult,
 	domain: string,
@@ -530,5 +506,5 @@ export function formatMessageLine(name: string, body: string): string {
 	return `【留言】${name}：${body}`;
 }
 
-export { PROGRESS_LABEL, delegationSinks, sinks, truncateUtf8 };
+export { PROGRESS_LABEL, delegationSinks, sinks };
 export type { Sink };

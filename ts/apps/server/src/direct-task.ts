@@ -1,8 +1,10 @@
 /**
  * 前端直派任务（2026-11-22「底层工人统一进池」）。
  *
- * 侧栏「任务 → 新建任务」不再只开一个宿主助手会话：它直接建一张票，
- * 强制交给池运行时（`DIRECT_TASK_POOL=false` 回滚成跟随设置）。
+ * 侧栏「任务 → 新建任务」不再只开一个宿主助手会话：它直接建一张票。
+ * 2026-12-05 四档开关起，执行器由 WORKER_RUNTIME 决定：单档 = 那一档；
+ * both = 设置默认是 pool / host 就用它，否则 pool；DIRECT_TASK_POOL=false = 跟随设置；
+ * off = 端点 400 dispatch_disabled，不建票。
  *
  * 单号先分配、任务专线先建、用户那句话先落成 `pi.user`，然后再落单——
  * 这样专线里第一条永远是主人说的话，而不是“已受理”的进度镜像；
@@ -16,7 +18,14 @@ import { runChancellor } from "../../../packages/chancellor/src/index.ts";
 import { deadLetterStore } from "./delegation-jobs.ts";
 import { chancellorWorkRoot, startDelegation } from "./delegation.ts";
 import type { DelegationMirrorEntry, DelegationRuntime } from "./delegation.ts";
-import { executorForDelegation } from "./executor-config.ts";
+import {
+	executorCustomEnabled,
+	executorForDelegation,
+	executorPluginsEnabled,
+	executorRuntimeIssue,
+	readExecutorConfig,
+} from "./executor-config.ts";
+import { workerRuntime } from "./flags.ts";
 import { projectsStore, resolveDelegationProject } from "./projects.ts";
 import {
 	appendTaskEvent,
@@ -51,6 +60,40 @@ function directTaskPoolEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	return raw !== "false" && raw !== "0" && raw !== "off";
 }
 
+/**
+ * 直派任务固定哪个本机运行时（2026-12-05 四档开关 §3.2 第 3 条）：
+ * - DIRECT_TASK_POOL 默认开 = 「固定本机默认运行时」：单档 = 那一档；
+ *   both = 设置默认若是 pool / host 就用它，否则 pool。
+ * - DIRECT_TASK_POOL=false = 完全跟随设置（返回 undefined，由 executorForDelegation 决定）。
+ * off 档由 createDirectTask 上游直接 400，不会走到这里。
+ *
+ * 2026-12-05 自定义 CLI（§六.3）：默认执行器是**自定义 CLI** 且开关开着时返回
+ * undefined，让 `executorForDelegation()` 跟随设置——否则页面加的自定义 CLI 永远
+ * 接不到网页新建的任务。默认是 pool / host / 内置外部 CLI（claude-code 等）时行为不变。
+ * 未加载 / 未知的自定义 id 在 `readExecutorConfig()` 已归一成 pool，这里不误判。
+ *
+ * 导出仅为单测直接验证规则；生产调用点只有 createDirectTask。
+ */
+export function directTaskExecutorKind(
+	env: NodeJS.ProcessEnv = process.env,
+): "pool" | "host" | undefined {
+	if (!directTaskPoolEnabled(env)) return undefined;
+	const config = readExecutorConfig(env);
+	if (
+		executorPluginsEnabled(env) &&
+		executorCustomEnabled(env) &&
+		config.custom.some((def) => def.id === config.employee)
+	) {
+		return undefined;
+	}
+	const runtime = workerRuntime(env);
+	if (runtime === "pool" || runtime === "host") return runtime;
+	if (runtime === "both") {
+		return config.employee === "host" ? "host" : "pool";
+	}
+	return undefined;
+}
+
 function escalationText(event: {
 	question?: string;
 	context?: string;
@@ -67,6 +110,14 @@ function escalationText(event: {
 }
 
 export async function createDirectTask(input: DirectTaskInput): Promise<DirectTaskResponse> {
+	// 四档开关（2026-12-05 §3.3）：off = 派活关闭，直派任务端点直接拒绝、不建票。
+	if (workerRuntime() === "off") {
+		return {
+			ok: false,
+			status: 400,
+			body: { ok: false, error: "dispatch_disabled", message: "派活未开启" },
+		};
+	}
 	const requirement = String(input.requirement ?? "").trim();
 	if (!requirement) {
 		return {
@@ -93,6 +144,21 @@ export async function createDirectTask(input: DirectTaskInput): Promise<DirectTa
 			ok: false,
 			status: 400,
 			body: { ok: false, error: "needs_project", message: gate.text },
+		};
+	}
+
+	// 四档开关（2026-12-05 §3.2）：直派任务按档位定执行器；定出来的本机运行时没开
+	// （典型：DIRECT_TASK_POOL=false 且设置默认存着 host）→ 明确失败，不静默换档。
+	const forcedKind = directTaskExecutorKind(process.env);
+	const executor = forcedKind
+		? executorForDelegation(process.env, {}, forcedKind)
+		: executorForDelegation();
+	const executorIssue = executorRuntimeIssue(executor.employee);
+	if (executorIssue) {
+		return {
+			ok: false,
+			status: 400,
+			body: { ok: false, error: "executor_disabled", message: executorIssue },
 		};
 	}
 
@@ -127,9 +193,6 @@ export async function createDirectTask(input: DirectTaskInput): Promise<DirectTa
 		log: (line) => console.warn(line),
 	};
 
-	const executor = directTaskPoolEnabled()
-		? executorForDelegation(process.env, {}, "pool")
-		: executorForDelegation();
 	const { ticketId: accepted, outcome } = startDelegation(
 		{
 			conversationId: chat?.internalId ?? 0,

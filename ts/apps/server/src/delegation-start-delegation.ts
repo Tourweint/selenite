@@ -9,14 +9,19 @@ import { ChancellorEvent, ChancellorRequest, TicketResult } from "../../../packa
 import type { EmployeeProfile } from "../../../packages/chancellor/src/types.ts";
 import { TAKEOVER_HINT } from "./agent/turn-gate.ts";
 import { authorityRecheckEnabled, recheckAuthority } from "./delegation-authority.ts";
-import { executorForDelegation, ticketWorkerOf, type ExecutorKind } from "./executor-config.ts";
+import {
+	executorForDelegation,
+	ticketWorkerOf,
+	type CustomExecutorDef,
+	type ExecutorKind,
+} from "./executor-config.ts";
 import type { DelegationSenderKind } from "./delegation-messages.ts";
 import { delegationMessages } from "./delegation-messages.ts";
 import { failureStreak, takeoverHintEnabled } from "./failure-streak.ts";
 import { noteWorkSettlementForConversation } from "./partner-living.ts";
 import { WorkStatus } from "./work-record.ts";
 import { DelegationPhase } from "@lifediary/shared";
-import { buildManagerIdentity, formatMessageLine, formatProgressLine, formatReport, truncate } from "./delegation-delegation-kickoff.ts";
+import { formatMessageLine, formatProgressLine, formatReport, truncate } from "./delegation-delegation-kickoff.ts";
 import type { DelegationKickoff, DelegationReport, DelegationRuntime } from "./delegation-delegation-kickoff.ts";
 import { registerTicketAbort, unregisterTicketAbort } from "./worker-control.ts";
 import { flagEnabled } from "./flags.ts";
@@ -31,7 +36,12 @@ export function startDelegation(
 	/** 续跑被拒、已改派新单（单号对不上，不能当成续跑成功）。 */
 	fellBack: boolean;
 	/** 新单实际用的执行器（2026-11-16）：续跑不返回，沿用原单。 */
-	executor?: { employee: ExecutorKind; profile: EmployeeProfile };
+	executor?: {
+		employee: ExecutorKind;
+		profile: EmployeeProfile;
+		/** 自定义 CLI 的完整定义快照（2026-12-05）；内置执行器不落这个键。 */
+		custom?: CustomExecutorDef;
+	};
 } {
 	let ticketId = "";
 	let total = 0;
@@ -43,13 +53,6 @@ export function startDelegation(
 	const ticketAbort = new AbortController();
 
 	const projectName = kick.project?.name || kick.project?.id;
-	// 身份在派单开始时取一次快照，两次 launch（含续跑失败回退）共用同一个值：
-	// 单次派单内不变，不与「改 SOUL 下一轮生效」的版本化语义打架。
-	// 直派（2026-11-07）不注入身份：调用者本人就是该领域的负责人，再注入等于叠两层。
-	const managerIdentity =
-		kick.domain && kick.managers !== false
-			? buildManagerIdentity(runtime.identityHitFor?.(kick.domain) ?? null)
-			: undefined;
 	const emitProgress = (phase: DelegationPhase, next?: string, waitingOn?: string): void => {
 		if (next !== undefined) current = next;
 		// 单号还没出来时先不发：前端要靠 ticketId 归并，发空号只会多一条噪声。
@@ -90,9 +93,6 @@ export function startDelegation(
 		switch (event.type) {
 			case "ticket":
 				emitProgress("accepted", event.message ?? "已受理");
-				break;
-			case "manager":
-				emitProgress("planning", "领域负责人接手");
 				break;
 			case "planned":
 				total = event.total ?? total;
@@ -354,7 +354,11 @@ export function startDelegation(
 		}
 	};
 
-	let dispatchedExecutor: { employee: ExecutorKind; profile: EmployeeProfile } | null = null;
+	let dispatchedExecutor: {
+		employee: ExecutorKind;
+		profile: EmployeeProfile;
+		custom?: CustomExecutorDef;
+	} | null = null;
 	/** 派给谁（2026-11-30）：单号出来后每一帧 delegate 事件都带上，灰块才能写「执行器池」 */
 	let workerEvent: { kind: string; label: string } | null = null;
 
@@ -363,21 +367,34 @@ export function startDelegation(
 		// 续跑时 chancellor 按 ticket.employee 与原单快照走，这两个字段不会改派。
 		// 2026-11-22 前端直派任务：kick.executor 固定 pool（只对新单生效）。
 		const executor = !request.resumeTicketId && kick.executor ? kick.executor : executorForDelegation();
+		// 2026-12-05 自定义 CLI：完整定义只随**新单**下发；续跑由 chancellor 读票面
+		// `ticket.options.customEmployee` 快照，不拿当前配置覆盖老票。
+		const customEmployee = !request.resumeTicketId ? executor.custom : undefined;
 		// 2026-11-17：按单指定的权限档只覆盖**新单**；续跑沿用原单快照，不在这里改。
 		const profile: EmployeeProfile =
 			!request.resumeTicketId && kick.employeePermission
 				? { ...executor.profile, permission: kick.employeePermission }
 				: executor.profile;
 		// 只有新单才把执行器回传给工具层；续跑沿用原单，不在结果里谎报当前默认。
-		if (!request.resumeTicketId) dispatchedExecutor = { employee: executor.employee, profile };
+		if (!request.resumeTicketId) {
+			dispatchedExecutor = {
+				employee: executor.employee,
+				profile,
+				...(customEmployee ? { custom: customEmployee } : {}),
+			};
+		}
 		// 「派给谁」快照（2026-11-30）：只对新单落盘——续跑沿用原单的工人，写当前默认等于说谎。
-		const worker = !request.resumeTicketId ? ticketWorkerOf(executor.employee, profile) : null;
+		const worker = !request.resumeTicketId
+			? ticketWorkerOf(executor.employee, profile, customEmployee)
+			: null;
 		if (worker) workerEvent = { kind: worker.kind, label: worker.label };
 		const promise = runtime.run(
 			{
 				...request,
 				employee: executor.employee,
 				employeeProfile: profile,
+				// 新单把完整定义交给 chancellor 落进票面；续跑不带。
+				...(customEmployee ? { customEmployee } : {}),
 				...(worker ? { worker } : {}),
 			},
 			{ onEvent: translate, signal: ticketAbort.signal },
@@ -451,9 +468,6 @@ export function startDelegation(
 			);
 		}
 	}
-	// 执事在自己领域内直派（2026-11-07）：managers:false 让 chancellor 不建分管宰相。
-	// 递归在参数层断掉，不需要改跨仓契约。
-	const managerSwitch = kick.managers === false ? { managers: false as const } : {};
 	// 续跑：run 的同步段未必先发事件，launch 前先用原单号挂上取消控制器。
 	if (kick.resumeTicketId) registerTicketAbort(kick.resumeTicketId, ticketAbort);
 	const first = launch(
@@ -472,10 +486,8 @@ export function startDelegation(
 						// 新单同理：优先级由宿主按触发来源推导，chancellor 只用来排队。
 						...(kick.priority !== undefined ? { priority: kick.priority } : {}),
 						...(kick.domain ? { domain: kick.domain } : {}),
-					...(managerIdentity ? { managerIdentity } : {}),
-					...managerSwitch,
-					...projectField,
-					...idempotency,
+						...projectField,
+						...idempotency,
 					// 计划附件（2026-11-09 §2）：只有新派带；续跑沿用原单，不覆盖。
 					...(kick.steps && kick.steps.length > 0 ? { steps: kick.steps } : {}),
 					...(kick.tasks !== undefined ? { tasks: kick.tasks } : {}),
@@ -511,8 +523,6 @@ export function startDelegation(
 				// 回退重派也是一张新单：优先级照带（2026-11-22 M1b）。
 				...(kick.priority !== undefined ? { priority: kick.priority } : {}),
 				...(kick.domain ? { domain: kick.domain } : {}),
-				...(managerIdentity ? { managerIdentity } : {}),
-				...managerSwitch,
 				...projectField,
 				...idempotency,
 				...(kick.steps && kick.steps.length > 0 ? { steps: kick.steps } : {}),

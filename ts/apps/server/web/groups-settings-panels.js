@@ -36,9 +36,7 @@ function renderGroupSettingsMembers(drawer) {
   const render = () => {
     body.replaceChildren();
     const count = group.members.length;
-    hint.textContent =
-      `${count} / ${GROUP_MEMBER_MAX} 人。值日执事在不 @ 时回话；群至少保留 ${GROUP_MEMBER_MIN} 人。` +
-      (count >= GROUP_MEMBER_MAX ? "已满员，先移出一位才能加人。" : "");
+    hint.textContent = `${count} / ${GROUP_MEMBER_MAX} 人` + (count >= GROUP_MEMBER_MAX ? " · 已满员" : "");
     body.append(hint);
 
     for (const member of group.members) {
@@ -53,14 +51,7 @@ function renderGroupSettingsMembers(drawer) {
       const nameNode = document.createElement("div");
       nameNode.className = "gs-member-name";
       nameNode.textContent = member.name;
-      const sub = document.createElement("div");
-      sub.className = "gs-member-sub";
-      sub.textContent = isDuty
-        ? "值日执事 · 不 @ 时他回"
-        : member.status === "active"
-          ? "群成员"
-          : "当前暂停或归档";
-      main.append(nameNode, sub);
+      main.append(nameNode);
 
       const actions = document.createElement("div");
       actions.className = "gs-member-actions";
@@ -143,30 +134,22 @@ function renderGroupSettingsReply(drawer) {
   const body = document.createElement("div");
   body.className = "cs-body";
   const group = gs.group;
-  const hint = document.createElement("p");
-  hint.className = "set-hint";
-  hint.style.padding = "12px 16px 8px";
-  hint.textContent = "只管「这条消息没有 @ 任何人」时怎么办；@ 点名与 @所有人 永远优先。";
 
   const options = [
     {
       kind: "member",
       title: "值日执事回",
-      sub: "最省：只叫一位。@点名 仍然可以点别人。",
     },
     {
       kind: "everyone",
       title: "全员按顺序回",
-      sub: "最贵：每位成员一次完整模型调用，人多时明显慢。",
     },
     {
       kind: "mentions",
       title: "只回点名",
-      sub: "没有 @ 就没人接话（会留一行系统提示）。",
     },
   ];
 
-  body.append(hint);
   for (const option of options) {
     const row = document.createElement("button");
     row.type = "button";
@@ -177,10 +160,7 @@ function renderGroupSettingsReply(drawer) {
     const title = document.createElement("span");
     title.className = "gs-row-title";
     title.textContent = option.title;
-    const sub = document.createElement("span");
-    sub.className = "gs-row-sub";
-    sub.textContent = option.sub;
-    main.append(title, sub);
+    main.append(title);
     row.append(main);
     if (group.responderKind === option.kind) {
       const check = document.createElement("span");

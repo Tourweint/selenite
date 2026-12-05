@@ -7,6 +7,14 @@ import { test } from "node:test";
 import { InMemoryStore, MemoryEngine } from "@lifediary/memory";
 import { classifySourceKind, collectSourceEntries, listMemoryImportSources } from "./memory-import-sources.ts";
 
+/**
+ * 本文件验的是「来源文件 → 条目正文」的解析口径（原子化之前的行为）。
+ * 2026-11-16 起原子导入默认开：有 frontmatter `description` 的文件只把摘要当原子，
+ * 正文进原文档案——这会让下面按整篇正文断言的用例失真。析取关注点不同，
+ * 这里把开关钉到旧口径；默认开 / 回滚另有专门用例（见文件末尾）。
+ */
+process.env.MEMORY_IMPORT_ATOMIC = "false";
+
 /** 造一个假家目录，按真实来源的目录形状铺样本文件（形状 2026-11-15 逐家核实过）。 */
 function fakeHome(): string {
 	return mkdtempSync(join(tmpdir(), "mem-import-sources-"));
@@ -444,4 +452,36 @@ test("来源导入跨 global / project 去重：同一句只进一次", () => {
 	assert.equal(result.added.length, 0, "global 已有的规范化等价条目应跳过");
 	assert.equal(result.skipped, 1);
 	assert.equal(result.total, 1);
+});
+
+test("原子导入：缺省 description 进记忆、正文进原文档案；MEMORY_IMPORT_ATOMIC=false 回旧行为", () => {
+	const home = fakeHome();
+	const pinned = process.env.MEMORY_IMPORT_ATOMIC;
+	try {
+		const dir = join(home, ".zcode", "cli", "memories", "projects", "atom-probe-0123456789abcdef", "memory");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(
+			join(dir, "env.md"),
+			"---\nname: env\ndescription: 本机启动口径\nmetadata:\n  type: project\n---\n\n正文里的 DASHSCOPE 细节不该进原子。\n",
+		);
+
+		process.env.MEMORY_IMPORT_ATOMIC = "false";
+		const legacy = collectSourceEntries("zcode-projects", home);
+		assert.ok(legacy);
+		assert.equal(legacy.length, 1);
+		assert.match(legacy[0].text, /DASHSCOPE/, "回滚档收整篇正文");
+		assert.equal(legacy[0].document, undefined, "回滚档不建原文档案");
+
+		delete process.env.MEMORY_IMPORT_ATOMIC;
+		const atomic = collectSourceEntries("zcode-projects", home);
+		assert.ok(atomic);
+		assert.equal(atomic.length, 1);
+		assert.equal(atomic[0].text, "本机启动口径", "缺省只收 description 当原子");
+		assert.match(atomic[0].document?.content ?? "", /DASHSCOPE/, "原文进 memory_documents");
+		assert.equal(atomic[0].document?.sourceRef, join(dir, "env.md"));
+	} finally {
+		if (pinned === undefined) delete process.env.MEMORY_IMPORT_ATOMIC;
+		else process.env.MEMORY_IMPORT_ATOMIC = pinned;
+		cleanup(home);
+	}
 });

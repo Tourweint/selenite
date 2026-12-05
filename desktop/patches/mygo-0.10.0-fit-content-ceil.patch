@@ -1,0 +1,17 @@
+diff --git a/fit_content.go b/fit_content.go
+index 1bdad24..5a90365 100644
+--- a/fit_content.go
++++ b/fit_content.go
+@@ -59,7 +59,11 @@ func (f *fitContent) fit(c contentSize, zoom float64, maxHeight int) (platform.S
+ 		zoom = 1
+ 	}
+ 	dips := func(css float64) int {
+-		return max(int(math.Ceil(min(css*zoom, maxFitDIPs)-1.0/128)), 1)
++		// Selenite: 一个像素的零头向上取整，绝不向下取。内容的尺寸（尤其是高度）
++		// 是按未取整的小数宽度量出来的；窗口若比这个宽度窄 1/128 DIP，排版会把
++		// 量的时候还放得下的最后一个字折到下一行，而高度仍按一行算——那一行就
++		// 落在窗口外，浮签尾部缺字（2026-12-02 用户报「提示不全/下半截被切」）。
++		return max(int(math.Ceil(min(css*zoom, maxFitDIPs))), 1)
+ 	}
+ 	within := func(v, lo, hi int) int {
+ 		v = max(v, lo)

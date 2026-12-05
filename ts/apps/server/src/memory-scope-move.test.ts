@@ -24,7 +24,6 @@ process.env.AGENT_POLICY_PATH = join(root, "policy.json");
 process.env.PARTNERS_DB_PATH = join(root, "partners.sqlite");
 process.env.PARTNER_HOMES_ROOT = join(root, "partner-homes");
 process.env.ROUTINES_STATE_PATH = join(root, "routines.json");
-process.env.AUTONOMY_STATE_PATH = join(root, "autonomy-state.json");
 process.env.LLM_PROVIDER = "faux";
 process.env.MEMORY_ENABLED = "true";
 process.env.MEMORY_EXTRACT = "rule";

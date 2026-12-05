@@ -7,10 +7,12 @@ import {
 	buildClaudeInvocation,
 	isClaudeSuccess,
 	parseClaudeStdout,
+	runClaude,
 } from "../../../packages/chancellor/src/employee/claude.ts";
 import {
 	buildCodexInvocation,
 	parseCodexStdout,
+	runCodex,
 } from "../../../packages/chancellor/src/employee/codex.ts";
 import {
 	buildDoubaoInvocation,
@@ -18,11 +20,13 @@ import {
 	doubaoPermissionMode,
 	interpretDoubao,
 	parseDoubaoStdout,
+	runDoubao,
 	type DoubaoCall,
 } from "../../../packages/chancellor/src/employee/doubao.ts";
 import {
 	buildOpencodeInvocation,
 	parseOpencodeStdout,
+	runOpencode,
 } from "../../../packages/chancellor/src/employee/opencode.ts";
 import {
 	resolveCliLauncher,
@@ -583,5 +587,77 @@ test("profileEnv：本机池把模型路由翻成子进程 env；key 从宿主 e
 	} finally {
 		if (prev === undefined) delete process.env.PROVIDER_KEY;
 		else process.env.PROVIDER_KEY = prev;
+	}
+});
+
+/* ── profile.bin 命令路径覆盖（2026-12-05 可插拔执行器）──────── */
+
+test("内置外部 CLI：profile.bin 覆盖生效，走给定位二进制而不是 PATH 默认", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "cli-bin-override-"));
+	const script = (name: string, body: string): string => {
+		const file = join(dir, name);
+		writeFileSync(file, body, "utf8");
+		return file;
+	};
+	const base = { prompt: "只回答 OK", cwd: dir, timeoutMs: 10_000, label: "01-bin" };
+	try {
+		// Claude / Codex / OpenCode / 豆包：launcher 都会把 .mjs 交给 node 起。
+		const claude = await runClaude({
+			...base,
+			model: "",
+			permission: "full",
+			bin: script(
+				"claude.mjs",
+				"process.stdout.write(JSON.stringify({type:'result',is_error:false,result:'CLAUDE-BIN',session_id:null,permission_denials:[]}));\n",
+			),
+		});
+		assert.equal(claude.ok, true);
+		assert.equal(claude.result, "CLAUDE-BIN");
+
+		const codex = await runCodex({
+			...base,
+			model: "",
+			permission: "full",
+			bin: script(
+				"codex.mjs",
+				[
+					"const lines = [",
+					"  {type:'thread.started',thread_id:'th-bin'},",
+					"  {type:'item.completed',item:{type:'agent_message',text:'CODEX-BIN'}},",
+					"  {type:'turn.completed',usage:{}},",
+					"];",
+					"process.stdout.write(lines.map((line) => JSON.stringify(line)).join('\\n'));",
+					"",
+				].join("\n"),
+			),
+		});
+		assert.equal(codex.ok, true);
+		assert.equal(codex.result, "CODEX-BIN");
+
+		const opencode = await runOpencode({
+			...base,
+			model: "",
+			permission: "full",
+			bin: script(
+				"opencode.mjs",
+				"process.stdout.write(JSON.stringify({type:'text',sessionID:'ses-bin',part:{type:'text',text:'OPENCODE-BIN'}}));\n",
+			),
+		});
+		assert.equal(opencode.ok, true);
+		assert.equal(opencode.result, "OPENCODE-BIN");
+
+		const doubao = await runDoubao({
+			...base,
+			model: "",
+			permission: "full",
+			bin: script(
+				"doubao.mjs",
+				"process.stdout.write(JSON.stringify({type:'result',is_error:false,session_id:null,result:{type:'text',content:'DOUBAO-BIN'}})+'\\n');\n",
+			),
+		});
+		assert.equal(doubao.ok, true);
+		assert.equal(doubao.result, "DOUBAO-BIN");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
 	}
 });

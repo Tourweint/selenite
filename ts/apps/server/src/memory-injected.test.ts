@@ -108,3 +108,25 @@ test("接线：注入过的条目 recall 不再返回；清掉后恢复；开关
 	const again = await run("深夜 写代码");
 	assert.equal(again.count, 1);
 });
+
+test("群聊：内置记忆整段不召回、不注入；普通会话照旧", async () => {
+	const { memoryRecallProvider, recallContext } = await import("./agent/assist.ts");
+	const { partnersStore } = await import("./partners.ts");
+	const store = partnersStore();
+	const member = store.create("群成员");
+	const groupSession = 4242;
+	store.linkSession({
+		partnerId: member.id,
+		role: "group",
+		routeKey: "group:probe",
+		sessionId: groupSession,
+	});
+
+	assert.equal(recallContext(groupSession, "深夜 写代码"), "", "群会话不读个人记忆");
+	assert.equal(
+		memoryRecallProvider({ conversationId: groupSession, userText: "深夜 写代码" }),
+		undefined,
+		"群会话不产生 memory_recall 注入",
+	);
+	assert.match(recallContext(1, "深夜 写代码"), /深夜写代码/, "普通会话仍正常召回");
+});

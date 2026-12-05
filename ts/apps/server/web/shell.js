@@ -412,7 +412,7 @@ async function setThinkingLevel(level) {
 }
 
 /* ── 侧栏按「人」重排（E4）：总管区 / 执事花名册 ───────────
- * 纯前端：数据只从既有端点 GET（partners / domains / chat messages），
+ * 纯前端：数据只从既有端点 GET（partners / chat messages），
  * 不新增、不改后端契约。执事 canonical 会话对外 id = partner-<partnerId>
  * （partner-runtime.ts 的 partnerCanonicalExternalId）。 */
 
@@ -477,7 +477,7 @@ el.secChatsMore?.addEventListener("click", () => {
 /* ── 收起轨道（2026-11-05 F1 / E4 重排 / 2026-11-07 统一批）──────────
    收起不再是整栏消失：72px 图标轨上「总管 / 任务中心 / 项目 / 设置」是真功能；
    执事占位与群组占位都保留（群组仍 disabled），执事不在轨道展开，悬停提示去展开侧栏。
-   领域负责人占位移除：领域概览并入执事花名册，#/domains 独立页与路由原样保留。
+   领域负责人占位与领域独立页 2026-12-05 删除（领域概览并入执事花名册）。
 
    2026-11-07：顶部「新建对话」按钮退役（新建入口在展开态「最近会话」分区头的 ＋），
    轨道顶部那颗 ＋ 一并撤掉——两处都走 `.side-item`/`.rail-btn` 的同一套入口。

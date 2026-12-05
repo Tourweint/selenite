@@ -1078,13 +1078,11 @@ function baseEnv(): Record<string, string> {
 		PARTNERS_DB_PATH: join(ROOT, "partners.sqlite"),
 		PARTNER_HOMES_ROOT: join(ROOT, "partner-homes"),
 		ROUTINES_STATE_PATH: join(ROOT, "routines.json"),
-		AUTONOMY_STATE_PATH: join(ROOT, "autonomy-state.json"),
 		PAIRING_STORE_PATH: join(ROOT, "pairing.json"),
 		COMPANION_HOMES_PATH: join(ROOT, "companion-homes.json"),
 		REMOTE_DELEGATIONS_PATH: join(ROOT, "remote-delegations.json"),
 		CHANCELLOR_WORK_ROOT: join(ROOT, "runs"),
 		// 关掉一切自动后台调度：自主轮 / 模型档位探测 / 派活恢复回灌
-		AUTONOMY_ENABLED: "false",
 		MODEL_PROBE_LEVELS: "false",
 		DELEGATION_RECOVER_REPORT: "false",
 		CHANCELLOR_ENABLED: "false",

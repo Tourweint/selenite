@@ -59,6 +59,11 @@ export interface QoderCall {
   resumeSessionId?: string | null;
   /** 模型（2026-11-16 多 CLI 设置）：不给 = 用 env 缺省。 */
   model?: string;
+  /**
+   * 命令路径覆盖（2026-12-05 可插拔执行器）：给定时优先于 env / 默认常量；
+   * 仍走 `resolveQoderBinary()` 的 0 字节壳回退。
+   */
+  bin?: string;
   signal?: AbortSignal;
 }
 
@@ -140,7 +145,8 @@ export function buildQoderInvocation(
 export function runQoderIntl(call: QoderCall): Promise<QoderResult> {
   return runQoderWith(
     "qoder-intl",
-    resolveQoderBinary(QODER_BIN),
+    // profile.bin > env / 默认；0 字节壳回退不变（2026-12-05）。
+    resolveQoderBinary(call.bin?.trim() || QODER_BIN),
     call.model?.trim() || MODEL,
     call,
   );
@@ -150,7 +156,7 @@ export function runQoderIntl(call: QoderCall): Promise<QoderResult> {
 export function runQoderCn(call: QoderCall): Promise<QoderResult> {
   return runQoderWith(
     "qoder-cn",
-    resolveQoderBinary(QODER_CN_BIN),
+    resolveQoderBinary(call.bin?.trim() || QODER_CN_BIN),
     call.model?.trim() || QODER_CN_MODEL,
     call,
   );
@@ -223,6 +229,7 @@ export function createQoderEmployee(
       model: profile.model,
       // 旧配置没有 permission = full，行为与 2026-11-23 之前一致。
       permission: profile.permission ?? "full",
+      ...(profile.bin ? { bin: profile.bin } : {}),
       ...(sessionId ? { resumeSessionId: sessionId } : {}),
       signal,
     });

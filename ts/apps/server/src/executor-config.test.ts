@@ -1,23 +1,41 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { Hono } from "hono";
 import {
 	executorConfigEnabled,
 	executorForDelegation,
+	executorLabel,
 	executorLine,
+	executorRuntimeIssue,
 	executorSummary,
 	executorView,
+	isLoadedExecutorId,
+	isKnownExecutorId,
+	isSelectableExecutorKind,
 	parseExecutorInput,
 	readExecutorConfig,
 	writeExecutorConfig,
+	writeExecutorConfigFull,
+	type CustomExecutorDef,
 } from "./executor-config.ts";
+import {
+	withoutLoadedExecutor,
+	withCustomExecutor,
+} from "./custom-executor.ts";
 import { mountExecutorApi } from "./executor-mount.ts";
 
+const createdDirs: string[] = [];
+after(() => {
+	for (const dir of createdDirs) rmSync(dir, { recursive: true, force: true });
+});
+
 function tempPath(): string {
-	return join(mkdtempSync(join(tmpdir(), "executor-config-")), "executor.json");
+	const dir = mkdtempSync(join(tmpdir(), "executor-config-"));
+	createdDirs.push(dir);
+	return join(dir, "executor.json");
 }
 
 test("没有文件：回落 env（执行器 / 模型 / 权限）", () => {
@@ -249,6 +267,57 @@ test("phone 由 env 指定时视图锁定并说明原因", () => {
 	assert.match(view.lockedReason ?? "", /CHANCELLOR_EMPLOYEE/);
 	// phone 是部署形态，不参与 profiles。
 	assert.equal(view.profiles.phone, undefined);
+});
+
+test("四档开关：host 只在 host / both 档可选；默认存 host 而档没开时明确失败", () => {
+	const baseEnv = (runtime: string): NodeJS.ProcessEnv => ({
+		AGENT_FLAGS_PATH: tempPath(),
+		EXECUTOR_CONFIG_PATH: tempPath(),
+		WORKER_RUNTIME: runtime,
+	});
+
+	const poolEnv = baseEnv("pool");
+	assert.equal(isSelectableExecutorKind("host", poolEnv), false, "只池档不能从界面选 host");
+	assert.equal(
+		parseExecutorInput({ employee: "host" }, readExecutorConfig(poolEnv), poolEnv).ok,
+		false,
+	);
+	assert.equal(
+		executorView(poolEnv).kinds.some((kind) => kind.id === "host"),
+		false,
+		"单档 pool 时设置页看不到 host",
+	);
+
+	const hostEnv = baseEnv("host");
+	assert.equal(isSelectableExecutorKind("host", hostEnv), true);
+	assert.equal(
+		parseExecutorInput({ employee: "host" }, readExecutorConfig(hostEnv), hostEnv).ok,
+		true,
+	);
+	assert.equal(
+		executorView(hostEnv).kinds.find((kind) => kind.id === "host")?.selectable,
+		true,
+	);
+
+	const bothEnv = baseEnv("both");
+	assert.equal(isSelectableExecutorKind("host", bothEnv), true, "both 档两个都选");
+	assert.equal(executorRuntimeIssue("pool", bothEnv), null);
+	assert.equal(executorRuntimeIssue("host", bothEnv), null);
+
+	// 默认执行器存 host、当前是只池档：派单明确失败，不静默换档。
+	const hosted = baseEnv("pool");
+	writeExecutorConfig({ employee: "host", profiles: {} }, hosted);
+	const resolved = executorForDelegation(hosted);
+	assert.equal(resolved.employee, "host", "设置里的默认原样读出来，不偷偷改成 pool");
+	assert.equal(
+		executorRuntimeIssue(resolved.employee, hosted),
+		"派活失败：这个执行器没开，请派另一个。",
+	);
+	// off 档两个本机运行时都拦；外部 CLI 不归四档管。
+	const offEnv = baseEnv("off");
+	assert.match(executorRuntimeIssue("pool", offEnv) ?? "", /这个执行器没开/);
+	assert.equal(executorRuntimeIssue("codex", offEnv), null);
+	assert.equal(executorView(offEnv).kinds.some((kind) => kind.id === "host"), false);
 });
 
 test("端点：GET 读当前值，PUT 写文件并返回新视图；非法值 400", async () => {
@@ -530,4 +599,290 @@ test("CodeBuddy / Qoder 权限档：env 缺省进 profile，旧配置没字段 =
 	);
 	assert.equal(dispatch.employee, "codebuddy");
 	assert.equal(dispatch.profile.permission, "edit");
+});
+
+/* ── 2026-12-05 可插拔执行器：loaded / 自定义 / view 形状 ───────── */
+
+const MY_CLI: CustomExecutorDef = {
+	id: "my-cli",
+	label: "My CLI",
+	command: "mycli",
+	args: ["-p", "{prompt}"],
+	promptMode: "arg",
+	output: { format: "text" },
+};
+
+test("旧文件没有 loaded：默认集合不含 Qoder；employee=qoder-cn 回落 pool", () => {
+	const path = tempPath();
+	writeFileSync(
+		path,
+		JSON.stringify({
+			employee: "qoder-cn",
+			profiles: { "qoder-cn": { model: "DeepSeek-Flash", permission: "edit" } },
+		}),
+		"utf8",
+	);
+	const env = { EXECUTOR_CONFIG_PATH: path };
+	const config = readExecutorConfig(env);
+	for (const id of [
+		"pool",
+		"host",
+		"codebuddy",
+		"claude-code",
+		"codex",
+		"opencode",
+		"doubao",
+	]) {
+		assert.ok(config.loaded.includes(id), `${id} 默认已加载`);
+	}
+	assert.equal(config.loaded.includes("qoder-intl"), false, "Qoder 国际默认未加载");
+	assert.equal(config.loaded.includes("qoder-cn"), false, "Qoder 国内默认未加载");
+	assert.equal(config.employee, "pool", "默认执行器未加载则回落 pool");
+	// profiles 原样保留，不因为回落 pool 被清掉。
+	assert.deepEqual(config.profiles["qoder-cn"], {
+		model: "DeepSeek-Flash",
+		permission: "edit",
+	});
+	assert.equal(executorForDelegation(env).employee, "pool");
+
+	const qoder = executorView(env).kinds.find((kind) => kind.id === "qoder-cn");
+	assert.equal(qoder?.loaded, false);
+	assert.equal(qoder?.selectable, false);
+	assert.equal(qoder?.requiresBin, true);
+});
+
+test("Qoder 加载 / 卸载：bin 与 profile 保留，卸载后默认回 pool", () => {
+	const env = { EXECUTOR_CONFIG_PATH: tempPath() };
+	const base = readExecutorConfig(env);
+	writeExecutorConfigFull(
+		{
+			...base,
+			employee: "qoder-cn",
+			loaded: [...base.loaded, "qoder-cn"],
+			profiles: {
+				...base.profiles,
+				"qoder-cn": {
+					model: "DeepSeek-Flash",
+					permission: "edit",
+					bin: "C:/qoder/qoderclicn.exe",
+				},
+			},
+		},
+		env,
+	);
+
+	let view = executorView(env);
+	const kind = view.kinds.find((item) => item.id === "qoder-cn");
+	assert.equal(kind?.loaded, true);
+	assert.equal(kind?.selectable, true);
+	assert.equal(view.employee, "qoder-cn");
+	assert.equal(view.profiles["qoder-cn"]?.bin, "C:/qoder/qoderclicn.exe");
+	assert.notEqual(executorForDelegation(env).employee, "pool");
+
+	const dispatched = executorForDelegation(env);
+	assert.equal(dispatched.employee, "qoder-cn");
+	assert.deepEqual(dispatched.profile, {
+		model: "DeepSeek-Flash",
+		permission: "edit",
+		bin: "C:/qoder/qoderclicn.exe",
+	});
+
+	// 卸载只改 loaded：profile / bin 原样保留，默认回 pool。
+	writeExecutorConfigFull(withoutLoadedExecutor(readExecutorConfig(env), "qoder-cn"), env);
+	view = executorView(env);
+	assert.equal(view.employee, "pool");
+	assert.equal(view.kinds.find((item) => item.id === "qoder-cn")?.loaded, false);
+	assert.equal(view.profiles["qoder-cn"]?.bin, "C:/qoder/qoderclicn.exe");
+	assert.equal(executorForDelegation(env).employee, "pool");
+
+	// 再加载：模型 / 权限 / bin 原样回来；默认不会被自动改回，仍由用户重新选。
+	writeExecutorConfigFull(
+		withLoadedProfile(readExecutorConfig(env), "qoder-cn"),
+		env,
+	);
+	const reloaded = executorView(env);
+	assert.equal(
+		reloaded.kinds.find((item) => item.id === "qoder-cn")?.loaded,
+		true,
+	);
+	assert.deepEqual(reloaded.profiles["qoder-cn"], {
+		model: "DeepSeek-Flash",
+		permission: "edit",
+		bin: "C:/qoder/qoderclicn.exe",
+	});
+});
+
+/** 测试辅助：把 id 加回 loaded（保留 profile）。 */
+function withLoadedProfile(
+	config: ReturnType<typeof readExecutorConfig>,
+	id: string,
+): ReturnType<typeof readExecutorConfig> {
+	return { ...config, loaded: [...config.loaded, id] };
+}
+
+test("自定义执行器：executorForDelegation 返回完整定义与 profile", () => {
+	const env = { EXECUTOR_CONFIG_PATH: tempPath() };
+	const base = readExecutorConfig(env);
+	writeExecutorConfigFull(
+		{
+			...base,
+			employee: "my-cli",
+			loaded: [...base.loaded, "my-cli"],
+			custom: [MY_CLI],
+			profiles: {
+				...base.profiles,
+				"my-cli": { model: "my-model", permission: "edit", bin: "C:/bin/mycli.exe" },
+			},
+		},
+		env,
+	);
+
+	assert.equal(isKnownExecutorId("my-cli", env, readExecutorConfig(env)), true);
+	assert.equal(isLoadedExecutorId("my-cli", env, readExecutorConfig(env)), true);
+	assert.equal(executorLabel("my-cli", env), "My CLI");
+
+	const out = executorForDelegation(env);
+	assert.equal(out.employee, "my-cli");
+	assert.equal(out.custom?.label, "My CLI");
+	assert.deepEqual(out.profile, {
+		model: "my-model",
+		permission: "edit",
+		bin: "C:/bin/mycli.exe",
+	});
+
+	// 不再加载时默认回落 pool，自定义定义仍在配置里。
+	writeExecutorConfigFull(
+		{ ...readExecutorConfig(env), loaded: ["pool", "host", "codebuddy"] },
+		env,
+	);
+	assert.equal(readExecutorConfig(env).employee, "pool");
+	assert.equal(readExecutorConfig(env).custom.length, 1);
+});
+
+test("view 形状：origin / loaded / removable / requiresBin / custom", () => {
+	const env = { EXECUTOR_CONFIG_PATH: tempPath() };
+	const base = readExecutorConfig(env);
+	writeExecutorConfigFull(withCustomExecutor(base, MY_CLI), env);
+	const view = executorView(env);
+	const kindOf = (id: string) => view.kinds.find((kind) => kind.id === id);
+
+	assert.deepEqual(
+		[
+			kindOf("pool")?.origin,
+			kindOf("pool")?.loaded,
+			kindOf("pool")?.removable,
+			kindOf("pool")?.requiresBin,
+		],
+		["runtime", true, false, false],
+	);
+	assert.deepEqual(
+		[
+			kindOf("codebuddy")?.origin,
+			kindOf("codebuddy")?.loaded,
+			kindOf("codebuddy")?.removable,
+			kindOf("codebuddy")?.requiresBin,
+		],
+		["builtin", true, true, false],
+	);
+	assert.deepEqual(
+		[
+			kindOf("qoder-intl")?.origin,
+			kindOf("qoder-intl")?.loaded,
+			kindOf("qoder-intl")?.removable,
+			kindOf("qoder-intl")?.requiresBin,
+		],
+		["builtin", false, true, true],
+	);
+	assert.deepEqual(
+		[
+			kindOf("phone")?.origin,
+			kindOf("phone")?.loaded,
+			kindOf("phone")?.removable,
+			kindOf("phone")?.requiresBin,
+		],
+		["deployment", false, false, false],
+	);
+	const custom = kindOf("my-cli");
+	assert.equal(custom?.origin, "custom");
+	assert.equal(custom?.loaded, true);
+	assert.equal(custom?.selectable, true);
+	assert.equal(custom?.removable, true);
+	assert.equal(custom?.requiresBin, false);
+	assert.equal(custom?.custom?.command, "mycli");
+	// 未加载的内置 CLI 仍在 kinds 里（页面「未加载」段），只是不可选。
+	assert.equal(kindOf("qoder-cn")?.selectable, false);
+});
+
+test("EXECUTOR_PLUGINS=false：静态清单（含 Qoder）全部 loaded，不返回自定义", () => {
+	const env = {
+		EXECUTOR_CONFIG_PATH: tempPath(),
+		EXECUTOR_PLUGINS: "false",
+	};
+	const base = readExecutorConfig({ EXECUTOR_CONFIG_PATH: env.EXECUTOR_CONFIG_PATH });
+	writeExecutorConfigFull(withCustomExecutor(base, MY_CLI), {
+		EXECUTOR_CONFIG_PATH: env.EXECUTOR_CONFIG_PATH,
+	});
+	const view = executorView(env);
+	const qoder = view.kinds.find((kind) => kind.id === "qoder-cn");
+	assert.equal(qoder?.loaded, true);
+	assert.equal(qoder?.selectable, true);
+	assert.equal(view.kinds.some((kind) => kind.id === "my-cli"), false);
+	assert.equal(isSelectableExecutorKind("qoder-cn", env), true);
+	// 静态清单下所有内置 CLI 都可选（host 仍看四档开关）。
+	for (const id of ["codebuddy", "claude-code", "codex", "opencode", "doubao"]) {
+		assert.equal(view.kinds.find((kind) => kind.id === id)?.selectable, true, id);
+	}
+});
+
+test("EXECUTOR_CUSTOM=false：不返回自定义条目，定义仍留在文件里", () => {
+	const path = tempPath();
+	const base = readExecutorConfig({ EXECUTOR_CONFIG_PATH: path });
+	writeExecutorConfigFull(withCustomExecutor({ ...base, employee: "my-cli" }, MY_CLI), {
+		EXECUTOR_CONFIG_PATH: path,
+	});
+	const env = { EXECUTOR_CONFIG_PATH: path, EXECUTOR_CUSTOM: "false" };
+	const view = executorView(env);
+	assert.equal(view.kinds.some((kind) => kind.id === "my-cli"), false);
+	assert.equal(view.employee, "pool", "自定义默认在开关关闭时回落 pool");
+	assert.equal(executorForDelegation(env).employee, "pool");
+	// 文件里的定义没被洗掉。
+	const raw = JSON.parse(readFileSync(path, "utf8")) as { custom?: unknown[] };
+	assert.equal(raw.custom?.length, 1);
+});
+
+test("EXECUTOR_PLUGINS=false：默认 Qoder 不被 loaded 回落（env 与旧文件两条路径）", () => {
+	// 路径一：空配置 + env 指定 Qoder —— 静态清单下 env 播种也要生效。
+	const fromEnv = {
+		EXECUTOR_CONFIG_PATH: tempPath(),
+		EXECUTOR_PLUGINS: "false",
+		CHANCELLOR_EMPLOYEE: "qoder-cn",
+	};
+	const envView = executorView(fromEnv);
+	assert.equal(envView.employee, "qoder-cn");
+	const envKind = envView.kinds.find((kind) => kind.id === "qoder-cn");
+	assert.equal(envKind?.loaded, true);
+	assert.equal(envKind?.selectable, true);
+	assert.equal(executorForDelegation(fromEnv).employee, "qoder-cn");
+
+	// 路径二：旧配置里存着 employee:qoder-cn（没有 loaded 键）。
+	const path = tempPath();
+	writeFileSync(
+		path,
+		JSON.stringify({
+			employee: "qoder-cn",
+			profiles: { "qoder-cn": { model: "DeepSeek-Flash", permission: "edit" } },
+		}),
+		"utf8",
+	);
+	const fromFile = { EXECUTOR_CONFIG_PATH: path, EXECUTOR_PLUGINS: "false" };
+	const fileView = executorView(fromFile);
+	assert.equal(fileView.employee, "qoder-cn");
+	assert.equal(
+		fileView.kinds.find((kind) => kind.id === "qoder-cn")?.selectable,
+		true,
+	);
+	const dispatched = executorForDelegation(fromFile);
+	assert.equal(dispatched.employee, "qoder-cn");
+	assert.equal(dispatched.profile.model, "DeepSeek-Flash");
+	assert.equal(dispatched.profile.permission, "edit");
 });

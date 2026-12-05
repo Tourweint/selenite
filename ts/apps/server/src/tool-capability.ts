@@ -449,6 +449,17 @@ export const TOOL_CAPABILITIES: Record<string, ToolCapability> = {
 		concurrentSafe: true,
 		notes: "读后台任务日志尾部；纯读。",
 	},
+	// 压缩摘要检索（2026-12-05 P1）：只读本会话已归档的压缩摘要，不跨会话、不改归档。
+	history_recall: {
+		name: "history_recall",
+		readOnly: true,
+		destructive: false,
+		sideEffectScope: "none",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "在当前会话已被压缩掉的历史摘要里按关键词找细节；纯读（回填是本地库 best-effort 写，不进工作区）。",
+	},
 
 	// ── 文件检索（2026-12-01）：只读，路径限工作区根 ──────
 	ls: {

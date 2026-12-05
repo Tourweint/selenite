@@ -49,12 +49,10 @@ function startServer(extraEnv: Record<string, string>): ChildProcess {
 			AGENT_LOCAL_SECRET_PATH: `${PFX}-local-secret`,
 			AGENT_APPROVALS_PATH: `${PFX}-approvals.json`,
 			AGENT_GATE_AUDIT_PATH: `${PFX}-gate.jsonl`,
-			AUTONOMY_OBSERVE_PATH: `${PFX}-autonomy.jsonl`,
 			PAIRING_STORE_PATH: `${PFX}-pairing.json`,
 			REMINDER_RUNS_STATE_PATH: `${PFX}-reminder-runs.json`,
 			ATTACHMENTS_DIR: `${PFX}-attachments`,
 			CURRENT_PROJECT: "",
-			AUTONOMY_ENABLED: "false",
 			NODE_OPTIONS: "",
 			...extraEnv,
 		},
@@ -120,7 +118,7 @@ async function phase(
 	for (const suffix of [
 		"-agent.sqlite", "-memory.db", "-projects.sqlite", "-chat-meta.json", "-providers.json",
 		"-partners.sqlite", "-flags.json", "-skill-state.json", "-policy.json", "-local-secret",
-		"-approvals.json", "-gate.jsonl", "-autonomy.jsonl", "-pairing.json", "-reminder-runs.json",
+		"-approvals.json", "-gate.jsonl", "-pairing.json", "-reminder-runs.json",
 	]) {
 		try {
 			rmSync(`${PFX}${suffix}`, { force: true, recursive: true });

@@ -11,6 +11,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { MemoryEngine } from "./engine.ts";
 import type { Extractor } from "./extract.ts";
+import type { ScoreProfile } from "./recall.ts";
 import { SqliteMemoryStore } from "./store.ts";
 
 /**
@@ -31,6 +32,8 @@ export function createMemoryEngine(options: {
 	extractor?: Extractor;
 	/** 日衰减系数（2026-11-08 扫尾批 6）；不传 = 不衰减（旧行为）。 */
 	decayDaily?: number;
+	/** 召回打分档（2026-12-05 W4）；不传 = `v2`；env 由调用方读取，这一层不碰。 */
+	scoreProfile?: ScoreProfile;
 }): MemoryEngine | null {
 	if (options.enabled === false) return null;
 
@@ -42,5 +45,6 @@ export function createMemoryEngine(options: {
 		...(options.candidateFloor === undefined ? {} : { candidateFloor: options.candidateFloor }),
 		...(options.extractor === undefined ? {} : { extractor: options.extractor }),
 		...(options.decayDaily === undefined ? {} : { decayDaily: options.decayDaily }),
+		...(options.scoreProfile === undefined ? {} : { scoreProfile: options.scoreProfile }),
 	});
 }

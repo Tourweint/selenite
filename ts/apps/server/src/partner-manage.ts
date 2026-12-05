@@ -1,8 +1,4 @@
-import {
-	archiveManager,
-	DOMAIN_PATTERN,
-	ensureManager,
-} from "../../../packages/chancellor/src/manager/registry.ts";
+import { DOMAIN_PATTERN } from "../../../packages/chancellor/src/manager/registry.ts";
 import { chancellorWorkRoot } from "./delegation.ts";
 import {
 	delegationSoulSeed,
@@ -45,8 +41,8 @@ export interface CreateMinisterInput {
 	 * 领域标签（2026-11-07 起可选）。
 	 *
 	 * 语义降级：它不再是派活路由键，只是"这个执事负责哪块"的备注。
-	 * 留空 = 不绑定 chancellor 分管目录、不参与分管派单（等同普通执事）；
-	 * 填了仍会建 `managers/<domain>/` 并保留原有兼容行为。
+	 * 留空 = 不绑定领域标签（等同普通执事）；
+	 * C2-1（2026-12-05）起填了也只落 partners.domain，不再建 `managers/<domain>/`。
 	 */
 	domain?: string;
 	/** create 可选：一句话身份；缺省用 delegationSoulSeed 播种。 */
@@ -54,21 +50,22 @@ export interface CreateMinisterInput {
 }
 
 /**
- * 建一个执事（带 domain 的 D2 路径）：校验 → 建档案（SOUL 播种 + delegation 链接）
- * → 建宰相目录并透记 partner_id；任一步失败都回滚档案，返回可映射成 400 的 error。
+ * 建一个执事：校验 → 建档案（SOUL 播种 + delegation 链接）。
+ * 任一步失败都返回可映射成 400 的 error。
  *
- * 与 companion-api POST 的「带 domain」分支等价：name≤40、domain 合法、重复 domain、
- * ensureManager 失败回滚，消息逐字保留，端点对外形状零变化。
+ * 与 companion-api POST 的「带 domain」分支等价：name≤40、domain 合法、重复 domain，
+ * 消息逐字保留，端点对外形状零变化。
+ * C2-1（2026-12-05）：建执事不再调 ensureManager，domain 只写 partners 表。
  */
 export function createMinisterPartner(
 	input: CreateMinisterInput,
 	ctx: MinisterContext = defaultMinisterContext(),
 ): MinisterResult<PartnerRow> {
-	const { store, workRoot } = ctx;
+	const { store } = ctx;
 	const { name } = input;
 	const domain = input.domain?.trim() ?? "";
 	if (!name || name.length > 40) return { ok: false, error: "name 必填且不超过 40 字" };
-	// 留空 = 普通执事（不带分管目录）。这是 2026-11-07 的语义降级：
+	// 留空 = 普通执事（不带领域标签）。这是 2026-11-07 的语义降级：
 	// 领域从"必填路由键"变成"可选标签"，所以这里允许空串直接落库。
 	if (domain) {
 		if (!DOMAIN_PATTERN.test(domain)) return { ok: false, error: DOMAIN_ERROR };
@@ -77,41 +74,22 @@ export function createMinisterPartner(
 		}
 	}
 	const soulSeed = input.soul?.trim() || delegationSoulSeed(name, domain);
+	// C2-1：撤分管，domain 只作标签；不再建 managers/<domain>/。
 	const partner = store.create(name, domain ? { domain, soulSeed } : { soulSeed });
-	if (!domain) return { ok: true, value: partner };
-	try {
-		// 宿主建宰相目录并透记 partner_id；chancellor 只存不解读。
-		ensureManager(workRoot, domain, { partnerId: partner.id });
-	} catch (error) {
-		// 宰相目录没建成就别留半个执事：回滚刚建的档案。
-		store.delete(partner.id);
-		const detail = error instanceof Error ? error.message : String(error);
-		return { ok: false, error: `建执事失败：${detail}` };
-	}
 	return { ok: true, value: partner };
 }
 
 /**
- * 停一个执事：执事先把 chancellor 领域目录归档（改名 .archived-，runs 历史保留），
- * 再删档案（+版本+链接+家目录）。普通执事（无 domain）行为不变，不碰 chancellor。
- * 归档失败只告警、不挡档案删除（与 D2 端点一致）。
+ * 停一个执事：删档案（+版本+链接+家目录）。
+ * C2-1（2026-12-05）起不再归档 chancellor 领域目录；`managers/` 现有目录保留不动。
  */
 export function stopMinisterPartner(
 	partnerId: string,
 	ctx: MinisterContext = defaultMinisterContext(),
 ): { ok: true } | { ok: false; error: "not_found" } {
-	const { store, workRoot } = ctx;
+	const { store } = ctx;
 	const partner = store.get(partnerId);
 	if (!partner) return { ok: false, error: "not_found" };
-	if (partner.domain) {
-		try {
-			archiveManager(workRoot, partner.domain);
-		} catch (error) {
-			console.warn(
-				`[partners] 归档领域 ${partner.domain} 失败：${error instanceof Error ? error.message : String(error)}`,
-			);
-		}
-	}
 	if (!store.delete(partnerId)) return { ok: false, error: "not_found" };
 	return { ok: true };
 }

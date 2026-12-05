@@ -33,6 +33,9 @@ const groups = {
   streamSender: null, // 正在流式的那位（start 帧的 sender）
   streamBubble: null, // 正在流式的气泡 DOM
   streamText: "",
+  streamRoundId: "", // 正在流式的回合（tool 步数按 回合+发言人 记账）
+  // 工具步数（2026-12-04）：服务端群消息不存 steps，只在本页生命周期内按回合回放
+  workLog: new Map(),
   picked: [], // 建群弹窗里勾中的成员 id（弹窗期间的状态）
   // 时间线渲染游标（2026-11-08 批三）：回读与实时追加共用，合并/日界都看它
   lastMeta: null, // { key, day, at }
@@ -255,13 +258,16 @@ function renderGroupPulse() {
   }
   const chips = [];
   const round = groups.round;
-  if (round?.running) {
+  // 气泡自己的名字行已经写着「正在发言…」，同一条状态不再在下面重复一遍；
+  // 等审批是另一件事，照常显示。
+  const bubbleSpeaking = Boolean(groups.streamBubble);
+  if (round?.running && !bubbleSpeaking) {
     chips.push({
       kind: "busy",
       text: round.speaker?.name ? `${round.speaker.name} 正在发言` : "群轮进行中",
       title: "这一轮还没跑完，发消息会被拒（可点停止）",
     });
-  } else if (groups.sending) {
+  } else if (groups.sending && !bubbleSpeaking) {
     chips.push({
       kind: "busy",
       text: groups.streamSender?.name ? `${groups.streamSender.name} 正在发言` : "正在回话",

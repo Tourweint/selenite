@@ -186,8 +186,8 @@ const PLUGIN_SETTINGS = {
   PARTNER_MEMORY_RECALL: { hint: "每位执事各有自己的「记忆召回」子开关。", links: [GO_PARTNERS] },
 
   /* 一生记忆库 */
-  PERSONA_MEMORY_ENABLED: { hint: "外接命令、路径、探测都在索引页的记忆库卡里。", links: [GO_MEMORY] },
-  PERSONA_WRITE_ENABLED: { hint: "能不能写由记忆库槽位里配没配 repair.py 决定。", links: [GO_MEMORY] },
+  PERSONA_MEMORY_ENABLED: { hint: "外部 MCP server 的配置与探测都在索引页的记忆库卡里。", links: [GO_MEMORY] },
+  PERSONA_WRITE_ENABLED: { hint: "能不能写由外部库有没有 remember 工具决定。", links: [GO_MEMORY] },
 
   /* 自主与派活 */
   CHANCELLOR_ENABLED: {

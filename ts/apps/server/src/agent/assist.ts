@@ -16,6 +16,7 @@ import { isCoreSkill } from "../core-skills.ts";
 import { getSkillState, skillStateEnabled } from "../skill-state.ts";
 import { proactiveForTurn } from "../memory-proactive.ts";
 import { memoryInjectDedupeEnabled, memoryInjectLimit, memoryInjectMaxChars } from "../memory-inject.ts";
+import { memoryScoreProfile } from "../memory-score.ts";
 import { clearInjectedMemoryText, noteInjectedMemoryText } from "../memory-injected.ts";
 import { isExternalBankActive } from "../memory-bank.ts";
 import {
@@ -33,10 +34,16 @@ import {
 /**
  * 派活能力（chancellor）是否装。
  *
- * 默认装。关掉（`CHANCELLOR_ENABLED=false`）时工具清单回到 8 个，行为与改动前完全一致
- * ——这是回滚开关，不是功能开关：出问题时不用改代码，改一行环境变量就退回去。
+ * 装配层在打开 Harness 时读一次生效值：`WORKER_RUNTIME=off`（四档开关）或存量的
+ * `CHANCELLOR_ENABLED=false` 都会让工具清单回到基础形态——这是回滚开关，不是功能开关：
+ * 出问题时不用改代码，改一行环境变量 / 插件设置就退回去。
+ *
+ * 刻意不导出模块级常量：`loadFlagOverrides` / `.env` 在 index.ts 的静态 import 之后才执行，
+ * import 时求值会永远读不到界面改过的值；工具注册本来就在装配期冻结，函数正好读那一刻。
  */
-export const CHANCELLOR_ENABLED = (process.env.CHANCELLOR_ENABLED?.trim() || "true").toLowerCase() !== "false";
+export function chancellorEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return flagEnabled("CHANCELLOR_ENABLED", env);
+}
 
 export const PERSONA = [
 	"你是一个个人助手，和一个具体的人长期相处。记录生活是你们最常一起做的事，",
@@ -112,6 +119,9 @@ export const memoryEngine: MemoryEngine | null = (() => {
 			candidateFloor: memoryCandidateFloor(),
 			fts: memoryFtsEnabled(),
 			decayDaily: memoryDecayDaily(),
+			// 召回打分档（2026-12-05 W4）：缺省 v2；`MEMORY_SCORE_PROFILE=legacy` 一行回滚。
+			// 与 decayDaily 同一条装配链读取，memory 包本身不碰环境变量。
+			scoreProfile: memoryScoreProfile(),
 			// 2026-11-06：不传 = 保持 memory 包的默认（HeuristicExtractor），
 			// 即 `MEMORY_EXTRACT=rule` 逐字节回到旧行为。
 			// 2026-11-13：模型不可用时，若 `MEMORY_EXTRACT_NOISE` 开（默认），
@@ -305,6 +315,11 @@ export function recallContext(conversationId: number, text: string): string {
 		// 项目 scope 组装收在纯函数里（可单测）：绑定全权进池，其余挂载一律走
 		// 「聊到才注入」硬闸（PROJECT_MEMORY_GATE 回滚开关 2026-11-21 退役）。
 		const gatedKeys = composeProjectRecallScopes(boundProjectId, mounted);
+		// 会话绑定的项目 scope（2026-12-05 W4）：只有它吃 ×1.2 加成；
+		// 其余挂载项目走 gatedScopes（聊到才进池），global / session 不加成。
+		const boundProjectScopeKey = boundProjectId
+			? scopeKey({ type: "project", id: boundProjectId })
+			: null;
 		// 注入预算（2026-11-15 追加批）：原先是 memory 包硬编码的 8 条 / 1200 字，
 		// 偏好攒满 8 条后其余记忆（含项目记忆）一条进不来——默认放宽到 16 条 / 2000 字，
 		// MEMORY_INJECT_LIMIT / MEMORY_INJECT_MAX_CHARS 可调，显式设回 8/1200 即旧形态。
@@ -314,9 +329,7 @@ export function recallContext(conversationId: number, text: string): string {
 				scopes: [
 					"global",
 					...(partner ? [scopeKey(partner)] : []),
-					...(boundProjectId
-						? [scopeKey({ type: "project", id: boundProjectId })]
-						: []),
+					...(boundProjectScopeKey ? [boundProjectScopeKey] : []),
 					scopeKey({ type: "session", id: String(conversationId) }),
 				],
 				...(gatedKeys.length > 0 ? { gatedScopes: gatedKeys } : {}),
@@ -333,6 +346,8 @@ export function recallContext(conversationId: number, text: string): string {
 				// 项目来源的记忆行带项目名（2026-11-15 多挂载）：跨项目候选同池时
 				// 模型才知道这条口径说的是哪个项目。解析不出名字 → 旧格式。
 				scopeLabel: (key) => projectNameOf(key.slice("project:".length)),
+				// 会话绑定项目优先（2026-12-05 W4）：只 boost 绑定项目，其余候选不加成。
+				...(boundProjectScopeKey ? { boostScopes: [boundProjectScopeKey] } : {}),
 			},
 		);
 	} catch (error) {

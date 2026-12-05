@@ -24,7 +24,6 @@ type SavedEnv = Array<[string, string | undefined]>;
 const ENV_NAMES = [
 	"CHANCELLOR_SCHEDULER",
 	"CHANCELLOR_MAX_ACTIVE_TICKETS",
-	"CHANCELLOR_MAX_ACTIVE_PER_DOMAIN",
 	"CHANCELLOR_QUEUE_MAX",
 ];
 
@@ -54,23 +53,20 @@ test("全局上限 2：第三个排队，release 后补放且 release 幂等", a
 	try {
 		clearEnv();
 		process.env.CHANCELLOR_MAX_ACTIVE_TICKETS = "2";
-		// 本用例只验全局闸：领域闸设成不限，避免两个不同领域互相干扰。
-		process.env.CHANCELLOR_MAX_ACTIVE_PER_DOMAIN = "0";
 		resetAdmissionForTest();
 
-		const first = await acquireAdmission({ domain: "a" });
-		const second = await acquireAdmission({ domain: "b" });
+		const first = await acquireAdmission();
+		const second = await acquireAdmission();
 		assert.equal(first.granted, true);
 		assert.equal(second.granted, true);
 		assert.deepEqual(admissionSnapshot(), {
 			max: 2,
 			active: 2,
 			queued: 0,
-			domains: { a: 1, b: 1 },
 		});
 
 		let thirdGranted = false;
-		const third = acquireAdmission({ domain: "c" }).then((lease) => {
+		const third = acquireAdmission().then((lease) => {
 			thirdGranted = true;
 			return lease;
 		});
@@ -80,7 +76,6 @@ test("全局上限 2：第三个排队，release 后补放且 release 幂等", a
 			max: 2,
 			active: 2,
 			queued: 1,
-			domains: { a: 1, b: 1 },
 		});
 
 		first.release();
@@ -98,68 +93,26 @@ test("全局上限 2：第三个排队，release 后补放且 release 幂等", a
 	}
 });
 
-test("同领域 cap 1：同领域串行、异领域并行、空领域不受领域闸限制", async () => {
-	const saved = saveEnv();
-	try {
-		clearEnv();
-		// 全局不限，单独验 per-domain。
-		process.env.CHANCELLOR_MAX_ACTIVE_TICKETS = "0";
-		process.env.CHANCELLOR_MAX_ACTIVE_PER_DOMAIN = "1";
-		resetAdmissionForTest();
-
-		const shop = await acquireAdmission({ domain: "shop" });
-		const blog = await acquireAdmission({ domain: "blog" });
-		assert.equal(shop.granted, true);
-		assert.equal(blog.granted, true, "不同领域不该互相排队");
-		assert.deepEqual(admissionSnapshot().domains, { shop: 1, blog: 1 });
-
-		let secondShopGranted = false;
-		const secondShop = acquireAdmission({ domain: "shop" }).then((lease) => {
-			secondShopGranted = true;
-			return lease;
-		});
-		await flush();
-		assert.equal(secondShopGranted, false, "同领域第二单必须等");
-		assert.equal(admissionSnapshot().queued, 1);
-
-		const empty = await acquireAdmission({ domain: "   " });
-		assert.equal(empty.granted, true, "空领域不该被 per-domain 挡住");
-
-		shop.release();
-		const shop2 = await secondShop;
-		assert.equal(shop2.granted, true, "同领域上一单释放后应补放");
-
-		shop2.release();
-		blog.release();
-		empty.release();
-		assert.deepEqual(admissionSnapshot(), { max: Infinity, active: 0, queued: 0 });
-	} finally {
-		restoreEnv(saved);
-		resetAdmissionForTest();
-	}
-});
-
 test("优先级：数值小的先放；同优先级 FIFO", async () => {
 	const saved = saveEnv();
 	try {
 		clearEnv();
 		process.env.CHANCELLOR_MAX_ACTIVE_TICKETS = "1";
-		process.env.CHANCELLOR_MAX_ACTIVE_PER_DOMAIN = "0";
 		resetAdmissionForTest();
 
-		const holder = await acquireAdmission({ domain: "holder" });
+		const holder = await acquireAdmission();
 		assert.equal(holder.granted, true);
 
 		const order: string[] = [];
-		const routine = acquireAdmission({ domain: "r", priority: 2 }).then((lease) => {
+		const routine = acquireAdmission({ priority: 2 }).then((lease) => {
 			order.push("routine");
 			return lease;
 		});
-		const human = acquireAdmission({ domain: "h", priority: 0 }).then((lease) => {
+		const human = acquireAdmission({ priority: 0 }).then((lease) => {
 			order.push("human");
 			return lease;
 		});
-		const routine2 = acquireAdmission({ domain: "r2", priority: 2 }).then((lease) => {
+		const routine2 = acquireAdmission({ priority: 2 }).then((lease) => {
 			order.push("routine2");
 			return lease;
 		});
@@ -191,16 +144,15 @@ test("队列满：直接失败 queue_full，不排队", async () => {
 	try {
 		clearEnv();
 		process.env.CHANCELLOR_MAX_ACTIVE_TICKETS = "1";
-		process.env.CHANCELLOR_MAX_ACTIVE_PER_DOMAIN = "0";
 		process.env.CHANCELLOR_QUEUE_MAX = "1";
 		resetAdmissionForTest();
 
-		const holder = await acquireAdmission({ domain: "holder" });
-		const waiting = acquireAdmission({ domain: "w" });
+		const holder = await acquireAdmission();
+		const waiting = acquireAdmission();
 		await flush();
 		assert.equal(admissionSnapshot().queued, 1);
 
-		const rejected = await acquireAdmission({ domain: "z" });
+		const rejected = await acquireAdmission();
 		assert.deepEqual(
 			{ granted: rejected.granted, reason: rejected.reason },
 			{ granted: false, reason: "queue_full" },
@@ -222,12 +174,11 @@ test("排队中取消：返回 aborted，摘出队列且不占名额", async () 
 	try {
 		clearEnv();
 		process.env.CHANCELLOR_MAX_ACTIVE_TICKETS = "1";
-		process.env.CHANCELLOR_MAX_ACTIVE_PER_DOMAIN = "0";
 		resetAdmissionForTest();
 
-		const holder = await acquireAdmission({ domain: "holder" });
+		const holder = await acquireAdmission();
 		const controller = new AbortController();
-		const waiting = acquireAdmission({ domain: "w", signal: controller.signal });
+		const waiting = acquireAdmission({ signal: controller.signal });
 		await flush();
 		assert.equal(admissionSnapshot().queued, 1);
 
@@ -239,11 +190,10 @@ test("排队中取消：返回 aborted，摘出队列且不占名额", async () 
 			max: 1,
 			active: 1,
 			queued: 0,
-			domains: { holder: 1 },
 		});
 
 		holder.release();
-		const next = await acquireAdmission({ domain: "next" });
+		const next = await acquireAdmission();
 		assert.equal(next.granted, true, "被取消的等待者不能把名额一直占着");
 		next.release();
 		assert.deepEqual(admissionSnapshot(), { max: 1, active: 0, queued: 0 });
@@ -259,14 +209,13 @@ test("CHANCELLOR_SCHEDULER=false：准入闸直通", async () => {
 		clearEnv();
 		process.env.CHANCELLOR_SCHEDULER = "false";
 		process.env.CHANCELLOR_MAX_ACTIVE_TICKETS = "1";
-		process.env.CHANCELLOR_MAX_ACTIVE_PER_DOMAIN = "1";
 		process.env.CHANCELLOR_QUEUE_MAX = "0";
 		resetAdmissionForTest();
 
 		const leases = [
-			await acquireAdmission({ domain: "same" }),
-			await acquireAdmission({ domain: "same" }),
-			await acquireAdmission({ domain: "same" }),
+			await acquireAdmission(),
+			await acquireAdmission(),
+			await acquireAdmission(),
 		];
 		assert.ok(
 			leases.every((lease) => lease.granted),
@@ -298,11 +247,10 @@ test("runChancellor：排队已满时单号同步发出，并以 failed 收尾",
 	try {
 		clearEnv();
 		process.env.CHANCELLOR_MAX_ACTIVE_TICKETS = "1";
-		process.env.CHANCELLOR_MAX_ACTIVE_PER_DOMAIN = "0";
 		// queueMax=0：被拒路径不需要真的进队列，也避免测试里留下挂起的 promise。
 		process.env.CHANCELLOR_QUEUE_MAX = "0";
 		resetAdmissionForTest();
-		holder = await acquireAdmission({ domain: "holder" });
+		holder = await acquireAdmission();
 
 		const events: ChancellorEvent[] = [];
 		const promise = runChancellor(

@@ -38,16 +38,12 @@ import { COMPANIONS_ENABLED, partnersStore } from "./partners.ts";
 import { approvalStore } from "./approvals.ts";
 import { approvalTimeoutSeconds } from "./approval-policy.ts";
 import { askUserArgsSummary, validateAskUserArgs } from "./ask-user.ts";
+import { chancellorRuntimeEnabled } from "./flags.ts";
 import { encodeToolResult, err, ok, type ToolResult } from "./tool-result.ts";
 
 /** 统一契约形态的工具输出（与 tools.ts 的 textToolResult 同构；tools.ts 那份不导出）。 */
 function textToolResult<T>(result: ToolResult<T>) {
 	return { output: [{ type: "text" as const, text: encodeToolResult(result) }] };
-}
-
-/** chancellor 派活总闸：与 agent/assist.ts 的 CHANCELLOR_ENABLED 同一读法。 */
-function chancellorEnabled(): boolean {
-	return (process.env.CHANCELLOR_ENABLED?.trim() || "true").toLowerCase() !== "false";
 }
 
 /** chancellorWorkRoot（delegation-delegation-kickoff 同一落点）；本模块只给转发用。 */
@@ -505,10 +501,11 @@ export function triggerChiefTurn(
 	return { ok: true };
 }
 
-/** respond_escalation 工具与本模块之间的装配开关：chancellor 关了就没有上报链。
+/** respond_escalation 工具与本模块之间的装配开关：派活全关（WORKER_RUNTIME=off 或存量
+ *  CHANCELLOR_ENABLED=false）时没有上报链。
  *  （ESCALATION_CHAIN_ENABLED 回滚开关 2026-11-21 退役，上报链恒开。） */
 export function respondEscalationAvailable(): boolean {
-	return chancellorEnabled();
+	return chancellorRuntimeEnabled();
 }
 
 // ── respond_escalation 工具 ──────────────────────────────────

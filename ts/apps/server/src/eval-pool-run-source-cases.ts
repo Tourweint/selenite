@@ -7,9 +7,14 @@
 
 import { delegationRunSource } from "./run-source.ts";
 import { APPROVAL_CASES, UNATTENDED_CASES, runApprovalCase, runUnattendedCase } from "./eval-pool-approval-cases.ts";
-import type { ApprovalEvalInput, DelegateRoutingEvalInput, EvalCase, EvalOutcome, EvalPoolName, UnattendedEvalInput } from "./eval-pool-approval-cases.ts";
-import { DELEGATE_ROUTING_CASES, runDelegateRoutingCase } from "./eval-pool-delegate-routing-cases.ts";
-import type { RunSourceEvalInput } from "./eval-pool-delegate-routing-cases.ts";
+import type { ApprovalEvalInput, EvalCase, EvalOutcome, EvalPoolName, UnattendedEvalInput } from "./eval-pool-approval-cases.ts";
+
+export interface RunSourceEvalInput {
+	device?: boolean;
+	routineTurn?: boolean;
+	/** 必填：不传就会读开发机 env（测试进程里 NODE_TEST_CONTEXT 恒命中，全表会变成 test） */
+	env: NodeJS.ProcessEnv;
+}
 
 const RUN_SOURCE_CASES: EvalCase<RunSourceEvalInput>[] = [
 	// tune：优先级链主干（测试 > 设备 > 例行轮 > 人）
@@ -117,10 +122,6 @@ export function runUnattendedPool(pool?: EvalPoolName): EvalOutcome[] {
 	return runCases(UNATTENDED_CASES, pool, runUnattendedCase);
 }
 
-export function runDelegateRoutingPool(pool?: EvalPoolName): EvalOutcome[] {
-	return runCases(DELEGATE_ROUTING_CASES, pool, runDelegateRoutingCase);
-}
-
 export function runRunSourcePool(pool?: EvalPoolName): EvalOutcome[] {
 	return runCases(RUN_SOURCE_CASES, pool, runRunSourceCase);
 }
@@ -128,13 +129,11 @@ export function runRunSourcePool(pool?: EvalPoolName): EvalOutcome[] {
 export function evalCases(): {
 	approval: readonly EvalCase<ApprovalEvalInput>[];
 	unattended: readonly EvalCase<UnattendedEvalInput>[];
-	delegateRouting: readonly EvalCase<DelegateRoutingEvalInput>[];
 	runSource: readonly EvalCase<RunSourceEvalInput>[];
 } {
 	return {
 		approval: APPROVAL_CASES,
 		unattended: UNATTENDED_CASES,
-		delegateRouting: DELEGATE_ROUTING_CASES,
 		runSource: RUN_SOURCE_CASES,
 	};
 }

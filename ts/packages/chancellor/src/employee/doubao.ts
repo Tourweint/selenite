@@ -55,6 +55,8 @@ export interface DoubaoCall {
   permission?: EmployeePermission;
   /** 非空时带 `--resume <sessionId>`，接上上次会话。 */
   resumeSessionId?: string | null;
+  /** 命令路径覆盖（2026-12-05）：优先于 env / 默认常量。 */
+  bin?: string;
   signal?: AbortSignal;
   /** 流式事件的降级口径（2026-11-23）：结束后从最终 tool_calls 生成步骤。 */
   onStep?: (step: CliStepEvent) => void;
@@ -219,7 +221,11 @@ export function interpretDoubao(
 export async function runDoubao(call: DoubaoCall): Promise<DoubaoResult> {
   let launcher: { command: string; prefixArgs: string[] };
   try {
-    launcher = resolveCliLauncher(DOUBAO_BIN, process.env, "豆包");
+    launcher = resolveCliLauncher(
+      call.bin?.trim() || DOUBAO_BIN,
+      process.env,
+      "豆包",
+    );
   } catch (error) {
     return emptyResult({ error: messageOf(error) });
   }
@@ -279,6 +285,7 @@ export function createDoubaoEmployee(
       label: path.basename(task.dir),
       model: profile.model,
       permission: profile.permission ?? DOUBAO_PERMISSION,
+      ...(profile.bin ? { bin: profile.bin } : {}),
       ...(sessionId ? { resumeSessionId: sessionId } : {}),
       ...(task.onStep ? { onStep: task.onStep } : {}),
       signal,

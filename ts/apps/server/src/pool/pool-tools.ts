@@ -1,4 +1,3 @@
-import path from "node:path";
 import { Type } from "@earendil-works/pi-ai";
 import {
 	createRegistry,
@@ -17,6 +16,7 @@ import {
 	type CliStepEvent,
 	type PlanStep,
 } from "../../../../packages/chancellor/src/employee/steps.ts";
+import { pathBlockReason } from "../../../../packages/chancellor/src/work-task-profile.ts";
 import { LOOP_GUARD_BLOCK_MESSAGE } from "../agent/turn-gate.ts";
 import { loopGuardEnabled, loopGuardFor } from "../loop-guard.ts";
 import { POOL_MAX_TURNS } from "./pool-settings.ts";
@@ -40,8 +40,9 @@ import { POOL_TOOL_NAMES } from "./task-profile.ts";
  * `defineExtension` 刻意**不带 `sections`**：系统提示词由装配层（pool-main）经
  * 会话 profile 传（`buildTaskProfile` 的产物），不是 registry 闭包里的固定文本——
  * 一个池进程串行跑多票，每票的人设与任务都不同，registry 是进程级单例，塞不进去。
- * 同一个理由适用于目录边界：`PoolToolDeps.currentDirs` 每票现取，不烘焙进 registry，
- * 否则第二票会继续用第一票的 `taskDir` / `workDir`。
+ * 同一个理由适用于目录边界：`PoolToolDeps.dirsOf(conversationId)` 每次现取，不烘焙进 registry，
+ * 否则第二票会继续用第一票的 `taskDir` / `workDir`。池串行、可以无视会话号；
+ * host 运行时并发多票，必须按会话号路由（2026-12-05 双运行时方案 §4.3）。
  */
 
 /** 一次上报的载荷。`escalationId` 与长度裁剪由宿主负责（它才有 uuid 与持久化）。 */
@@ -54,27 +55,39 @@ export interface EscalationInput {
 
 export interface PoolToolDeps {
 	/**
-	 * 当前票的边界目录（`[taskDir, workDir, ...项目文件夹]`）。
+	 * 当前会话的边界目录（`[taskDir, workDir, ...项目文件夹]`），按 `conversationId` 路由。
 	 *
-	 * 必须是**每票现取**的函数，不能传快照：池进程跨票串行复用、registry 只建一次
-	 * （设计文档 §4.3），闭包进快照 = 第二票继续用第一票的目录边界 = 第二票能写第一票的 worktree。
-	 * 空闲（没有当前票）时返回空数组——`pathBlockReason` 对空目录列表一律 block，正是想要的。
+	 * 必须是**现取**的函数，不能传快照：registry 跨票复用、只建一次（设计文档 §4.3），
+	 * 闭包进快照 = 第二票继续用第一票的目录边界 = 第二票能写第一票的 worktree。
+	 * 池进程串行跑票、一次只有一张"当前票"，可以忽略会话号直接返回它；host 并发多票，
+	 * 必须按会话号从自己的表里取。取不到会话 / 空闲（没有当前票）时返回空数组——
+	 * `pathBlockReason` 对空目录列表一律 block，正是想要的。
 	 * 2026-11-24：项目文件夹（主文件夹之外的根）共享读写真实目录，也在这里放行。
 	 */
-	currentDirs: () => readonly string[];
+	dirsOf: (conversationId: number | undefined) => readonly string[];
 	/** bash 默认超时秒数（`pool-settings.ts` 的 `bashTimeoutSeconds`）；<=0 = 不注入 */
 	bashTimeoutSeconds: number;
 	/**
 	 * 上报出口：由装配层接 SSE / 队列，把问题送回宿主。
+	 * `conversationId` 用来路由回该票的 run handle（池串行时可忽略）。
 	 * 池进程**不**学 chancellor 往 stderr 写结构行——那套行协议是给"父进程 pipe 子进程"
 	 * 设计的，池进程与宿主之间已经有 HTTP + SSE，另开一条 stderr 协议就是第二条通道。
 	 */
-	submitEscalation: (input: EscalationInput) => { ok: true } | { ok: false; message: string };
+	submitEscalation: (
+		conversationId: number | undefined,
+		input: EscalationInput,
+	) => { ok: true } | { ok: false; message: string };
 	/**
 	 * 工人的工作过程出口（2026-12-01）：思考 / 工具 / 正文 / 目标卡。
 	 * 装配层接 SSE，宿主落 `work.jsonl` 并给任务线程看；**不进模型上下文**。
+	 * `conversationId` 用来路由回该票的 run handle（池串行时可忽略）。
 	 */
-	emitWork: (step: CliStepEvent) => void;
+	emitWork: (conversationId: number | undefined, step: CliStepEvent) => void;
+	/**
+	 * 票结束时清装配层自己的按会话表（host：目录表）。由 `releasePoolConversation` 调用；
+	 * 池不用传——进程回收后自然清空。
+	 */
+	releaseConversation?: (conversationId: number) => void;
 	/**
 	 * 单轮工具调用上限（宿主 `AGENT_MAX_TURNS` 同口径，默认 `POOL_MAX_TURNS`）。
 	 * 池内一票 = 一次提交 = 一轮，所以"每会话累计"就等于"每轮"。
@@ -89,9 +102,6 @@ export interface PoolToolDeps {
  */
 export const POOL_ALLOWED_TOOLS: ReadonlySet<string> = new Set<string>(POOL_TOOL_NAMES);
 
-/** 只有这三件带 `path` 参数需要落到磁盘上，才需要边界判定。 */
-const PATH_TOOLS: ReadonlySet<string> = new Set(["read", "write", "edit"]);
-
 /**
  * 一票的边界目录（2026-11-24）：任务目录 + 工作目录 + 项目文件夹，按首次出现去重。
  * 抽成纯函数给单测直接断言"roots 真的进了边界"；装配层（pool-main）每票现取。
@@ -104,36 +114,16 @@ export function poolBoundaryDirs(
 	return [...new Set([taskDir, workDir, ...roots.map((root) => root.path)])];
 }
 
-/**
- * 路径边界判定（纯函数）：`path` 解析后必须落在 `dirs` 之一内部。
- * 返回原因串 = 拦；返回 undefined = 放行。
- *
- * 三种"放行"各有理由，都不是漏判：
- * - 非 read/write/edit（bash、escalate）：没有 `path` 参数可判。bash 的越界在命令文本里，
- *   这一层不假装能拦住它（口径与 chancellor 一致：命令侧的约束属于闸门 / 只读策略，P3）。
- * - 缺 `path` 或 `path` 不是字符串：本工具没有可判的目标，交给内核按 schema 校验拒掉。
- *   在这里再补一句"路径必须是字符串"是重复校验，且会把 schema 错误伪装成边界错误。
- * - 目录参数为空串：`path.relative("", x)` 按 cwd 算，等价于"cwd 之内都算边界内"。
- *   装配层永远传两个绝对目录，这一条只是行为如实记录，不做额外兜底（不发明判据）。
- */
-export function pathBlockReason(
-	toolName: string,
-	args: unknown,
-	dirs: readonly string[],
-): string | undefined {
-	if (!PATH_TOOLS.has(toolName)) return undefined;
-	const raw = (args as Record<string, unknown> | null | undefined)?.path;
-	if (typeof raw !== "string") return undefined;
-	if (dirs.some((dir) => isInside(dir, raw))) return undefined;
-	return `路径不在任务目录或工作目录内：${raw}`;
-}
+export { pathBlockReason };
 
-/** 与 chancellor `worker-main.ts` 的 `isInside` 同判据：`path.resolve` + `path.relative` 的**分段**比较。
- *  不许"优化"成 `candidate.startsWith(dir)`——那样 `A-sibling/` 会以 `A` 为前缀被误判成界内。 */
-function isInside(parent: string, child: string): boolean {
-	const resolved = path.resolve(parent, child);
-	const rel = path.relative(parent, resolved);
-	return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+/**
+ * 从钩子 / 工具的 `api` 取会话号。
+ * `api` 在单测里可能整个缺失（只测路径判定），取不到时返回 undefined；
+ * 由装配层决定"没有当前票"的语义（池返回空目录，host 路由不到同样返回空）。
+ */
+function conversationIdOf(api: unknown): number | undefined {
+	const value = (api as { conversationId?: unknown } | undefined)?.conversationId;
+	return typeof value === "number" ? value : undefined;
 }
 
 /**
@@ -167,8 +157,8 @@ function buildEscalateTool(submitEscalation: PoolToolDeps["submitEscalation"]) {
 				}),
 			),
 		}),
-		async execute(args) {
-			const result = submitEscalation({
+		async execute(args, api) {
+			const result = submitEscalation(conversationIdOf(api), {
 				question: args.question,
 				context: args.context,
 				...(args.urgency ? { urgency: args.urgency } : {}),
@@ -222,7 +212,7 @@ function buildWritePlanTool(emitWork: PoolToolDeps["emitWork"]) {
 				{ description: "完整步骤清单；更新状态时也传整份，不是只传改动的那一步" },
 			),
 		}),
-		async execute(args) {
+		async execute(args, api) {
 			const raw = Array.isArray(args.steps) ? args.steps : [];
 			if (raw.length === 0) {
 				return {
@@ -250,7 +240,7 @@ function buildWritePlanTool(emitWork: PoolToolDeps["emitWork"]) {
 					rawStatus === "doing" || rawStatus === "done" ? rawStatus : "todo";
 				steps.push({ text: text.length <= 200 ? text : `${text.slice(0, 200)}…`, status });
 			}
-			emitWork(makeStep({ type: "plan", steps }));
+			emitWork(conversationIdOf(api), makeStep({ type: "plan", steps }));
 			const done = steps.filter((step) => step.status === "done").length;
 			return {
 				output: [
@@ -266,12 +256,21 @@ function buildWritePlanTool(emitWork: PoolToolDeps["emitWork"]) {
 	});
 }
 
+/** 每个 registry 的按会话状态；`releasePoolConversation` 靠它找到该清的表。 */
+interface PoolRegistryState {
+	turnCalls: Map<number, number>;
+	deps: PoolToolDeps;
+}
+const registryStates = new WeakMap<object, PoolRegistryState>();
+
 /** 装配层的形状：`Harness.open(..., { registry: buildPoolRegistry(deps), ... }, CTX)`。 */
 export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createRegistry> {
 	const registry = createRegistry();
 	// 每会话已用工具回合数。池内一票 = 一个新会话 = 一轮，所以不需要按轮重置；
-	// 条目随会话数增长，但池进程每 N 票回收一次，天然有界。
+	// 池进程每 N 票回收一次，天然有界。host Harness 长活，票结束由 releasePoolConversation
+	// 删条目，否则按会话泄漏（2026-12-05 双运行时方案 §4.3）。
 	const turnCalls = new Map<number, number>();
+	registryStates.set(registry, { turnCalls, deps });
 	registry.install(CodingTools);
 	registry.install(
 		defineExtension({
@@ -288,7 +287,7 @@ export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createR
 						// (b) 单轮工具调用上限：宿主 `MAX_TURNS` 的同口径（内核 1.4.0 没有 maxTurns，
 						//     宿主也是自己数的）。只数顶层调用，嵌套不喂。
 						//     `api` 在单测里可能是空的（只测路径判定），缺会话号时跳过计数。
-						const conversationId = (api as { conversationId?: number } | undefined)?.conversationId;
+						const conversationId = conversationIdOf(api);
 						const budget = deps.maxTurns ?? POOL_MAX_TURNS;
 						if (budget > 0 && call.parent === undefined && conversationId !== undefined) {
 							const used = turnCalls.get(conversationId) ?? 0;
@@ -298,9 +297,10 @@ export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createR
 							turnCalls.set(conversationId, used + 1);
 						}
 						// (c) 写入边界：只读工具同样受限——读到别人的配置也是越界。
-						//     目录每票现取（deps.currentDirs()），不闭包：registry 是进程级单例，
-						//     闭包快照会让下一票继续用上一票的边界。
-						const block = pathBlockReason(call.name, call.arguments, deps.currentDirs());
+						//     目录每次现取（deps.dirsOf(conversationId)），不闭包：registry 是进程级单例，
+						//     闭包快照会让下一票继续用上一票的边界；host 并发时还要按会话号路由，
+						//     拿不到会话号就传 undefined（池 / 单测兼容，由 dirsOf 决定语义）。
+						const block = pathBlockReason(call.name, call.arguments, deps.dirsOf(conversationId));
 						if (block) return { block };
 						// (d) 防打转：与宿主同一套守卫（同指纹/read 窗口/乒乓/轮转四档）。
 						//     无人值守更需要它——模型陷在"读同一个文件"的循环里时回合数还没到上限。
@@ -324,6 +324,7 @@ export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createR
 					// 只挂在 beforeTool 上等于装了个永远不 tick 的计数器（2026-11-22 探针实测踩到：
 					// 同一 bash 连发 40 次全执行，一次都没拦）。
 					afterTool: (call: ToolHookCall, result, api) => {
+						const conversationId = conversationIdOf(api);
 						// 工作过程（2026-12-01）：只报顶层调用，nested 是工具内部的实现细节；
 						// write_plan / escalate 各有自己的事件/上报，不再重复占一行。
 						if (
@@ -333,6 +334,7 @@ export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createR
 						) {
 							const detail = toolDetail(call.name, call.arguments);
 							deps.emitWork(
+								conversationId,
 								makeStep({
 									type: "tool",
 									name: call.name,
@@ -342,7 +344,6 @@ export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createR
 							);
 						}
 						if (!loopGuardEnabled() || call.parent !== undefined) return undefined;
-						const conversationId = (api as { conversationId?: number } | undefined)?.conversationId;
 						if (conversationId === undefined) return undefined;
 						const warned = loopGuardFor(conversationId).after(call.name, call.arguments, {
 							isError: result.isError,
@@ -360,15 +361,16 @@ export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createR
 					// 思考与正文（2026-12-01）：一次响应结束后把已经定稿的块整段送出去。
 					// 不在 delta 上做：池与宿主之间是 SSE，逐 token 推送会把任务线程写成流式日志；
 					// 人要看的是「这一段想了什么、说了什么」，整段足够。
-					afterResponse: (message) => {
+					afterResponse: (message, api) => {
 						if (!Array.isArray(message.content)) return;
+						const conversationId = conversationIdOf(api);
 						for (const block of message.content) {
 							if (block.type === "thinking") {
 								const text = clipWorkText(block.thinking);
-								if (text) deps.emitWork(makeStep({ type: "thinking", detail: text }));
+								if (text) deps.emitWork(conversationId, makeStep({ type: "thinking", detail: text }));
 							} else if (block.type === "text") {
 								const text = clipWorkText(block.text);
-								if (text) deps.emitWork(makeStep({ type: "text", detail: text }));
+								if (text) deps.emitWork(conversationId, makeStep({ type: "text", detail: text }));
 							}
 						}
 					},
@@ -377,6 +379,22 @@ export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createR
 		}),
 	);
 	return registry;
+}
+
+/**
+ * 票结束时由装配层调用（host：每票 settled / abort 之后）：清该会话的回合计数，
+ * 并通知 `deps.releaseConversation` 清装配层自己的按会话表（目录表等）。
+ * 池不主动调——进程回收天然有界；host Harness 长活，不调就是按会话泄漏
+ * （2026-12-05 双运行时方案 §4.3）。
+ */
+export function releasePoolConversation(
+	registry: ReturnType<typeof createRegistry>,
+	conversationId: number,
+): void {
+	const state = registryStates.get(registry);
+	if (!state) return;
+	state.turnCalls.delete(conversationId);
+	state.deps.releaseConversation?.(conversationId);
 }
 
 /**

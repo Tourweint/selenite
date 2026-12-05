@@ -58,28 +58,43 @@ export interface WorkerEscalation {
 }
 
 /**
+ * 内置雇员档（2026-12-05 自定义 CLI 执行器）：只有这些值有代码内的适配器分支；
+ * 其余 id 一律来自用户定义的自定义执行器（`CustomEmployeeSpec.id`）。
+ */
+export const BUILTIN_EMPLOYEE_KINDS = [
+  "pool",
+  "host",
+  "mercenary",
+  "codebuddy",
+  "qoder-intl",
+  "qoder-cn",
+  "claude-code",
+  "codex",
+  "opencode",
+  "doubao",
+  "mcp",
+  "phone",
+] as const;
+
+export type BuiltinEmployeeKind = (typeof BUILTIN_EMPLOYEE_KINDS)[number];
+
+/**
  * 干活的是谁：本机执行器池（pi-durable 常驻进程）、外部 CLI（qoder / CodeBuddy /
- * Claude Code / Codex / OpenCode / 豆包）、MCP 服务器、手机，或分管宰相。
+ * Claude Code / Codex / OpenCode / 豆包）、MCP 服务器或手机。
+ *
+ * 2026-12-05 起从闭集放宽为 `string`：自定义 CLI 执行器的 id 也是合法雇员，
+ * 编译期不再拦未知 id，靠 `workerKindOf()` / `createEmployee()` 的运行时校验兜底。
+ * 内置分支用 `BUILTIN_EMPLOYEE_KINDS` 判别。
  *
  * 2026-11-23 起旧的「每票一个裸子进程」（native）退役；历史 ticket.json 里的
  * `employee:"native"` 由 `workerKindOf()` 映射到 pool。
+ * 2026-12-05 C2-2：分管宰相（manager）已删除；老 ticket.json 里的 `"manager"`
+ * 不再被识别，按当前 `CHANCELLOR_EMPLOYEE` 兜底。
  */
-export type EmployeeKind =
-  | "pool"
-  | "mercenary"
-  | "codebuddy"
-  | "qoder-intl"
-  | "qoder-cn"
-  | "claude-code"
-  | "codex"
-  | "opencode"
-  | "doubao"
-  | "mcp"
-  | "phone"
-  | "manager";
+export type EmployeeKind = string;
 
-/** 真正动手的雇员；分管宰相只派活，不算 worker 雇员。 */
-export type WorkerKind = Exclude<EmployeeKind, "manager">;
+/** 真正动手的雇员。 */
+export type WorkerKind = EmployeeKind;
 
 /** 外部 CLI 的权限档；各适配器映射到自己的参数。 */
 export type EmployeePermission = "read" | "edit" | "full";
@@ -93,11 +108,50 @@ export interface EmployeeProfile {
   model?: string;
   permission?: EmployeePermission;
   /**
+   * 命令路径覆盖（2026-12-05 可插拔执行器）：给内置外部 CLI 换非标准安装路径。
+   * 优先级：profile.bin > 该适配器的 env / PATH 缺省；pool / host / mcp / phone 忽略。
+   */
+  bin?: string;
+  /**
    * 本机池工人的模型路由（2026-11-19 模型分工）：
    * 从宿主已连接供应商解析出的 baseUrl + key 环境变量名；外部 CLI 不读。
    * `keyEnv` 只是变量名，密钥值仍只在宿主 env 里，池进程按名自取。
    */
   modelRoute?: { baseUrl: string; keyEnv: string };
+}
+
+/**
+ * 自定义 CLI 执行器的完整定义（2026-12-05）。
+ *
+ * 用户定义、服务端校验后下发；建单时整份快照进 `ticket.options.customEmployee`，
+ * 之后改配置不影响老票。argv 数组直传、不用 shell；占位符只做字面替换：
+ * - `{prompt}`：任务书（TASK.md 原文）；`promptMode:"stdin"` 时不进 argv，改走 stdin；
+ * - `{model}`：本次派单的模型；模型为空时，整项丢弃。
+ */
+export interface CustomEmployeeSpec {
+  /** 稳定 id，同时也是 ticket / 任务行里的 `employee` 值。 */
+  id: string;
+  /** 展示名（任务中心用）。 */
+  label: string;
+  /** 可执行文件；绝对路径或 PATH 上的命令名（Windows 走 launcher 解析 .cmd shim）。 */
+  command: string;
+  /** 基础参数；每项可含 `{prompt}` / `{model}` 占位符。 */
+  args: string[];
+  /** 提示词交付方式：arg = 进 argv；stdin = 写标准输入。 */
+  promptMode: "arg" | "stdin";
+  /** 模型参数组；模型非空才拼，`{model}` 字面替换。 */
+  modelArgs?: string[];
+  /** 权限档 → 追加参数；未命中不追加。 */
+  permissions?: Partial<Record<EmployeePermission, string[]>>;
+  /** 输出解析：text = stdout 原文；json = 取最后一个 JSON 对象里的字段。 */
+  output: { format: "text" } | { format: "json"; field: string };
+  /** 单票超时（秒）；缺省 = CHANCELLOR_WORKER_TIMEOUT_MS。 */
+  timeoutS?: number;
+  /**
+   * stdout 采集方式（2026-11-23 豆包同款兜底）：`file` = 落临时文件再读，
+   * 绕开 Windows 上 CLI 往匿名管道写得报 internal_error 的那类问题。
+   */
+  stdout?: "pipe" | "file";
 }
 
 /** 雇员的产物形态；规划器据此写 done_when，验收仍只认任务目录。 */
@@ -202,7 +256,7 @@ export interface TicketOptions {
   dry: boolean;
   maxTasks: number;
   workRoot: string;
-  /** 总管明确给的领域；没有就按 v0.3 直接派 worker。 */
+  /** 领域标签（C2-2 后只存不路由）；没有就不落键。 */
   domain?: string;
   /**
    * 派给谁（2026-11-30）：宿主派单时解析好的执行器快照。
@@ -217,6 +271,12 @@ export interface TicketOptions {
    * 续跑 / 崩溃恢复沿用原单快照，改默认只影响新单。
    */
   employeeProfile?: EmployeeProfile;
+  /**
+   * 自定义 CLI 执行器的完整定义快照（2026-12-05）。
+   * 存在即表示这单跑的是用户定义的外部 CLI；续跑 / 崩溃恢复按快照走，
+   * 不依赖当前执行器配置。内置雇员不落这个键。
+   */
+  customEmployee?: CustomEmployeeSpec;
   /**
    * 这张单在哪个目录里干活（2026-11-17 跨仓契约，宿主已校验绝对路径 + 落在登记根内）。
    * 不传 = 项目主文件夹；gitIsolated 走 worktree 时本字段不生效。
@@ -383,21 +443,6 @@ export interface TaskRun {
   toolStats?: ToolStats;
 }
 
-/** 分管宰相这一轮的结论；落在 plan.json 的 manager 块里。 */
-export interface ManagerRunRecord {
-  domain: string;
-  line: string | null;
-  exit_code: number | null;
-  timed_out: boolean;
-  aborted: boolean;
-  conversation_id: number | null;
-  /** 本次是否复用了已有会话；null = 进程没打出这行日志。 */
-  reused: boolean | null;
-  /** 复用时的历史消息数。 */
-  history: number | null;
-  error: string | null;
-}
-
 export interface PlanAttempt {
   attempt: number;
   ok: boolean;
@@ -426,15 +471,13 @@ export interface ChancellorRequest {
   maxTasks?: number;
   dry?: boolean;
   workRoot?: string;
-  /** 有领域且 managers 不为 false 时交给分管宰相；否则完全走 v0.3。 */
+  /** 领域标签（C2-2 后只存不路由）；原样落进 ticket.options.domain。 */
   domain?: string;
   /**
    * 已登记项目（总管校验后下发）。
    * 没有项目时总管就不该派单；chancellor 只把它记进 ticket，并透传给负责人和子任务。
    */
   project?: ProjectRef;
-  /** 硬开关：false 时忽略 domain，绝不建分管（递归在此断掉）。 */
-  managers?: boolean;
   /** 可选收单幂等 key：同一个 key 只产生一张单；不带时每次新建。 */
   idempotencyKey?: string;
   /** 这张单是哪个父单派出来的；子单会被父单的完成闸门收口。 */
@@ -448,13 +491,6 @@ export interface ChancellorRequest {
   continueDone?: boolean;
   /** resume 时给人回答的内容；交给 task 自己的 resume 实现。 */
   answer?: string;
-  /**
-   * 宿主注入的宰相身份（批次D D2，跨仓契约）。chancellor **只透传不解读**：
-   * name / soul 两个字符串原文塞进分管宰相的提示词，不解析、不落库、不改语义。
-   * soul 由宿主侧按 UTF-8 字节截断到 ≤4KB；单次派单取伙伴的当前版本快照正文，
-   * 这一轮内不变。没有值时分管提示词与改动前完全一致（兼容旧领域）。
-   */
-  managerIdentity?: { name: string; soul: string };
   /**
    * 发起这次派活的宿主对话标识（2026-11-05，跨仓契约）。chancellor **只透传不解读**：
    * 原文落进 ticket.json，子单创建时从父单继承；不解析格式、不查库、不改语义。
@@ -472,7 +508,7 @@ export interface ChancellorRequest {
    * 原样落进 ticket.json.steps，并交给规划器；不传 = 旧行为。
    */
   steps?: string[];
-  /** 总管/领域经理直接拆好的任务（2026-11-23）；不传 = 整单一个任务。 */
+  /** 总管直接拆好的任务（2026-11-23）；不传 = 整单一个任务。 */
   tasks?: unknown;
   /**
    * 用哪个 worker 雇员（2026-11-16 多 CLI 适配）。不传 = 全局 `CHANCELLOR_EMPLOYEE`。
@@ -484,6 +520,11 @@ export interface ChancellorRequest {
    * 新单落进 ticket.options.employeeProfile，续跑与崩溃恢复沿用快照。
    */
   employeeProfile?: EmployeeProfile;
+  /**
+   * 自定义 CLI 执行器定义（2026-12-05）：不传 = 内置雇员。
+   * 新单整份落进 ticket.options.customEmployee；续跑按票面快照走，不读当前配置。
+   */
+  customEmployee?: CustomEmployeeSpec;
   /**
    * 派给谁（2026-11-30）：宿主已解析好的执行器快照（kind / label / model / permission）。
    * **只落盘给人看**，不参与路由；不传 = 旧 ticket 形状（读的一方按 employee 兜底）。
@@ -504,7 +545,6 @@ export interface ChancellorRequest {
 
 export type ChancellorEventType =
   | "ticket"
-  | "manager"
   | "planned"
   | "task-start"
   | "task-done"

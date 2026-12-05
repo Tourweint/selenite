@@ -1,5 +1,5 @@
 /**
- * 执事状态点 / 忙因胶囊 / 头像同步（含花名册领域缓存）
+ * 执事状态点 / 忙因胶囊 / 头像同步
  *
  * 2026-11-13 从 web/app.js（25,467 行单文件）按职责拆出；正文是原文搬运，未改写行为。
  * 原文件只有一个作用域、函数互调没有固定方向，拆开后模块之间必然互相 import（环）。
@@ -22,10 +22,10 @@ import { state } from "./state.js";
 import { inShell } from "./ui-atoms.js";
 
 /* ── 忙因胶囊（2026-11-10 批 18 §二）────────────────────────
- * 优先级：等审批 > 跑任务 > 等回答 > 空闲。
- * 数据只用现成两路：`/api/v1/partners`（status / domain）+ `/api/v1/domains`（activeTickets）
+ * 优先级：等审批 > 等回答 > 空闲。
+ * 数据只用现成两路：`/api/v1/partners`（status / domain）
  * + 全局待办 `/api/v1/agent/approvals`（不带 conversationId，快照在 refreshApprovalPopups 里刷）。
- * 拿不到待办快照时**不猜**「不在等审批」，降级成只分忙/空闲（七原则⑤诚实状态）。
+ * 拿不到待办快照时**不猜**「不在等审批」，不显示胶囊（七原则⑤诚实状态）。
  */
 
 /** 某执事挂着的待办条数（canonical / side / 群成员轮都算到这个执事头上） */
@@ -44,11 +44,8 @@ function partnerPendingCounts(partnerId) {
 }
 
 /** 忙因胶囊内容；空闲返回 null（不占地方，七原则⑥） */
-function partnerBusyOf(partner, activeTickets) {
-  const active = Number(activeTickets) || 0;
-  if (!approvalPopKnown) {
-    return active > 0 ? { label: "忙", kind: "work", title: "有在办的任务单" } : null;
-  }
+function partnerBusyOf(partner) {
+  if (!approvalPopKnown) return null;
   const { approvals, questions } = partnerPendingCounts(String(partner.id || ""));
   if (approvals > 0) {
     return {
@@ -56,9 +53,6 @@ function partnerBusyOf(partner, activeTickets) {
       kind: "wait",
       title: `${approvals} 个写操作在等确认（去浮窗或设置 → 权限处理）`,
     };
-  }
-  if (active > 0) {
-    return { label: "跑任务", kind: "work", title: `有 ${active} 张任务单没结束` };
   }
   if (questions > 0) {
     return {
@@ -90,13 +84,11 @@ function syncRosterBusy() {
   for (const row of document.querySelectorAll("#partner-roster [data-partner-id]")) {
     const partner = state.partners.find((item) => item.id === row.dataset.partnerId);
     if (!partner) continue;
-    const domain = String(partner.domain || "").trim();
-    const active = domain ? rosterDomain.active.get(domain) || 0 : 0;
-    const busy = partnerBusyOf(partner, active);
+    const busy = partnerBusyOf(partner);
     paintBusyChip(row.querySelector(".roster-busy"), busy);
-    // 「空闲」与忙因互斥：只在没有任务单、也没胶囊时露出来
+    // 「空闲」与忙因互斥：有胶囊时收起
     const idle = row.querySelector(".roster-idle");
-    if (idle && !row.querySelector(".roster-count")) idle.hidden = Boolean(busy);
+    if (idle) idle.hidden = Boolean(busy);
   }
 }
 
@@ -291,36 +283,23 @@ el.chiefEntry.addEventListener("contextmenu", (event) => {
   openMenuAt(event.clientX, event.clientY, items, chiefDisplayName());
 });
 
-/* 执事花名册：GET /api/v1/partners（过滤 chief + archived）
-   + GET /api/v1/domains（domain → activeTickets）。两个端点各自容错，
-   一个读不到不拖累另一个；403 交给令牌门，不把花名册刷成空。 */
+/* 执事花名册：GET /api/v1/partners（过滤 chief + archived）；
+   403 交给令牌门，不把花名册刷成空。 */
 async function loadRoster() {
   const box = el.partnerRoster;
   if (!box) return;
   // 副会话入口开关：花名册首次加载取一次（缓存进 state.flagsCache），失败按关处理。
   state.sideSessionsEnabled = await ensureSideSessionsFlag();
   let partners = null;
-  let domains = [];
   try {
     const response = await request("/api/v1/partners", { cache: "no-store" });
     if (response.ok) partners = (await response.json().catch(() => ({}))).partners || [];
   } catch (error) {
     if (error.message === "forbidden") return;
   }
-  try {
-    const response = await request("/api/v1/domains", { cache: "no-store" });
-    if (response.ok) domains = (await response.json().catch(() => ({}))).domains || [];
-  } catch (error) {
-    if (error.message === "forbidden") return;
-  }
   // 拉失败保留上一次的档案（头像 / 名字不闪没）
   if (Array.isArray(partners)) state.partners = partners;
-  // 最近一份领域在办单：收起轨道的执事悬停卡开卡时用同一份现渲（2026-11-13）
-  if (Array.isArray(domains)) rosterDomain.rows = domains;
-  renderRoster(
-    Array.isArray(partners) ? partners : state.partners,
-    Array.isArray(domains) ? domains : [],
-  );
+  renderRoster(Array.isArray(partners) ? partners : state.partners);
   syncChiefAvatar();
   syncPartnerDots();
   // 花名册晚于一页历史到达时，别的模块（工人来信的头像）也要补画一次。
@@ -357,8 +336,4 @@ async function loadRoster() {
   if (currentRoute() === "chat") syncEmptyMark();
 }
 
-/* 最近一次花名册的领域行与在办单数：忙因胶囊就地重算、执事悬停卡现渲都用这份；
-   拆成多模块后 loadRoster 与 renderRoster 分别写一个字段，故收进对象。 */
-const rosterDomain = { active: new Map(), rows: [] };
-
-export { chiefDisplayName, chatIdentityFace, chatIdentityName, loadRoster, openChiefChat, paintBusyChip, partnerBusyOf, partnerDisplayName, partnerPendingCounts, rosterDomain, syncChatHeadAvatar, syncChiefAvatar, syncChiefDot, syncEmptyMark, syncPartnerDots, syncRosterBusy, WORKER_DISPLAY_NAME };
+export { chiefDisplayName, chatIdentityFace, chatIdentityName, loadRoster, openChiefChat, paintBusyChip, partnerBusyOf, partnerDisplayName, partnerPendingCounts, syncChatHeadAvatar, syncChiefAvatar, syncChiefDot, syncEmptyMark, syncPartnerDots, syncRosterBusy, WORKER_DISPLAY_NAME };

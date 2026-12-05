@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import type { MemoryScope } from "@lifediary/memory";
 import { WRITE_TOOLS } from "./approval-policy.ts";
 import type { SkillStore } from "./skills.ts";
+// 只取类型：`import type` 会被擦除，不会在设 env 之前触发模块图加载。
+import type { CompactionArchiveStore } from "./compaction-archive.ts";
 // 只取类型：`import type` 会被擦除，不会在设 env 之前触发 tools.ts 的模块图加载。
 import type { ToolDeps } from "./tools.ts";
 
@@ -60,6 +62,8 @@ const READ_TOOLS = new Set([
 	"usage_summary",
 	"bgjob_list",
 	"bgjob_log",
+	// 2026-12-05 P1：压缩摘要检索只读本会话归档，不写盘、不起进程、不派活。
+	"history_recall",
 	"ls",
 	"glob",
 	"grep",
@@ -181,6 +185,8 @@ test("闸门完整性：实际注册全集 = WRITE_TOOLS ∪ READ_TOOLS", () => 
 			partnerSelfSession: async () => ({ conversationId: "partner-x-side-stub" }),
 			// 中途播报（2026-11-10 批 13）：条件注册，显式开才上架。
 			progressReport: true,
+			// 压缩摘要检索（2026-12-05 P1）：条件注册，store 注入才上架；只验全集，桩不会被执行。
+			compactionArchive: {} as unknown as CompactionArchiveStore,
 		}),
 	);
 	const registered = new Set(full.map((t) => t.name));

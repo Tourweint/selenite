@@ -681,6 +681,17 @@ function setPersonTool(card, name, mode) {
 
 /* ── 数据加载 ─────────────────────────────────────────── */
 
+/** 当前视图有没有能先画的内容：全局看池，按人看这个人是否真读过（换人时 loaded 已被清掉）。 */
+function hasToolCache() {
+	if (state.person.id) return state.person.loaded;
+	return state.tools.length > 0;
+}
+
+/** 没缓存可退时的失败面板；重试按钮由 wireToolPool 的委托统一接收。 */
+function loadFailureMarkup(error, scope) {
+	return `<div class="use-empty"><div class="use-empty-title">读取失败</div><div class="use-empty-hint">${esc(error.message)}</div><button class="ghost use-retry" type="button" data-tool-retry="${attr(scope)}">重试</button></div>`;
+}
+
 async function fetchToolPool() {
 	const response = await request(TOOL_POOL_PATH, { cache: "no-store" });
 	const data = await response.json().catch(() => ({}));
@@ -713,7 +724,10 @@ async function loadPersonTools() {
 	if (!card || !state.person.id) return;
 	const personId = state.person.id;
 	const token = ++personLoadToken;
-	card.innerHTML = `<div class="use-loading">读取 ${esc(state.person.name || "这个人")} 的工具…</div>`;
+	// 同一个人读过才拿旧清单先画；换人时 loaded 已清掉，只出读取行，绝不画上一个人的工具。
+	const cached = state.person.loaded;
+	if (cached) renderAll(card);
+	else card.innerHTML = `<div class="use-loading">读取 ${esc(state.person.name || "这个人")} 的工具…</div>`;
 	setPending("");
 	try {
 		const response = await request(
@@ -731,8 +745,12 @@ async function loadPersonTools() {
 		renderAll(card);
 	} catch (error) {
 		if (token !== personLoadToken || state.person.id !== personId) return;
-		if (error.message !== "forbidden") {
-			card.innerHTML = `<div class="use-empty"><div class="use-empty-title">读取失败</div><div class="use-empty-hint">${esc(error.message)}</div></div>`;
+		if (error.message === "forbidden") return;
+		if (cached) {
+			renderAll(card);
+			setPending(`刷新失败：${error.message}（显示的是上次读到的工具）`);
+		} else {
+			card.innerHTML = loadFailureMarkup(error, "person");
 		}
 	}
 }
@@ -740,7 +758,11 @@ async function loadPersonTools() {
 async function loadToolPool() {
 	const card = document.getElementById("tool-pool-card");
 	if (!card) return;
-	card.innerHTML = `<div class="use-loading">读取中…</div>`;
+	// 有缓存就先画：切回本页不闪「读取中…」，后台刷新失败也不清空清单。
+	const cached = hasToolCache();
+	const viewPerson = state.person.id;
+	if (cached) renderAll(card);
+	else card.innerHTML = `<div class="use-loading">读取中…</div>`;
 	try {
 		// 先把 flags 拿到（缓存已有就不发请求）：频率维度与「要不要请求 /tool-usage」
 		// 都在第一帧就按真实开关判，避免先画出一维再撤掉。
@@ -760,8 +782,14 @@ async function loadToolPool() {
 			renderAll(card);
 		}
 	} catch (error) {
-		if (error.message !== "forbidden") {
-			card.innerHTML = `<div class="use-empty"><div class="use-empty-title">读取失败</div><div class="use-empty-hint">${esc(error.message)}</div></div>`;
+		if (error.message === "forbidden") return;
+		// 请求期间切了视图：这是上一个视图的失败，别拿它盖掉当前视图。
+		if (state.person.id !== viewPerson) return;
+		if (cached) {
+			renderAll(card);
+			setPending(`刷新失败：${error.message}（显示的是上次读到的工具）`);
+		} else {
+			card.innerHTML = loadFailureMarkup(error, "pool");
 		}
 	}
 }
@@ -775,6 +803,14 @@ function wireToolPool() {
 	card.addEventListener("click", (event) => {
 		const target = event.target instanceof Element ? event.target : null;
 		if (!target) return;
+		// 无缓存失败面板的重试：按来源重跑整条读取，别让空卡片卡死。
+		const retry = target.closest("[data-tool-retry]");
+		if (retry && card.contains(retry)) {
+			event.stopPropagation();
+			if (retry.getAttribute("data-tool-retry") === "person") void loadPersonTools();
+			else void loadToolPool();
+			return;
+		}
 		// 异常处理「调整」：打开插件页同一个弹层，保存逻辑只有一份（2026-11-24 M4）。
 		const policyOpen = target.closest("[data-tool-policy-open]");
 		if (policyOpen && card.contains(policyOpen)) {

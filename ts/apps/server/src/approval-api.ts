@@ -173,6 +173,21 @@ export function mountApprovalApi(app: Hono): void {
 				400,
 			);
 		}
+		// 已超时 / 已中止的提问：模型已经自己往下做了，这条答复不能再被采用。
+		// `answered` 仍然幂等返回 200（网络重试 / 客户端重发不改语义）。
+		if (before.status !== "pending" && before.status !== "answered") {
+			return c.json(
+				{
+					ok: false,
+					error: "ask_user_expired",
+					message:
+						before.status === "timeout"
+							? "这个问题已超时，模型已继续；不会再采用这条答复"
+							: "这个问题已经结束，不会再采用这条答复",
+				},
+				409,
+			);
+		}
 		const wasPending = before.status === "pending";
 		const record = approvalStore().answer(callId, answer);
 		if (!record) return c.json({ ok: false, error: "unknown_approval" }, 404);

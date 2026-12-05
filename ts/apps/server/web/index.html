@@ -640,31 +640,6 @@
     </div>
   </main>
 
-  <!-- 领域概览（E2 #3，E4 保留）：独立页 #/domains 路由与视图原样保留，仅移除侧栏
-       「领域负责人」占位——领域概览已并入执事花名册（行点击/单数进任务中心）。
-       只读：GET /api/v1/domains，每行 领域 · 活跃单数 · 状态；error 行标红 + 错误文案。
-       行点击跳 #/tasks?domain=<domain>（任务中心的 domain 筛选，任务中心里仍有入口）。 -->
-  <main class="main tasks" id="view-domains" hidden>
-    <header class="tasks-top">
-      <div class="tasks-title">
-        <button class="set-back" id="domains-back" type="button" aria-label="返回对话">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="m12 19-7-7 7-7"/>
-            <path d="M19 12H5"/>
-          </svg>
-        </button>
-        <h1>领域负责人<span class="tasks-title-sub" id="domains-title-sub"></span></h1>
-      </div>
-      <div class="tasks-actions">
-        <button class="ghost" id="domains-refresh" type="button">刷新</button>
-      </div>
-    </header>
-    <div class="tasks-scroll" id="domains-scroll">
-      <div class="tasks-state" id="domains-state" hidden></div>
-      <div class="tasks-body" id="domains-body"></div>
-    </div>
-  </main>
-
   <!-- 群组（2026-11-06 群组方案批二）：#/groups 列表 + #/group/:id 会话视图共用一个容器。
        时间线四形态（主人右/成员左/系统行居中/同作者合并）见 style.css 群组段。 -->
   <main class="main tasks" id="view-groups" hidden>
@@ -716,20 +691,23 @@
         <div class="group-at-hint" id="group-at-hint" hidden></div>
         <div class="group-composer">
           <div class="group-atpop" id="group-atpop" role="listbox" aria-label="点名候选" hidden></div>
-          <button class="group-at-btn" id="group-at-btn" type="button" aria-label="点名（@）">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="4"/>
-              <path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>
-            </svg>
-          </button>
-          <textarea class="group-input" id="group-input" rows="1"
-                    placeholder="@点名、@所有人，或不 @ 发给值日执事…"></textarea>
-          <button class="group-send" id="group-send" type="button" aria-label="发送" disabled>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 14 0"/><path d="m13 6 6 6-6 6"/></svg>
-          </button>
-          <button class="group-send group-stop" id="group-stop" type="button" aria-label="停止" hidden>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
-          </button>
+          <textarea class="group-input" id="group-input" rows="1" placeholder="说点什么…"></textarea>
+          <div class="group-composer-foot">
+            <button class="group-at-btn" id="group-at-btn" type="button" aria-label="点名（@）">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="4"/>
+                <path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>
+              </svg>
+            </button>
+            <div class="group-composer-meta">
+              <button class="group-send" id="group-send" type="button" aria-label="发送" disabled>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 14 0"/><path d="m13 6 6 6-6 6"/></svg>
+              </button>
+              <button class="group-send group-stop" id="group-stop" type="button" aria-label="停止" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

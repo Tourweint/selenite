@@ -1,7 +1,7 @@
 // 桶状再导出（2026-11-08 扫尾批 8b）：实现按职责拆到 `agent/` 下，对外导出面不变。
 //
 // 依赖方向：shared ← policy / assist / turn-gate ← lifecycle ← session ← 本文件。
-// 引用方（index / approval-api / group-runtime / autonomy / memory-* / partner-runtime /
+// 引用方（index / approval-api / group-runtime / memory-* / partner-runtime /
 // relay-* / openai-compat / routines / delegation-api）的 import 一律不动。
 
 export {
@@ -36,9 +36,9 @@ export type {
 } from "./agent/shared.ts";
 
 // 轮次收尾（2026-11-08 批 10-A 下沉）：普通轮 / 编辑重发 / 审批续跑共用同一套
-// 观察层 + 记忆抽取 + 会话记忆修剪。观察层由 index.ts 启动时注入，避免 agent/ 内部成环。
-export { setTurnSettledObserver, turnSettledHandler } from "./agent/settled.ts";
-export type { SettledChat, TurnSettledObserver } from "./agent/settled.ts";
+// 记忆抽取 + 会话记忆修剪（2026-12-02 观察层退役后不再有 observer 注入槽）。
+export { turnSettledHandler } from "./agent/settled.ts";
+export type { SettledChat } from "./agent/settled.ts";
 
 export {
 	getHarness,
@@ -68,7 +68,7 @@ export {
 	contextUsageOf,
 	conversationThinkingLevel,
 	externalChatIds,
-	forkForEdit,
+	truncateForEdit,
 	forgetMemory,
 	hideChat,
 	listArchivedChats,

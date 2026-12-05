@@ -431,8 +431,8 @@ ${text}${quietEligible ? `\n\n${ROUTINE_QUIET_INSTRUCTION}` : ""}`
 	};
 	/** 本轮是否真的产出了模型正文（unanswered 的说明不算，别把错误当"安静"） */
 	let sawDelta = false;
-	// 无人值守标记（2026-11-10 批 13 §一）：例行轮不必依赖 AUTONOMY_ENABLED——
-	// 那个总闸默认关，但例行任务照常跑，判定必须独立成立。
+	// 无人值守标记（2026-11-10 批 13 §一；2026-12-02 自主轮总闸退役后仍独立成立）：
+	// 例行轮与自主轮标记都无条件登记，判定不依赖任何总开关。
 	if (authority === "autonomous") markRoutineTurn(chat.internalId);
 		// 每轮开头清一次跳过账与工具报错账：只统计本轮，不把上一轮的残留带进 run 记录。
 		clearUnattendedSkips(chat.internalId);

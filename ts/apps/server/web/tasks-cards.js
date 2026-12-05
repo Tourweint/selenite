@@ -142,8 +142,19 @@ function sortTickets(list) {
   );
 }
 
-/** 执行者名：空 → 「默认」，未知类型原样显示，别把新雇员藏起来 */
-function employeeName(kind) {
+/**
+ * 执行者名（2026-12-05）：优先票面 `worker.label`——自定义 CLI 的展示名只有票面知道；
+ * 其次内置固定表，最后原样 id。空 → 「默认」，别把新雇员藏起来。
+ * 第一个参数也兼容传对象（`{kind,label}` / 整张票），调用方不必先拼字符串。
+ */
+function employeeName(kind, worker = null) {
+  if (kind && typeof kind === "object") {
+    const source = kind;
+    worker = source.worker && typeof source.worker === "object" ? source.worker : source;
+    kind = source.kind ?? source.employee ?? worker?.kind ?? "";
+  }
+  const label = typeof worker?.label === "string" ? worker.label.trim() : "";
+  if (label) return label;
   const key = String(kind || "").trim();
   if (!key) return "默认";
   return EMPLOYEE_LABEL[key] || key;

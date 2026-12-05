@@ -170,7 +170,18 @@ function statusError(status) {
   return error;
 }
 
-function employeeText(kind) {
+/**
+ * 执行器展示名（2026-12-05 可插拔执行器）：优先票面快照的 `worker.label`
+ * （自定义 CLI 的展示名只有票面知道），其次内置固定表，最后原样 id。
+ * 第一个参数也兼容传整张票 / worker 对象，调用方不必先拼字符串。
+ */
+function employeeText(kind, worker = null) {
+  if (kind && typeof kind === "object") {
+    worker = kind;
+    kind = worker.kind ?? worker.employee ?? "";
+  }
+  const label = typeof worker?.label === "string" ? worker.label.trim() : "";
+  if (label) return label;
   if (!kind) return "";
   return EMPLOYEE_LABEL[kind] || String(kind);
 }

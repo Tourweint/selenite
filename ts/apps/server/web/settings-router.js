@@ -428,10 +428,13 @@ async function renderSettings() {
     // 派活（2026-11-21 用户口径）：人设 / 技能 / 上下文 / 工具都挪去「注入」后，
     // 这一分区只剩一件事——派出打手、选默认工人与各 CLI 的模型/权限。
     // 不再挂 tab 条（一项挂条是多余的）；旧子路由 #/settings/executor 由 SETTINGS_ALIASES 落回这里。
-    // 2026-11-25：CHANCELLOR_ENABLED 关着时整页只剩空态（深链不能白屏）。
-    if (!(await pageFlagOn("CHANCELLOR_ENABLED"))) {
+    // 2026-11-25：派活关着时整页只剩空态（深链不能白屏）。
+    // 2026-12-05 四档开关：off 或存量 CHANCELLOR_ENABLED=false 都算关。
+    const dispatchOn =
+      (await pageFlagOn("WORKER_RUNTIME")) && (await pageFlagOn("CHANCELLOR_ENABLED"));
+    if (!dispatchOn) {
       el.settingsInner.innerHTML = surfaceEmptyMarkup(
-        "派活链路未启用",
+        "派活未开启",
         "派不出去，只剩基础工具；已派出的任务照旧跑完。",
       );
       replayPageEnter();
@@ -572,16 +575,7 @@ async function renderSettings() {
     // 定时任务页（2026-11-17 重做）：一张清单、一个编辑器、一套友好触发词。
     // 手动新建统一走 /agent/reminders（可见/隐藏只是显示方式，手机本地闹钟继续有效）；
     // Agent 建的高级例行规则也在同一张清单里，内容可改、高级触发只读。
-    // 2026-11-25：AUTONOMY_ENABLED 关着时到点不会自跑，整页只留空态。
-    if (!(await pageFlagOn("AUTONOMY_ENABLED"))) {
-      el.settingsInner.innerHTML = surfaceEmptyMarkup(
-        "自主轮未启用",
-        "到点不再自跑；已有定时任务保留，重新打开即恢复。",
-      );
-      replayPageEnter();
-      void refreshSurfaces();
-      return;
-    }
+    // 2026-12-02：自主轮观察层退役后不再有 AUTONOMY_ENABLED 总开关，页面常显。
     el.settingsInner.innerHTML = `
       <h2 class="set-sec-title">定时任务</h2>
       <section class="set-sec">

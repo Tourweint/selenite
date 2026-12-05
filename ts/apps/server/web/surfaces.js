@@ -30,8 +30,10 @@ export const SURFACES = [
   { id: "sidebar.sec.partners", selector: "#sec-partners", requires: ["COMPANIONS_ENABLED"], mode: "hide" },
   { id: "settings.skills.advice", selector: "#skill-advice-run", requires: ["SKILL_ADVICE"], mode: "hide" },
   { id: "settings.chats.export", selector: "#settings-export-all", requires: ["EXPORT_BUNDLE"], mode: "hide" },
-  { id: "settings.nav.agent", selector: "#settings-tab-agent", requires: ["CHANCELLOR_ENABLED"], mode: "hide" },
-  { id: "settings.nav.reminders", selector: "#settings-tab-reminders", requires: ["AUTONOMY_ENABLED"], mode: "hide" },
+  // 派活分区按「派活是否有效」显隐（2026-12-05 四档开关）：WORKER_RUNTIME=off 或
+  // 存量 CHANCELLOR_ENABLED=false 任一关着就收起；off 时设置页不留点不动的派活入口。
+  { id: "settings.nav.agent", selector: "#settings-tab-agent", requires: ["WORKER_RUNTIME", "CHANCELLOR_ENABLED"], mode: "hide" },
+  // 2026-12-02：定时任务页不再依赖 AUTONOMY_ENABLED（观察层退役、总开关删除），入口常显。
 
   // 第二批（2026-11-25）：设置页里「插件关了还在」的入口。
   // 注入页的 tab 按钮由 settings-base.js 的 injectTabsMarkup() 现画（data-inject-tab=<id>），

@@ -29,11 +29,10 @@ import { pathGuardBlockReason } from "../path-guard.ts";
 import {
 	activeBank,
 	bankAsk,
-	bankSpawnEnv,
-	bankAskCommand,
-	bankTimeouts,
+	bankAskLight,
 	bankWritable,
 	bankWrite,
+	closeMemoryBankMcp,
 	isExternalBankActive,
 	startBankCatalogRefresh,
 } from "../memory-bank.ts";
@@ -68,7 +67,7 @@ import { loadMcpTools } from "../mcp-tools.ts";
 import { UNATTENDED_SKIP_MESSAGE, isUnattended, noteTurnToolError, noteUnattendedSkip, resolveUnattendedVerdict, unattendedDenyReason, unattendedPolicyEnabled } from "../unattended.ts";
 import { WORLD_STATE_TOOLS, confirmWorldStateEnabled, verifyWorldState, worldStateTarget } from "../world-state.ts";
 import { approvalArgsHash } from "./approval-key.ts";
-import { CHANCELLOR_ENABLED, memoryEngine, scopeOf, skillStore } from "./assist.ts";
+import { chancellorEnabled, memoryEngine, scopeOf, skillStore } from "./assist.ts";
 import { executorLine } from "../executor-config.ts";
 import { setChatKindsSource, setProjectBindingsSource, setProjectLabelResolver, setProjectStateResolver } from "./project-scope.ts";
 import { guardRelayDelivery } from "./injection-guard.ts";
@@ -79,8 +78,12 @@ import {
 	guardProvider,
 } from "./injection.ts";
 import { externalBankCatalogProvider, lifecycleMessageProviders, personaRecallLightTextFor, clarifyContractProvider, currentProjectProvider, personaProvider, skillsProvider, userProfileProvider, verificationIronLawProvider } from "./lifecycle-injections.ts";
+import {
+	getCompactionArchiveStore,
+	setCompactionArchiveStore as setRegistryCompactionArchiveStore,
+} from "./compaction-archive-registry.ts";
 import { BASH_TIMEOUT_S, EXTERNAL_REMEMBER_CAPABILITY, approvalMode, externalRememberBlockReason, policy, readOnlyBlockReason } from "./policy.ts";
-import { memoryLightTimeoutMs, resolveToolPolicy, shellTimeoutDecision, shellTimeoutInjectionSeconds } from "../tool-policy.ts";
+import { resolveToolPolicy, shellTimeoutDecision, shellTimeoutInjectionSeconds } from "../tool-policy.ts";
 import { markRecoverResume } from "./recover-note.ts";
 import { replayThinkingEnabled, stripReplayedThinking } from "./reasoning-replay.ts";
 import { recallSessionsEnabled, searchSessions } from "./session-search.ts";
@@ -92,7 +95,9 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { setProjectionDeps, wrapShellTool } from "../tool-projection.ts";
-import type { AgentState, Extension, PromptSection, ToolExecutionResult, ToolHookCall } from "@earendil-works/pi-durable";
+import type { AgentState, EntryRecord, Extension, PromptSection, ToolExecutionResult, ToolHookCall } from "@earendil-works/pi-durable";
+import type { CompactionArchiveStore } from "../compaction-archive.ts";
+import { flagEnabled } from "../flags.ts";
 import { AgentDoc, GenerationTask, Harness, LiveDoc, ToolTask, createRegistry, defineExtension, hook } from "@earendil-works/pi-durable";
 import { mkdirSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
@@ -169,8 +174,195 @@ let closing: Promise<void> | null = null;
 
 export let lifediaryExt: Extension | null = null;
 
+/* ────────────────────────────────────────────────────────────────────────────
+ * 压缩摘要归档（2026-12-04 P0）
+ *
+ * 内核没有 afterCompact，`beforeCompact` 的 HookApi 也不能写库；唯一可靠的事实是落盘的
+ * `pi.compaction` entry。`subscribeCommits` 的监听器**同步、不能阻塞、不能调 Session API**，
+ * 所以这里只做「挑出压缩 entry → 进内存队列 → setTimeout(0) 异步落库」。
+ *
+ * - Harness 会被维护 / 自愈重开，每次 `Harness.open` 成功后都要重新订阅；
+ * - 实时丢了的条目由回填的 watermark 兜（`backfillConversation`）；
+ * - store 由外部注入（index.ts 建、测试 / 探针可以不注入），拿不到就整块不启用；
+ * - 写失败只丢这一批，日志只记条数，不记正文。
+ * ──────────────────────────────────────────────────────────────────────────── */
+
+const compactionQueue: EntryRecord[] = [];
+
+let compactionFlushHandle: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * 编辑失效队列（2026-12-05 P1）：`edits.omit` / `edits.replace` 会让旧内容从模型上下文消失，
+ * 归档摘要不能把它"复活"。这里和压缩 entry 分两个队列 / 两个 flush：类型不同，
+ * 失效只做 UPDATE 置位，失败也不影响压缩归档。
+ */
+interface EditInvalidation {
+	conversationId: number;
+	targets: number[];
+}
+
+const editInvalidationQueue: EditInvalidation[] = [];
+
+let editInvalidationFlushHandle: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * 注入归档库；传 null = 本次运行不归档（测试 / 探针 / 坏库路径都走这条）。
+ * 引用存进 `compaction-archive-registry.ts`：注入 provider 从那里读，避免本文件与
+ * `lifecycle-injections.ts` 反向 import 成环。关闭 / 卸载仍由本模块负责。
+ */
+export function setCompactionArchiveStore(store: CompactionArchiveStore | null): void {
+	setRegistryCompactionArchiveStore(store);
+}
+
+function scheduleCompactionFlush(): void {
+	if (compactionFlushHandle !== null) return;
+	compactionFlushHandle = setTimeout(() => {
+		compactionFlushHandle = null;
+		flushCompactionQueue();
+	}, 0);
+	// 不拖住进程退出：服务里常驻循环还活着，退出钩子会同步再 flush 一次。
+	compactionFlushHandle.unref?.();
+}
+
+/**
+ * 把队列里的压缩 entry 逐条落库。同步、幂等、绝不抛——订阅回调的异步尾巴，不能反过来
+ * 影响 durable 提交。开关关着时清空队列（只停止写入，已有归档保留）。
+ */
+export function flushCompactionQueue(): void {
+	if (compactionQueue.length === 0) return;
+	const store = getCompactionArchiveStore();
+	if (!store) {
+		compactionQueue.length = 0;
+		return;
+	}
+	if (!flagEnabled("COMPACTION_ARCHIVE_ENABLED")) {
+		compactionQueue.length = 0;
+		return;
+	}
+	const batch = compactionQueue.splice(0, compactionQueue.length);
+	const startedAt = Date.now();
+	let archived = 0;
+	let failed = 0;
+	for (const entry of batch) {
+		try {
+			if (store.archiveEntry(entry, { ledger: flagEnabled("CONSTRAINT_LEDGER_ENABLED") }).inserted) {
+				archived += 1;
+			}
+		} catch {
+			failed += 1;
+		}
+	}
+	if (failed > 0) {
+		// 只记条数：正文不进日志；丢的这条等下一次回填补上。
+		console.warn(`[archive] 压缩摘要归档失败 ${failed} 条（已丢弃，等回填补）`);
+	} else if (archived > 0) {
+		console.log(`[archive] 压缩摘要归档 ${archived} 条（${Date.now() - startedAt}ms）`);
+	}
+}
+
+function scheduleEditInvalidationFlush(): void {
+	if (editInvalidationFlushHandle !== null) return;
+	editInvalidationFlushHandle = setTimeout(() => {
+		editInvalidationFlushHandle = null;
+		flushEditInvalidationQueue();
+	}, 0);
+	editInvalidationFlushHandle.unref?.();
+}
+
+/**
+ * 把编辑失效队列落库（同步、幂等、绝不抛）。只置 `invalidated_at`，不删行；
+ * 编辑失效不需要 `COMPACTION_RECALL_ENABLED`，只要归档父闸开着。
+ * 失败只记条数，不记 target / 正文——检索侧最多多留几条旧摘要，不影响对话。
+ */
+export function flushEditInvalidationQueue(): void {
+	if (editInvalidationQueue.length === 0) return;
+	const store = getCompactionArchiveStore();
+	if (!store || !flagEnabled("COMPACTION_ARCHIVE_ENABLED")) {
+		editInvalidationQueue.length = 0;
+		return;
+	}
+	const batch = editInvalidationQueue.splice(0, editInvalidationQueue.length);
+	let invalidated = 0;
+	let failed = 0;
+	for (const item of batch) {
+		try {
+			invalidated += store.invalidateByTargets(item.conversationId, item.targets);
+		} catch {
+			failed += 1;
+		}
+	}
+	if (failed > 0) {
+		console.warn(`[archive] 编辑失效失败 ${failed} 批（已丢弃，检索可能多留旧摘要）`);
+	} else if (invalidated > 0) {
+		console.log(`[archive] 编辑失效 ${invalidated} 条归档摘要`);
+	}
+}
+
+/** 每次 Harness.open 后重新订阅（维护 / 失败自愈会重开，订阅不能只装一次）。 */
+function attachCompactionArchive(harness: Harness, store: CompactionArchiveStore): void {
+	try {
+		harness.subscribeCommits((publication) => {
+			let compactionMatched = false;
+			let editMatched = false;
+			for (const change of publication.changes) {
+				if (change.type !== "entry") continue;
+				const entry = change.value as EntryRecord;
+				if (entry.kind === "pi.compaction") {
+					compactionQueue.push(entry);
+					compactionMatched = true;
+					continue;
+				}
+				const edits = entry.edits;
+				if (!edits || edits.length === 0) continue;
+				const conversationId = Number(entry.conversationId);
+				if (!Number.isFinite(conversationId)) continue;
+				const targets = edits
+					.map((edit) => Number(edit.target))
+					.filter((value): value is number => Number.isFinite(value));
+				if (targets.length === 0) continue;
+				editInvalidationQueue.push({ conversationId, targets });
+				editMatched = true;
+			}
+			if (compactionMatched) scheduleCompactionFlush();
+			if (editMatched) scheduleEditInvalidationFlush();
+		});
+	} catch {
+		// 订阅失败只是这一份 Harness 不实时归档；回填仍能补，不影响对话。
+		console.warn("[archive] 提交订阅没装上（本次不实时归档，等回填）");
+	}
+}
+
+/**
+ * 删会话时清归档（best-effort）。独立库不能和 durable 删除同事务：
+ * 这里失败只留孤儿，不会让已经删掉的会话再出现。
+ */
+export function deleteCompactionArchives(conversationIds: readonly number[]): void {
+	const store = getCompactionArchiveStore();
+	if (!store || conversationIds.length === 0) return;
+	try {
+		const deleted = store.deleteByConversationIds(conversationIds);
+		if (deleted > 0) console.log(`[archive] 已清会话归档 ${deleted} 条`);
+	} catch {
+		console.warn("[archive] 清会话归档失败（已忽略，允许留孤儿）");
+	}
+}
+
+/** 进程退出前：flush 队列 + 关库。 */
+export function closeCompactionArchiveStore(): void {
+	flushCompactionQueue();
+	flushEditInvalidationQueue();
+	const store = getCompactionArchiveStore();
+	setRegistryCompactionArchiveStore(null);
+	if (store) store.close();
+}
+
 function discardHarness(dead: Harness, reason: string): void {
+	// 关闭前先把已提交、还没落库的压缩摘要 flush 掉，别跟着旧 Harness 一起丢。
+	flushCompactionQueue();
+	flushEditInvalidationQueue();
 	if (opened !== dead) return; // 别人已经换过了
+	// 记忆库槽位的私有 MCP 连接跟着 harness 一起收（进程退出还有 McpManager 的同步兜底）。
+	closeMemoryBankMcp();
 	opened = null;
 	opening = null;
 	console.warn(`[agent] Harness 失效（${reason}），已弃用，下次取用时重新打开`);
@@ -274,6 +466,9 @@ export function getHarnessForMaintenance(): Promise<Harness> {
 }
 
 export async function closeHarnessForMaintenance(): Promise<void> {
+	// 维护窗口关门前 flush：删除手术期间队列不会再有新的（订阅在关库前就停了）。
+	flushCompactionQueue();
+	flushEditInvalidationQueue();
 	const dead = opened;
 	if (dead && !closing) {
 		opened = null;
@@ -583,7 +778,7 @@ export const LIFECYCLE_SECTIONS: readonly PromptSection[] = [
 	// 读 .data/executor.json；设置变了这一行跟着变，前缀缓存失效一次是用户主动改的预期。
 	{
 		key: "delegate_executor",
-		render: () => (CHANCELLOR_ENABLED ? executorLine() : undefined),
+		render: () => (chancellorEnabled() ? executorLine() : undefined),
 	},
 	// L1 技能索引（2026-10-31 方案 D5）：按会话冻结（provider 内部走 indexFor）。
 	{
@@ -655,7 +850,7 @@ async function openHarness(): Promise<Harness> {
 				return CHIEF_PARTNER_ID;
 			}
 		},
-		delegate: CHANCELLOR_ENABLED,
+		delegate: chancellorEnabled(),
 		// 项目前置（2026-11-03 方案 §5.5）：派新活前先过登记表。
 		projects: projectsStore(),
 		// 任务单跑完回灌会话：空闲就自动出现一轮汇报，正忙则由 durable
@@ -740,6 +935,9 @@ async function openHarness(): Promise<Harness> {
 		// 不上架。流程照批 30：记忆页/人设页入口预填提示词 → 总管蒸馏 → 本工具写快照，
 		// 人在记忆页逐条采纳才写偏好（D18）。快照路径与 reminder-advice 端点同一个文件。
 		reminderAdviceSave: reminderAdviceEnabled() ? makeReminderAdviceSaver(reminderAdvicePath()) : null,
+		// 压缩摘要检索（2026-12-05 P1）：`COMPACTION_RECALL_ENABLED`（注册期，requires 归档父闸）
+		// 且 store 已注入才把 `history_recall` 上架；关 / 没库 = 不注册（重启生效，一行回滚）。
+		compactionArchive: flagEnabled("COMPACTION_RECALL_ENABLED") ? getCompactionArchiveStore() : null,
 		// 会话考古（2026-11-09 T4 §4）：默认开；AGENT_RECALL_SESSIONS=false → 不传，
 		// `recall_sessions` 整块不注册（模型侧 tool_unavailable，一行回滚）。
 		// 用 getHarness() 惰性取：createTools 执行时 harness 还没 open，真正调用时已就绪。
@@ -1381,19 +1579,10 @@ async function openHarness(): Promise<Harness> {
 						// 2026-11-24 旧形态退役：只在外部槽位跑（内置槽位不接大库，契约 §1.3）。
 						let personaLight: string | undefined;
 						if (bankExternal) {
-							const bankEnv = bankSpawnEnv();
-							const bankCommand = bankAskCommand();
-							personaLight =
-								bankEnv && bankCommand
-									? await personaRecallLightTextFor(injectionCtx, {
-											env: bankEnv,
-											command: bankCommand.command,
-											cwd: bankCommand.cwd,
-											// 两档超时（2026-11-24）：轻召回用配置里的 lightMs（默认 8s）；
-											// 总开关开时由 policy 的 injections.memoryLight.timeoutMs 覆盖（M1 消费点）。
-											timeoutMs: memoryLightTimeoutMs(bankTimeouts().lightMs),
-										}).catch(() => undefined)
-									: undefined;
+							personaLight = await personaRecallLightTextFor(injectionCtx, {
+								// 2026-12-05：轻召回改走槽位的 MCP `recall`（keyword、limit=2、lightMs）。
+								retrieve: (text) => bankAskLight(text),
+							}).catch(() => undefined);
 						}
 						if (personaLight) {
 							collected.message.push({
@@ -1483,6 +1672,10 @@ async function openHarness(): Promise<Harness> {
 		},
 		CTX,
 	);
+
+	// 压缩摘要归档（2026-12-04 P0）：每次 open 成功后重新订阅；store 没注入 = 整块不启用。
+	const compactionStore = getCompactionArchiveStore();
+	if (compactionStore) attachCompactionArchive(harness, compactionStore);
 
 	// 审批状态先加载。2026-11-08 扫尾批 8c 起缺省**保留**遗留 pending（等待态落库，
 	// 人随时回来批）；只有 blocking 回滚形态才把遗留 pending 置 timeout（fail-closed）。

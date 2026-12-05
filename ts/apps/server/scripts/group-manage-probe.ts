@@ -52,13 +52,11 @@ async function startServer(extraEnv: Record<string, string>): Promise<Phase> {
 			PROVIDERS_PATH: join(root, "providers.json"),
 			DELEGATIONS_DB_PATH: join(root, "delegations.sqlite"),
 			AGENT_SSE_SEQ_DB_PATH: join(root, "chat-events.sqlite"),
-			AUTONOMY_ENABLED: "false", // 探针显式关（默认已于 2026-11-13 翻成开）
 			AGENT_APPROVALS_PATH: join(root, "approvals.json"),
 			AGENT_POLICY_PATH: join(root, "policy.json"),
 			PARTNERS_DB_PATH: join(root, "partners.sqlite"),
 			PARTNER_HOMES_ROOT: join(root, "partner-homes"),
 			ROUTINES_STATE_PATH: join(root, "routines.json"),
-			AUTONOMY_STATE_PATH: join(root, "autonomy-state.json"),
 			COMPANIONS_ENABLED: "true",
 			CHANCELLOR_ENABLED: "false",
 			AGENT_MAX_TURNS: "1",

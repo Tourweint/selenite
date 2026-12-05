@@ -6,6 +6,8 @@ import { test } from "node:test";
 import type { MemoryScope } from "@lifediary/memory";
 import type { SkillStore } from "./skills.ts";
 import type { SearchModule } from "./search.ts";
+// 只取类型（擦除）：压缩摘要检索的 store 依赖，桩不会被执行。
+import type { CompactionArchiveStore } from "./compaction-archive.ts";
 
 /**
  * 工具 schema 缓存守卫（2026-11-10 批 16 §二；全景调研七 #9）。
@@ -69,6 +71,8 @@ const REGISTERED_ORDER = [
 	"usage_summary",
 	"bgjob_list",
 	"bgjob_log",
+	// 压缩摘要检索（2026-12-05 P1）：条件注册，插在既有查询工具之后、文件工具之前。
+	"history_recall",
 	"ls",
 	"glob",
 	"grep",
@@ -128,6 +132,8 @@ function fullTools() {
 		// 2026-11-30 执事自开新线：条件注册，桩只为把顺序快照覆盖进来。
 		partnerSelfSession: async () => ({ conversationId: "partner-x-side-stub" }),
 		search: SEARCH,
+		// 压缩摘要检索（2026-12-05 P1）：条件注册，桩只为把顺序快照覆盖进来。
+		compactionArchive: {} as unknown as CompactionArchiveStore,
 	});
 }
 

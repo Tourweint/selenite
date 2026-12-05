@@ -11,14 +11,16 @@
  */
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
-import { scopeKey, type MemoryEngine, type MemoryKind, type MemoryScope } from "@lifediary/memory";
+import { redactSecrets, scopeKey, type MemoryEngine, type MemoryKind, type MemoryScope } from "@lifediary/memory";
 import { listManagers } from "../../../packages/chancellor/src/manager/registry.ts";
 import { Store } from "../../../packages/chancellor/src/store.ts";
 import { listBgJobs, readBgJobLog } from "./bash-background.ts";
+import type { ArchiveSearchHit, CompactionArchiveStore } from "./compaction-archive.ts";
 import { chancellorWorkRoot } from "./delegation.ts";
 import { findTicket } from "./delegation-mount.ts";
 import { TERMINAL_TICKET_STATUS } from "./delegation-receipts.ts";
 import { readTicketJson } from "./delegation-summary.ts";
+import { flagEnabled } from "./flags.ts";
 import { projectsStore } from "./projects.ts";
 import { encodeToolResult, err, ok, type ToolResult } from "./tool-result.ts";
 
@@ -39,13 +41,102 @@ function clampInt(value: unknown, min: number, max: number, fallback: number): n
 	return Math.max(min, Math.min(max, num));
 }
 
+/* ────────────────────────────────────────────────────────────────────────────
+ * 压缩摘要检索输出（2026-12-05 P1 `history_recall`）
+ *
+ * 上限照方案「检索工具」：单条 excerpt ≤1200 字、总输出 ≤4000 字；
+ * 摘要正文先过 `redactSecrets`（与 recall_sessions / reminder-distill 同一把尺子）再截断。
+ * 纯函数，单测直接打这里，不必起 Harness。
+ * ──────────────────────────────────────────────────────────────────────────── */
+
+/** 单条摘录上限（字）。 */
+export const HISTORY_RECALL_ITEM_MAX_CHARS = 1200;
+/** 所有摘录合计上限（字）。 */
+export const HISTORY_RECALL_TOTAL_MAX_CHARS = 4000;
+
+export interface HistoryRecallItem {
+	/** 本会话第几次压缩（从 1 起）。 */
+	seq: number;
+	/** 压缩时点（ISO）。 */
+	at: string;
+	reason: string | null;
+	/** 已打码、已截断的摘要摘录。 */
+	excerpt: string;
+}
+
+export interface HistoryRecallData {
+	count: number;
+	matched: boolean;
+	items: HistoryRecallItem[];
+	message?: string;
+}
+
+/** 截断到 `max` 个 UTF-16 单元；真截了才补一个省略号，总长仍 ≤max。 */
+function clipExcerpt(text: string, max: number): string {
+	const value = String(text ?? "");
+	if (value.length <= max) return value;
+	return `${value.slice(0, Math.max(0, max - 1))}…`;
+}
+
+function archiveAtOf(timestamp: number): string {
+	const date = new Date(Number(timestamp));
+	return Number.isNaN(date.getTime()) ? "" : date.toISOString();
+}
+
+/**
+ * 归档命中 → 工具输出。逐条打码 + 截断，总预算用完就停（后面的条目不再出现）；
+ * `matched=false` 时带一句「下面是最近的压缩摘要」，让模型知道这是兜底而不是命中。
+ */
+export function formatArchiveHits(
+	hits: readonly ArchiveSearchHit[],
+	options: { itemMaxChars?: number; totalMaxChars?: number } = {},
+): HistoryRecallData {
+	const itemMaxChars = Math.max(1, Math.floor(options.itemMaxChars ?? HISTORY_RECALL_ITEM_MAX_CHARS));
+	const totalMaxChars = Math.max(1, Math.floor(options.totalMaxChars ?? HISTORY_RECALL_TOTAL_MAX_CHARS));
+	const items: HistoryRecallItem[] = [];
+	let used = 0;
+	for (const hit of hits) {
+		const budget = Math.min(itemMaxChars, totalMaxChars - used);
+		if (budget <= 0) break;
+		const excerpt = clipExcerpt(redactSecrets(String(hit.summary ?? "")), budget);
+		items.push({
+			seq: hit.seq,
+			at: archiveAtOf(hit.createdAt),
+			reason:
+				hit.reason === null || hit.reason === undefined
+					? null
+					: clipExcerpt(redactSecrets(String(hit.reason)), 40),
+			excerpt,
+		});
+		used += excerpt.length;
+	}
+	const matched = hits.length > 0 && hits[0]?.matched === true;
+	if (!matched) {
+		return {
+			count: items.length,
+			matched: false,
+			items,
+			message:
+				items.length === 0
+					? "当前会话还没有已归档的压缩摘要。"
+					: "没有关键词命中，下面是最近的压缩摘要。",
+		};
+	}
+	return { count: items.length, matched: true, items };
+}
+
 export interface QueryToolDeps {
 	memory: MemoryEngine | null;
 	scopeOf: (conversationId: number) => MemoryScope;
+	/**
+	 * 压缩摘要归档库（2026-12-05 P1）。装配层按 `COMPACTION_RECALL_ENABLED && store 已注入`
+	 * 传入；不传 = `history_recall` 不上架（一行回滚）。工具只读本会话，不跨会话。
+	 */
+	compactionArchive?: CompactionArchiveStore | null;
 }
 
 export function createQueryTools(deps: QueryToolDeps): ToolRegistration[] {
-	const { memory, scopeOf } = deps;
+	const { memory, scopeOf, compactionArchive } = deps;
 
 	const sessionList = defineTool({
 		name: "session_list",
@@ -505,7 +596,7 @@ export function createQueryTools(deps: QueryToolDeps): ToolRegistration[] {
 		},
 	});
 
-	return [
+	const tools: ToolRegistration[] = [
 		sessionList,
 		sessionRead,
 		projectList,
@@ -519,4 +610,89 @@ export function createQueryTools(deps: QueryToolDeps): ToolRegistration[] {
 		bgjobList,
 		bgjobLog,
 	];
+
+	// 压缩摘要检索（2026-12-05 P1）：只读、当前会话、查"已被压缩掉的历史摘要"。
+	// 装配层按 `COMPACTION_RECALL_ENABLED && store 已注入` 传参；不传 = 本工具不上架。
+	// 位置在既有查询工具之后，仍早于文件 / 控制 / 维护工具与末位的 tool_search。
+	if (compactionArchive) {
+		const archiveStore = compactionArchive;
+		tools.push(
+			defineTool({
+				name: "history_recall",
+				description:
+					"在**当前会话已被压缩掉的历史摘要**里按关键词找细节（文件路径、报错原文、之前的结论）。" +
+					"上下文里只剩压缩摘要、细节记不清，或要确认「之前是不是定过这件事」时用；只读，不改任何东西。" +
+					"只查本会话的归档，不跨会话（要找别的会话用 recall_sessions）；" +
+					"关键词查不到时会返回最近的压缩摘要，由你自己判断是否相关。",
+				parameters: Type.Object({
+					query: Type.String({
+						description: "要找的关键词或一句话，2–200 字",
+						minLength: 2,
+						maxLength: 200,
+					}),
+					limit: Type.Optional(
+						Type.Number({ description: "最多返回几条，默认 3，上限 5", minimum: 1, maximum: 5 }),
+					),
+				}),
+				execute: async (args, api, context) => {
+					const query = String(args.query ?? "").trim();
+					if (query.length < 2) {
+						return textToolResult(err("bad_request", "query 至少 2 个字。"));
+					}
+					const term = query.slice(0, 200);
+					const limit = clampInt(args.limit, 1, 5, 3);
+					const conversationId = Number(api.conversationId);
+					if (!Number.isFinite(conversationId)) {
+						return textToolResult(err("recall_failed", "读不到当前会话，压缩摘要没法查。"));
+					}
+					try {
+						// 检索前先 best-effort 回填：补上进程停机 / 实时订阅漏掉的压缩条目。
+						// 回填失败只影响召回完整度，不挡已有归档的检索。
+						try {
+							const { getHarness } = await import("./agent/lifecycle.ts");
+							const harness = await getHarness();
+							const conversation = await harness.conversation(conversationId as never, context);
+							if (conversation) {
+								await archiveStore.backfillConversation(conversation, context, {
+									maxEntries: 2000,
+									ledger: flagEnabled("CONSTRAINT_LEDGER_ENABLED"),
+								});
+							}
+						} catch {
+							// 旁路失败：照常查仓库里已有的归档。
+						}
+						// 旧归档 / 账本开关曾关过的会话（P2b）：第一次检索时按会话补建账本，
+						// 不启动全库扫描。开关关着 = 不抽（与 CONSTRAINT_LEDGER_ENABLED 契约一致）；
+						// 补建失败只影响尾部注入，不挡下面的检索。
+						try {
+							if (
+								flagEnabled("CONSTRAINT_LEDGER_ENABLED") &&
+								archiveStore.countConstraints(conversationId) === 0
+							) {
+								archiveStore.rebuildConstraints(conversationId);
+							}
+						} catch {
+							// fail-open：账本是旁路。
+						}
+						const hits = archiveStore.search(conversationId, term, limit);
+						// 日志纪律：只记字数与条数，不记 query 原文与摘要正文。
+						console.log(`[history_recall] q=${term.length}字 hits=${hits.length}`);
+						return textToolResult(ok(formatArchiveHits(hits)));
+					} catch (error) {
+						const detail = error instanceof Error ? error.message : String(error);
+						console.warn(`[history_recall] 检索失败: ${detail.slice(0, 200)}`);
+						return textToolResult(
+							err(
+								"recall_failed",
+								"压缩摘要检索这次没跑成。",
+								"换个关键词再试；还不行就明说查不了，不要编。",
+							),
+						);
+					}
+				},
+			}),
+		);
+	}
+
+	return tools;
 }

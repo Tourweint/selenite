@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { Hono } from "hono";
 import {
 	mountDelegationApi,
 	projectTicketBgJobs,
 } from "./delegation-api.ts";
-import { ensureManager } from "../../../packages/chancellor/src/manager/registry.ts";
 import { Store } from "../../../packages/chancellor/src/store.ts";
 import type { Ticket } from "../../../packages/chancellor/src/types.ts";
 import { appendTaskWork, resetTaskWorkSeq } from "./task-work-log.ts";
@@ -34,33 +33,39 @@ function makeTicket(
 	};
 }
 
-test("只读接口：领域列表给出在办/总数", async () => {
+function makeManagerFixture(workRoot: string, domain: string): { runsDir: string; dir: string } {
+	// 2026-12-05 C2-2 后 chancellor 只剩只读历史扫描：旧领域目录按磁盘形状手搭，
+	// 不再有 ensureManager 写侧。
+	const dir = join(dirname(workRoot), "managers", domain);
+	const runsDir = join(dir, "runs");
+	mkdirSync(runsDir, { recursive: true });
+	const now = new Date().toISOString();
+	writeFileSync(
+		join(dir, "meta.json"),
+		JSON.stringify({
+			domain,
+			created_at: now,
+			updated_at: now,
+			work_dir: join(dir, "workspace"),
+			runs_dir: runsDir,
+			db_path: join(dir, ".agent.sqlite"),
+			conversation_id: null,
+			rotations: 0,
+			partner_id: null,
+		}),
+		"utf8",
+	);
+	return { runsDir, dir };
+}
+
+test("领域列表端点已退役：GET /api/v1/domains 一律 404", async () => {
 	const root = temp("api-domains");
 	try {
 		const workRoot = join(root, "runs");
-		const manager = ensureManager(workRoot, "frontend");
-		const managerStore = new Store(manager.runs_dir);
-		managerStore.saveTicket(makeTicket("T-m1", manager.runs_dir));
-		managerStore.close();
-
 		const app = new Hono();
 		mountDelegationApi(app, { workRoot });
 		const response = await app.request("/api/v1/domains");
-		assert.equal(response.status, 200);
-		const body = (await response.json()) as {
-			workRoot: string;
-			domains: Array<{
-				domain: string;
-				activeTickets: number;
-				totalTickets: number;
-				error: string | null;
-			}>;
-		};
-		assert.equal(body.domains.length, 1);
-		assert.equal(body.domains[0]?.domain, "frontend");
-		assert.equal(body.domains[0]?.activeTickets, 1);
-		assert.equal(body.domains[0]?.totalTickets, 1);
-		assert.equal(body.domains[0]?.error, null);
+		assert.equal(response.status, 404);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -70,8 +75,8 @@ test("只读接口：按单号读 ticket、任务与子单，区分根目录与�
 	const root = temp("api-ticket");
 	try {
 		const workRoot = join(root, "runs");
-		const manager = ensureManager(workRoot, "frontend");
-		const managerStore = new Store(manager.runs_dir);
+		const manager = makeManagerFixture(workRoot, "frontend");
+		const managerStore = new Store(manager.runsDir);
 
 		// 根目录的单（没有领域）。
 		const rootStore = new Store(workRoot);
@@ -79,19 +84,19 @@ test("只读接口：按单号读 ticket、任务与子单，区分根目录与�
 
 		// 领域目录里的父单 + 一个任务行 + 一张子单。
 		const now = new Date().toISOString();
-		managerStore.saveTicket(makeTicket("T-mgr", manager.runs_dir, { employee: "manager" }));
+		managerStore.saveTicket(makeTicket("T-mgr", manager.runsDir));
 		managerStore.saveTask({
 			ticket_id: "T-mgr",
 			seq: 1,
 			slug: "child",
 			title: "child",
-			dir: join(manager.runs_dir, "T-mgr", "01-child"),
+			dir: join(manager.runsDir, "T-mgr", "01-child"),
 			status: "pending",
 			employee: null,
 			updated_at: now,
 		});
 		managerStore.saveTicket(
-			makeTicket("T-child", manager.runs_dir, {
+			makeTicket("T-child", manager.runsDir, {
 				parentTicketId: "T-mgr",
 				status: "dispatching",
 			}),
@@ -286,7 +291,7 @@ test("只读接口：未知单号 404，路径穿越一律拒绝", async () => {
 
 //（"回滚开关关着时端点 404" 用例 2026-11-21 随 TASK_AS_CONVERSATION 退役删除，路由恒挂。）
 
-test("任务回话：缺 text / 未知单 / 终态 / 无来源会话都如实拒绝", async () => {
+test("任务回话：缺 text / 未知单 / 终态拒绝；无来源会话回落专线", async () => {
 	const root = temp("api-say-guard");
 	try {
 		const workRoot = join(root, "runs");
@@ -327,9 +332,11 @@ test("任务回话：缺 text / 未知单 / 终态 / 无来源会话都如实拒
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify({ text: "在吗" }),
 			});
-			const orphanBody = (await orphan.json()) as { error?: string };
-			assert.equal(orphan.status, 400);
-			assert.equal(orphanBody.error, "missing_conversation");
+			// 2026-12-05：无来源会话按契约回落任务专线（能建则 202），不再当作 missing_conversation。
+			const orphanBody = (await orphan.json()) as { ok?: boolean; conversationId?: string };
+			assert.equal(orphan.status, 202);
+			assert.equal(orphanBody.ok, true);
+			assert.equal(orphanBody.conversationId, "task-T-orphan-say");
 		})();
 	} finally {
 		rmSync(root, { recursive: true, force: true });
@@ -369,16 +376,16 @@ test("多副本对齐：同 requestId 的单在列表/详情共用 groupId；开
 		const workRoot = join(root, "runs");
 		// 同一 requestId 的副本分散在不同 runs 目录（顶层 / 领域各一份；同库只有一个
 		// idempotency_key 唯一位，真实扇出也是这样按领域分目录落的）。
-		const manager = ensureManager(workRoot, "fan");
+		const manager = makeManagerFixture(workRoot, "fan");
 		const rootStore = new Store(workRoot);
 		rootStore.saveTicket(makeTicket("T-fan-a", workRoot, { idempotencyKey: "req-1" }));
 		rootStore.saveTicket(makeTicket("T-solo", workRoot));
 		rootStore.close();
-		const managerStore = new Store(manager.runs_dir);
+		const managerStore = new Store(manager.runsDir);
 		managerStore.saveTicket(
-			makeTicket("T-fan-b", manager.runs_dir, {
+			makeTicket("T-fan-b", manager.runsDir, {
 				idempotencyKey: "req-1",
-				options: { dry: true, maxTasks: 8, workRoot: manager.runs_dir, domain: "fan" },
+				options: { dry: true, maxTasks: 8, workRoot: manager.runsDir, domain: "fan" },
 			}),
 		);
 		managerStore.close();
@@ -431,7 +438,7 @@ test("多副本聚合：2 个副本 1 个完成 → pending；全完成 → sett
 	const root = temp("api-group-aggregate");
 	try {
 		const workRoot = join(root, "runs");
-		const manager = ensureManager(workRoot, "agg");
+		const manager = makeManagerFixture(workRoot, "agg");
 		const rootStore = new Store(workRoot);
 		// 同一 requestId 的副本分散在顶层与领域（同库只有一个 idempotency_key 唯一位）。
 		rootStore.saveTicket(
@@ -441,18 +448,18 @@ test("多副本聚合：2 个副本 1 个完成 → pending；全完成 → sett
 			makeTicket("T-agg-c", workRoot, { idempotencyKey: "g-2", status: "done" }),
 		);
 		rootStore.close();
-		const managerStore = new Store(manager.runs_dir);
+		const managerStore = new Store(manager.runsDir);
 		managerStore.saveTicket(
-			makeTicket("T-agg-b", manager.runs_dir, {
+			makeTicket("T-agg-b", manager.runsDir, {
 				idempotencyKey: "g-1",
-				options: { dry: true, maxTasks: 8, workRoot: manager.runs_dir, domain: "agg" },
+				options: { dry: true, maxTasks: 8, workRoot: manager.runsDir, domain: "agg" },
 			}),
 		);
 		managerStore.saveTicket(
-			makeTicket("T-agg-d", manager.runs_dir, {
+			makeTicket("T-agg-d", manager.runsDir, {
 				idempotencyKey: "g-2",
 				status: "failed",
-				options: { dry: true, maxTasks: 8, workRoot: manager.runs_dir, domain: "agg" },
+				options: { dry: true, maxTasks: 8, workRoot: manager.runsDir, domain: "agg" },
 			}),
 		);
 		managerStore.close();

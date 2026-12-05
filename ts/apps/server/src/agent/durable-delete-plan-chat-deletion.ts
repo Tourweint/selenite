@@ -7,7 +7,7 @@
 
 import { readLlmConfig } from "../provider.ts";
 import { partnersStore } from "../partners.ts";
-import { closeHarnessForMaintenance, getHarness, getHarnessForMaintenance, runExclusiveMaintenance } from "./lifecycle.ts";
+import { closeHarnessForMaintenance, deleteCompactionArchives, getHarness, getHarnessForMaintenance, runExclusiveMaintenance } from "./lifecycle.ts";
 import { chatKindOfInternal, purgeChatMetaEntries, readChatMeta, readChatStats } from "./session.ts";
 import { CTX, ChatKinds, ChatOrigins, ChatProjects, Chats, DB_PATH, TASK_CONVERSATION_PREFIX } from "./shared.ts";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
@@ -259,6 +259,9 @@ export async function deleteChatForever(
 		} finally {
 			await db.close();
 		}
+		// 压缩摘要归档（2026-12-04 P0）：独立库，不能和 durable 删除同事务；
+		// best-effort，漏了允许留孤儿（P1 再加维护入口按 conversations 清理）。
+		deleteCompactionArchives(plan.subtreeIds);
 		console.log(
 			`[chat-delete] 已永久删除会话子树：conversations=${deleted.conversations} entries=${deleted.entries} ` +
 				`tasks=${deleted.tasks} submissions=${deleted.submissions} ids=${plan.subtreeIds.length}`,

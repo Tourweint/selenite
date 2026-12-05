@@ -1,28 +1,18 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import {
-	DOMAIN_PATTERN,
-	archiveManager,
-	ensureManager,
-	listManagers,
-} from "../../../packages/chancellor/src/manager/registry.ts";
+import { DOMAIN_PATTERN } from "../../../packages/chancellor/src/manager/registry.ts";
 import type {
 	ChancellorEvent,
 	ChancellorRequest,
 	TicketResult,
 } from "../../../packages/chancellor/src/index.ts";
-import {
-	buildManagerIdentity,
-	MANAGER_SOUL_LIMIT_BYTES,
-	startDelegation,
-} from "./delegation.ts";
+import { startDelegation } from "./delegation.ts";
 import {
 	delegationSoulSeed,
-	partnerIdentityForDomain,
 	PartnersStore,
 } from "./partners.ts";
 
@@ -95,45 +85,7 @@ test("旧库补列：partners 表缺 domain 时自动 ALTER TABLE，老行按 nu
 	}
 });
 
-test("身份注入查询：soul 读磁盘当前值（2026-11-15 快照退役），未命中领域返回 null", () => {
-	const { db, homes, cleanup } = tempRoot();
-	const store = new PartnersStore(db, homes);
-	try {
-		const hand = store.create("阿岚", {
-			domain: "finance",
-			soulSeed: "v1 快照正文。",
-		});
-		// 直接改磁盘 SOUL.md，不走 bumpSoul——磁盘是当前值唯一事实源（手改下一轮生效，
-		// 与详情端点 / 导出 / 问候生成同一口径；原批次D 的「快照优先」随版本表一起退役）。
-		store.atomicWrite(join(store.homeOf(hand.id), "SOUL.md"), "磁盘手改正文。");
-		const hit = partnerIdentityForDomain(store, "finance");
-		assert.ok(hit);
-		assert.equal(hit.name, "阿岚");
-		assert.equal(hit.soul, "磁盘手改正文。", "磁盘是当前值唯一事实源");
-		assert.equal(partnerIdentityForDomain(store, "no-such-domain"), null);
-	} finally {
-		store.close();
-		cleanup();
-	}
-});
-
-test("buildManagerIdentity：命中组装 / 未命中 undefined / soul 按字节截 ≤4KB 不切坏中文", () => {
-	assert.deepEqual(buildManagerIdentity({ name: "阿岚", soul: "正文" }), {
-		name: "阿岚",
-		soul: "正文",
-	});
-	assert.equal(buildManagerIdentity(null), undefined);
-	assert.equal(buildManagerIdentity(undefined), undefined);
-
-	const long = "界".repeat(3000); // 9000 bytes，远超 4KB
-	const built = buildManagerIdentity({ name: "阿岚", soul: long });
-	assert.ok(built);
-	assert.ok(Buffer.byteLength(built.soul, "utf8") <= MANAGER_SOUL_LIMIT_BYTES);
-	assert.equal(built.soul.includes("\uFFFD"), false, "截断不产生替换字符 U+FFFD");
-	assert.ok(built.soul.endsWith("界"), "每个中文都是完整字符，没有半个字");
-});
-
-test("startDelegation：命中带 managerIdentity，未命中 / 无 seam / 无 domain 都不带", async () => {
+test("startDelegation：domain 只作标签透传，不再带 managerIdentity", async () => {
 	const finish: Promise<TicketResult> = Promise.resolve({
 		ticketId: "T-1",
 		status: "done",
@@ -153,59 +105,19 @@ test("startDelegation：命中带 managerIdentity，未命中 / 无 seam / 无 d
 
 	const hit = startDelegation(
 		{ conversationId: 1, domain: "finance", requirement: "做账" },
-		{ ...runtime, identityHitFor: () => ({ name: "阿岚", soul: "你是阿岚，finance 负责人。" }) },
-	);
-	assert.equal(hit.ticketId, "T-1");
-	assert.equal(seen?.domain, "finance");
-	assert.deepEqual(seen?.managerIdentity, {
-		name: "阿岚",
-		soul: "你是阿岚，finance 负责人。",
-	});
-	await hit.outcome;
-
-	const miss = startDelegation(
-		{ conversationId: 2, domain: "legacy", requirement: "旧活" },
-		{ ...runtime, identityHitFor: () => null },
-	);
-	assert.equal(seen?.managerIdentity, undefined, "查不到执事照旧，兼容旧领域");
-	await miss.outcome;
-
-	const remote = startDelegation(
-		{ conversationId: 3, domain: "finance", requirement: "远程锚点" },
 		runtime,
 	);
-	assert.equal(seen?.managerIdentity, undefined, "不装配缝（远程路径）不注入身份");
-	await remote.outcome;
+	assert.equal(hit.ticketId, "T-1");
+	assert.equal(seen?.domain, "finance", "domain 仍随票落盘");
+	const raw = (seen ?? {}) as Record<string, unknown>;
+	assert.equal("managerIdentity" in raw, false, "分管已撤：不再注入领域负责人身份");
+	assert.equal("managers" in raw, false);
+	await hit.outcome;
 
 	const noDomain = startDelegation(
 		{ conversationId: 4, domain: "", requirement: "直派 worker" },
-		{ ...runtime, identityHitFor: () => ({ name: "x", soul: "y" }) },
+		runtime,
 	);
-	assert.equal(seen?.managerIdentity, undefined);
 	assert.equal(seen?.domain, undefined);
 	await noDomain.outcome;
-});
-
-test("archive 幂等：目录改名 .archived-、listManagers 不列出、二次返回 null", () => {
-	const root = mkdtempSync(join(tmpdir(), "lifediary-d2-mgr-"));
-	const workRoot = join(root, "runs");
-	try {
-		const info = ensureManager(workRoot, "finance", { partnerId: "p-1" });
-		assert.equal(info.partner_id, "p-1");
-		assert.equal(listManagers(workRoot).some((e) => e.domain === "finance"), true);
-
-		const archived = archiveManager(workRoot, "finance");
-		assert.ok(archived && archived.includes(".archived-finance-"));
-		assert.ok(existsSync(archived));
-		assert.equal(existsSync(info.root), false, "原目录被改名，不是复制");
-		assert.equal(
-			listManagers(workRoot).some((e) => e.domain === "finance"),
-			false,
-			"归档后不再作为可用领域列出",
-		);
-		assert.equal(archiveManager(workRoot, "finance"), null, "二次归档幂等");
-		assert.equal(archiveManager(workRoot, "never-existed"), null);
-	} finally {
-		rmSync(root, { recursive: true, force: true });
-	}
 });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -80,7 +80,7 @@ async function run(
 }
 
 // ── create ───────────────────────────────────────────────
-test("create：建出执事（partners 表 + 宰相目录 + SOUL 播种），文案模型友好", async () => {
+test("create：建出执事（partners 表 + SOUL 播种），domain 只作标签、不建宰相目录", async () => {
 	const env = tempRoot();
 	try {
 		const tool = manageTool(env.store, env.workRoot);
@@ -97,8 +97,8 @@ test("create：建出执事（partners 表 + 宰相目录 + SOUL 播种），文
 		assert.equal(env.store.readSoulFromHome(id), delegationSoulSeed("阿岚", "finance"));
 		assert.ok(env.store.findSessionLink(id, "delegation", "finance"), "delegation 链接已登记");
 
-		const meta = JSON.parse(readFileSync(join(env.managers, "finance", "meta.json"), "utf8"));
-		assert.equal(meta.partner_id, id, "宰相目录透记了 partner_id");
+		// C2-1（2026-12-05）：撤分管，带 domain 只落标签，不再建 managers/<domain>/。
+		assert.equal(existsSync(join(env.managers, "finance")), false, "不再建宰相目录");
 	} finally {
 		env.cleanup();
 	}
@@ -136,10 +136,11 @@ test("create：重复 domain 被拒（一个 domain 只对应一个执事）", a
 	try {
 		const tool = manageTool(env.store, env.workRoot);
 		await run(tool, { action: "create", name: "阿岚", domain: "finance" });
+		const original = env.store.partnerIdByDomain("finance");
 		const out = await run(tool, { action: "create", name: "抢领域", domain: "finance" });
 		assert.match(out, /已被其他执事占用/);
 		assert.equal(env.store.list().filter((partner) => partner.domain === "finance").length, 1);
-		assert.equal(existsSync(join(env.managers, "finance")), true, "原执事目录没被动");
+		assert.equal(env.store.partnerIdByDomain("finance"), original, "原执事没被动");
 	} finally {
 		env.cleanup();
 	}
@@ -166,7 +167,7 @@ test("create：非总管的执事会话直接拒（只有总管可以管理执�
 });
 
 // ── stop ─────────────────────────────────────────────────
-test("stop：归档 chancellor 目录（改名 .archived-）并删档案", async () => {
+test("stop：删档案；C2-1 起不再归档 chancellor 领域目录", async () => {
 	const env = tempRoot();
 	try {
 		const tool = manageTool(env.store, env.workRoot);
@@ -174,13 +175,10 @@ test("stop：归档 chancellor 目录（改名 .archived-）并删档案", async
 		const id = env.store.partnerIdByDomain("finance");
 		assert.ok(id);
 		const out = await run(tool, { action: "stop", partnerId: id });
-		assert.match(out, /已停用并归档/);
+		assert.match(out, /已停用/);
 		assert.equal(env.store.get(id), null, "档案已删");
-		assert.equal(existsSync(join(env.managers, "finance")), false, "原领域目录已不在");
-		const archived = readdirSync(env.managers).filter((name) =>
-			name.startsWith(".archived-finance-"),
-		);
-		assert.equal(archived.length, 1, "改名成 .archived- 前缀，不是物理删");
+		// 建的时候就没建 managers/<domain>/，停的时候也不再归档：目录从头到尾不存在。
+		assert.equal(existsSync(env.managers), false, "没有产生领域目录");
 	} finally {
 		env.cleanup();
 	}

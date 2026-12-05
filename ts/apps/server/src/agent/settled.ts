@@ -14,28 +14,11 @@ import { TASK_CONVERSATION_PREFIX } from "./shared.ts";
  * 2026-11-08 批 10-A 下沉成独立模块，供审批续跑轮共用）。
  *
  * 原来这段内联在 `/chat` 的流里；编辑重发与审批续跑都在后台跑同一套 `chatStream`，
- * 抽出来才能保证"观察层 / 记忆抽取 / 会话记忆修剪"只有一份实现。
- *
- * 为什么观察层用**注入**而不是直接 import `autonomy.ts`：
- * `autonomy.ts` 反过来 import 桶 `agent.ts`，而本模块在 `agent/` 里被 session.ts 引用，
- * 直接 import 会绕成一个环。启动时由 index.ts 把 `autonomyObserver().onTurnSettled`
- * 塞进来，装配关系留在顶层，内核文件之间保持单向。
+ * 抽出来才能保证"记忆抽取 / 会话记忆修剪"只有一份实现。
+ * 2026-12-02：观察层整块退役，原来的 `setTurnSettledObserver` 注入槽一并删除。
  *
  * 记忆只吃文本：图片不进记忆，去的是"他说了什么"。
  */
-export type TurnSettledObserver = (
-	conversationId: number,
-	status: SettledSubmissionRecord["status"],
-	reason: string,
-) => void;
-
-let observer: TurnSettledObserver | null = null;
-
-/** 启动装配调用一次；传 null 只给单测清理用。 */
-export function setTurnSettledObserver(next: TurnSettledObserver | null): void {
-	observer = next;
-}
-
 export interface SettledChat {
 	internalId: number;
 	externalId: string;
@@ -57,12 +40,6 @@ export function turnSettledHandler(chat: SettledChat, messages: ChatMessage[]) {
 		content: chatContentText(message.content),
 	}));
 	return (record: SettledSubmissionRecord, replyText?: TurnReplyReader): void => {
-		// 观察层的 errored/usage-limit 事件源（批次C C1）；开关关着时内部直接返回
-		observer?.(
-			Number(chat.internalId),
-			record.status,
-			record.status === "unanswered" ? record.reason : "",
-		);
 		// persona 导出（2026-11-09 批二）：done 轮追加一行；开关默认开（2026-11-16 翻案），三项会话过滤在模块内。
 		// 不 await —— 写盘慢了不拖对话；失败只 warn（导出绝不能打断对话）。
 		if (record.status === "done" && personaExportEnabled()) {

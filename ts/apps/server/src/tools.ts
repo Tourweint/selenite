@@ -4,9 +4,6 @@ import {
 	CHIEF_PARTNER_ID,
 	COMPANIONS_ENABLED,
 	effectivePartnerIdOfSession,
-	/** 派发权闸（2026-11-06）：开关关 → 不注入执事身份，派单等同旧领域。 */
-	ministerDispatchAllowed,
-	partnerIdentityForDomain,
 	partnersStore,
 } from "./partners.ts";
 // 执事的建/停/列核心（批次D D3）：与 companion-api 端点共用，工具只做校验与文案包装。
@@ -21,7 +18,7 @@ import {
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { askUserEnabled, createAskUserTool } from "./ask-user.ts";
 import { createRespondEscalationTool, respondEscalationAvailable } from "./escalation.ts";
-import { executorSummary } from "./executor-config.ts";
+import { executorRuntimeIssue, executorForDelegation, executorSummary } from "./executor-config.ts";
 import { scopeKey, type MemoryEngine, type MemoryKind, type MemoryScope } from "@lifediary/memory";
 // 群组核心（2026-11-07）：建群校验与落库的唯一实现，HTTP 端点共用同一份。
 import {
@@ -37,11 +34,6 @@ import {
 // （ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING），所以不能走 file: 依赖。
 // 只有这一处引用它，挪仓库时改这一行。
 import { runChancellor } from "../../../packages/chancellor/src/index.ts";
-import {
-	DOMAIN_PATTERN,
-	listManagers,
-	validateDomain,
-} from "../../../packages/chancellor/src/manager/registry.ts";
 import { MAX_TASKS_DEFAULT } from "../../../packages/chancellor/src/config.ts";
 import { validateTaskInput } from "../../../packages/chancellor/src/plan.ts";
 import {
@@ -113,14 +105,12 @@ import {
 	type ProjectRef,
 	type ProjectsStore,
 } from "./projects.ts";
-// 派活路由（2026-11-07 消息即引导与执事直派）：执事在自己领域内不再绕回分管宰相。
 import {
-	resolveDelegateRouting,
-	routingToRequestFields,
-} from "./delegate-routing.ts";
-// 领域派活入口（2026-11-23）：默认关 = 不暴露 domain、一律直派 worker；代码全保留。
-// 召回关键词闸门（2026-11-26）：默认开 = recall 查不到就说查不到。
-import { domainDispatchEnabled, memoryRecallSkipInjectedEnabled, recallKeywordGateEnabled } from "./flags.ts";
+	memoryRecallSkipInjectedEnabled,
+	recallKeywordGateEnabled,
+	workerRuntime,
+	workerRuntimeAllows,
+} from "./flags.ts";
 // 设备矩阵（2026-11-05 阶段二）：远程分支晚绑定取中继客户端。
 // relay-matrix → agent → tools 的环是运行期安全的（agent 绑定只在函数体内解引用）。
 import {
@@ -142,6 +132,8 @@ import type { SessionSearchHit } from "./agent/session-search.ts";
 // 工具返回统一契约（2026-11-10 批 16 §一；批 18 §五迁入只读四件）：
 // 已迁 = recall_sessions / ask_user / report_progress / recall / web_search / skill。
 import { encodeToolResult, err, ok, type ToolResult } from "./tool-result.ts";
+// 只取类型：`history_recall` 的检索口；运行期 store 由装配层注入（测试 / 探针不注入就整块不上架）。
+import type { CompactionArchiveStore } from "./compaction-archive.ts";
 import { hasDeferredToolNames } from "./tool-index.ts";
 import { recordToolLoad } from "./tool-usage.ts";
 import { disabledToolsOfConversation } from "./tool-visibility.ts";
@@ -171,8 +163,8 @@ import { createAdminTools } from "./admin-tools.ts";
 const MEMORY_KINDS: MemoryKind[] = ["fact", "episode", "preference", "entity", "intention"];
 
 // ── persona-metric 检索结果的形状（2026-11-09 persona 接入批一）──────
-// 刻意不在本文件 import `persona-ask.ts`：工具只收注入函数，单测/探针不需要
-// 真实 python 路径也能构造替身。字段与那边 `PersonaAskResult` 结构一致即可。
+// 刻意不在本文件 import `bank-types.ts`：工具只收注入函数，单测/探针不需要
+// 真实外部库也能构造替身。字段与那边 `PersonaAskResult` 结构一致即可。
 export type PersonaRecallGroup = "memory_day" | "event" | "segment" | "fact" | "entity" | "tension";
 
 export interface PersonaRecallHit {
@@ -205,7 +197,7 @@ export interface PersonaRecallResult {
 	/** 超时标记（2026-11-24）：只有超时置 true；工具层只对它透传 error 原文。 */
 	timedOut?: boolean;
 	/**
-	 * 库不认 `--vector`（2026-11-24 命名统一）：persona-ask 已自动退回普通检索并成功。
+	 * 历史字段：库不认向量检索时曾置 true；MCP 形态下不再产生，保留兼容。
 	 * 不是失败，只在日志里留痕；工具描述与返回结构不变。
 	 */
 	vectorUnsupported?: boolean;
@@ -265,23 +257,6 @@ function callerDomainOf(conversationId: number): string | null {
 		const partnerId = partnersStore().partnerIdOfSession(conversationId);
 		if (!partnerId) return null;
 		return partnersStore().get(partnerId)?.domain ?? null;
-	} catch {
-		return null;
-	}
-}
-
-/**
- * 本机 delegate 才反查执事身份（批次D D2）。
- * 执事能力关闭 / 执事库不可用时返回 null —— 请求不带身份，兼容旧领域，不让派单因查库失败而挂掉。
- * 远程锚点会话（relay-matrix）不装配这个缝，因此「不做跨电脑执事」在装配层就成立。
- */
-function localIdentityHit(domain: string): { name: string; soul: string } | null {
-	if (!COMPANIONS_ENABLED) return null;
-	try {
-		// 派发权闸（2026-11-06）：开关关（或 env 总闸关）时不命中，请求不带 managerIdentity，
-		// chancellor 以默认路径（总管直派）办单——等同旧领域，不拒单。
-		if (!ministerDispatchAllowed(partnersStore(), domain)) return null;
-		return partnerIdentityForDomain(partnersStore(), domain);
 	} catch {
 		return null;
 	}
@@ -424,6 +399,12 @@ export interface ToolDeps {
 	 */
 	reminderAdviceSave?: ((items: string[]) => ReminderAdviceSaveResult) | null;
 	mirrorTaskNotice?: (conversationId: number, text: string) => void;
+	/**
+	 * 压缩摘要归档库（2026-12-05 P1 `history_recall`）：传了才注册该工具。
+	 * 装配层按 `COMPACTION_RECALL_ENABLED`（注册期，requires 归档父闸）且 store 已注入决定传不传；
+	 * 不传 = 工具不上架（模型侧 tool_unavailable，一行回滚）。工具只读本会话、不跨会话。
+	 */
+	compactionArchive?: CompactionArchiveStore | null;
 }
 
 let sharedReceipts: DelegationReceipts | null = null;
@@ -649,6 +630,11 @@ export function shapeWebSearchHits(hits: readonly SearchHit[]): SearchHit[] {
 
 /** 交接话长度上限（2026-11-30）：它是给新线的一段开场交接，不是转贴长文。 */
 export const SELF_SESSION_MESSAGE_LIMIT = 2000;
+/**
+ * `remember` 单条正文上限（2026-12-05）：与导入通道 `IMPORT_MAX_CHARS` 同一把尺子。
+ * 超限明确报错、不静默截断——一条写不进去，模型要能改写而不是以为记住了。
+ */
+export const REMEMBER_MAX_CHARS = 2000;
 /** 交接话正文的来源标记：新线是同一个执事，不标就会看起来像主人说的。 */
 export function selfSessionHandoffBody(partnerName: string, message: string): string {
 	return `[来自 ${partnerName} 的另一条线] ${message}`;
@@ -665,6 +651,9 @@ export function titleFromMessage(message: string): string {
 
 export function createTools(deps: ToolDeps) {
 	const { memory, scopeOf } = deps;
+	// 四档开关（2026-12-05 双运行时方案 §三）：工具面随 Harness 装载冻结，
+	// runtime 参数只在 both 档进 schema——单档出现可选值只会诱导模型填一个必然失败的参数。
+	const bothWorkerRuntimes = workerRuntime() === "both";
 
 	const requireMemory = (): MemoryEngine => {
 		if (!memory) throw new Error("记忆库未启用（MEMORY_ENABLED=false 或初始化失败）");
@@ -736,6 +725,17 @@ export function createTools(deps: ToolDeps) {
 			),
 		}),
 		execute: async (args, api) => {
+			// 单条正文上限（2026-12-05）：外部库与内置库两个槽位都先在这里拦。
+			// 超限明确报错，不截断后照写——截断会让工具回「已记住」而实际少了半条。
+			if (args.content.trim().length > REMEMBER_MAX_CHARS) {
+				return textToolResult(
+					err(
+						"content_too_long",
+						`这条记忆 ${args.content.trim().length} 字，超过单条上限 ${REMEMBER_MAX_CHARS} 字，没有写入。`,
+						`拆成几条短句分别记住（每条不超过 ${REMEMBER_MAX_CHARS} 字）。`,
+					),
+				);
+			}
 			// 记忆库槽位（2026-11-23）：外部模式 = 起 repair.py 写外部库，**不写内置引擎**。
 			// 工具名 / schema / 注册位置都不变；只换后面的库。
 			const bank = deps.memoryBank;
@@ -1210,19 +1210,6 @@ export function createTools(deps: ToolDeps) {
 	// 派活（2026-11-02）：主 agent 的"手"。它自己不动手，把活交给外面的工人，
 	// 只拿回一句话。工具的 description 里"不适合"那半句比"适合"更重要——
 	// 写宽了，主 agent 会把一次 read 就能答的事也派出去，每次都起 worker，比不用还贵。
-	// 领域派活入口（2026-11-23）：读一次决定工具面（schema 随 harness 装载冻结）；
-	// 执行层每次懒读，旧调用 / 旧会话带的 domain 也一律忽略。
-	const domainDispatch = domainDispatchEnabled();
-	const domainList = (): string => {
-		try {
-			const domains = listManagers(chancellorWorkRoot())
-				.map((entry) => entry.domain)
-				.filter((domain) => DOMAIN_PATTERN.test(domain));
-			return domains.length > 0 ? domains.join(" / ") : "（暂无，可用小写英文新建）";
-		} catch {
-			return "（当前领域清单不可读）";
-		}
-	};
 	const delegate = defineTool({
 		name: "delegate",
 		description:
@@ -1230,9 +1217,7 @@ export function createTools(deps: ToolDeps) {
 			// 领域名规则与清单只在 domain 参数、resume 怎么填只在 requirement 参数、
 			// steps 规则只在 steps 参数；描述只留「何时用、怎么调」+ 指路句
 			//（delegate 是 core 技能，始终可取）。
-			// 2026-11-23：领域派活入口默认关，关闭时描述不提「领域负责人」。
-			"把一件需要多步动手的活派给外面的工人" +
-			(domainDispatch ? "（领域负责人/执行者）。" : "（执行者）。") +
+			"把一件需要多步动手的活派给外面的工人（执行者）。" +
 			"适合：改多个文件、跑命令、查证之后再动手、在手机上操作 App；" +
 			"不适合：闲聊、一次 read 就能答的事、需要边做边问对方的事。" +
 			"**派出去立即返回任务单号、后台汇报，不要等结果、不要重复派**；" +
@@ -1260,20 +1245,6 @@ export function createTools(deps: ToolDeps) {
 						"不知道有哪些项目时，先不带，工具会返回 needs_project 和项目清单。",
 				}),
 			),
-			// 领域派活入口（2026-11-23）：关闭时 domain 不进 schema（模型看不到参数；
-			// 旧会话 / 旧调用硬传的也会在执行层被忽略）；打开才恢复领域负责人路径。
-			...(domainDispatch
-				? {
-						domain: Type.Optional(
-							Type.String({
-								description:
-									"领域负责人的领域名，**必须是小写 ASCII**（小写字母、数字、连字符，如 `frontend` / `desktop-shell`）。" +
-									`当前已有领域：${domainList()}。` +
-									"填了就把活交给该领域负责人；不填则直接派 worker（兼容旧行为）。",
-							}),
-						),
-					}
-				: {}),
 			targetDevice: Type.Optional(
 				Type.String({
 					description:
@@ -1344,22 +1315,40 @@ export function createTools(deps: ToolDeps) {
 							"不填 = 跟随设置里「派活」的默认档。续跑不生效。",
 					}),
 				),
-			isolation: Type.Optional(
-				Type.Union(
-					[Type.Literal("auto"), Type.Literal("worktree"), Type.Literal("direct")],
-					{
-						description:
-							"这张单的隔离方式：auto=跟随全局默认（CHANCELLOR_TASK_ISOLATION，且只有 git 项目才开 worktree）；" +
-							"worktree=这张单强制在副本里改（非 git 项目回落 direct，并在结果里如实说明）；direct=直接在项目目录干。" +
-							"多张单并行改同一项目建议 worktree；只读查证 / 单张小改可用 direct。不填 = auto。续跑不生效（沿用原单快照）。",
-					},
+				isolation: Type.Optional(
+					Type.Union(
+						[Type.Literal("auto"), Type.Literal("worktree"), Type.Literal("direct")],
+						{
+							description:
+								"这张单的隔离方式：auto=跟随全局默认（CHANCELLOR_TASK_ISOLATION，且只有 git 项目才开 worktree）；" +
+								"worktree=这张单强制在副本里改（非 git 项目回落 direct，并在结果里如实说明）；direct=直接在项目目录干。" +
+								"多张单并行改同一项目建议 worktree；只读查证 / 单张小改可用 direct。不填 = auto。续跑不生效（沿用原单快照）。",
+						},
+					),
 				),
-			),
-		}),
-		execute: async (args, api, context) => {
+				// 四档开关（2026-12-05 §3.1）：只有 both 档才出现；pool / host 单档没有可选项。
+				...(bothWorkerRuntimes
+					? {
+							runtime: Type.Optional(
+								Type.Union([Type.Literal("pool"), Type.Literal("host")], {
+									description:
+										"这张单交给哪个本机运行时：pool=执行器池，host=宿主内运行时（与宿主同进程）。" +
+										"不填 = 设置里的默认执行器。",
+								}),
+							),
+						}
+					: {}),
+			}),
+			execute: async (args, api, context) => {
 			// 派活的进度和「需要你」要能实时到客户端，否则那几分钟界面是死的。
 			// 这里把 chancellor 的事件翻译成两种：正在办第几件、需要你回答什么。
 			const conversationId = Number(api.conversationId);
+			// 四档开关（2026-12-05 §3.3）：取 runtime（仅 both 档在 schema 里）。
+			// 越档值先记下来，等远端分支之后、真正走本机派活时再拦——远程设备单不看
+			// 发起端的 WORKER_RUNTIME（方案 §3.2），由目标机按自己的档位执行。
+			const requestedRuntime = (args as { runtime?: unknown }).runtime;
+			const runtimeKind: "pool" | "host" | null =
+				requestedRuntime === "pool" || requestedRuntime === "host" ? requestedRuntime : null;
 			// 计划附件（2026-11-09 §2.1）：先校验，超限不建单、不发送任何副作用。
 			const stepsCheck = normalizeDelegationSteps(args.steps);
 			if (!stepsCheck.ok) {
@@ -1384,30 +1373,9 @@ export function createTools(deps: ToolDeps) {
 				);
 			}
 			const isolation = isolationCheck.isolation;
-			// 领域派活入口（2026-11-23，执行层懒读）：关闭时旧调用 / 旧会话带的 domain
-			// 强制按空串处理，一律走「无领域直派 worker」；打开才参与路由。
-			// domain 参数是条件进 schema 的，静态类型拿不到它（可能为空），这里按旧调用形状读。
-			const domainDispatchNow = domainDispatchEnabled();
-			const legacyDomain = (args as { domain?: string }).domain;
-			const requestedDomain = domainDispatchNow ? (legacyDomain ?? "").trim() : "";
-			// 派活路由（2026-11-07）：执事在自己领域内直派，不再绕回分管宰相；
-			// 跨领域明确拒绝，不静默改道。总管 / 主人会话维持原语义。
-			const routing = resolveDelegateRouting(
-				{
-					partnerId: effectivePartnerIdOfSession(partnersStore(), conversationId),
-					domain: callerDomainOf(conversationId),
-				},
-				requestedDomain,
-			);
-			if (routing.kind === "rejected") {
-				return delegateFailedResult(err("delegate_rejected", `派活失败：${routing.reason}`));
-			}
-			const requestFields = routingToRequestFields(routing);
-			// 关闭领域派活入口时显式不起分管宰相：请求不带 domain，并带 managers:false。
-			// 执事的「在自己领域内直派」仍由 resolveDelegateRouting 给出（D4 执事路由不动），
-			// 它本来就带 managers:false，这里只补总管 / 主人会话那一路。
-			if (!domainDispatchNow) requestFields.managers = false;
-			const domain = requestFields.domain;
+			// 分管已撤（2026-12-05）：领域只作标签随票落盘。
+			// 调用方是执事就带上他自己的领域，主人 / 总管会话没有领域（空串）。
+			const domain = callerDomainOf(conversationId)?.trim() ?? "";
 			// 远程分支（2026-11-05 阶段二）：点名另一台电脑执行。
 			// 本机的项目前置不参与（project 语义归目标机）；离线直接失败不排队。
 			const targetDevice = (args.targetDevice ?? "").trim();
@@ -1471,18 +1439,11 @@ export function createTools(deps: ToolDeps) {
 					return delegateFailedResult(err(code, `派活失败：${message}`));
 				}
 			}
-			// 非法领域名（尤其是中文）直接回可用清单，不建单、不让模型猜。
-			if (domain) {
-				try {
-					validateDomain(domain, chancellorWorkRoot());
-				} catch (error) {
-					return delegateFailedResult(
-						err(
-							"invalid_domain",
-							`派活失败：${error instanceof Error ? error.message : String(error)}`,
-						),
-					);
-				}
+			// 本机派活：单档下旧会话 / 旧调用硬带的越档 runtime 在这里拦——不静默回落。
+			if (runtimeKind && !workerRuntimeAllows(runtimeKind)) {
+				return delegateFailedResult(
+					err("executor_disabled", "派活失败：这个执行器没开，请派另一个。"),
+				);
 			}
 			const asyncMode = envFlag("DELEGATION_ASYNC", true);
 			const autoReport = asyncMode && envFlag("DELEGATION_AUTO_REPORT", true);
@@ -1516,6 +1477,20 @@ export function createTools(deps: ToolDeps) {
 				} else {
 					// 老会话重启后可能记不住项目；续跑本身不需要新项目。
 					project = lastProjectByConversation.get(conversationId);
+				}
+			}
+
+			// 新单的执行器在这里先定死（2026-12-05 §3.2）：both 下 runtime 参数覆盖设置，
+			// 不填 / 单档时按设置。设置存的是当前档没开的本机运行时 → 明确失败，不静默换档。
+			// 续跑不读（chancellor 按原单 ticket.employee 走）。
+			const plannedExecutor =
+				resumeTicketId === undefined
+					? executorForDelegation(process.env, {}, runtimeKind ?? undefined)
+					: undefined;
+			if (plannedExecutor) {
+				const executorIssue = executorRuntimeIssue(plannedExecutor.employee);
+				if (executorIssue) {
+					return delegateFailedResult(err("executor_disabled", executorIssue));
 				}
 			}
 
@@ -1621,9 +1596,12 @@ export function createTools(deps: ToolDeps) {
 					domain,
 					requirement: delegationRequirement,
 					// ticket 准入优先级（2026-11-22 M1b）：按触发来源推导，不来自模型参数。
-					priority: priorityOfRunSource(runSource),
-					resumeTicketId,
-					project,
+						priority: priorityOfRunSource(runSource),
+						resumeTicketId,
+						// 四档开关（2026-12-05）：新单的执行器已在上文按 runtime / 设置定好；
+						// 续跑没有这个键，chancellor 沿用原单 ticket.employee。
+						...(plannedExecutor ? { executor: plannedExecutor } : {}),
+						project,
 					...(steps ? { steps } : {}),
 					...(tasksForDispatch !== undefined ? { tasks: tasksForDispatch } : {}),
 					...(requestId ? { requestId } : {}),
@@ -1633,8 +1611,6 @@ export function createTools(deps: ToolDeps) {
 					...(args.permission ? { employeePermission: args.permission } : {}),
 					// 按单隔离（2026-11-23）：auto 也带上，由 startDelegation 决定不写快照。
 					...(isolation ? { isolation } : {}),
-					// 执事在自己领域内直派（2026-11-07）：不带 managers 就是既有分管路径
-					...(requestFields.managers === false ? { managers: false as const } : {}),
 					// 派活留言（2026-11-07）：谁在什么身份下说的这句话，落进任务详情
 					...(senderOf(conversationId)
 						? { sender: senderOf(conversationId)! }
@@ -1667,8 +1643,6 @@ export function createTools(deps: ToolDeps) {
 					// 终态结算落一条 work 履历到发起执事 scope（刀二 E2）；中间态 / 无执事
 					// / 写失败都在 work-record.ts 与 delegation.ts 内部兜住，不挡派单。
 					recordWork: recordWorkSettlement,
-					// 只有本机 delegate 按 domain 反查执事身份；远程锚点会话不装配这个缝。
-					identityHitFor: localIdentityHit,
 					// 续跑授权重验（批 19 §六）：受理档位取回执，现在档位取运行时策略。
 					authorityAtAccept: (id) =>
 						receiptsOf(deps).lookupByTicket(id)?.authority?.level ?? null,
@@ -1981,7 +1955,7 @@ export function createTools(deps: ToolDeps) {
 				execute: async (args, context) => {
 					// effectivePartnerIdOfSession：执事会话 → 真实 uuid；主对话 → "chief"（CHIEF 开时）。
 					// 用 chief 感知的解析而非裸 partnerIdOfSession，是为了让主对话也能写总管技能；
-					// 裸函数仍被 autonomy/routines 当"是否主人会话"用，语义不能改。
+					// 裸函数仍被 routines 当"是否主人会话"用，语义不能改。
 					const partnerId = effectivePartnerIdOfSession(
 						partnersStore(),
 						Number(context.conversationId),
@@ -2031,11 +2005,9 @@ export function createTools(deps: ToolDeps) {
 			defineTool({
 				name: "partner_manage",
 				description:
-					"总管管理执事：create 建一个、stop 停一个、list 列出全部、set_dispatch 切某个执事的派发权（是否作为分管负责人接单，默认关）。" +
+					"总管管理执事：create 建一个、stop 停一个、list 列出全部、set_dispatch 切某个执事的派发权（保留为数据，派活不再按它分流）。" +
 					"只有总管 / 主对话能用。" +
-					(domainDispatch
-						? "建好后用 delegate(domain=<domain>) 或直接按名字把活派给它。"
-						: "建好后直接用 delegate 把活派给它（领域派活入口已停用，不需要 domain 参数）。"),
+					"建好后直接用 delegate 把活派给它（领域只是标签，不需要 domain 参数）。",
 				parameters: Type.Object({
 					action: Type.Unsafe<"create" | "stop" | "list" | "set_dispatch">({
 						type: "string",
@@ -2089,12 +2061,9 @@ export function createTools(deps: ToolDeps) {
 						}
 						// 领域只是标签（2026-11-07）：留空也要说清"照样能派活"，
 						// 否则模型会以为建了个残缺的执事。
-						// 2026-11-23：领域派活入口关闭时不再提 delegate(domain=…)，改为直接派给它。
 						if (result.value.domain) {
 							return writeToolResult(
-								domainDispatch
-									? `执事 ${result.value.name} 已就位（领域标签：${result.value.domain}）。之后 delegate(domain=${result.value.domain}) 或直接按名字派都行。`
-									: `执事 ${result.value.name} 已就位（领域标签：${result.value.domain}）。之后直接用 delegate 派给它就行。`,
+								`执事 ${result.value.name} 已就位（领域标签：${result.value.domain}）。之后直接用 delegate 派给它就行。`,
 							);
 						}
 						return writeToolResult(
@@ -2128,7 +2097,7 @@ export function createTools(deps: ToolDeps) {
 							return textToolResult(err("not_found", "执事不存在或已被停用。"));
 						}
 						return writeToolResult(
-							`执事 ${partner.name}（domain=${partner.domain}）已停用并归档，之后派活不要再指向它。`,
+							`执事 ${partner.name}（domain=${partner.domain}）已停用，之后派活不要再指向它。`,
 						);
 					}
 					if (args.action === "list") {
@@ -2158,15 +2127,10 @@ export function createTools(deps: ToolDeps) {
 						}
 						const result = setMinisterDispatchAuthority(dispatchId, args.enabled, ctx);
 						if (!result.ok) return textToolResult(err("not_found", result.error));
-						// 领域派活入口关闭时，派发权只在开关打开后才接回分管路径；
-						// 回话不能说成「delegate(domain=…) 会以它的名义派分管」。
-						const dispatchText = domainDispatch
-							? args.enabled
-								? "打开：之后 delegate(domain=…) 会以它的名义派分管"
-								: "关闭：之后 delegate(domain=…) 不再经过它，等同无分管领域"
-							: args.enabled
-								? "打开：领域派活入口目前关闭，派活仍走直派 worker；开关打开后才恢复分管"
-								: "关闭：领域派活入口目前关闭，派活本来就不经过它";
+						// 分管已撤（2026-12-05）：派发权只保留为数据，派活不再经过它。
+						const dispatchText = args.enabled
+							? "记录为开（分管已撤，派活仍走直派 worker）"
+							: "记录为关（分管已撤，派活本来就不经过它）";
 						return writeToolResult(
 							`执事 ${result.value.name}（domain=${result.value.domain}）的派发权已${dispatchText}。`,
 						);
@@ -2648,7 +2612,7 @@ export function createTools(deps: ToolDeps) {
 	// 查询类直注册工具（2026-12-01）：只读盘点自己的家底——会话 / 项目 / 任务单 /
 	// 提醒 / 记忆条目。放在 tool_search 之前，保证 tool_search 仍是末位加载器。
 	// 这些是自有能力，直注册，不走 MCP（见 docs/调研/2026-12-01-MCP与直注册工具的边界与学习清单.md）。
-	tools.push(...createQueryTools({ memory, scopeOf }));
+	tools.push(...createQueryTools({ memory, scopeOf, compactionArchive: deps.compactionArchive ?? null }));
 	// 文件检索（2026-12-01）：只读、限工作区根；替代 bash 里的 ls/grep/glob 常用操作。
 	tools.push(...createFileTools());
 	// 控制（2026-12-01）：会话 / 任务 / 提醒 / 后台任务 / 项目登记。

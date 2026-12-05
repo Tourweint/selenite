@@ -42,10 +42,15 @@ const state = {
   /** 正在 PUT；连点开关不叠请求。 */
   busy: false,
   servers: [],
+  /** 至少成功读过一次：再进标签页先画缓存，不再把已读到的列表换成「读取中…」。 */
+  loaded: false,
   restartPending: false,
   /** MCP_ENABLED=false 时服务端回 enabled:false；页面只提示，不阻止预配。 */
   enabled: true,
 };
+
+/** 每次读取 / 落盘配置都换一代；读响应回来时对不上就丢弃，避免旧数据盖掉刚保存的。 */
+let payloadEpoch = 0;
 
 /** 页面骨架：标题 + 顶部状态 + 服务列表；右上「导入 / 添加」。 */
 function mcpMarkup() {
@@ -53,6 +58,7 @@ function mcpMarkup() {
     `<span data-tip="MCP 服务 = 外部的工具服务：本机命令或远程地址。工具和自带工具一样能被调用；保存后重启服务生效。">MCP 服务</span>`,
     `<p class="set-hint" id="mcp-summary" hidden></p>
      <p class="set-hint mcp-pending" id="mcp-pending" hidden></p>
+     <p class="set-hint is-error mcp-error" id="mcp-error" hidden></p>
      <div class="card mcp-card" id="mcp-card"><div class="use-loading">读取中…</div></div>`,
     "",
     `<span class="mcp-head-actions">
@@ -179,6 +185,7 @@ function draftOfServer(server) {
 /* ── 渲染 ─────────────────────────────────────────────── */
 
 function applyPayload(data) {
+  payloadEpoch += 1;
   state.servers = Array.isArray(data?.servers)
     ? data.servers.filter((server) => server && typeof server.id === "string" && server.id)
     : [];
@@ -272,30 +279,65 @@ function applyPayloadOrReload(data) {
   else void loadMcp();
 }
 
-async function loadMcp() {
-  setControlsEnabled(false);
+function clearLoadError() {
+  const line = document.getElementById("mcp-error");
+  if (!line) return;
+  line.hidden = true;
+  line.textContent = "";
+}
+
+/** 读失败：有缓存就只贴一行错误、列表不动；没缓存整卡换成错误面板，两边都给重试。 */
+function showLoadError(message) {
+  if (state.loaded) {
+    const line = document.getElementById("mcp-error");
+    if (!line) return;
+    line.innerHTML = `刷新失败：${esc(message)}（显示的是上次读到的配置）<button class="ghost mcp-retry" type="button" data-mcp-retry>重试</button>`;
+    line.hidden = false;
+    line.querySelector("[data-mcp-retry]")?.addEventListener("click", () => void loadMcp());
+    return;
+  }
   const card = document.getElementById("mcp-card");
-  if (card) card.innerHTML = `<div class="use-loading">读取中…</div>`;
-  const summary = document.getElementById("mcp-summary");
-  if (summary) summary.hidden = true;
-  const pending = document.getElementById("mcp-pending");
-  if (pending) pending.hidden = true;
+  if (!card) return;
+  card.innerHTML = `<div class="use-empty">
+    <div class="use-empty-title">读取失败</div>
+    <div class="use-empty-hint">${esc(message)}</div>
+    <button class="ghost archive-retry" type="button" data-mcp-retry>重试</button>
+  </div>`;
+  card.querySelector("[data-mcp-retry]")?.addEventListener("click", () => void loadMcp());
+}
+
+async function loadMcp() {
+  const epoch = ++payloadEpoch;
+  const card = document.getElementById("mcp-card");
+  if (state.loaded) {
+    // 先画缓存再静默刷新：进出标签页时已有列表不该闪成「读取中…」。
+    setControlsEnabled(true);
+    renderPage();
+  } else {
+    setControlsEnabled(false);
+    if (card) card.innerHTML = `<div class="use-loading">读取中…</div>`;
+    const summary = document.getElementById("mcp-summary");
+    if (summary) summary.hidden = true;
+    const pending = document.getElementById("mcp-pending");
+    if (pending) pending.hidden = true;
+  }
   try {
     const response = await request(MCP_PATH, { cache: "no-store" });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || data.ok !== true) {
       throw new Error(data.message || data.error || `HTTP ${response.status}`);
     }
+    // 期间已落过更新的一次配置（保存 / 另一次读取），这次的响应可能已经过时。
+    if (epoch !== payloadEpoch) return;
     applyPayload(data);
+    state.loaded = true;
     setControlsEnabled(true);
+    clearLoadError();
     renderPage();
   } catch (error) {
-    if (error.message !== "forbidden" && card) {
-      card.innerHTML = `<div class="use-empty">
-        <div class="use-empty-title">读取失败</div>
-        <div class="use-empty-hint">${esc(error.message)}</div>
-      </div>`;
-    }
+    if (error.message === "forbidden") return;
+    // 没缓存时不放开控件：servers 还是空的，此时 PUT 会把服务端配置整份覆盖成空。
+    showLoadError(error.message);
   }
 }
 

@@ -951,6 +951,84 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
   .executor-doctor-detail { grid-column: 1 / -1; }
 }
 
+/* 已加载 / 未加载两段（2026-12-05 可插拔执行器）：
+   复用 .card / .row / .flag-tag / .set-hint，只补分组标题、行排布与表单网格。
+   颜色只吃 token，不新造视觉语言。 */
+.executor-group-head { margin: 14px 0 8px; }
+.executor-group-title {
+  margin: 0;
+  font-size: 12.5px; font-weight: 500; line-height: 1.45;
+  color: var(--text-2);
+}
+.executor-head-actions { display: flex; align-items: center; gap: 8px; }
+.set-sec-head > .executor-head-actions { margin-block: -6px; }
+.executor-add-custom { height: 28px; padding: 0 11px; font-size: 12.5px; }
+/* 卡片右上角的动作（移除 / 编辑 / 删除）：与模型输入同一行，flex 不吃宽 */
+.executor-card-action { flex: none; height: 34px; padding: 0 10px; font-size: 12.5px; }
+/* 需要显式命令路径的卡片（Qoder）：输入框走 mono，宽度与模型框同一档 */
+.executor-bin { flex: 0 1 380px; width: 380px; font-family: var(--mono); font-size: 12px; }
+/* 未加载 / 可添加：一行 = 名称 + 徽标 + 扫描状态（左）/ 路径 + 删除定义 + 添加（右） */
+.executor-unloaded-list { padding: 2px 0 4px; }
+.executor-agent-row { display: flex; align-items: center; gap: 12px; padding: 9px 16px; }
+.executor-agent-row + .executor-agent-row { border-top: 1px solid var(--divider); }
+.executor-agent-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.executor-agent-name {
+  display: flex; align-items: center; gap: 7px;
+  font-size: 13px; line-height: 1.4; color: var(--text);
+}
+.executor-agent-meta {
+  display: flex; align-items: center; gap: 8px;
+  min-width: 0;
+  font-size: 12px; line-height: 1.45; color: var(--text-3);
+}
+.executor-scan-badge {
+  min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.executor-scan-badge.is-ok { color: var(--ok); }
+.executor-scan-badge.is-bad { color: var(--c-error); }
+.executor-scan-badge.is-warn { color: var(--warn); }
+.executor-agent-warn { font-size: 11.5px; line-height: 1.45; color: var(--warn); }
+.executor-agent-controls { flex: none; display: flex; align-items: center; gap: 8px; }
+.executor-agent-controls .set-input {
+  flex: 0 1 300px; width: 300px; height: 30px;
+  font-family: var(--mono); font-size: 12px;
+}
+.executor-row-btn { height: 30px; padding: 0 10px; font-size: 12px; }
+.executor-empty-row { padding: 10px 16px; }
+
+/* 添加 / 编辑 CLI 弹层（modal-wide）：复用 .field / .modal-*，这里只补排布 */
+.executor-form { display: flex; flex-direction: column; gap: 12px; }
+.executor-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.executor-form-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.executor-form .field textarea.executor-textarea { min-height: 84px; }
+.executor-form .field textarea.executor-textarea-sm { min-height: 54px; }
+.executor-form-default {
+  display: flex; align-items: center; gap: 6px;
+  margin-right: auto;
+  font-size: 12px; color: var(--text-2);
+}
+.executor-form-default input[type="checkbox"],
+.executor-form-check input[type="checkbox"] {
+  flex: none; width: 15px; height: 15px; margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.executor-form-check {
+  display: flex; align-items: center; gap: 7px;
+  min-height: 36px;
+  font-size: 12.5px; color: var(--text-2);
+}
+@media (max-width: 760px) {
+  .executor-agent-row { flex-wrap: wrap; }
+  .executor-agent-controls { width: 100%; flex-wrap: wrap; }
+  .executor-agent-controls .set-input { flex: 1 1 100%; width: 100%; }
+  .executor-bin { flex: 1 1 100%; width: 100%; }
+  .executor-form-grid,
+  .executor-form-grid-3 { grid-template-columns: 1fr; }
+}
+
 /* ── Agent 合并分区（2026-11-17；2026-11-18 改版）────────
    四个子分区（人设 / 上下文 / 工具 / 派活）收在 Agent 一个入口下。
    导航从「四个小文字按钮」改成四张并排的卡：图标 + 名称 + 两三个字的注脚

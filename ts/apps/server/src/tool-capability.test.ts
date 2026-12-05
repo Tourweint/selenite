@@ -68,6 +68,8 @@ const EXPECTED_TOOLS = [
 		"usage_summary",
 		"bgjob_list",
 		"bgjob_log",
+		// 2026-12-05 P1：压缩摘要检索（条件注册，store 注入才上架；能力声明必须先在）
+		"history_recall",
 		"ls",
 		"glob",
 		"grep",

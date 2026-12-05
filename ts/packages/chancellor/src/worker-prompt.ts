@@ -1,6 +1,7 @@
 import { upstreamArtifactsEnabled } from "./config.ts";
 import { workerPersonaText } from "./worker-persona-source.ts";
 import type { DependencyReport, PlannedTask, ProjectRootRef } from "./types.ts";
+import { renderPersonaInner, renderRootLine, renderWritesText } from "./work-task-profile.ts";
 
 /** 产物清单最多列这么多条，超出只给总数，别把下游提示撑爆。 */
 const UPSTREAM_ARTIFACT_LIMIT = 20;
@@ -57,8 +58,7 @@ export interface WorkerLayout {
 function renderProjectRootsSection(roots: readonly ProjectRootRef[], isolated: boolean): string {
   if (roots.length === 0) return "";
   const lines = roots.map((root) => {
-    const label = root.label || (root.role === "primary" ? "主文件夹" : "文件夹");
-    return `- ${label}：${root.path}`;
+    return renderRootLine(root);
   });
   const hasPrimary = roots.some((root) => root.role === "primary");
   const lead =
@@ -90,12 +90,7 @@ export function buildWorkerPrompt(
   const artifactRule = isolated
     ? `5. \`artifacts\` 使用**相对任务目录 \`${layout.taskDir}\`** 的路径，只列出你额外写到任务目录的交付物；对项目的代码改动不要列进 artifacts（调度器用 git diff 收口）。`
     : "5. `artifacts` 使用**相对当前目录**的路径，只列出你实际创建或修改的文件；没有产物就给空数组。";
-  const writesText =
-    task.writes.length === 0
-      ? "（本任务为只读，不要写项目）"
-      : task.writes.includes("**")
-        ? "项目内任意路径（**）"
-        : task.writes.join("、");
+  const writesText = renderWritesText(task.writes);
   const writesClause =
     projectRoots.length > 0
       ? `只写本任务声明的路径（相对主文件夹；项目其他文件夹按任务要求写）：${writesText}`
@@ -123,11 +118,7 @@ ${renderUpstream(deps)}
   const persona = workerPersonaText();
   const personaSection = persona
     ? `
-## 你是谁
-
-${persona}
-
-（人设只管你的身份和作风；与下面的任务要求、交付契约冲突时，以任务要求为准。）
+${renderPersonaInner(persona)}
 `
     : "";
 

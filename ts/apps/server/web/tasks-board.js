@@ -96,7 +96,7 @@ function workRow(ticket) {
       <span class="tk-chip" data-tone="${tone}">${esc(label)}</span>
     </div>
     <div class="tk-row-meta">
-      <span class="tk-row-who">${esc(employeeName(ticket.employee))}</span>
+      <span class="tk-row-who">${esc(employeeName(ticket.employee, ticket.worker))}</span>
       <span class="tk-row-time">${esc(relativeTime(ticket.updated_at))}${esc(stalenessHint(ticket.status, ticket.updated_at))}</span>
     </div>
     ${ticketActionButtons(ticket)}

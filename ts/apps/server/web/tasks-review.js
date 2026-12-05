@@ -166,8 +166,8 @@ function reviewEntriesOf(key) {
         kind === "ask"
           ? `这张单在等你回话 · ${statusLabel}`
           : kind === "fail"
-            ? `${employeeName(ticket.employee)} · ${statusLabel}`
-            : `派给 ${employeeName(ticket.employee)} · ${statusLabel}`,
+            ? `${employeeName(ticket.employee, ticket.worker)} · ${statusLabel}`
+            : `派给 ${employeeName(ticket.employee, ticket.worker)} · ${statusLabel}`,
       at: ticket.updated_at || "",
     });
   }

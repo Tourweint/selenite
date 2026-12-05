@@ -30,8 +30,33 @@ import { toast } from "./ui-atoms.js";
 function resizeGroupInput() {
   if (!el.groupInput) return;
   el.groupInput.style.height = "0px";
-  const next = Math.min(Math.max(el.groupInput.scrollHeight, 30), 160);
+  const next = Math.min(Math.max(el.groupInput.scrollHeight, 30), 200);
   el.groupInput.style.height = `${next}px`;
+}
+
+/* 一轮的临时态：等待行 / 流式气泡 / 累计正文。start 前先有一行占位，
+   任何一条终止路径（start / notice / done / finally）都必须把它收掉。 */
+let groupWaitRow = null;
+
+function showGroupWait() {
+  clearGroupWait();
+  const row = document.createElement("div");
+  row.className = "group-wait";
+  row.textContent = "等待回复中…";
+  el.groupThread.append(row);
+  groupWaitRow = row;
+  scrollGroupThread();
+}
+
+function clearGroupWait() {
+  groupWaitRow?.remove();
+  groupWaitRow = null;
+}
+
+function resetGroupRoundState() {
+  clearGroupWait();
+  groups.streamText = "";
+  groups.streamRoundId = "";
 }
 
 function updateGroupSendState() {
@@ -49,6 +74,7 @@ async function sendGroupMessage() {
   el.groupInput.value = "";
   resizeGroupInput();
   closeGroupAtPop();
+  resetGroupRoundState();
 
   // 乐观落自己的气泡（主人右对齐）；回读时会以服务端为准再刷一遍
   const localMessage = {
@@ -94,6 +120,8 @@ async function sendGroupMessage() {
       return;
     }
 
+    // POST 已被接受、首帧可能还要几秒：先落一行等待，别让线程一片空白
+    showGroupWait();
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "";
     while (true) {
@@ -121,6 +149,8 @@ async function sendGroupMessage() {
   } catch {
     toast("连接断了，稍后重试");
   } finally {
+    resetGroupRoundState();
+    if (groups.streamBubble) trimGroupWork(groups.streamBubble);
     groups.sending = false;
     groups.streamSender = null;
     groups.streamBubble = null;
@@ -141,10 +171,80 @@ function rollbackLocalMessage(localId, text) {
   updateGroupSendState();
 }
 
+/** 工具步数条：插在名字行与正文之间，点开看每一步；没有工具就不占位。 */
+function ensureGroupWork(bubble) {
+  if (bubble.workBtn) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "gmsg-work";
+  btn.hidden = true;
+  const list = document.createElement("div");
+  list.className = "gmsg-work-list";
+  list.hidden = true;
+  btn.addEventListener("click", () => {
+    list.hidden = !list.hidden;
+  });
+  bubble.stack.insertBefore(btn, bubble.body);
+  bubble.stack.insertBefore(list, bubble.body);
+  bubble.workBtn = btn;
+  bubble.workList = list;
+  bubble.workItems = [];
+}
+
+/** 记一笔到 workLog：流结束后 refreshGroupTimeline 会整屏重画，靠它把步数补回气泡里。 */
+function rememberGroupTool(event) {
+  const senderId = groups.streamSender?.id;
+  if (!groups.streamRoundId || !senderId) return;
+  const key = `${groups.streamRoundId}:${senderId}`;
+  let items = groups.workLog.get(key);
+  if (!items) {
+    items = [];
+    groups.workLog.set(key, items);
+    // 只留最近 100 条回合，避免长开页面一直涨
+    if (groups.workLog.size > 100) groups.workLog.delete(groups.workLog.keys().next().value);
+  }
+  items.push({ name: event.name, label: event.label || event.name });
+}
+
+function noteGroupTool(bubble, event) {
+  ensureGroupWork(bubble);
+  if (event.status === "start") {
+    const item = document.createElement("div");
+    item.className = "gmsg-work-item";
+    item.textContent = event.label || event.name || "工具";
+    bubble.workList.append(item);
+    bubble.workItems.push({ name: event.name, node: item });
+    bubble.workBtn.hidden = false;
+    bubble.workBtn.textContent = `工作 ${bubble.workItems.length} 步`;
+    rememberGroupTool(event);
+  } else if (event.status === "end") {
+    // 事件不带步骤 id，按名字认领最早一个未完成项；认不出就算了
+    const hit = bubble.workItems.find((item) => item.name === event.name && !item.node.classList.contains("is-done"));
+    hit?.node.classList.add("is-done");
+  }
+}
+
+function trimGroupWork(bubble) {
+  if (!bubble?.workBtn || bubble.workItems.length > 0) return;
+  bubble.workBtn.remove();
+  bubble.workList.remove();
+  bubble.workBtn = null;
+  bubble.workList = null;
+}
+
 /** 流式帧渲染：start 换发言者、delta 追加、notice 落系统行、done 收尾。 */
 function handleGroupStreamEvent(event) {
   if (event.type === "start") {
+    clearGroupWait();
+    // 上一位说完不会单独发 done（done 是回合级）：换人时把上一条气泡就地收尾
+    if (groups.streamBubble) {
+      groups.streamBubble.root.classList.remove("streaming");
+      if (!groups.streamText) groups.streamBubble.body.replaceChildren();
+      trimGroupWork(groups.streamBubble);
+      groups.streamBubble = null;
+    }
     groups.streamSender = event.sender || null;
+    groups.streamRoundId = event.id || "";
     groups.streamText = "";
     // 日界与回读同一条规则（2026-11-08 批三）：跨天了先插分割线，实时追加也不漏
     const streamDay = groupDayOf({ at: new Date().toISOString() });
@@ -168,38 +268,55 @@ function handleGroupStreamEvent(event) {
     who.textContent = event.sender?.name || "执事";
     const when = document.createElement("span");
     when.className = "gmsg-at gmsg-live";
+    // 正文占位已经写「回答中…」，名字行只说"这位在说"，别同一句话出现两遍
     when.textContent = "正在发言…";
     head.append(who, when);
     const body = document.createElement("div");
     body.className = "gmsg-body";
+    // 首帧正文可能晚于 start 几秒：先放占位，第一段 delta 进来时整体替换
+    const typing = document.createElement("span");
+    typing.className = "gmsg-typing";
+    typing.textContent = "回答中…";
+    body.append(typing);
     stack.append(head, body);
     bubble.append(avatar, stack);
     el.groupThread.append(bubble);
-    groups.streamBubble = { root: bubble, body, when };
+    groups.streamBubble = { root: bubble, stack, body, when, workBtn: null, workList: null, workItems: [] };
+    renderGroupPulse();
     scrollGroupThread();
   } else if (event.type === "delta") {
     if (groups.streamBubble) {
       groups.streamText += event.text || "";
+      // textContent 赋值会连占位节点一起换掉，不需要单独清
       groups.streamBubble.body.textContent = groups.streamText;
       scrollGroupThread();
     }
   } else if (event.type === "progress") {
     if (groups.streamBubble) {
-      groups.streamBubble.when.textContent = event.phase === "working" ? "正在动手…" : "正在思考…";
+      groups.streamBubble.when.textContent = "正在发言…";
     }
+  } else if (event.type === "tool") {
+    if (groups.streamBubble) noteGroupTool(groups.streamBubble, event);
   } else if (event.type === "notice") {
+    clearGroupWait();
     const line = document.createElement("div");
     line.className = "group-sys";
     line.textContent = event.text || "";
     el.groupThread.append(line);
     scrollGroupThread();
   } else if (event.type === "done") {
+    clearGroupWait();
     if (groups.streamBubble) {
       groups.streamBubble.root.classList.remove("streaming");
+      // 全程没出一段正文（NO_REPLY / 被停）：别把「回答中…」留在终稿气泡里
+      if (!groups.streamText) groups.streamBubble.body.replaceChildren();
       if (groups.streamBubble.when) groups.streamBubble.when.textContent = formatGroupTime(new Date().toISOString());
+      trimGroupWork(groups.streamBubble);
     }
     groups.streamSender = null;
+    groups.streamRoundId = "";
     groups.streamBubble = null;
+    renderGroupPulse();
   }
 }
 

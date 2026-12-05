@@ -37,7 +37,7 @@ export function workerAllowedTools(): readonly string[] | null {
       return null;
     }
   }
-  // 分管宰相子进程里没有宿主注入的 source：宿主 spawn manager 时把同一份名单
+  // worker 子进程里没有宿主注入的 source：宿主 spawn 时把同一份名单
   // 写成 `CHANCELLOR_WORKER_TOOLS`（逗号分隔），子单据此过滤。空串 = 真的零工具，
   // 没设这个变量 = 旧行为（全开）。
   const raw = process.env.CHANCELLOR_WORKER_TOOLS;

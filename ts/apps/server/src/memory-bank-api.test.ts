@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, afterEach, test } from "node:test";
 
 /**
- * 记忆库槽位端点（2026-11-23 外部记忆库接入）。
+ * 记忆库槽位端点（2026-12-05 改走 MCP）单测。
  *
- * 真挂 Hono + 真子进程：假 ask.py / repair.py 用 JS 写，`PERSONA_PYTHON` 指向
- * `process.execPath`（node 把 `.py` 当 CommonJS 跑）——不依赖本机 python，也不碰任何
- * 真实记忆库。env 必须在动态 import `memory-api` / `agent.ts` 之前设好。
+ * 真挂 Hono + 真 HTTP（@hono/node-server 监听 127.0.0.1:0）+ 真 fixture MCP 子进程。
+ * env 必须在动态 import `memory-api.ts`（会拉 `agent.ts`）之前设好——记忆引擎是模块级单例。
  */
-const root = mkdtempSync(join(tmpdir(), "lifediary-bank-api-"));
-const bankRoot = join(root, "bank");
+
+const root = mkdtempSync(join(tmpdir(), "lifediary-memory-bank-api-"));
 process.env.AGENT_DB_PATH = join(root, "agent.sqlite");
 process.env.AGENT_APPROVALS_PATH = join(root, "approvals.json");
 process.env.MEMORY_DB_PATH = join(root, "memory.db");
@@ -26,257 +26,465 @@ process.env.AGENT_POLICY_PATH = join(root, "policy.json");
 process.env.PARTNERS_DB_PATH = join(root, "partners.sqlite");
 process.env.PARTNER_HOMES_ROOT = join(root, "partner-homes");
 process.env.ROUTINES_STATE_PATH = join(root, "routines.json");
-process.env.AUTONOMY_STATE_PATH = join(root, "autonomy-state.json");
 process.env.AGENT_FLAGS_PATH = join(root, "agent-flags.json");
+process.env.MEMORY_BANK_PATH = join(root, "memory-bank.json");
 process.env.LLM_PROVIDER = "faux";
 process.env.MEMORY_ENABLED = "true";
-process.env.MEMORY_BANK_PATH = join(root, "memory-bank.json");
-process.env.PERSONA_MEMORY_ASK = "";
 process.env.PERSONA_MEMORY_ENABLED = "true";
-process.env.PERSONA_WRITE_ENABLED = "false";
-process.env.PERSONA_PYTHON = process.execPath;
+process.env.PERSONA_MEMORY_INJECT = "true";
+process.env.PERSONA_WRITE_ENABLED = "true";
+process.env.MEMORY_EXTRACT = "rule";
 process.env.CHANCELLOR_ENABLED = "false";
 process.env.COMPANIONS_ENABLED = "false";
+delete process.env.MEMORY_BANK_MCP;
 
-mkdirSync(bankRoot, { recursive: true });
-
-writeFileSync(
-	join(bankRoot, "ask.py"),
-	`const fs = require("node:fs");
-const path = require("node:path");
-fs.appendFileSync(path.join(__dirname, "ask.log"), JSON.stringify(process.argv.slice(2)) + "\\n");
-if (process.argv.includes("--catalog-only")) {
-  console.log("测试库：2 条记录");
-  console.log("人物：姥姥");
-  process.exit(0);
-}
-console.log(JSON.stringify({
-  groups: {
-    memory_day: [{ id: "mem-1", date: "2024-10-06", title: "旧事", body: "假命中正文", why: "关键词命中" }],
-    fact: [{ id: "fact-1", date: "2024-10-07", title: "事实", body: "另一条", why: "用户亲口确认" }]
-  },
-  coverage: { gaps: ["2022-03"] },
-  unknown: "查不到 ≠ 没有这回事"
-}));
-`,
-	"utf8",
-);
-writeFileSync(
-	join(bankRoot, "repair.py"),
-	`const fs = require("node:fs");
-const path = require("node:path");
-fs.appendFileSync(path.join(__dirname, "repair.log"), JSON.stringify(process.argv.slice(2)) + "\\n");
-console.log("已记：ok");
-`,
-	"utf8",
-);
+const FIXTURE = join(import.meta.dirname, "..", "scripts", "fixtures", "memory-bank-fixture.mjs");
+const CONFIG = process.env.MEMORY_BANK_PATH;
+const LOG = join(root, "fixture.log");
+let seq = 0;
 
 const { Hono } = await import("hono");
+const { serve } = await import("@hono/node-server");
 const { mountMemoryApi } = await import("./memory-api.ts");
-const { resetMemoryBankCacheForTests } = await import("./memory-bank.ts");
+const { closeMemoryBankMcp, resetMemoryBankCacheForTests, stopBankCatalogTimer } = await import(
+	"./memory-bank.ts",
+);
 
-resetMemoryBankCacheForTests();
+let apiEnabled = true;
 const app = new Hono();
-mountMemoryApi(app, { enabled: true });
+mountMemoryApi(app, { enabled: () => apiEnabled });
+const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
+if (!server.listening) await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+const PORT = (server.address() as AddressInfo).port;
 
-async function json(path: string, init?: RequestInit): Promise<{ status: number; body: any }> {
-	const response = await app.request(path, init);
-	return { status: response.status, body: await response.json() };
-}
-
-function putBody(path: string, body: unknown): Promise<{ status: number; body: any }> {
-	return json(path, {
-		method: "PUT",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify(body),
-	});
-}
-
-function postBody(path: string, body: unknown): Promise<{ status: number; body: any }> {
-	return json(path, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify(body),
-	});
-}
-
-test("GET /bank：没配置 = builtin / external null，工具面 recall+remember，timeouts 默认", async () => {
-	const result = await json("/api/v1/agent/memory/bank");
-	assert.equal(result.status, 200);
-	assert.equal(result.body.ok, true);
-	assert.equal(result.body.enabled, true);
-	assert.equal(result.body.active, "builtin");
-	assert.equal(result.body.external, null);
-	assert.deepEqual(result.body.tools, ["recall", "remember"]);
-	assert.deepEqual(result.body.timeouts, { lightMs: 8000, askMs: 15000 }, "两档超时默认 8s / 15s");
-});
-
-test("POST /bank/probe：识别 ask/repair + 跑 catalog-only，不落盘", async () => {
-	const result = await postBody("/api/v1/agent/memory/bank/probe", { root: bankRoot });
-	assert.equal(result.status, 200);
-	assert.equal(result.body.ok, true);
-	assert.equal(result.body.status, "ok");
-	assert.equal(result.body.ask, "ask.py");
-	assert.equal(result.body.repair, "repair.py");
-	assert.ok(result.body.catalog.lines.some((line: string) => line.includes("测试库")));
-	const state = await json("/api/v1/agent/memory/bank");
-	assert.equal(state.body.external, null, "probe 不落盘");
-});
-
-test("PUT /bank/external：探测通过才保存，保存不自动切换；vector 落盘", async () => {
-	const result = await putBody("/api/v1/agent/memory/bank/external", {
-		root: bankRoot,
-		name: "我的库",
-		vector: true,
-	});
-	assert.equal(result.status, 200);
-	assert.equal(result.body.ok, true);
-	assert.equal(result.body.external.name, "我的库");
-	assert.equal(result.body.external.root, bankRoot);
-	assert.equal(result.body.external.vector, true, "vector 随接入一起保存");
-	assert.equal(result.body.bank.active, "builtin", "保存后 active 仍为 builtin");
-
-	const state = await json("/api/v1/agent/memory/bank");
-	assert.equal(state.body.external.status, "ok");
-	assert.equal(state.body.external.vector, true, "GET /bank 带出 vector");
-	assert.equal(state.body.external.capabilities.read, true);
-	assert.equal(state.body.external.capabilities.catalog, true);
-	assert.equal(state.body.external.capabilities.write, false, "PERSONA_WRITE_ENABLED 默认关");
-});
-
-test("PUT /bank/external：vector 只认布尔；非法值 400 且不落盘", async () => {
-	const before = await json("/api/v1/agent/memory/bank");
-	const result = await putBody("/api/v1/agent/memory/bank/external", {
-		root: bankRoot,
-		vector: "yes",
-	});
-	assert.equal(result.status, 400);
-	assert.equal(result.body.error, "bad_request");
-	assert.equal(result.body.message, "vector 只能是 true 或 false");
-	const after = await json("/api/v1/agent/memory/bank");
-	assert.equal(after.body.external.vector, before.body.external.vector, "非法 vector 不改配置");
-});
-
-test("PUT /bank：timeouts 局部更新与 GET 回环（缺省字段不动）", async () => {
-	const setLight = await putBody("/api/v1/agent/memory/bank", { timeouts: { lightMs: 12000 } });
-	assert.equal(setLight.status, 200);
-	assert.deepEqual(setLight.body.timeouts, { lightMs: 12000, askMs: 15000 }, "只改 lightMs");
-	assert.equal(setLight.body.active, "builtin", "只改 timeouts 不动 active");
-
-	const state = await json("/api/v1/agent/memory/bank");
-	assert.deepEqual(state.body.timeouts, { lightMs: 12000, askMs: 15000 }, "GET 回读到新值");
-
-	const clamped = await putBody("/api/v1/agent/memory/bank", {
-		timeouts: { lightMs: 1, askMs: 999999 },
-	});
-	assert.equal(clamped.status, 200);
-	assert.deepEqual(clamped.body.timeouts, { lightMs: 500, askMs: 120000 }, "服务端 clamp 到边界");
-
-	const invalid = await putBody("/api/v1/agent/memory/bank", { timeouts: { lightMs: "8" } });
-	assert.equal(invalid.status, 400);
-	assert.equal(invalid.body.error, "bad_request");
-	assert.deepEqual(
-		(await json("/api/v1/agent/memory/bank")).body.timeouts,
-		{ lightMs: 500, askMs: 120000 },
-		"非法请求不改配置",
-	);
-
-	const empty = await putBody("/api/v1/agent/memory/bank", {});
-	assert.equal(empty.status, 400, "active / timeouts 都不给 = 400");
-
-	const both = await putBody("/api/v1/agent/memory/bank", {
-		active: "builtin",
-		timeouts: { lightMs: 9000, askMs: 14000 },
-	});
-	assert.equal(both.status, 200);
-	assert.equal(both.body.active, "builtin");
-	assert.deepEqual(both.body.timeouts, { lightMs: 9000, askMs: 14000 });
-	assert.deepEqual(
-		(await json("/api/v1/agent/memory/bank")).body.timeouts,
-		{ lightMs: 9000, askMs: 14000 },
-		"一次请求同时更新两者");
-});
-
-test("PUT /bank：切到 external；GET /bank/catalog 与 POST /bank/search 走外接库", async () => {
-	const switched = await putBody("/api/v1/agent/memory/bank", { active: "external" });
-	assert.equal(switched.status, 200);
-	assert.equal(switched.body.active, "external");
-
-	const catalog = await json("/api/v1/agent/memory/bank/catalog");
-	assert.equal(catalog.status, 200);
-	assert.equal(catalog.body.ok, true);
-	assert.ok(catalog.body.lines.some((line: string) => line.includes("姥姥")));
-
-	const search = await postBody("/api/v1/agent/memory/bank/search", { query: "旧事", limit: 5 });
-	assert.equal(search.status, 200);
-	assert.equal(search.body.ok, true);
-	assert.equal(search.body.count, 2);
-	assert.deepEqual(
-		search.body.hits.map((hit: { group: string; id: string }) => [hit.group, hit.id]),
-		[
-			["memory_day", "mem-1"],
-			["fact", "fact-1"],
-		],
-		"按组序扁平化",
-	);
-	assert.equal(search.body.hits[0].text, "假命中正文", "body 映射成 text");
-	assert.deepEqual(search.body.coverage.gaps, ["2022-03"]);
-	assert.equal(search.body.unknown, "查不到 ≠ 没有这回事");
-});
-
-test("切回 builtin：catalog / search 返回 400 bank_builtin", async () => {
-	const switched = await putBody("/api/v1/agent/memory/bank", { active: "builtin" });
-	assert.equal(switched.status, 200);
-	assert.equal(switched.body.active, "builtin");
-	assert.equal((await json("/api/v1/agent/memory/bank/catalog")).status, 400);
-	assert.equal(
-		(await postBody("/api/v1/agent/memory/bank/search", { query: "旧事" })).status,
-		400,
-	);
-});
-
-test("DELETE /bank/external：若当前是 external 先切回 builtin", async () => {
-	assert.equal((await putBody("/api/v1/agent/memory/bank", { active: "external" })).status, 200);
-	const deleted = await json("/api/v1/agent/memory/bank/external", { method: "DELETE" });
-	assert.equal(deleted.status, 200);
-	assert.equal(deleted.body.ok, true);
-	assert.equal(deleted.body.active, "builtin");
-	const state = await json("/api/v1/agent/memory/bank");
-	assert.equal(state.body.external, null);
-	assert.equal(state.body.active, "builtin");
-	assert.equal(
-		(await json("/api/v1/agent/memory/bank/external", { method: "DELETE" })).status,
-		404,
-		"再删 = 404",
-	);
-});
-
-test("MEMORY_BANK=false 已退役：/bank 端点不再 404，工具面仍恒为 recall+remember", async () => {
-	process.env.MEMORY_BANK = "false";
+after(async () => {
+	stopBankCatalogTimer();
+	await new Promise<void>((resolve) => server.close(() => resolve()));
+	// agent.ts 启动时可能排了一次目录预取（void 异步）：等它落地再收连接，
+	// 否则进程会被遗留的 fixture 子进程挂住（package.json 的 test 带 force-exit，这里也尽量自然退出）。
+	for (let attempt = 0; attempt < 5; attempt += 1) {
+		resetMemoryBankCacheForTests();
+		closeMemoryBankMcp();
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	}
 	try {
-		const state = await json("/api/v1/agent/memory/bank");
-		assert.equal(state.status, 200, "旧总闸 env 不再影响槽位端点");
-		assert.deepEqual(state.body.tools, ["recall", "remember"]);
-		// 旧页脚端点保留（MEMORY_EXTERNAL 仍生效）：没有外接槽位 = configured false。
-		const legacy = await json("/api/v1/agent/memory/external");
-		assert.equal(legacy.status, 200);
-		assert.equal(legacy.body.configured, false);
-		assert.equal(legacy.body.ready, false);
-	} finally {
-		delete process.env.MEMORY_BANK;
+		rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+	} catch {
+		/* Windows 上 SQLite 句柄可能还握着临时目录，交给系统清理 */
 	}
 });
 
-test("记忆未启用（MEMORY_ENABLED=false）：/bank 仍整组 404", async () => {
-	const offApp = new Hono();
-	mountMemoryApi(offApp, { enabled: false });
-	for (const [method, path] of [
-		["GET", "/api/v1/agent/memory/bank"],
-		["PUT", "/api/v1/agent/memory/bank"],
-		["POST", "/api/v1/agent/memory/bank/probe"],
-		["GET", "/api/v1/agent/memory/bank/catalog"],
-	] as const) {
-		const response = await offApp.request(path, { method });
-		assert.equal(response.status, 404, `${method} ${path} 应 404`);
+afterEach(() => {
+	apiEnabled = true;
+	delete process.env.MEMORY_BANK_MCP;
+	resetMemoryBankCacheForTests();
+});
+
+interface JsonResult {
+	status: number;
+	body: any;
+}
+
+async function api(path: string, init?: RequestInit): Promise<JsonResult> {
+	const response = await fetch(`http://127.0.0.1:${PORT}${path}`, init);
+	const text = await response.text();
+	let body: any = null;
+	try {
+		body = text ? JSON.parse(text) : null;
+	} catch {
+		body = text;
+	}
+	return { status: response.status, body };
+}
+
+function jsonInit(method: string, body: unknown): RequestInit {
+	return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+}
+
+interface FixtureServerOptions {
+	log?: string;
+	mode?: "normal" | "iserror" | "recall-error" | "no-tools" | "catalog-only" | "timeout";
+	env?: Record<string, string>;
+	command?: string;
+}
+
+function fixtureServer(options: FixtureServerOptions = {}): Record<string, unknown> {
+	seq += 1;
+	const env: Record<string, string> = { ...(options.env ?? {}) };
+	if (options.log !== undefined) env.MEMORY_BANK_FIXTURE_LOG = options.log;
+	if (options.mode !== undefined) env.MEMORY_BANK_FIXTURE_MODE = options.mode;
+	return {
+		id: "memory_lab",
+		name: `memory-lab-${seq}`,
+		transport: "stdio",
+		command: options.command ?? process.execPath,
+		args: options.command ? [] : [FIXTURE],
+		env,
+		headers: {},
+	};
+}
+
+function clearConfig(): void {
+	rmSync(CONFIG, { force: true });
+	resetMemoryBankCacheForTests();
+}
+
+function writeLegacyConfig(): void {
+	writeFileSync(
+		CONFIG,
+		`${JSON.stringify({
+			v: 1,
+			active: "external",
+			external: { id: "bank_old", name: "旧库", root: root, ask: "ask.py", repair: "repair.py" },
+			timeouts: { lightMs: 8000, askMs: 15000 },
+		})}\n`,
+		"utf8",
+	);
+	resetMemoryBankCacheForTests();
+}
+
+function readConfigFile(): any {
+	return JSON.parse(readFileSync(CONFIG, "utf8"));
+}
+
+interface LogRow {
+	pid: number;
+	type: string;
+	name?: string;
+	args?: Record<string, unknown>;
+}
+
+function toolCalls(name: string): LogRow[] {
+	if (!existsSync(LOG)) return [];
+	return readFileSync(LOG, "utf8")
+		.split(/\r?\n/)
+		.filter(Boolean)
+		.map((line) => JSON.parse(line) as LogRow)
+		.filter((row) => row.type === "tool" && row.name === name);
+}
+
+test("GET /bank：空态；接入 v2 后 external 视图掩码、capabilities、工具面恒为 recall/remember", async () => {
+	clearConfig();
+	const empty = await api("/api/v1/agent/memory/bank");
+	assert.equal(empty.status, 200);
+	assert.equal(empty.body.active, "builtin");
+	assert.equal(empty.body.external, null);
+	assert.deepEqual(empty.body.tools, ["recall", "remember"]);
+	assert.equal(empty.body.legacy, false);
+
+	const saved = await api(
+		"/api/v1/agent/memory/bank/external",
+		jsonInit("PUT", {
+			server: fixtureServer({ log: LOG, env: { FIXTURE_TOKEN: "super-secret" } }),
+			name: "探针库",
+			vector: true,
+		}),
+	);
+	assert.equal(saved.status, 200, JSON.stringify(saved.body));
+	assert.equal(saved.body.ok, true);
+	assert.equal(saved.body.external.name, "探针库");
+	assert.equal(saved.body.external.vector, true);
+	assert.equal(saved.body.bank.active, "builtin", "接入不自动切换");
+
+	const state = await api("/api/v1/agent/memory/bank");
+	assert.equal(state.status, 200);
+	assert.equal(state.body.external.env.FIXTURE_TOKEN, "***");
+	assert.ok(state.body.external.envKeys.includes("FIXTURE_TOKEN"));
+	assert.equal(state.body.external.status, "ok");
+	assert.equal(state.body.external.capabilities.read, true);
+	assert.equal(state.body.external.capabilities.write, true);
+	assert.ok(!JSON.stringify(state.body).includes("super-secret"), "任何投影都不得回 env 值");
+});
+
+test("GET /bank：读到 v1（root/ask/repair）→ legacy=true、external=null、active=builtin", async () => {
+	clearConfig();
+	writeLegacyConfig();
+	const state = await api("/api/v1/agent/memory/bank");
+	assert.equal(state.status, 200);
+	assert.equal(state.body.legacy, true);
+	assert.equal(state.body.external, null);
+	assert.equal(state.body.active, "builtin");
+});
+
+test("POST /bank/probe：成功 / 失败 / 非法 / missing-env，且不落盘", async () => {
+	clearConfig();
+	const ok = await api(
+		"/api/v1/agent/memory/bank/probe",
+		jsonInit("POST", { server: fixtureServer({ log: LOG }) }),
+	);
+	assert.equal(ok.status, 200, JSON.stringify(ok.body));
+	assert.equal(ok.body.ok, true);
+	assert.equal(ok.body.status, "ok");
+	assert.deepEqual(ok.body.tools.sort(), ["catalog", "get", "graph", "recall", "remember"]);
+	assert.ok(ok.body.catalog.lines.some((line: string) => line.includes("events: 3")));
+	assert.equal(existsSync(CONFIG), false, "probe 不落盘");
+
+	const failed = await api(
+		"/api/v1/agent/memory/bank/probe",
+		jsonInit("POST", { server: fixtureServer({ command: "lifediary-definitely-missing-binary-xyz" }) }),
+	);
+	assert.equal(failed.status, 200);
+	assert.equal(failed.body.ok, false);
+	assert.equal(failed.body.status, "failed");
+
+	const invalid = await api(
+		"/api/v1/agent/memory/bank/probe",
+		jsonInit("POST", { server: { id: "bad id", transport: "socket", command: "" } }),
+	);
+	assert.equal(invalid.status, 200);
+	assert.equal(invalid.body.ok, false);
+	assert.equal(invalid.body.status, "invalid");
+
+	const missing = await api(
+		"/api/v1/agent/memory/bank/probe",
+		jsonInit("POST", {
+			server: fixtureServer({ env: { NEEDS_THIS: "${LIFEDIARY_TEST_ENV_NOT_SET_XYZ}" } }),
+		}),
+	);
+	assert.equal(missing.status, 200);
+	assert.equal(missing.body.ok, false);
+	assert.equal(missing.body.status, "missing_env");
+
+	const badBody = await api("/api/v1/agent/memory/bank/probe", jsonInit("POST", {}));
+	assert.equal(badBody.status, 400);
+	assert.equal(badBody.body.error, "bad_request");
+});
+
+test("PUT /bank/external：探测通过才保存、不自动切换、vector 落盘、*** 保留旧值", async () => {
+	clearConfig();
+	const rejected = await api(
+		"/api/v1/agent/memory/bank/external",
+		jsonInit("PUT", { server: fixtureServer({ command: "lifediary-definitely-missing-binary-xyz" }) }),
+	);
+	assert.equal(rejected.status, 400);
+	assert.equal(rejected.body.error, "probe_failed");
+	assert.equal(existsSync(CONFIG), false, "探测失败不保存");
+
+	const first = await api(
+		"/api/v1/agent/memory/bank/external",
+		jsonInit("PUT", {
+			server: fixtureServer({ log: LOG, env: { FIXTURE_TOKEN: "real-secret" } }),
+			name: "探针库",
+			vector: true,
+		}),
+	);
+	assert.equal(first.status, 200, JSON.stringify(first.body));
+	assert.equal(first.body.external.vector, true);
+	assert.equal(first.body.bank.active, "builtin", "保存不自动切换");
+	let raw = readConfigFile();
+	assert.equal(raw.external.vector, true);
+	assert.equal(raw.external.env.FIXTURE_TOKEN, "real-secret");
+	assert.equal(raw.active, "builtin");
+
+	// 页面回传的是掩码：*** 必须保留旧值，不能把字面量写进配置。
+	const second = await api(
+		"/api/v1/agent/memory/bank/external",
+		jsonInit("PUT", {
+			server: fixtureServer({ log: LOG, env: { FIXTURE_TOKEN: "***" } }),
+			name: "探针库",
+		}),
+	);
+	assert.equal(second.status, 200, JSON.stringify(second.body));
+	raw = readConfigFile();
+	assert.equal(raw.external.env.FIXTURE_TOKEN, "real-secret", "*** 保留旧值");
+	assert.equal(second.body.bank.active, "builtin");
+
+	const badVector = await api(
+		"/api/v1/agent/memory/bank/external",
+		jsonInit("PUT", { server: fixtureServer(), vector: "yes" }),
+	);
+	assert.equal(badVector.status, 400);
+	assert.equal(badVector.body.error, "bad_request");
+});
+
+test("PUT /bank：active 切换、timeouts 局部更新与 clamp、参数校验", async () => {
+	clearConfig();
+	const noExternal = await api(
+		"/api/v1/agent/memory/bank",
+		jsonInit("PUT", { active: "external" }),
+	);
+	assert.equal(noExternal.status, 400);
+	assert.equal(noExternal.body.error, "no_external_bank");
+
+	await api(
+		"/api/v1/agent/memory/bank/external",
+		jsonInit("PUT", { server: fixtureServer({ log: LOG }), vector: false }),
+	);
+	const switched = await api("/api/v1/agent/memory/bank", jsonInit("PUT", { active: "external" }));
+	assert.equal(switched.status, 200, JSON.stringify(switched.body));
+	assert.equal(switched.body.active, "external");
+
+	const patched = await api(
+		"/api/v1/agent/memory/bank",
+		jsonInit("PUT", { timeouts: { lightMs: 1234 } }),
+	);
+	assert.equal(patched.status, 200);
+	assert.deepEqual(patched.body.timeouts, { lightMs: 1234, askMs: 15000 }, "只改给了的字段");
+
+	const clamped = await api(
+		"/api/v1/agent/memory/bank",
+		jsonInit("PUT", { timeouts: { lightMs: 100, askMs: 500 } }),
+	);
+	assert.equal(clamped.status, 200);
+	assert.deepEqual(clamped.body.timeouts, { lightMs: 500, askMs: 1000 }, "越界收进边界");
+
+	const empty = await api("/api/v1/agent/memory/bank", jsonInit("PUT", {}));
+	assert.equal(empty.status, 400);
+	assert.equal(empty.body.error, "bad_request");
+
+	const badActive = await api("/api/v1/agent/memory/bank", jsonInit("PUT", { active: "remote" }));
+	assert.equal(badActive.status, 400);
+	assert.equal(badActive.body.error, "bad_active");
+
+	const badTimeout = await api(
+		"/api/v1/agent/memory/bank",
+		jsonInit("PUT", { timeouts: { askMs: "15000" } }),
+	);
+	assert.equal(badTimeout.status, 400);
+	assert.equal(badTimeout.body.error, "bad_request");
+});
+
+test("capabilities / catalog / search：真走 MCP recall（vector=true → hybrid），builtin 时 400", async () => {
+	clearConfig();
+	await api(
+		"/api/v1/agent/memory/bank/external",
+		jsonInit("PUT", { server: fixtureServer({ log: LOG }), vector: true }),
+	);
+	await api("/api/v1/agent/memory/bank", jsonInit("PUT", { active: "external" }));
+
+	const catalog = await api("/api/v1/agent/memory/bank/catalog");
+	assert.equal(catalog.status, 200, JSON.stringify(catalog.body));
+	assert.ok(catalog.body.lines.some((line: string) => line.includes("fixture 记忆库边界")));
+
+	const search = await api(
+		"/api/v1/agent/memory/bank/search",
+		jsonInit("POST", { query: "旧事", limit: 5 }),
+	);
+	assert.equal(search.status, 200, JSON.stringify(search.body));
+	assert.equal(search.body.count, 1);
+	assert.equal(search.body.hits[0].id, "ev-1");
+	assert.equal(search.body.hits[0].group, "event");
+	assert.match(search.body.hits[0].text, /fixture 命中正文：旧事/);
+	let [call] = toolCalls("recall");
+	assert.equal(call.args?.mode, "hybrid", "vector=true → hybrid");
+	assert.equal(call.args?.scope, "all");
+
+	const state = await api("/api/v1/agent/memory/bank");
+	assert.equal(state.body.external.status, "ok");
+	assert.equal(state.body.external.capabilities.read, true);
+	assert.equal(state.body.external.capabilities.write, true);
+	assert.ok(state.body.external.tools.includes("recall"), "连接后缓存工具名");
+	assert.ok(state.body.external.tools.includes("remember"));
+
+	const clampedLimit = await api(
+		"/api/v1/agent/memory/bank/search",
+		jsonInit("POST", { query: "旧事", limit: 99 }),
+	);
+	assert.equal(clampedLimit.status, 200);
+	[call] = toolCalls("recall").slice(-1);
+	assert.equal(call.args?.limit, 20, "端点 limit 收进 1..20");
+
+	const noQuery = await api("/api/v1/agent/memory/bank/search", jsonInit("POST", {}));
+	assert.equal(noQuery.status, 400);
+	assert.equal(noQuery.body.error, "bad_request");
+
+	await api("/api/v1/agent/memory/bank", jsonInit("PUT", { active: "builtin" }));
+	const builtinCatalog = await api("/api/v1/agent/memory/bank/catalog");
+	assert.equal(builtinCatalog.status, 400);
+	assert.equal(builtinCatalog.body.error, "bank_builtin");
+	const builtinSearch = await api(
+		"/api/v1/agent/memory/bank/search",
+		jsonInit("POST", { query: "旧事" }),
+	);
+	assert.equal(builtinSearch.status, 400);
+	assert.equal(builtinSearch.body.error, "bank_builtin");
+});
+
+test("search：MCP isError → 502 memory_unavailable（不回落内置库）", async () => {
+	clearConfig();
+	await api(
+		"/api/v1/agent/memory/bank/external",
+		jsonInit("PUT", { server: fixtureServer({ log: LOG, mode: "recall-error" }) }),
+	);
+	await api("/api/v1/agent/memory/bank", jsonInit("PUT", { active: "external" }));
+	const search = await api(
+		"/api/v1/agent/memory/bank/search",
+		jsonInit("POST", { query: "旧事" }),
+	);
+	assert.equal(search.status, 502);
+	assert.equal(search.body.error, "memory_unavailable");
+	assert.match(search.body.message, /暂时查不了/);
+});
+
+test("DELETE /bank/external：在用先切 builtin；没有配置 → 404", async () => {
+	clearConfig();
+	await api(
+		"/api/v1/agent/memory/bank/external",
+		jsonInit("PUT", { server: fixtureServer({ log: LOG }) }),
+	);
+	await api("/api/v1/agent/memory/bank", jsonInit("PUT", { active: "external" }));
+
+	const deleted = await api("/api/v1/agent/memory/bank/external", { method: "DELETE" });
+	assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+	assert.equal(deleted.body.ok, true);
+	assert.equal(deleted.body.deleted, "memory_lab");
+	assert.equal(deleted.body.active, "builtin", "在用库删除前先切 builtin");
+
+	const state = await api("/api/v1/agent/memory/bank");
+	assert.equal(state.body.external, null);
+	assert.equal(state.body.active, "builtin");
+
+	const again = await api("/api/v1/agent/memory/bank/external", { method: "DELETE" });
+	assert.equal(again.status, 404);
+	assert.equal(again.body.error, "not_found");
+});
+
+test("MEMORY_BANK_MCP=false：GET 回 builtin、search/catalog 400、切 external 被拒", async () => {
+	clearConfig();
+	await api(
+		"/api/v1/agent/memory/bank/external",
+		jsonInit("PUT", { server: fixtureServer({ log: LOG }) }),
+	);
+	await api("/api/v1/agent/memory/bank", jsonInit("PUT", { active: "external" }));
+	process.env.MEMORY_BANK_MCP = "false";
+
+	const state = await api("/api/v1/agent/memory/bank");
+	assert.equal(state.body.active, "builtin", "回滚开关强制 builtin");
+	assert.equal(state.body.external.status, "disabled");
+
+	const search = await api(
+		"/api/v1/agent/memory/bank/search",
+		jsonInit("POST", { query: "旧事" }),
+	);
+	assert.equal(search.status, 400);
+	assert.equal(search.body.error, "bank_builtin");
+
+	const catalog = await api("/api/v1/agent/memory/bank/catalog");
+	assert.equal(catalog.status, 400);
+
+	const switchBack = await api(
+		"/api/v1/agent/memory/bank",
+		jsonInit("PUT", { active: "external" }),
+	);
+	assert.equal(switchBack.status, 400);
+	assert.equal(switchBack.body.error, "bank_mcp_disabled");
+});
+
+test("MEMORY_ENABLED=false：记忆库这组端点整组 404", async () => {
+	clearConfig();
+	apiEnabled = false;
+	const requests: Array<[string, RequestInit?]> = [
+		["/api/v1/agent/memory/bank"],
+		["/api/v1/agent/memory/bank", jsonInit("PUT", { active: "builtin" })],
+		["/api/v1/agent/memory/bank/probe", jsonInit("POST", { server: fixtureServer() })],
+		["/api/v1/agent/memory/bank/external", jsonInit("PUT", { server: fixtureServer() })],
+		["/api/v1/agent/memory/bank/external", { method: "DELETE" }],
+		["/api/v1/agent/memory/bank/catalog"],
+		["/api/v1/agent/memory/bank/search", jsonInit("POST", { query: "旧事" })],
+	];
+	for (const [path, init] of requests) {
+		const response = await api(path, init);
+		assert.equal(response.status, 404, `${path} 应 404`);
+		assert.equal(response.body.error, "memory_disabled");
 	}
 });

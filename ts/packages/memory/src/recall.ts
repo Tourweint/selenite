@@ -16,8 +16,39 @@ import type { MemoryStore } from "./store.ts";
  */
 
 export interface Retriever {
-	recall(query: RecallQuery, store: MemoryStore, now?: Date): RecallHit[];
+	recall(
+		query: RecallQuery,
+		store: MemoryStore,
+		now?: Date,
+		boostScopes?: string[],
+	): RecallHit[];
 }
+
+/**
+ * 召回打分档（2026-12-05 W4，方案 `docs/设计方案/2026-12-05-记忆召回打分权重.md`）：
+ *
+ *   - `v2`（缺省）：importance*0.30 + recency*0.15 + keyword*0.50 + timesRecalled*0.05
+ *   - `legacy`：importance*0.45 + recency*0.30 + keyword*0.20 + timesRecalled*0.05（回滚位）
+ *
+ * 为什么调比例：真实库上 project 记忆 importance 普遍 0.5、global 有一簇 9–10，
+ * 旧比例里 importance + recency 合计 0.75，字面命中满分也只值 0.2——目标记录进了候选池
+ * 也排不进前 5。env 由装配层读一次（`MEMORY_SCORE_PROFILE`），memory 包不碰环境变量。
+ */
+export type ScoreProfile = "v2" | "legacy";
+
+const SCORE_WEIGHTS: Record<
+	ScoreProfile,
+	{ importance: number; recency: number; keyword: number; timesRecalled: number }
+> = {
+	v2: { importance: 0.3, recency: 0.15, keyword: 0.5, timesRecalled: 0.05 },
+	legacy: { importance: 0.45, recency: 0.3, keyword: 0.2, timesRecalled: 0.05 },
+};
+
+/**
+ * scope boost（2026-12-05 W4）：只对调用方点名的 scope（会话绑定的项目）生效。
+ * 乘在 kindBoost 之后——全是乘法，顺序不影响数值，但写成"先 kind 再 scope"便于和实验口径对齐。
+ */
+export const SCOPE_BOOST = 1.2;
 
 const DAY_MS = 86_400_000;
 
@@ -40,18 +71,28 @@ export interface WeightedRetrieverOptions {
 	 * 不传 / `0` = 不衰减（旧行为）。锚点 = `lastRecallAt ?? createdAt`。
 	 */
 	decayDaily?: number;
+	/** 打分档（2026-12-05 W4）：不传 = `v2`；`legacy` = 回滚到旧权重。 */
+	scoreProfile?: ScoreProfile;
 }
 
 export class WeightedRetriever implements Retriever {
 	private readonly candidateFloor: number;
 	private readonly decayDaily: number;
+	private readonly weights: (typeof SCORE_WEIGHTS)[ScoreProfile];
 
 	constructor(options: WeightedRetrieverOptions = {}) {
 		this.candidateFloor = options.candidateFloor ?? DEFAULT_CANDIDATE_FLOOR;
 		this.decayDaily = options.decayDaily ?? 0;
+		// 非法 / 未知档一律回落 v2：坏 env 不该把打分卡死或退回旧口径。
+		this.weights = SCORE_WEIGHTS[options.scoreProfile === "legacy" ? "legacy" : "v2"];
 	}
 
-	recall(query: RecallQuery, store: MemoryStore, now: Date = new Date()): RecallHit[] {
+	recall(
+		query: RecallQuery,
+		store: MemoryStore,
+		now: Date = new Date(),
+		boostScopes: string[] = [],
+	): RecallHit[] {
 		const limit = query.limit ?? 8;
 		// 多取一些再排序，避免 SQL 的 LIMIT 提前把高分项切掉
 		const windowLimit = Math.max(limit * 5, this.candidateFloor);
@@ -73,9 +114,16 @@ export class WeightedRetriever implements Retriever {
 		// 候选集 = 文本命中 ∪ 最近窗口（2026-11-04 验收修订）：FTS 捞回相关的老条目，
 		// 窗口保住"最近的上下文"，两者都要——只用文本命中时，命中 1 条候选池就从 200 缩到 1。
 		// 文本命中覆盖 gated scopes：能被文本捞回的本来就是"聊到了"。
+		// 2026-12-05：文本这一路显式要求 `order:"relevance"`（按 bm25 取前 windowLimit 条，
+		// 不再被 created_at DESC 窗口截断）；两路各取 windowLimit，合并去重后交给现有打分。
 		const byId = new Map<string, MemoryRecord>();
 		if (text) {
-			for (const record of store.search({ ...baseSearch, scopes: allScopes, text }))
+			for (const record of store.search({
+				...baseSearch,
+				scopes: allScopes,
+				text,
+				order: "relevance",
+			}))
 				byId.set(record.id, record);
 		}
 		for (const record of store.search(baseSearch)) byId.set(record.id, record);
@@ -104,6 +152,7 @@ export class WeightedRetriever implements Retriever {
 		});
 
 		const hits: RecallHit[] = [];
+		const boostedScopes = new Set(boostScopes);
 
 		for (const record of candidates) {
 			if (record.validUntil && record.validUntil < now.toISOString()) continue;
@@ -132,9 +181,17 @@ export class WeightedRetriever implements Retriever {
 			// experience 与 fact 同组、权重略高（×1.08，2026-11-10 批 17 §一.3）：
 			// 可复用的做法比一次性事实更值得先被想起。
 			const kindBoost = record.kind === "experience" ? 1.08 : 1;
+			// 2026-12-05 W4：权重档由装配层读 env 后传入（v2 缺省 / legacy 回滚）。
+			// scope boost 乘在 kindBoost 之后，只认调用方点名的 scope（会话绑定项目）；
+			// global / session / 其余挂载项目不传就不加成。
+			const scopeBoost = boostedScopes.has(record.scope) ? SCOPE_BOOST : 1;
 			const score =
-				(importance * 0.45 + recency * 0.3 + keyword * 0.2 + timesRecalled * 0.05) *
-				kindBoost;
+				(importance * this.weights.importance +
+					recency * this.weights.recency +
+					keyword * this.weights.keyword +
+					timesRecalled * this.weights.timesRecalled) *
+				kindBoost *
+				scopeBoost;
 
 			hits.push({ record, score });
 		}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GroupRouteError, parseMentionedIds, resolveGroupSpeakers } from "./group-routing.ts";
+import { GroupRouteError, parseMentionedIds, relayRecipients, resolveGroupSpeakers } from "./group-routing.ts";
 
 /** 群组发言路由纯函数（2026-11-06 群组方案 §2.3）。全部用例不碰磁盘不碰网络。 */
 
@@ -128,4 +128,44 @@ test("@所有人优先于点名：正文中两者都有时全员回", () => {
 		"p-mo",
 		"p-shuzhai",
 	]);
+});
+
+/** 成员接力（2026-12-04）：成员回复里的 @ 只决定"下一位是谁"，不改变本轮已定的发言人。 */
+
+const NO_COUNTS: ReadonlyMap<string, number> = new Map();
+
+test("接力：没 @ / 只有 @所有人 → 不接力", () => {
+	assert.deepEqual(relayRecipients("这版我来改", "p-shu", MEMBERS, NO_COUNTS), []);
+	assert.deepEqual(relayRecipients("@所有人 都看一下", "p-shu", MEMBERS, NO_COUNTS), []);
+	// 只有驼峰里的 @ 也不算点名
+	assert.deepEqual(relayRecipients("发到 a@阅读助手 了", "p-shu", MEMBERS, NO_COUNTS), []);
+});
+
+test("接力：忽略自己，按正文顺序去重", () => {
+	assert.deepEqual(relayRecipients("@阅读助手 我自己来", "p-shu", MEMBERS, NO_COUNTS), []);
+	assert.deepEqual(
+		relayRecipients("@记账助手 和 @阅读助手斋 还有 @记账助手", "p-shu", MEMBERS, NO_COUNTS),
+		["p-mo", "p-shuzhai"],
+	);
+	// 最长标签优先照旧
+	assert.deepEqual(relayRecipients("@阅读助手斋 接着", "p-mo", MEMBERS, NO_COUNTS), ["p-shuzhai"]);
+});
+
+test("接力：本回合已说满两次的人不再排（上限 = 2）", () => {
+	const counts = new Map<string, number>([
+		["p-mo", 2],
+		["p-shuzhai", 1],
+	]);
+	assert.deepEqual(relayRecipients("@记账助手 @阅读助手斋", "p-shu", MEMBERS, counts), ["p-shuzhai"]);
+});
+
+test("接力：重名歧义不炸整轮，当没点名", () => {
+	const dup = [
+		{ partnerId: "p-a", name: "小双", position: 0, domain: "math" },
+		{ partnerId: "p-b", name: "小双", position: 1, domain: "words" },
+	];
+	assert.doesNotThrow(() => relayRecipients("@小双 你接着", "p-x", dup, NO_COUNTS));
+	assert.deepEqual(relayRecipients("@小双 你接着", "p-x", dup, NO_COUNTS), []);
+	// 长标签仍能点名重名中的一个
+	assert.deepEqual(relayRecipients("@小双·words 你接着", "p-x", dup, NO_COUNTS), ["p-b"]);
 });

@@ -366,10 +366,11 @@
 }
 .mem-a-item + .mem-a-item { border-top: 1px solid var(--divider); }
 .mem-a-item-main { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; }
-.mem-a-item-text { font-size: 12.8px; line-height: 1.55; color: var(--text); overflow-wrap: anywhere; }
-.mem-a-item-why {
-  font-size: 11.5px; line-height: 1.5; color: var(--text-2);
-  overflow-wrap: anywhere;
+/* 列表里只露两行预览，长文不在行内展开；全文走条目上的「看全文」弹层 */
+.mem-a-item-text {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 12.8px; line-height: 1.55; color: var(--text); overflow-wrap: anywhere;
 }
 .mem-a-item-meta {
   margin-top: 1px; font-size: 10.8px; color: var(--text-3);
@@ -775,7 +776,7 @@
   font-size: 11.8px; line-height: 1.5; color: var(--text-2);
   overflow-wrap: anywhere;
 }
-.mem-bank-path { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); }
+.mem-bank-endpoint { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); }
 .mem-bank-meta {
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
   margin-top: 1px; font-size: 11.5px; color: var(--text-3);
@@ -949,9 +950,15 @@
 .mem-bank-hint {
   font-size: 11.5px; line-height: 1.4; color: var(--text-3); white-space: nowrap;
 }
-.mem-bank-path {
+.mem-bank-endpoint {
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: var(--mono); font-size: 11px; color: var(--text-3);
+}
+.mem-bank-legacy .mem-bank-hint { white-space: normal; line-height: 1.55; }
+.mem-bank-json {
+  width: 100%; box-sizing: border-box; height: auto; min-height: 168px;
+  padding: 9px 11px; resize: vertical; tab-size: 2;
+  font-family: var(--mono); font-size: 12px; line-height: 1.55;
 }
 .mem-bank-links {
   display: flex; align-items: center; gap: 10px; flex: none;

@@ -115,13 +115,11 @@ function baseEnv(root: string, port: number): Record<string, string> {
 		PARTNERS_DB_PATH: join(root, "partners.sqlite"),
 		PARTNER_HOMES_ROOT: join(root, "partner-homes"),
 		ROUTINES_STATE_PATH: join(root, "routines.json"),
-		AUTONOMY_STATE_PATH: join(root, "autonomy-state.json"),
 		PAIRING_STORE_PATH: join(root, "pairing.json"),
 		COMPANION_HOMES_PATH: join(root, "companion-homes.json"),
 		REMOTE_DELEGATIONS_PATH: join(root, "remote-delegations.json"),
 		CHANCELLOR_WORK_ROOT: join(root, "runs"),
 		// 关掉一切自动后台调度与外部连接：探针只验开关端点
-		AUTONOMY_ENABLED: "false",
 		MODEL_PROBE_LEVELS: "false",
 		DELEGATION_RECOVER_REPORT: "false",
 		CHANCELLOR_ENABLED: "false",

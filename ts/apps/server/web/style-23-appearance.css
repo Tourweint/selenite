@@ -7,8 +7,9 @@
  *
  * 壁纸铺在 .main 的 ::before 上（position:absolute + z-index:-1）：
  * .main 自己是一个 stacking context（position:relative + z-index:1），负层子元素
- * 画在它背景之上、正文之下——正好是"换掉那张纸、不动气泡和卡片"。
- * 不往 body / .app 上铺，是因为侧栏和标题栏该保持实色，界面才不糊成一层蒙版。
+ * 画在它背景之上、正文之下——侧栏和标题栏保持实色，壁纸只由主区裁切显示。
+ * 自定义照片按视口固定（background-attachment: fixed，2026-12-02）：侧栏开合只
+ * 改变裁切范围，图不跟着缩放；内置三档仍是随纸走的纹理。
  */
 
 /* ── 主题：四张缩略界面卡 ─────────────────────────────── */
@@ -180,6 +181,21 @@ html[data-wallpaper] .main::before {
   opacity: var(--wallpaper-alpha, .38);
   filter: blur(var(--wallpaper-blur, 0px));
   pointer-events: none;
+}
+
+/* 自定义照片按视口固定（2026-12-02）：背景定位区是窗口，主区只负责裁。
+   侧栏展开/收起（232 ↔ 72）只改变左边露出多少，图本身不缩放；设置页没有侧栏，
+   看到的是同一张图的全宽。内置三档不加——它们是纹理，跟着纸缩放看不出来，
+   也不该按视口铺。 */
+html[data-wallpaper="custom"] .main::before {
+  background-attachment: fixed;
+}
+
+/* 有壁纸时气泡要自己带一层底：默认 --chat-bubble 只有 5% 墨色，压在照片上
+   等于没遮，文字会和图的明暗打架。抬到 84% 纸色，气泡仍是半透明，但正文可读；
+   无壁纸时不动（仍是原来那层淡墨）。 */
+html[data-wallpaper] {
+  --chat-bubble: color-mix(in srgb, var(--surface) 84%, transparent);
 }
 
 /* 内置「宣纸纹」：用当前主题的墨色压出纤维 + 一层很淡的暗角，不挂外部图，
@@ -410,9 +426,9 @@ html[data-wallpaper="cloud"] .main::before {
 
 /* ── 壁纸裁剪弹层 ─────────────────────────────────────
    自定义图是"随手一张照片"，直接 cover 会切掉人头、切掉主体，用户也说不清"到底选中了哪块"。
-   这里给一个和主区同比例的取景框：拖动选位置、滑杆缩放，确定后只把框里那一块裁成新图 ——
-   存下来的图本身就是主区比例，铺上去是"正好铺满"，不会再有第二次裁切。
-   框的宽高由 JS 按窗口和主区比例算好写死，CSS 只管长相。 */
+   这里给一个和窗口同比例的取景框：拖动选位置、滑杆缩放，确定后只把框里那一块裁成新图 ——
+   存下来的图本身就是窗口比例，铺上去是"正好铺满"，不会再有第二次裁切。
+   框的宽高由 JS 按窗口比例算好写死，CSS 只管长相。 */
 .crop-overlay {
   position: fixed; inset: 0; z-index: 60;
   display: grid; place-items: center;

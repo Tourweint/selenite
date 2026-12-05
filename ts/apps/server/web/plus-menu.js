@@ -502,7 +502,6 @@ document.addEventListener("keydown", (event) => {
       if (!el.menuPop.hidden) closeMenu();
       else if (currentRoute() === "settings") go("chat");
       else if (currentRoute() === "search") go("chat");
-      else if (currentRoute() === "domains") go("chat");
       else if (currentRoute() === "tasks") {
         // 详情先退回看板，再按一次才回对话；跟设置页的返回逻辑一致
         if (currentTicketId()) go("tasks");

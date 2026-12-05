@@ -106,7 +106,7 @@ export const RELAY_HOP_TAG = "[relay hop=1]";
  * （durable 允许 `entry.kind`，只要不以 `pi.` 开头），作者进 `data`，模型看到的仍是
  * 一条 user message。
  *
- * 连带好处：编辑重发（`syncEditEntry` / `forkForEdit`）只认 `pi.user`，于是同事的话
+ * 连带好处：编辑重发（`syncEditEntry` / `truncateForEdit`）只认 `pi.user`，于是同事的话
  * 天然不可改——这正是"主人能看不能改"的落点。
  */
 export const RELAY_ENTRY_KIND = "relay.message";

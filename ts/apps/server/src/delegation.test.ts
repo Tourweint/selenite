@@ -99,17 +99,10 @@ test("立即返回任务单号，并把 domain 传给负责人", async () => {
 	await outcome;
 });
 
-test("执事直派：managers=false 传给 chancellor，且不注入身份", async () => {
-	// 2026-11-07 消息即引导与执事直派：执事在自己领域内派活时，
-	// 不再为该领域起一个分管宰相——请求带 managers:false，managerIdentity 不出现。
+test("domain 只作标签随票透传，不再带 managers / managerIdentity", async () => {
 	let seen: ChancellorRequest | undefined;
 	const { outcome } = startDelegation(
-		{
-			conversationId: 11,
-			domain: "frontend",
-			requirement: "把登录页的按钮对齐",
-			managers: false,
-		},
+		{ conversationId: 11, domain: "frontend", requirement: "把登录页的按钮对齐" },
 		{
 			run: (request, options) => {
 				seen = request;
@@ -117,39 +110,16 @@ test("执事直派：managers=false 传给 chancellor，且不注入身份", asy
 				return Promise.resolve(result({ ticketId: "T-9" }));
 			},
 			emit: () => undefined,
-			// 即使装配层给了身份缝，直派也不该去取（取不到就没有）
-			identityHitFor: () => ({ name: "不该被用", soul: "不该被用" }),
 			report: () => undefined,
 			autoReport: false,
 		},
 	);
 	await outcome;
 
-	assert.equal(seen?.managers, false, "直派必须显式关掉分管");
-	assert.equal(seen?.domain, "frontend", "domain 仍保留，任务中心看得出是哪个领域派的");
-	assert.equal(seen?.managerIdentity, undefined, "直派不注入身份（他就是该领域负责人）");
-});
-
-test("分管路径未回滚：不带 managers 时仍注入身份", async () => {
-	let seen: ChancellorRequest | undefined;
-	const { outcome } = startDelegation(
-		{ conversationId: 12, domain: "frontend", requirement: "改个文案" },
-		{
-			run: (request, options) => {
-				seen = request;
-				options.onEvent?.({ type: "ticket", ticketId: "T-10", message: "已受理" });
-				return Promise.resolve(result({ ticketId: "T-10" }));
-			},
-			emit: () => undefined,
-			identityHitFor: () => ({ name: "小明", soul: "你是小明" }),
-			report: () => undefined,
-			autoReport: false,
-		},
-	);
-	await outcome;
-
-	assert.equal(seen?.managers, undefined, "总管 / 主人会话不能被悄悄改成直派");
-	assert.equal(seen?.managerIdentity?.name, "小明");
+	assert.equal(seen?.domain, "frontend", "domain 随票落盘，任务中心看得出是哪个领域派的");
+	const raw = (seen ?? {}) as Record<string, unknown>;
+	assert.equal("managers" in raw, false, "分管已撤：请求不再带 managers");
+	assert.equal("managerIdentity" in raw, false, "不再注入领域负责人身份");
 });
 
 test("派活留言：受理落一条 out（带发送者），终态落一条 in", async () => {
@@ -261,7 +231,7 @@ test("续跑的单号对不上时改派新单", async () => {
 					// 续跑在派活前就被拒了：没有发任何带单号的事件。
 					return Promise.reject(new Error("这张单已经结束"));
 				}
-				options.onEvent?.({ type: "manager", ticketId: "T-new" });
+				options.onEvent?.({ type: "ticket", ticketId: "T-new", message: "已受理" });
 				return new Promise<TicketResult>(() => undefined);
 			},
 			emit: (_conversationId, event) => events.push(event),
@@ -276,7 +246,7 @@ test("续跑的单号对不上时改派新单", async () => {
 	assert.equal(requests[1]?.resumeTicketId, undefined);
 	assert.equal(requests[1]?.requirement, "验证码 1234");
 	assert.equal(requests[1]?.domain, "前端");
-	// 第二次派活发了带单号的 manager 事件；返回的也应当是这张新单，
+	// 第二次派活发了带单号的 ticket 事件；返回的也应当是这张新单，
 	// 这样调用方不会把它当成续跑成功。
 	assert.equal(ticketId, "T-new");
 	assert.equal(fellBack, true);

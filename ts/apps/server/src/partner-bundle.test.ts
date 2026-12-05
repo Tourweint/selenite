@@ -32,7 +32,6 @@ process.env.DELEGATIONS_DB_PATH = join(root, "delegations.sqlite");
 process.env.AGENT_SSE_SEQ_DB_PATH = join(root, "chat-events.sqlite");
 process.env.AGENT_POLICY_PATH = join(root, "policy.json");
 process.env.ROUTINES_STATE_PATH = join(root, "routines.json");
-process.env.AUTONOMY_STATE_PATH = join(root, "autonomy-state.json");
 process.env.AGENT_FLAGS_PATH = join(root, "flags.json");
 process.env.AGENT_SKILLS_STATE_PATH = join(root, "skill-state.json");
 

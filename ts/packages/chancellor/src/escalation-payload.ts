@@ -26,7 +26,7 @@ export type { WorkerEscalation };
 export const ESCALATION_URGENCIES = ["low", "normal", "high"] as const;
 export type WorkerEscalationUrgency = (typeof ESCALATION_URGENCIES)[number];
 
-/** worker→宿主 结构行的行首标记；worker 日志行都带 `[worker]` / `[manager]` 前缀，不冲突。 */
+/** worker→宿主 结构行的行首标记；worker 日志行都带 `[worker]` 前缀，不冲突。 */
 export const ESCALATION_LINE_PREFIX = "[escalate] ";
 
 /** 各字段长度上限（worker 工具描述与宿主解析同一口径；超限在工具层截断，不整条丢弃）。 */

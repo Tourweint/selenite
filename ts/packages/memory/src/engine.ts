@@ -10,7 +10,7 @@ import {
 } from "./consolidate.ts";
 import { RECALL_BOOST } from "./decay.ts";
 import { HeuristicExtractor, type ExtractMessage, type Extractor } from "./extract.ts";
-import { dedupeRecallHits, directlyRelevant, touchRecall, WeightedRetriever, type Retriever } from "./recall.ts";
+import { dedupeRecallHits, directlyRelevant, touchRecall, WeightedRetriever, type Retriever, type ScoreProfile } from "./recall.ts";
 import type { MemoryStore } from "./store.ts";
 import {
 	scopeKey,
@@ -53,6 +53,11 @@ export interface MemoryEngineOptions {
 	 * 打分用它算"这一刻的 importance"，召回命中时也用它把值衰减到此刻再强化。
 	 */
 	decayDaily?: number;
+	/**
+	 * 召回打分档（2026-12-05 W4）：不传 = `v2`（缺省）；`legacy` = 回滚到旧权重。
+	 * env `MEMORY_SCORE_PROFILE` 由装配层读一次后传入，这一层不碰环境变量。
+	 */
+	scoreProfile?: ScoreProfile;
 	now?: () => Date;
 }
 
@@ -101,6 +106,7 @@ export class MemoryEngine {
 			new WeightedRetriever({
 				candidateFloor: options.candidateFloor,
 				decayDaily: this.decayDaily,
+				...(options.scoreProfile === undefined ? {} : { scoreProfile: options.scoreProfile }),
 			});
 		this.now = options.now ?? (() => new Date());
 	}
@@ -230,14 +236,19 @@ export class MemoryEngine {
 		return { ...record, supersededBy: byId ?? id };
 	}
 
-	/** 每轮开头调用；命中即回写强化信息 */
-	recall(query: RecallQuery): RecallHit[] {
+	/**
+	 * 每轮开头调用；命中即回写强化信息。
+	 *
+	 * `boostScopes`（2026-12-05 W4）：只点"会话绑定的项目" scope，命中记录分数 ×1.2；
+	 * 不传 = 旧行为（`recall` 工具与其它调用方不走这条）。
+	 */
+	recall(query: RecallQuery, boostScopes?: string[]): RecallHit[] {
 		const at = this.now();
 		// 意图过期降级（2026-11-09 T4 §3）：**读时惰性**，不建定时器。
 		// 选读时而不是巩固入口：巩固只在会话边界触发，跨天回来打开应用可能先读后巩固；
 		// 读时做，才能保证"看到的 kind 一定没过期"。降级 = 原地改 kind，不删记录。
 		this.demoteExpiredIntentions(query.scopes, at);
-		const hits = this.retriever.recall(query, this.store, at);
+		const hits = this.retriever.recall(query, this.store, at, boostScopes);
 		for (const hit of hits) {
 			// 衰减 + 使用强化同点落地（2026-11-08 扫尾批 6）：写回时锚点也推到 now，
 			// 所以同一个值不会被反复衰减（见 decay.ts 头注）。
@@ -282,12 +293,14 @@ export class MemoryEngine {
 	 * 2026-11-06 起**偏好单独成段、排在最前**：偏好是稳定且高价值的东西，
 	 * 不该跟"今天面试挂了"抢同一段预算的排序。注意这只是**渲染分组**：
 	 * 召回算法、候选集、打分权重都没变，同一批 hits 按 kind 稳定分组而已
-	 * （所以 `RecallQuery` / `Retriever` 契约不动）。
+	 * （当时的改动没有动 `RecallQuery`；2026-12-05 W4 给 `Retriever.recall` 增加了
+	 * 可选 `options`，旧调用形态不变）。
 	 */
 	buildContext(query: RecallQuery, options: InjectOptions = {}): string {
 		const maxChars = options.maxChars ?? 1200;
 		const at = this.now();
-		const recalled = this.recall(query);
+		// `boostScopes` 由装配层放进 InjectOptions（会话绑定项目 ×1.2），打分口径见 recall。
+		const recalled = this.recall(query, options.boostScopes);
 		// 召回后去重（2026-11-15 上下文预算批）：同一件事的多种说法只留分数最高的那条，
 		// 别让复读占掉名额。默认关（库层旧行为），server 装配处按开关传 true。
 		const hits = options.dedupe ? dedupeRecallHits(recalled) : recalled;
@@ -324,10 +337,40 @@ export class MemoryEngine {
 
 		const lines: string[] = [];
 		let used = 0;
-		const push = (line: string): boolean => {
+		/** 单条正文至少留这么多字才值得注入（低于它就停，别注入半截噪声）。 */
+		const MIN_ENTRY_CHARS = 40;
+		// 还没渲染的条目数（跨分组），决定截断一条时要不要给后面预留最小可读额度。
+		let entriesLeft =
+			preferences.length + intentions.length + others.length + proactive.length;
+		const pushLine = (line: string): boolean => {
 			if (used + line.length > maxChars) return false;
 			lines.push(line);
 			used += line.length;
+			return true;
+		};
+		/**
+		 * 正文一条（2026-12-05 修复：一条超长不再 break 掉整组）。
+		 *
+		 * - 放得下：整条放；
+		 * - 放不下：按剩余预算截断这一条（保留前缀 + `…`），而不是直接丢弃后续；
+		 * - 后面还有条目时，截断预留 `MIN_ENTRY_CHARS`，保证超长那条不会把后面全挤没；
+		 * - 剩余预算已不足最小可读长度：停止（返回 false，调用方 break）。
+		 */
+		const pushEntry = (line: string): boolean => {
+			const remaining = maxChars - used;
+			entriesLeft -= 1;
+			// 剩余预算已不足一个最小可读长度：到此为止（不再注入半截条目）。
+			if (remaining < MIN_ENTRY_CHARS) return false;
+			if (line.length <= remaining) {
+				lines.push(line);
+				used += line.length;
+				return true;
+			}
+			const reserve = entriesLeft > 0 ? MIN_ENTRY_CHARS : 0;
+			const allowance = Math.max(MIN_ENTRY_CHARS, remaining - reserve);
+			const clipped = `${line.slice(0, allowance - 1)}…`;
+			lines.push(clipped);
+			used += clipped.length;
 			return true;
 		};
 		// 偏好里可能带 Why/How 两行：注入时压成一行（预算按整条算，别让换行白占额度）
@@ -351,33 +394,33 @@ export class MemoryEngine {
 		};
 
 		if (preferences.length > 0) {
-			push("【用户偏好】");
+			pushLine("【用户偏好】");
 			for (const hit of preferences) {
 				const body = flat(hit.record.content);
-				if (!push(labeled(hit.record, body) ?? `- ${body}`)) break;
+				if (!pushEntry(labeled(hit.record, body) ?? `- ${body}`)) break;
 			}
 		}
 		if (intentions.length > 0) {
-			push("【打算】");
+			pushLine("【打算】");
 			for (const hit of intentions) {
 				const body = flat(hit.record.content);
-				if (!push(labeled(hit.record, body) ?? `- ${body}`)) break;
+				if (!pushEntry(labeled(hit.record, body) ?? `- ${body}`)) break;
 			}
 		}
 		if (others.length > 0) {
 			// 只有偏好时不要空标题；只有其它时保持 2026-11-06 之前的形状（逐字节兼容）
-			if (preferences.length > 0 || intentions.length > 0) push("【其它】");
+			if (preferences.length > 0 || intentions.length > 0) pushLine("【其它】");
 			for (const hit of others) {
 				const body = flat(hit.record.content);
-				if (!push(labeled(hit.record, body) ?? `- [${hit.record.kind}] ${body}`)) break;
+				if (!pushEntry(labeled(hit.record, body) ?? `- [${hit.record.kind}] ${body}`)) break;
 			}
 		}
 		// 固定放最后：主动提起是"顺带一句"，不该挤掉当轮真正相关的记忆。
 		if (proactive.length > 0) {
-			push("【也许值得提起】");
+			pushLine("【也许值得提起】");
 			for (const hit of proactive) {
 				const body = clipped(hit.record.content);
-				if (!push(labeled(hit.record, body) ?? `- [${hit.record.kind}] ${body}`)) break;
+				if (!pushEntry(labeled(hit.record, body) ?? `- [${hit.record.kind}] ${body}`)) break;
 			}
 		}
 		if (lines.length === 0) return "";

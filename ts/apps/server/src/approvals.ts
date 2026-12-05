@@ -210,7 +210,7 @@ export class ApprovalStore {
 	 *
 	 * `expireLeftover`（2026-11-08 扫尾批 8c）：只有 blocking 回滚形态传 true。
 	 * 缺省 false = 遗留 pending 保留可答（等待态落库的本意就是"人随时回来批"）。
-	 * 标志是粘性的：即使别处先触发了一次隐式 load（如 autonomy 的 sweep），
+	 * 标志是粘性的：即使别处先触发了一次隐式 load（如提问超时扫描），
 	 * 之后显式传入也会把**从文件读回来的**那批 pending 结算掉，不碰本进程的活等待。
 	 */
 	load(options: { expireLeftover?: boolean } = {}): void {

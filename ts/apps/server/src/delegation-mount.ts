@@ -8,13 +8,13 @@ import { listManagers } from "../../../packages/chancellor/src/manager/registry.
 import { readJson, Store } from "../../../packages/chancellor/src/store.ts";
 import { Ticket } from "../../../packages/chancellor/src/types.ts";
 import { bashJobsDir, listBgJobs } from "./bash-background.ts";
-import { DelegationReceipts, TERMINAL_TICKET_STATUS } from "./delegation-receipts.ts";
+import { DelegationReceipts } from "./delegation-receipts.ts";
 import { chancellorWorkRoot } from "./delegation.ts";
 import { appendTaskEvent, getTaskConversation, setTaskBaselineProvider } from "./task-conversation.ts";
 import { Hono } from "hono";
 import fs from "node:fs";
 import path from "node:path";
-import { delegationCancelEnabled, fanoutGroupEnabled } from "./delegation-gates.ts";
+import { delegationCancelEnabled, fanoutGroupEnabled, ticketsHideArchived } from "./delegation-gates.ts";
 import { projectTicketBgJobs, ticketBgJobsEnabled } from "./delegation-checks.ts";
 import { applyCancelProjection, deadLetterStore, messagesOf, runSourceOfTicket } from "./delegation-jobs.ts";
 import type { TicketLocation, TicketSummary } from "./delegation-jobs.ts";
@@ -23,7 +23,10 @@ import type { DelegationApiOptions } from "./delegation-summary.ts";
 import { ticketWorkerView } from "./ticket-worker.ts";
 import { cancelTicketAction, continueTaskReplyAction, defaultRetryRuntime, forwardWorkerMessageAction, retryTicketAction } from "./delegation-actions.ts";
 import { createDirectTask } from "./direct-task.ts";
+import { chancellorRuntimeEnabled } from "./flags.ts";
 import { readTaskWork } from "./task-work-log.ts";
+import { readChatMeta } from "./agent/session-meta.ts";
+import { TASK_CONVERSATION_PREFIX } from "./agent/shared.ts";
 
 export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): void {
 	const workRootOf = (): string => path.resolve(opts.workRoot ?? chancellorWorkRoot());
@@ -61,27 +64,9 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 		}
 	});
 
-	app.get("/api/v1/domains", (c) => {
-		const workRoot = workRootOf();
-		const managers = listManagers(workRoot).map((entry) => {
-			const runsDir = entry.meta?.runs_dir;
-			const stats = runsDir && fs.existsSync(runsDir)
-				? ticketStats(runsDir)
-				: { active: 0, total: 0 };
-			return {
-				domain: entry.domain,
-				updatedAt: entry.meta?.updated_at ?? "",
-				conversationId: entry.meta?.conversation_id ?? null,
-				activeTickets: stats.active,
-				totalTickets: stats.total,
-				error: entry.error,
-			};
-		});
-		return c.json({ workRoot, domains: managers });
-	});
-
-	// 前端直派任务（2026-11-22）：新建任务不再先开宿主助手会话；直接建票 + 强制池。
-	// 回滚 `DIRECT_TASK_POOL=false` → 执行器跟随设置（见 direct-task.ts）。
+	// 前端直派任务（2026-11-22）：新建任务不再先开宿主助手会话；直接建票 + 本机运行时。
+	// 2026-12-05 四档开关：执行器按 WORKER_RUNTIME 解析；`DIRECT_TASK_POOL=false` →
+	// 完全跟随设置；`WORKER_RUNTIME=off` → 400 dispatch_disabled（见 direct-task.ts）。
 	app.post("/api/v1/agent/tasks", async (c) => {
 		const body = (await c.req.json().catch(() => null)) as
 			| { requirement?: unknown; project?: unknown }
@@ -130,9 +115,19 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 			);
 		}
 
-		const filtered = domainFilter
+		let filtered = domainFilter
 			? rows.filter((row) => row.domain === domainFilter)
 			: rows;
+		// 归档任务专线不进列表（2026-12-05）：归档的是会话 `task-<票号>`，按同一份
+		// chat-meta.archived 排除（侧栏任务专线 task-chat-index.ts 同口径）。只改列表；
+		// 详情端点不判归档，老链接仍可看。放在最终 slice 之前，limit 语义允许因过滤少于 limit。
+		// 回滚：TICKETS_HIDE_ARCHIVED=false / 0 / off（delegation-gates.ts）。
+		if (ticketsHideArchived()) {
+			const archived = new Set(readChatMeta().archived);
+			if (archived.size > 0) {
+				filtered = filtered.filter((row) => !archived.has(`${TASK_CONVERSATION_PREFIX}${row.id}`));
+			}
+		}
 		filtered.sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
 		return c.json({
 			ok: true,
@@ -266,12 +261,16 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 
 	// ── 取消 / 重试（扫尾批 1 A1）────────────────────────────
 	// 回滚开关关着时两个端点一个都不挂（404）；前端由列表的 cancelEnabled 同步不渲染。
+	// 四档开关（2026-12-05 全关语义）：off 时 retry 拒绝（不建新票），cancel 保留。
 	if (delegationCancelEnabled()) {
 		app.post("/api/v1/tickets/:id/cancel", (c) => {
 			const result = cancelTicketAction(storeOf(), workRootOf(), c.req.param("id"));
 			return c.json(result.body, result.status);
 		});
 		app.post("/api/v1/tickets/:id/retry", (c) => {
+			if (!chancellorRuntimeEnabled()) {
+				return c.json({ ok: false, error: "dispatch_disabled", message: "派活未开启" }, 400);
+			}
 			const runtime = opts.retryRuntime?.() ?? defaultRetryRuntime(storeOf());
 			const result = retryTicketAction(storeOf(), workRootOf(), c.req.param("id"), runtime);
 			return c.json(result.body, result.status);
@@ -313,6 +312,10 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 	//（TASK_AS_CONVERSATION 回滚开关 2026-11-21 退役，路由恒挂。）
 	{
 		app.post("/api/v1/tickets/:id/say", async (c) => {
+			// 四档开关（2026-12-05 全关语义）：回话 = 续跑，off 时不接（不建新票、不续跑）。
+			if (!chancellorRuntimeEnabled()) {
+				return c.json({ ok: false, error: "dispatch_disabled", message: "派活未开启" }, 400);
+			}
 			const body = (await c.req.json().catch(() => null)) as { text?: unknown } | null;
 			const text = typeof body?.text === "string" ? body.text.trim() : "";
 			if (!text) return c.json({ ok: false, error: "bad_request", message: "需要 text" }, 400);
@@ -388,25 +391,8 @@ function readTicket(
 	}
 }
 
-function ticketStats(runsDir: string): { active: number; total: number } {
-	const store = new Store(runsDir);
-	try {
-		const tickets = store.listTickets(500);
-		return {
-			active: tickets.filter((ticket) => !TERMINAL_TICKET_STATUS.has(ticket.status)).length,
-			total: tickets.length,
-		};
-	} catch {
-		return { active: 0, total: 0 };
-	} finally {
-		store.close();
-	}
-}
-
 /**
  * 任务目录里最近一次 attempt 的投影（2026-11-22 M3）。
- *
- * 只读 `attempt-<n>.json` 的 seq / attempt / class：`class` 是失败枚举，
  * 成功执行写的是 unknown，这里不展示（成功的任务不该带失败类）。
  * 文件缺失 / 坏了都不影响详情：返回 null，调用方原样给任务行。
  */
@@ -439,4 +425,4 @@ function lastAttemptOf(taskDir: string): { attempt: number; failureClass?: strin
 	return best;
 }
 
-export { findTicket, readTicket, ticketStats };
+export { findTicket, readTicket };

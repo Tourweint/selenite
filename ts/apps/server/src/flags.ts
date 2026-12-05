@@ -297,23 +297,77 @@ export function flagValue(key: string, env: NodeJS.ProcessEnv = process.env): st
 	return def ? storedFlagValue(def, env) : "";
 }
 
+/**
+ * 派活运行时四档（2026-12-05 双运行时方案 §二）。
+ *
+ * `pool` 只池（默认）/ `host` 只宿主内运行时 / `both` 都开 / `off` 关派活。
+ * 只有显式 `off` 才是关：`false` / `0` 不算 off（方案 §2.1），旧方案值 `process`、
+ * 空串、大小写混杂与拼错一律按 `pool`——不因一个拼写把派活搞没。
+ */
+export type WorkerRuntime = "pool" | "host" | "both" | "off";
+
+export function workerRuntime(env: NodeJS.ProcessEnv = process.env): WorkerRuntime {
+	// 精确匹配：大小写混杂也按非法值回落 pool（方案 §2.1），不把 "HOST" 当 host。
+	const raw = flagValue("WORKER_RUNTIME", env).trim();
+	if (raw === "off") return "off";
+	if (raw === "host") return "host";
+	if (raw === "both") return "both";
+	return "pool";
+}
+
+/** 这个本机运行时当前是否开着（`both` = pool 与 host 都开；`off` 两个都关）。 */
+export function workerRuntimeAllows(
+	kind: "pool" | "host",
+	env: NodeJS.ProcessEnv = process.env,
+): boolean {
+	const runtime = workerRuntime(env);
+	return runtime === "both" || runtime === kind;
+}
+
+/**
+ * 派活是否真能用（2026-12-05 全关语义）：`WORKER_RUNTIME=off` 或存量
+ * `CHANCELLOR_ENABLED=false` 任一成立即关。旧入口（上报答复、任务重派/续跑、
+ * 入站中继）统一读这里，不再读裸 `process.env.CHANCELLOR_ENABLED`——
+ * 那条路看不到四档开关与界面覆盖。
+ */
+export function chancellorRuntimeEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return workerRuntime(env) !== "off" && flagEnabled("CHANCELLOR_ENABLED", env);
+}
+
 /** false / 0 / off 都算关（父子门和消费处共用同一份判据）。 */
 function flagIsOff(raw: string): boolean {
 	const value = raw.trim().toLowerCase();
 	return value === "false" || value === "0" || value === "off";
 }
 
+/** 父项判关：带 offValue 的枚举只认它自己的关档（WORKER_RUNTIME 的 false / 0 按 pool，
+ *  不是 off）；布尔 / 没有 offValue 的仍按 false / 0 / off。 */
+function flagDefIsOff(def: FlagDef | undefined, value: string): boolean {
+	if (!def) return true; // 清单里没有这个键：按关处理（与旧行为一致）
+	if (def.offValue !== undefined) return value === def.offValue;
+	return flagIsOff(value);
+}
+
 /** 非破坏性父子门的生效值：自己有值，但任一父关着就显示 / 按 `false` 处理。
- *  存储值一个字都不动，父重开自动恢复。 */
+ *  存储值一个字都不动，父重开自动恢复。
+ *
+ *  多档开关（有 offValue）关着时返回它自己的关档（如 WORKER_RUNTIME 的 `off`），
+ *  其余情况仍返回 `false`——前端按 offValue 判关，不能把 `off` 折叠成 `false`。 */
 function effectiveFlagValue(key: string, env: NodeJS.ProcessEnv, stack = new Set<string>()): string {
 	const def = FLAG_BY_KEY.get(key);
 	if (!def) return "false";
 	if (stack.has(key)) return storedFlagValue(def, env); // 图已校验无环，这层只是兜底
 	stack.add(key);
 	const own = storedFlagValue(def, env);
-	if (flagIsOff(own)) return "false";
+	if (def.offValue !== undefined ? own === def.offValue : flagIsOff(own)) {
+		return def.offValue ?? "false";
+	}
 	for (const req of def.requires ?? []) {
-		if (flagIsOff(effectiveFlagValue(req, env, stack))) return "false";
+		// 被父锁住同样按自己的关档返回：枚举（offValue）不能折成 "false"，
+		// 否则它的下游会把「被锁的 off」误读成「开」。
+		if (flagDefIsOff(FLAG_BY_KEY.get(req), effectiveFlagValue(req, env, stack))) {
+			return def.offValue ?? "false";
+		}
 	}
 	return own;
 }
@@ -321,7 +375,7 @@ function effectiveFlagValue(key: string, env: NodeJS.ProcessEnv, stack = new Set
 /** 第一个关着的直接父；没有就 null。用于界面文案「由 XX 关闭」。 */
 function lockingFlag(def: FlagDef, env: NodeJS.ProcessEnv): string | null {
 	for (const req of def.requires ?? []) {
-		if (flagIsOff(effectiveFlagValue(req, env))) return req;
+		if (flagDefIsOff(FLAG_BY_KEY.get(req), effectiveFlagValue(req, env))) return req;
 	}
 	return null;
 }
@@ -359,15 +413,6 @@ export function flagsUiEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
  */
 export function chatProjectLabelEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	return flagEnabled("CHAT_PROJECT_LABEL", env);
-}
-
-/**
- * 领域派活入口（2026-11-23 关闭领域派活入口·代码保留）。
- * 默认关：`delegate` 不暴露 `domain`，旧调用 / 旧会话带的 `domain` 也在执行层忽略，
- * 一律无领域直派 worker；开：恢复领域负责人（分管宰相）路径。manager 模块一行没删。
- */
-export function domainDispatchEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-	return flagEnabled("CHANCELLOR_DOMAIN_DISPATCH", env);
 }
 
 /**

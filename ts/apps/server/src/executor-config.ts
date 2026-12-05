@@ -34,10 +34,19 @@ import type {
   EmployeePermission,
   EmployeeProfile,
 } from "../../../packages/chancellor/src/types.ts";
+import {
+  normalizeCustomExecutors,
+  normalizeExecutorBin,
+} from "./custom-executor.ts";
 import { providerCatalog, readLlmConfig } from "./provider.ts";
+import { workerRuntimeAllows } from "./flags.ts";
 
+/** 内置清单（2026-12-05 起是"内置"清单，不再是执行器全集）。 */
 export const EXECUTOR_KINDS = [
   "pool",
+  // 2026-12-05 双运行时方案 §六步 4：host 登记在枚举里，`WORKER_RUNTIME=host / both`
+  // 时可选；单档 pool 由 `isSelectableExecutorKind()` 挡掉。
+  "host",
   "codebuddy",
   "qoder-intl",
   "qoder-cn",
@@ -49,11 +58,49 @@ export const EXECUTOR_KINDS = [
   "mcp",
 ] as const;
 
-export type ExecutorKind = (typeof EXECUTOR_KINDS)[number];
+/**
+ * 2026-12-05 可插拔执行器：执行器 id 不再闭集（自定义 CLI 也是合法 id）。
+ * 编译期不再拦未知 id；靠 `isKnownExecutorId()` / loaded 状态在运行时兜底。
+ */
+export type ExecutorKind = string;
 
-/** 界面能选的本地执行器；phone / mcp 是部署形态，只在 env 里切。 */
+/** 内置 CLI 适配器（可加载 / 可卸载；不含 pool / host / phone / mcp）。 */
+export const BUILTIN_CLI_KINDS = [
+  "codebuddy",
+  "qoder-intl",
+  "qoder-cn",
+  "claude-code",
+  "codex",
+  "opencode",
+  "doubao",
+] as const;
+
+/** 运行时条目：常驻 / 同进程，不可移除。 */
+export const RUNTIME_EXECUTOR_KINDS = ["pool", "host"] as const;
+
+/** 部署形态：只由 .env 指定，不进页面注册表。 */
+export const DEPLOYMENT_EXECUTOR_KINDS = ["phone", "mcp"] as const;
+
+/**
+ * 旧配置没有 `loaded` 键时的默认已加载集合（2026-12-05 用户口径）：
+ * 现有内置 CLI 全部加载，**Qoder 两项默认未加载**（留在未加载名单，扫描后可添加）。
+ */
+export const DEFAULT_LOADED_EXECUTOR_KINDS = [
+  "pool",
+  "host",
+  "codebuddy",
+  "claude-code",
+  "codex",
+  "opencode",
+  "doubao",
+] as const;
+
+/** 界面能选的本地执行器；phone / mcp 是部署形态，只在 env 里切。
+ *  2026-12-05 四档开关：host 也在这张表里，但 `isSelectableExecutorKind()` 只在
+ *  `WORKER_RUNTIME` 含 host（host / both）时放行；单档 pool 时 executorView 不展示它。 */
 export const SELECTABLE_EXECUTOR_KINDS = [
   "pool",
+  "host",
   "codebuddy",
   "qoder-intl",
   "qoder-cn",
@@ -65,9 +112,78 @@ export const SELECTABLE_EXECUTOR_KINDS = [
 
 export type SelectableExecutorKind = (typeof SELECTABLE_EXECUTOR_KINDS)[number];
 
-export function isSelectableExecutorKind(raw: string): raw is SelectableExecutorKind {
-  return (SELECTABLE_EXECUTOR_KINDS as readonly string[]).includes(raw);
+/**
+ * 回滚开关（2026-12-05 可插拔执行器）：false/0/off = 忽略 `loaded`，回到静态清单
+ * （现有内置 CLI 全部可选，含 Qoder；不返回未加载段，load / unload 端点 400）。
+ * 只读 env，不改 plugins.json。
+ */
+export function executorPluginsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return envSwitchOn("EXECUTOR_PLUGINS", env);
 }
+
+/**
+ * 回滚开关（2026-12-05 自定义执行器）：false/0/off = 不返回自定义条目、custom 写端点 400；
+ * 自定义定义仍留在文件里（关掉再开原样回来）。
+ */
+export function executorCustomEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return envSwitchOn("EXECUTOR_CUSTOM", env);
+}
+
+function envSwitchOn(key: string, env: NodeJS.ProcessEnv): boolean {
+  const raw = (env[key] ?? "").trim().toLowerCase();
+  return !["false", "0", "off"].includes(raw);
+}
+
+/** 已知 id = 内置清单（含 pool / host / phone / mcp）或已定义的自定义 id。 */
+export function isKnownExecutorId(
+  raw: string,
+  env: NodeJS.ProcessEnv = process.env,
+  config?: ExecutorConfig,
+): boolean {
+  if (isExecutorKind(raw)) return true;
+  const cfg = config ?? readExecutorConfig(env);
+  return cfg.custom.some((def) => def.id === raw);
+}
+
+/** 是否在「已加载」集合里。phone / mcp 是部署形态，恒为 false；plugins 关闭时按静态清单。 */
+export function isLoadedExecutorId(
+  raw: string,
+  env: NodeJS.ProcessEnv = process.env,
+  config?: ExecutorConfig,
+): boolean {
+  if (raw === "phone" || raw === "mcp") return false;
+  const cfg = config ?? readExecutorConfig(env);
+  if (!executorPluginsEnabled(env)) return isKnownExecutorId(raw, env, cfg);
+  return cfg.loaded.includes(raw);
+}
+
+/**
+ * 界面能选的执行器 = 已知 + 已加载 + 运行时允许（2026-12-05 可插拔执行器）。
+ * host 仍受四档开关管；phone / mcp 只由 .env 指定，恒不可选。
+ * 自定义执行器在 EXECUTOR_CUSTOM=false 时不可选。
+ */
+export function isSelectableExecutorKind(
+  raw: string,
+  env: NodeJS.ProcessEnv = process.env,
+  config?: ExecutorConfig,
+): boolean {
+  if (raw === "phone" || raw === "mcp") return false;
+  const cfg = config ?? readExecutorConfig(env);
+  if (!isKnownExecutorId(raw, env, cfg)) return false;
+  if (!executorCustomEnabled(env) && cfg.custom.some((def) => def.id === raw)) {
+    return false;
+  }
+  if (!executorPluginsEnabled(env)) {
+    return (
+      (SELECTABLE_EXECUTOR_KINDS as readonly string[]).includes(raw) &&
+      (raw !== "host" || workerRuntimeAllows("host", env))
+    );
+  }
+  if (!cfg.loaded.includes(raw)) return false;
+  return raw !== "host" || workerRuntimeAllows("host", env);
+}
+
+export type ExecutorOrigin = "runtime" | "builtin" | "custom" | "deployment";
 
 export interface ExecutorKindInfo {
   id: ExecutorKind;
@@ -85,9 +201,24 @@ export interface ExecutorKindInfo {
   modelHint: string;
   /** 卡片上的边界说明（Claude 额度等）。 */
   note?: string;
+  /** 2026-12-05 注册表分类：运行时 / 内置 CLI / 自定义 / 部署形态。 */
+  origin: ExecutorOrigin;
+  /** 是否在「已加载」集合里（view 按配置 / 开关叠加；静态表只给缺省）。 */
+  loaded: boolean;
+  /** 页面能否「移除」：pool / host / phone / mcp 为 false。 */
+  removable: boolean;
+  /** 该适配器是否需要显式命令路径（Qoder 两项为 true）。 */
+  requiresBin: boolean;
+  /** 自定义条目的完整定义（页面编辑用）。 */
+  custom?: CustomExecutorDef;
 }
 
-export const EXECUTOR_KIND_INFO: ExecutorKindInfo[] = [
+type ExecutorKindBaseInfo = Omit<
+  ExecutorKindInfo,
+  "origin" | "loaded" | "removable" | "requiresBin" | "custom"
+>;
+
+const EXECUTOR_KIND_BASE_INFO: ExecutorKindBaseInfo[] = [
   {
     id: "pool",
     // 2026-11-27：统一叫「执行器池」（与系统提示 / 回执 / 架构文档一致）。
@@ -205,6 +336,20 @@ export const EXECUTOR_KIND_INFO: ExecutorKindInfo[] = [
       "模型 id 必须带 person- 前缀，不能用显示名。",
   },
   {
+    // 2026-12-05 双运行时方案 §六步 5：host 是四档开关（WORKER_RUNTIME=host / both）
+    // 打开的本机运行时；基表 selectable=false，executorView 在它允许时才置 true 并展示。
+    // 与池同一套工具面 / 提示词 / 模型分工，差别只是不另起进程（方案 §4）。
+    id: "host",
+    label: "宿主内运行时",
+    selectable: false,
+    permissions: null,
+    modelHint: "与执行器池同一份模型分工：留空跟随默认模型",
+    note:
+      "本机运行时的宿主内档：与宿主同进程、独立 Harness（.data/worker-host/host.sqlite），" +
+      "并发由 WORKER_HOST_SIZE 控制（默认 1，1–8）。失败半径是整个服务进程。" +
+      "由「派活运行时」（WORKER_RUNTIME=host / both）开启；CHANCELLOR_EMPLOYEE=host 仍可作环境播种。",
+  },
+  {
     id: "phone",
     label: "手机",
     selectable: false,
@@ -223,23 +368,71 @@ export const EXECUTOR_KIND_INFO: ExecutorKindInfo[] = [
 ];
 
 /**
+ * 2026-12-05 注册表：静态表补 origin / loaded / removable / requiresBin。
+ * `loaded` 只是缺省值（旧配置没有 loaded 键时的默认集合），`executorView()` 会按
+ * 实际配置与开关覆盖；Qoder 两项默认未加载。
+ */
+export const EXECUTOR_KIND_INFO: ExecutorKindInfo[] = EXECUTOR_KIND_BASE_INFO.map(
+  (info) => ({ ...info, ...executorKindTraits(info.id) }),
+);
+
+function executorKindTraits(
+  id: ExecutorKind,
+): Pick<ExecutorKindInfo, "origin" | "loaded" | "removable" | "requiresBin"> {
+  if (id === "pool" || id === "host") {
+    return { origin: "runtime", loaded: true, removable: false, requiresBin: false };
+  }
+  if (id === "phone" || id === "mcp") {
+    return { origin: "deployment", loaded: false, removable: false, requiresBin: false };
+  }
+  return {
+    origin: "builtin",
+    loaded: (DEFAULT_LOADED_EXECUTOR_KINDS as readonly string[]).includes(id),
+    removable: true,
+    requiresBin: id === "qoder-intl" || id === "qoder-cn",
+  };
+}
+
+/** 自定义 CLI 的落盘定义（2026-12-05 可插拔执行器 §四）：通用模板适配器。 */
+export interface CustomExecutorDef {
+  id: string;
+  label: string;
+  command: string;
+  args: string[];
+  promptMode: "arg" | "stdin";
+  modelArgs?: string[];
+  permissions?: Partial<Record<EmployeePermission, string[]>>;
+  output: { format: "text" } | { format: "json"; field: string };
+  models?: string[];
+  doctorArgs?: string[];
+  timeoutS?: number;
+  stdout?: "pipe" | "file";
+}
+
+/**
  * 执行器 profile 的界面/文件形状：chancellor 的 EmployeeProfile + 本机池用的
- * 供应商 id（2026-11-19 模型分工；2026-11-23 从 native 平移到 pool）。
- * `providerId` 只用来把干活模型解析到 baseUrl/keyEnv，不会作为密钥或进程参数下发。
+ * 供应商 id（2026-11-19 模型分工；2026-11-23 从 native 平移到 pool）+ 命令路径覆盖。
+ * `providerId` 只用来把干活模型解析到 baseUrl/keyEnv，不会作为密钥或进程参数下发；
+ * `bin` 是用户 / 扫描写下的可执行文件路径（Qoder 添加时由页面写入）。
  */
 export interface ExecutorProfile extends EmployeeProfile {
   providerId?: string;
+  bin?: string;
 }
 
 export interface ExecutorConfig {
   employee: ExecutorKind;
-  profiles: Partial<Record<ExecutorKind, ExecutorProfile>>;
+  /** 2026-12-05：已加载的执行器 id（内置 CLI + 自定义；pool 始终保留）。 */
+  loaded: string[];
+  profiles: Record<string, ExecutorProfile>;
+  /** 自定义 CLI 定义；旧文件没有这个键时为空数组。 */
+  custom: CustomExecutorDef[];
 }
 
 export interface ExecutorView {
   enabled: boolean;
   employee: ExecutorKind;
-  profiles: Partial<Record<ExecutorKind, ExecutorProfile>>;
+  profiles: Record<string, ExecutorProfile>;
   kinds: ExecutorKindInfo[];
   /** true = 当前执行器来自部署 env 的 phone / mcp，界面选择不生效。 */
   locked: boolean;
@@ -310,7 +503,11 @@ export function readExecutorConfig(
   }
 }
 
-/** 写配置（原子替换）；返回写入后的规范化结果。关闭时抛错，由端点转 400。 */
+/**
+ * 写配置（原子替换）；返回写入后的规范化结果。关闭时抛错，由端点转 400。
+ * 2026-12-05：只更新 `employee` / `profiles`，merge 时保留当前 `loaded` / `custom`，
+ * 并对单个 profile 做浅合并（前端没带 bin 时不会被冲掉）。
+ */
 export function writeExecutorConfig(
   input: unknown,
   env: NodeJS.ProcessEnv = process.env,
@@ -321,6 +518,28 @@ export function writeExecutorConfig(
   const current = readExecutorConfig(env);
   const merged = mergeInput(input, current, env);
   const config = normalizeConfig(merged, env);
+  persistExecutorConfig(config, env);
+  return config;
+}
+
+/**
+ * 写一份完整配置（2026-12-05 load / unload / 自定义 CRUD 用）：
+ * `loaded` / `custom` / `profiles` 以调用方给的为准（删除 profile 能生效），
+ * 归一后原子落盘；关闭时同样抛错。
+ */
+export function writeExecutorConfigFull(
+  input: ExecutorConfig,
+  env: NodeJS.ProcessEnv = process.env,
+): ExecutorConfig {
+  if (!executorConfigEnabled(env)) {
+    throw new Error("派活设置已关闭（EXECUTOR_CONFIG=false）");
+  }
+  const config = normalizeConfig(input, env);
+  persistExecutorConfig(config, env);
+  return config;
+}
+
+function persistExecutorConfig(config: ExecutorConfig, env: NodeJS.ProcessEnv): void {
   const path = executorConfigPath(env);
   mkdirSync(dirname(path), { recursive: true });
   const temp = `${path}.${process.pid}.tmp`;
@@ -332,7 +551,6 @@ export function writeExecutorConfig(
   } catch {
     cache = null;
   }
-  return config;
 }
 
 /**
@@ -420,7 +638,10 @@ function resolvePoolWorkProfile(
  * 本机池（2026-11-19 模型分工）：
  * - 显式模型 = 干活模型（可跨供应商，带 modelRoute）；
  * - 留空 = 跟随设置 → 模型的默认模型（`EXECUTOR_NATIVE_FOLLOW_DEFAULT=false` 回滚到旧 env 行为）；
- * - 外部 CLI 语义不变：显式 model / permission 原样带上，留空跟随各自 CLI 配置。
+ * - 外部 CLI 语义不变：显式 model / permission / bin 原样带上，留空跟随各自 CLI 配置。
+ *
+ * 2026-12-05 可插拔执行器：只从 `loaded` 取；默认（或强制 kind）未加载 / 未知时
+ * 回落 pool，并把自定义定义随单返回（建单快照用）。
  */
 export function executorForDelegation(
   env: NodeJS.ProcessEnv = process.env,
@@ -430,12 +651,14 @@ export function executorForDelegation(
    * profile 仍从同一份设置里按这个 kind 取，避免“换执行器但丢了工人模型”。
    */
   kindOverride?: ExecutorKind,
-): { employee: ExecutorKind; profile: EmployeeProfile } {
+): { employee: ExecutorKind; profile: EmployeeProfile; custom?: CustomExecutorDef } {
   const config = readExecutorConfig(env);
-  const kind = kindOverride ?? config.employee;
+  const requested = kindOverride ?? effectiveEmployee(config, env);
+  const kind = resolveDispatchKind(requested, config, env);
   const raw = config.profiles[kind] ?? {};
   const profile: EmployeeProfile = {};
-  if (kind === "pool") {
+  // host 与池同一套模型分工（2026-12-05 双运行时方案 §4.2）：都吃 model / modelRoute。
+  if (kind === "pool" || kind === "host") {
     const work = resolvePoolWorkProfile(raw, env, deps);
     if (work) {
       profile.model = work.model;
@@ -448,28 +671,158 @@ export function executorForDelegation(
     // 显式带上空串：它表示"跟随 CLI 自己的配置"，不能回落成 env 里的默认模型。
     if (raw.model !== undefined) profile.model = raw.model;
     if (raw.permission !== undefined) profile.permission = raw.permission;
+    // 2026-12-05：命令路径覆盖（Qoder 用扫描结果写入；自定义 CLI 也可手动覆盖）。
+    const bin = (raw.bin ?? "").trim();
+    if (bin) profile.bin = bin;
   }
-  return { employee: kind, profile };
+  const custom =
+    kind === "pool" || kind === "host" || kind === "phone" || kind === "mcp"
+      ? undefined
+      : config.custom.find((def) => def.id === kind);
+  return custom ? { employee: kind, profile, custom } : { employee: kind, profile };
+}
+
+/** 视图 / 派单用的"当前默认"：插件关闭或自定义关闭时，自定义 id 不可用 → pool。 */
+function effectiveEmployee(config: ExecutorConfig, env: NodeJS.ProcessEnv): ExecutorKind {
+  if (config.employee === "phone" || config.employee === "mcp") return config.employee;
+  const isCustom = config.custom.some((def) => def.id === config.employee);
+  if (!executorPluginsEnabled(env) && isCustom) return "pool";
+  if (!executorCustomEnabled(env) && isCustom) return "pool";
+  return config.employee;
+}
+
+/** 派单目标必须是已知且已加载；未加载 / 未知一律回落 pool（调用方不静默换到别的 CLI）。 */
+function resolveDispatchKind(
+  requested: ExecutorKind,
+  config: ExecutorConfig,
+  env: NodeJS.ProcessEnv,
+): ExecutorKind {
+  if (requested === "phone" || requested === "mcp") return requested;
+  const isCustom = config.custom.some((def) => def.id === requested);
+  if (isCustom && (!executorPluginsEnabled(env) || !executorCustomEnabled(env))) {
+    return "pool";
+  }
+  if (!isKnownExecutorId(requested, env, config)) {
+    warnOnce(
+      `dispatch-unknown:${requested}`,
+      `[executor] 未知执行器 ${requested}，派单回落执行器池`,
+    );
+    return "pool";
+  }
+  if (!isLoadedExecutorId(requested, env, config)) {
+    warnOnce(
+      `dispatch-unloaded:${requested}`,
+      `[executor] 执行器 ${requested} 未加载，派单回落执行器池`,
+    );
+    return "pool";
+  }
+  return requested;
+}
+
+/**
+ * 四档开关（2026-12-05 §三）：这个执行器现在能不能派新单。
+ * 只约束本机运行时 pool / host；外部 CLI / 手机 / MCP 不归四档管。
+ * 返回 null = 可以派；否则是给工具 / 端点的明确失败文案（不静默换档）。
+ */
+export function executorRuntimeIssue(
+  employee: ExecutorKind,
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  if (employee !== "pool" && employee !== "host") return null;
+  if (workerRuntimeAllows(employee, env)) return null;
+  return "派活失败：这个执行器没开，请派另一个。";
 }
 
 /** 端点视图：配置 + 控件元数据 + 锁定原因。 */
 export function executorView(env: NodeJS.ProcessEnv = process.env): ExecutorView {
   const config = readExecutorConfig(env);
-  const locked = config.employee === "phone" || config.employee === "mcp";
+  const plugins = executorPluginsEnabled(env);
+  const customEnabled = executorCustomEnabled(env);
+  // 四档开关（2026-12-05）：单档 pool 时设置页看不到 host（选一个没开的档只会让派单失败）；
+  // host / both 时它和池一样可选。
+  const hostAllowed = workerRuntimeAllows("host", env);
+  const kinds: ExecutorKindInfo[] = [];
+  const deployment: ExecutorKindInfo[] = [];
+
+  for (const info of EXECUTOR_KIND_INFO) {
+    if (info.id === "host" && !hostAllowed) continue;
+    const loaded = plugins
+      ? info.id === "pool"
+        ? true
+        : info.origin === "builtin"
+          ? config.loaded.includes(info.id)
+          : info.origin === "runtime"
+            ? config.loaded.includes(info.id)
+            : false
+      : info.origin === "runtime" || info.origin === "builtin";
+    const selectable =
+      info.id === "phone" || info.id === "mcp"
+        ? false
+        : plugins
+          ? loaded && (info.id !== "host" || hostAllowed)
+          : (SELECTABLE_EXECUTOR_KINDS as readonly string[]).includes(info.id) &&
+            (info.id !== "host" || hostAllowed);
+    const projected: ExecutorKindInfo = { ...info, loaded, selectable };
+    if (info.id === "phone" || info.id === "mcp") deployment.push(projected);
+    else kinds.push(projected);
+  }
+
+  // 自定义条目：插件关闭 / 自定义关闭时都不返回（定义仍留在文件里）。
+  if (plugins && customEnabled) {
+    for (const def of config.custom) {
+      const loaded = config.loaded.includes(def.id);
+      kinds.push(customKindInfo(def, loaded));
+    }
+  }
+  kinds.push(...deployment);
+
+  const employee = effectiveEmployee(config, env);
+  const locked = employee === "phone" || employee === "mcp";
   return {
     enabled: executorConfigEnabled(env),
-    employee: config.employee,
+    employee,
     profiles: config.profiles,
-    kinds: EXECUTOR_KIND_INFO,
+    kinds,
     locked,
     ...(locked
       ? {
           lockedReason:
-            `默认派给谁由 .env 指定为「${executorLabel(config.employee)}」；` +
+            `默认派给谁由 .env 指定为「${executorLabel(employee, env)}」；` +
             "手机 / MCP 是部署形态，界面不改，请在 .env 里切 CHANCELLOR_EMPLOYEE。",
         }
       : {}),
     path: executorConfigPath(env),
+  };
+}
+
+/** 自定义条目投影成与内置一致的 view 形状（origin / loaded / removable / custom）。 */
+function customKindInfo(def: CustomExecutorDef, loaded: boolean): ExecutorKindInfo {
+  const tiers = (["read", "edit", "full"] as const).filter(
+    (tier) => (def.permissions?.[tier]?.length ?? 0) > 0,
+  );
+  return {
+    id: def.id,
+    label: def.label,
+    selectable: loaded,
+    permissions: tiers.length > 0 ? [...tiers] : null,
+    ...(tiers.length > 0
+      ? {
+          permissionOptions: tiers.map((tier) => ({
+            value: tier,
+            label: PERMISSION_TEXT[tier],
+          })),
+        }
+      : {}),
+    modelHint:
+      def.models && def.models.length > 0
+        ? `候选模型：${def.models.slice(0, 6).join(" / ")}${def.models.length > 6 ? " …" : ""}`
+        : "留空跟随该 CLI 自己的默认",
+    note: `自定义 CLI（${def.command}）：只取最终回答，不支持会话续跑。`,
+    origin: "custom",
+    loaded,
+    removable: true,
+    requiresBin: false,
+    custom: def,
   };
 }
 
@@ -479,8 +832,15 @@ const PERMISSION_TEXT: Record<EmployeePermission, string> = {
   full: "全权",
 };
 
-export function executorLabel(kind: ExecutorKind): string {
-  return EXECUTOR_KIND_INFO.find((item) => item.id === kind)?.label ?? kind;
+/** 展示名：内置表 → 自定义 label → 原样 id。 */
+export function executorLabel(
+  kind: ExecutorKind,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const builtin = EXECUTOR_KIND_INFO.find((item) => item.id === kind);
+  if (builtin) return builtin.label;
+  const custom = readExecutorConfig(env).custom.find((def) => def.id === kind);
+  return custom?.label ?? kind;
 }
 
 /**
@@ -500,11 +860,12 @@ export interface TicketWorkerSnapshot {
 export function ticketWorkerOf(
   employee: ExecutorKind,
   profile: EmployeeProfile,
+  custom?: CustomExecutorDef,
 ): TicketWorkerSnapshot {
   const model = profile.model?.trim();
   return {
     kind: employee,
-    label: executorLabel(employee),
+    label: custom?.label ?? executorLabel(employee),
     // 空串 / 没填 = 跟随该执行器自己的缺省，不落键（落成 "" 等于在票据里说谎）
     ...(model ? { model } : {}),
     // 权限只记"显式给定的那档"；执行器不支持权限档（pool / 手机 / MCP）时没有这一键
@@ -534,9 +895,16 @@ export function ticketWorkerText(worker: {
 function executorPermissionText(
   employee: ExecutorKind,
   permission?: EmployeePermission,
+  env: NodeJS.ProcessEnv = process.env,
 ): string {
   const info = EXECUTOR_KIND_INFO.find((item) => item.id === employee);
-  return info?.permissions ? PERMISSION_TEXT[permission ?? "full"] : "固定全权";
+  if (info) return info.permissions ? PERMISSION_TEXT[permission ?? "full"] : "固定全权";
+  // 2026-12-05：自定义执行器有权限参数时按三档文案说；没有就仍是固定全权。
+  const custom = readExecutorConfig(env).custom.find((def) => def.id === employee);
+  if (custom?.permissions && Object.keys(custom.permissions).length > 0) {
+    return PERMISSION_TEXT[permission ?? "full"];
+  }
+  return "固定全权";
 }
 
 /**
@@ -549,7 +917,7 @@ export function executorLine(
   deps: ExecutorDispatchDeps = {},
 ): string {
   const view = executorView(env);
-  const label = executorLabel(view.employee);
+  const label = executorLabel(view.employee, env);
   if (view.locked) {
     return (
       `派活默认交给：${label}（部署形态，由 .env 指定）。` +
@@ -590,9 +958,9 @@ export function executorSummary(
   profile: EmployeeProfile,
 ): string {
   const label = executorLabel(employee);
-  if (employee === "pool") {
+  if (employee === "pool" || employee === "host") {
     const model = profile.model?.trim();
-    return model ? `执行器池（模型 ${model}）` : label;
+    return model ? `${label}（模型 ${model}）` : label;
   }
   if (employee === "phone" || employee === "mcp") return label;
   const model = profile.model?.trim();
@@ -608,12 +976,30 @@ export function parseExecutorInput(
   env: NodeJS.ProcessEnv = process.env,
 ): { ok: true; value: unknown } | { ok: false; message: string } {
   if (!isRecord(input)) return { ok: false, message: "请求体必须是对象" };
+  const plugins = executorPluginsEnabled(env);
   const rawEmployee = input.employee;
   if (rawEmployee !== undefined) {
-    if (typeof rawEmployee !== "string" || !isSelectableKind(rawEmployee)) {
+    if (typeof rawEmployee !== "string" || !rawEmployee.trim()) {
+      return { ok: false, message: "employee 必须是执行器 id" };
+    }
+    const employee = rawEmployee.trim().toLowerCase();
+    if (employee === "phone" || employee === "mcp") {
       return {
         ok: false,
-        message: `employee 必须是 ${SELECTABLE_EXECUTOR_KINDS.join(" / ")} 之一`,
+        message: "手机 / MCP 是部署形态，请在 .env 里切 CHANCELLOR_EMPLOYEE",
+      };
+    }
+    // 关闭插件时回到旧口径：只认静态清单里的内置执行器（host 仍看四档开关）。
+    const allowed = plugins
+      ? isSelectableExecutorKind(employee, env, current)
+      : (SELECTABLE_EXECUTOR_KINDS as readonly string[]).includes(employee) &&
+        (employee !== "host" || workerRuntimeAllows("host", env));
+    if (!allowed) {
+      return {
+        ok: false,
+        message: plugins
+          ? "employee 必须是已加载的执行器（未加载的请先在派活页添加）"
+          : `employee 必须是 ${SELECTABLE_EXECUTOR_KINDS.join(" / ")} 之一（host 需 WORKER_RUNTIME=host / both）`,
       };
     }
   }
@@ -622,7 +1008,9 @@ export function parseExecutorInput(
   }
   if (isRecord(input.profiles)) {
     for (const [kind, raw] of Object.entries(input.profiles)) {
-      if (!isSelectableKind(kind)) continue;
+      if (!isKnownExecutorId(kind, env, current)) {
+        return { ok: false, message: `profiles.${kind} 不是已知执行器` };
+      }
       if (!isRecord(raw)) {
         return { ok: false, message: `profiles.${kind} 必须是对象` };
       }
@@ -649,6 +1037,19 @@ export function parseExecutorInput(
           return { ok: false, message: `profiles.${kind}.providerId 太长（≤100 字符）` };
         }
       }
+      // 2026-12-05：命令路径覆盖（Qoder 添加时由扫描写入；自定义也可手填）。
+      if (raw.bin !== undefined) {
+        if (typeof raw.bin !== "string") {
+          return { ok: false, message: `profiles.${kind}.bin 必须是字符串` };
+        }
+        const bin = raw.bin.trim();
+        if (bin.length > 512) {
+          return { ok: false, message: `profiles.${kind}.bin 太长（≤512 字符）` };
+        }
+        if (bin.includes("\u0000")) {
+          return { ok: false, message: `profiles.${kind}.bin 不能包含 NUL` };
+        }
+      }
     }
   }
   return { ok: true, value: input };
@@ -657,16 +1058,25 @@ export function parseExecutorInput(
 function mergeInput(
   input: unknown,
   current: ExecutorConfig,
-  _env: NodeJS.ProcessEnv,
+  env: NodeJS.ProcessEnv,
 ): unknown {
   if (!isRecord(input)) return current;
-  return {
-    employee: input.employee ?? current.employee,
-    profiles: {
-      ...current.profiles,
-      ...(isRecord(input.profiles) ? input.profiles : {}),
-    },
-  };
+  const profiles = { ...current.profiles };
+  if (isRecord(input.profiles)) {
+    for (const [kind, raw] of Object.entries(input.profiles)) {
+      if (!isKnownExecutorId(kind, env, current)) continue;
+      profiles[kind] = {
+        ...(profiles[kind] ?? {}),
+        ...(isRecord(raw) ? raw : {}),
+      };
+    }
+  }
+  const employee =
+    typeof input.employee === "string" && input.employee.trim()
+      ? input.employee.trim().toLowerCase()
+      : current.employee;
+  // loaded / custom 不在 PUT 的可写范围内：原样保留（load/unload/CRUD 走独立端点）。
+  return { employee, loaded: current.loaded, custom: current.custom, profiles };
 }
 
 function normalizeConfig(
@@ -674,22 +1084,17 @@ function normalizeConfig(
   env: NodeJS.ProcessEnv,
 ): ExecutorConfig {
   const source = isRecord(raw) ? raw : {};
-  const envKind = envEmployee(env);
-  const sourceEmployee =
-    typeof source.employee === "string" ? source.employee.trim().toLowerCase() : "";
-  // 2026-11-23：旧配置里的 employee:"native" 映射到 pool；不能让它掉到 envKind，
-  // 否则用户把默认切到外部 CLI 后，老配置会被静默改成外部 CLI。
-  const employee =
-    sourceEmployee === "native"
-      ? "pool"
-      : isExecutorKind(sourceEmployee)
-        ? sourceEmployee
-        : envKind;
+  // 2026-12-05：坏的自定义定义丢弃并 warn；后面的 loaded / profiles 只认活下来的 id。
+  const custom = normalizeCustomExecutors(source.custom, EXECUTOR_KINDS);
+  const customIds = custom.map((def) => def.id);
+  const loaded = normalizeLoaded(source, customIds);
+  const employee = normalizeEmployee(source, loaded, customIds, env);
+
   const rawProfiles = isRecord(source.profiles) ? source.profiles : {};
   // 旧文件里可能只有 profiles.native：把它当作 pool 的缺省，避免用户设置凭空消失。
   const legacyNativeProfile = isRecord(rawProfiles.native) ? rawProfiles.native : null;
 
-  const profiles: Partial<Record<ExecutorKind, ExecutorProfile>> = {};
+  const profiles: Record<string, ExecutorProfile> = {};
   for (const kind of EXECUTOR_KINDS) {
     if (kind === "phone" || kind === "mcp") continue;
     const fallback = envProfile(kind, env);
@@ -707,14 +1112,108 @@ function normalizeConfig(
     const profile: ExecutorProfile = {};
     if (model !== undefined) profile.model = model;
     if (permission !== undefined) profile.permission = permission;
-    // 2026-11-19 模型分工：本机池的供应商 id 只在这里保留；其它档忽略。
-    if (kind === "pool" && hasOwn(rawProfile, "providerId")) {
-      const providerId = normalizeProviderId(rawProfile.providerId);
-      if (providerId) profile.providerId = providerId;
-    }
+    // 2026-11-19 模型分工：供应商 id 用来解析 baseUrl/keyEnv（不是密钥）。
+    const providerId = normalizeProviderId(rawProfile.providerId);
+    if (providerId) profile.providerId = providerId;
+    // 2026-12-05：命令路径覆盖；Qoder 添加时由扫描结果写入，其它内置也可手填。
+    const bin = normalizeExecutorBin(rawProfile.bin);
+    if (bin) profile.bin = bin;
     profiles[kind] = profile;
   }
-  return { employee, profiles };
+
+  // 自定义条目的 profile：只保留模型 / 权限 / 路径覆盖（可空对象）。
+  for (const def of custom) {
+    const rawValue = rawProfiles[def.id];
+    const rawProfile: Record<string, unknown> = isRecord(rawValue) ? rawValue : {};
+    const profile: ExecutorProfile = {};
+    if (hasOwn(rawProfile, "model")) {
+      const model = normalizeModel(rawProfile.model);
+      if (model !== undefined) profile.model = model;
+    }
+    if (hasOwn(rawProfile, "permission") && isPermission(rawProfile.permission)) {
+      profile.permission = rawProfile.permission;
+    }
+    const providerId = normalizeProviderId(rawProfile.providerId);
+    if (providerId) profile.providerId = providerId;
+    const bin = normalizeExecutorBin(rawProfile.bin);
+    if (bin) profile.bin = bin;
+    profiles[def.id] = profile;
+  }
+
+  return { employee, loaded, profiles, custom };
+}
+
+/**
+ * `loaded` 归一（2026-12-05 §四）：
+ * - 旧文件没有这个键 = 默认集合（不含 Qoder）+ 已定义的自定义 id；
+ * - 非法 id 丢弃并 warn；`pool` 始终保留；去重。
+ */
+function normalizeLoaded(source: Record<string, unknown>, customIds: string[]): string[] {
+  const loadable = new Set<string>([
+    ...EXECUTOR_KINDS.filter((kind) => kind !== "phone" && kind !== "mcp"),
+    ...customIds,
+  ]);
+  if (!hasOwn(source, "loaded")) {
+    return [...DEFAULT_LOADED_EXECUTOR_KINDS, ...customIds];
+  }
+  const raw = source.loaded;
+  if (!Array.isArray(raw)) {
+    warnOnce("loaded-not-array", "[executor] loaded 不是数组，按默认已加载集合处理");
+    return [...DEFAULT_LOADED_EXECUTOR_KINDS, ...customIds];
+  }
+  const loaded: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string" || !item.trim()) {
+      warnOnce("loaded-bad-item", "[executor] loaded 里有非字符串项，已忽略");
+      continue;
+    }
+    const id = item.trim().toLowerCase();
+    if (!loadable.has(id)) {
+      warnOnce(`loaded-unknown:${id}`, `[executor] loaded 里的 ${id} 不是已知执行器，已忽略`);
+      continue;
+    }
+    if (!loaded.includes(id)) loaded.push(id);
+  }
+  if (!loaded.includes("pool")) loaded.unshift("pool");
+  return loaded;
+}
+
+/**
+ * `employee` 归一（2026-12-05 §四）：未知 / 未加载 → 回落 pool 并 warn；
+ * phone / mcp 是部署形态，不参与 loaded 校验；文件里没写才用 env 缺省。
+ * `EXECUTOR_PLUGINS=false` 时 loaded 语义整体关闭，已知 id 不再被回落。
+ */
+function normalizeEmployee(
+  source: Record<string, unknown>,
+  loaded: string[],
+  customIds: string[],
+  env: NodeJS.ProcessEnv,
+): ExecutorKind {
+  const rawValue =
+    typeof source.employee === "string" ? source.employee.trim().toLowerCase() : "";
+  // 2026-11-23：旧配置里的 employee:"native" 映射到 pool；不能让它掉到 envKind，
+  // 否则用户把默认切到外部 CLI 后，老配置会被静默改成外部 CLI。
+  const candidate =
+    rawValue === "native" ? "pool" : rawValue || envEmployee(env);
+  if (candidate === "phone" || candidate === "mcp") return candidate;
+  if (!isExecutorKind(candidate) && !customIds.includes(candidate)) {
+    warnOnce(
+      `employee-unknown:${candidate}`,
+      `[executor] 默认执行器 ${candidate} 不是已知执行器，已回落执行器池`,
+    );
+    return "pool";
+  }
+  // 2026-12-05 回滚口径：EXECUTOR_PLUGINS=false 时忽略 loaded 语义（静态清单全部可选），
+  // 已知内置 / 已定义自定义 id 直接通过；自定义随后由 effectiveEmployee / 派单按
+  // EXECUTOR_CUSTOM 回落 pool，不在这里判。
+  if (executorPluginsEnabled(env) && !loaded.includes(candidate)) {
+    warnOnce(
+      `employee-unloaded:${candidate}`,
+      `[executor] 默认执行器 ${candidate} 未加载，已回落执行器池（配置里的 profile 保留）`,
+    );
+    return "pool";
+  }
+  return candidate;
 }
 
 /** 历史 env 值只告警一次，别在每次派单 / 设置页轮询里刷屏。 */
@@ -811,12 +1310,17 @@ function isPermission(raw: unknown): raw is EmployeePermission {
   return raw === "read" || raw === "edit" || raw === "full";
 }
 
-function isExecutorKind(raw: string): raw is ExecutorKind {
+function isExecutorKind(raw: string): boolean {
   return (EXECUTOR_KINDS as readonly string[]).includes(raw);
 }
 
-function isSelectableKind(raw: string): raw is SelectableExecutorKind {
-  return (SELECTABLE_EXECUTOR_KINDS as readonly string[]).includes(raw);
+/** 配置归一里的告警只打一次，别在每次派单 / 设置页轮询里刷屏。 */
+const warnedKeys = new Set<string>();
+
+function warnOnce(key: string, message: string): void {
+  if (warnedKeys.has(key)) return;
+  warnedKeys.add(key);
+  console.warn(message);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -151,7 +151,7 @@ test("chief 例外：resolvePartnerScope 对 chief 返 null（不吃 partner: �
 			});
 			assert.equal(effectivePartnerIdOfSession(store, 999), other.id);
 			assert.deepEqual(resolvePartnerScope(store, 999), { type: "partner", id: other.id });
-			// 裸 partnerIdOfSession 语义不变：主人会话仍为 null（autonomy/routines 防自环依赖）
+			// 裸 partnerIdOfSession 语义不变：主人会话仍为 null（routines 防自环依赖）
 			assert.equal(store.partnerIdOfSession(777), null);
 		} finally {
 			store.close();

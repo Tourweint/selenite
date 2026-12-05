@@ -247,6 +247,12 @@ export interface InjectOptions {
 	 * 传 true（默认开）。只影响本轮注入，不动库。
 	 */
 	dedupe?: boolean;
+	/**
+	 * scope boost（2026-12-05 W4）：只点"会话绑定的项目" scope，命中记录的召回分数
+	 * 在 kindBoost 之后 ×1.2；global / session / 其余挂载项目不传就不加成。
+	 * 空 / 不传 = 旧行为（逐字节）。
+	 */
+	boostScopes?: string[];
 }
 
 export interface RememberInput {

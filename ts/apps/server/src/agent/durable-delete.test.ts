@@ -92,7 +92,7 @@ async function createWorkerChat(
   return { externalId: chat.externalId, internalId: chat.internalId };
 }
 
-/** 从源会话 fork 一个子会话（带对外映射与 worker 种类，与 forkForEdit 同口径）。 */
+/** 从源会话 fork 一个子会话（带对外映射与 worker 种类，与新建会话的落表口径一致）。 */
 async function forkWorker(sourceInternalId: number, newExternalId: string): Promise<number> {
   const harness = await lifecycle.getHarness();
   const source = await harness.conversation(sourceInternalId as never, CTX);

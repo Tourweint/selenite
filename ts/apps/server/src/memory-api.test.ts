@@ -26,7 +26,6 @@ process.env.AGENT_POLICY_PATH = join(root, "policy.json");
 process.env.PARTNERS_DB_PATH = join(root, "partners.sqlite");
 process.env.PARTNER_HOMES_ROOT = join(root, "partner-homes");
 process.env.ROUTINES_STATE_PATH = join(root, "routines.json");
-process.env.AUTONOMY_STATE_PATH = join(root, "autonomy-state.json");
 process.env.LLM_PROVIDER = "faux";
 process.env.MEMORY_ENABLED = "true";
 // 记忆库槽位配置（2026-11-24 旧形态退役后 /external 读当前槽位）：隔离到临时文件，
