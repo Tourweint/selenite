@@ -7,7 +7,7 @@
 
 import { partnersStore } from "../partner-rows.ts";
 import { projectsStore } from "../projects.ts";
-import { readLlmConfig } from "../provider.ts";
+import { readLlmConfig } from "@lifediary/llm";
 import { getHarness } from "./lifecycle.ts";
 import { CTX, ChatKinds, ChatProjects, Chats } from "./shared.ts";
 import { openChat } from "./session-open.ts";

@@ -12,7 +12,7 @@ import { listFlags } from "@lifediary/core";
 import { COMPANIONS_ENABLED } from "./partner-contract.ts";
 import { partnersStore } from "./partner-rows.ts";
 import { projectsStore } from "./projects.ts";
-import { modelCatalog, readLlmConfig } from "./provider.ts";
+import { modelCatalog, readLlmConfig } from "@lifediary/llm";
 import { MemoryRecord } from "@lifediary/memory";
 import { createHash } from "node:crypto";
 import { EXPORT_MESSAGE_LIMIT, EXPORT_PART_LABELS, MEMORY_SCOPE_LIMIT, chatTitleOf, decodeBase64, emptyPart, imageExtension, isoOrNull, jsonFile, jsonlFile, localStamp, projectOf, renderMessagesJson, renderTranscriptMarkdown, shortError, slugifyTitle } from "./export-bundle-compose-bundle.ts";

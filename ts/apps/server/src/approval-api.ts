@@ -9,7 +9,7 @@ import {
 } from "./agent/turn-gate.ts";
 import { approvalStore } from "./approvals.ts";
 import { onAskAnswered } from "./escalation.ts";
-import { readLlmConfig } from "./provider.ts";
+import { readLlmConfig } from "@lifediary/llm";
 import { questionOfArgs, recordVerifiedAnswer } from "./verified-answer.ts";
 import { snapshotPath } from "./world-state.ts";
 

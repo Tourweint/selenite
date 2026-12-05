@@ -19,8 +19,8 @@ process.env.MEMORY_ENABLED = "false";
 process.env.COMPANIONS_ENABLED = "false";
 
 const { createTools, shapeWebSearchHits, WEB_SEARCH_MAX_RESULT_CHARS } = await import("./tools.ts");
-type SearchHit = import("./search.ts").SearchHit;
-type SearchModule = import("./search.ts").SearchModule;
+type SearchHit = import("@lifediary/llm").SearchHit;
+type SearchModule = import("@lifediary/llm").SearchModule;
 
 const BASE_DEPS = {
 	memory: null,

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { after, beforeEach, test } from "node:test";
 import { Hono } from "hono";
 import { mountSearch } from "./search-api.ts";
-import { SEARCH_VENDORS } from "./search.ts";
+import { SEARCH_VENDORS } from "@lifediary/llm";
 
 /**
  * 搜索源 HTTP 接口单测（2026-11-12 多供应商）：

@@ -349,6 +349,14 @@ test("边界：packages/* 不许反向依赖 apps/", () => {
 
 /** 各包允许依赖的工作区包（每搬出一个包加一行；后续批次只加白名单，不改断言）。 */
 const WORKSPACE_DEP_ALLOWLIST: Record<string, readonly string[]> = {
+	llm: [
+		"@lifediary/chancellor",
+		"@lifediary/chancellor/dispatch",
+		"@lifediary/chancellor/types",
+		"@lifediary/core",
+		"@lifediary/memory",
+		"@lifediary/shared",
+	],
 	skills: ["@lifediary/core", "@lifediary/memory", "@lifediary/shared"],
 };
 

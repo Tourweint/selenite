@@ -6,7 +6,7 @@
 
 import type { DelegationReport } from "../delegation-vocab.ts";
 import { getAgentDelegationPort } from "../agent-delegation-port.ts";
-import { chatModelRef, clampThinkingLevel, currentThinkingLevels, readLlmConfig } from "../provider.ts";
+import { chatModelRef, clampThinkingLevel, currentThinkingLevels, readLlmConfig } from "@lifediary/llm";
 import { CTX, ResolvedChat } from "./shared.ts";
 import { Context } from "@earendil-works/chord";
 import type { Conversation, HookApi } from "@earendil-works/pi-durable";

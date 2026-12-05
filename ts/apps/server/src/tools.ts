@@ -119,7 +119,7 @@ import type { SkillStore } from "@lifediary/skills";
 import type { SkillAdviceSaveResult } from "@lifediary/skills";
 import { SAVE_REMINDER_ADVICE_DESCRIPTION, type ReminderAdviceSaveResult } from "./reminder-advice.ts";
 // 搜索工具（2026-11-07 建；2026-11-20 与课题开关解耦）：从 deps 注入，测试可替换、缺失不注册。
-import type { SearchHit, SearchModule } from "./search.ts";
+import type { SearchHit, SearchModule } from "@lifediary/llm";
 // 会话考古（2026-11-09 T4 §4）：检索实现留在 agent/session-search.ts（只依赖 shared），
 // 这里只收注入函数，避免 tools.ts 反向 import session.ts 绕成环。
 import type { SessionSearchHit } from "./agent/session-search.ts";

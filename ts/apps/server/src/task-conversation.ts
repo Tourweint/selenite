@@ -197,7 +197,7 @@ function short(ticketId: string): string {
 
 async function llmReady(): Promise<boolean> {
 	try {
-		const { readLlmConfig } = await import("./provider.ts");
+		const { readLlmConfig } = await import("@lifediary/llm");
 		return Boolean(readLlmConfig());
 	} catch {
 		return false;

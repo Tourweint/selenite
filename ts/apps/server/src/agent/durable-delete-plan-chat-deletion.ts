@@ -5,7 +5,7 @@
  * 内含：planChatDeletion / previewOf / failureOf / deletionGuard …
  */
 
-import { readLlmConfig } from "../provider.ts";
+import { readLlmConfig } from "@lifediary/llm";
 import { partnersStore } from "../partner-rows.ts";
 import { closeHarnessForMaintenance, deleteCompactionArchives, getHarness, getHarnessForMaintenance, runExclusiveMaintenance } from "./lifecycle.ts";
 import { chatKindOfInternal, purgeChatMetaEntries, readChatMeta, readChatStats } from "./session.ts";

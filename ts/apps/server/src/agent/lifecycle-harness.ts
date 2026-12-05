@@ -37,7 +37,7 @@ import {
 } from "../memory-bank.ts";
 import { PROGRESS_TOOL_NAME, progressReportAllowed, progressReportEnabled } from "../progress-report.ts";
 import { projectsStore, workspaceRootsReal } from "../projects.ts";
-import { currentModels, contextWindowsByRef, readLlmConfig } from "../provider.ts";
+import { currentModels, contextWindowsByRef, readLlmConfig } from "@lifediary/llm";
 import { compactionSummary, readCompactionConfig } from "../compaction-settings.ts";
 import { isReadOnlyShellCommand, readAllowlistEnabled } from "@lifediary/core";
 import { noteRequestInjections } from "../context-inspect.ts";
@@ -45,7 +45,7 @@ import { buildHarnessSettings, reliabilitySummary } from "../reliability.ts";
 import { ReminderTask } from "../reminder.ts";
 import { RoutineTask, routineEngine, routineSelfServiceEnabled } from "../routines.ts";
 import { GoalContinueTask } from "../goal-mode.ts";
-import { searchModule } from "../search.ts";
+import { searchModule } from "@lifediary/llm";
 import { makeSkillAdviceSaver, skillAdviceEnabled, skillAdvicePath } from "@lifediary/skills";
 import { WORKER_SKILL_OWNER, workerSkillScopeEnabled } from "@lifediary/skills";
 import {

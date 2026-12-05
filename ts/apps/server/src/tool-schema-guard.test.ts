@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { MemoryScope } from "@lifediary/memory";
 import type { SkillStore } from "@lifediary/skills";
-import type { SearchModule } from "./search.ts";
+import type { SearchModule } from "@lifediary/llm";
 // 只取类型（擦除）：压缩摘要检索的 store 依赖，桩不会被执行。
 import type { CompactionArchiveStore } from "./compaction-archive.ts";
 

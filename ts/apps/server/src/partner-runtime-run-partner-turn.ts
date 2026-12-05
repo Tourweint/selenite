@@ -8,7 +8,7 @@
 import type { ResolvedChat } from "./agent/shared.ts";
 import { getPartnerAgentPort } from "./partner-agent-port.ts";
 import { markAutonomyTurn, unmarkAutonomyTurn } from "./autonomy-state.ts";
-import { nextChainCandidate } from "./model-chain.ts";
+import { nextChainCandidate } from "@lifediary/llm";
 import type { PartnerRow } from "./partner-types.ts";
 import type { PartnersStore } from "./partner-store.ts";
 import { COMPANIONS_ENABLED } from "./partner-contract.ts";

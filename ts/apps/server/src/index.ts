@@ -141,7 +141,7 @@ import { initEscalationRouting, mountEscalationApi } from "./escalation-api.ts";
 // 执行器设置（2026-11-16 多 CLI 打手适配）：任务中心派活用哪个 CLI + 模型/权限。
 import { mountExecutorApi } from "./executor-mount.ts";
 // 内部质检（2026-11-16）：拆单/验收/目标核对用核心模型，不再借 Qoder CLI。
-import { installInternalAsk } from "./internal-model.ts";
+import { installInternalAsk } from "@lifediary/llm";
 import { installWorkerPersonaDispatch } from "./worker-persona.ts";
 import { installWorkerToolsDispatch, mountWorkerToolsRoutes } from "./worker-tools.ts";
 import { mountCompanions } from "./companion-api.ts";
@@ -229,8 +229,8 @@ import {
   setRuntimeModel,
   setRuntimeThinking,
   thinkingLevelsFor,
-} from "./provider.ts";
-import { injectProviderKeys } from "./provider-secrets.ts";
+} from "@lifediary/llm";
+import { injectProviderKeys } from "@lifediary/llm";
 // 会话导出「接续文件」（2026-11-10 批 20 §一）：拼接是纯函数，正文只在响应体里出现。
 import {
   buildHandoff,
@@ -283,7 +283,7 @@ import { markRecoverResume, recoverNoteEnabled } from "./agent/recover-note.ts";
 import { auditInjections, injectionAuditEnabled } from "./agent/injection.ts";
 import { INJECTION_REGISTRY } from "./agent/injection-registry.ts";
 // 错误分类（2026-11-10 批 32）：上游/模型错误 → 脱敏短句 + 稳定 code，给前端错误卡。
-import { describeStreamError } from "./stream-error.ts";
+import { describeStreamError } from "@lifediary/llm";
 import { Store } from "@lifediary/chancellor/store";
 import { listManagers } from "@lifediary/chancellor/manager/registry";
 // 执行器池（2026-11-22 方案 §5.3/§5.4）：池进程由宿主 supervisor 起，client 推给 chancellor。

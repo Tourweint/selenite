@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
-import { providerSecretsEnabled } from "./provider.ts";
-import { removeProviderKeys, writeProviderKey } from "./provider-secrets.ts";
+import { providerSecretsEnabled } from "@lifediary/llm";
+import { removeProviderKeys, writeProviderKey } from "@lifediary/llm";
 import {
 	SEARCH_VENDORS,
 	searchConfigured,
@@ -8,13 +8,13 @@ import {
 	searchSourceSummary,
 	searchVendorOf,
 	testSearchVendor,
-} from "./search.ts";
+} from "@lifediary/llm";
 import {
 	reorderSearchSources,
 	removeSearchSource,
 	searchSourceStates,
 	upsertSearchSource,
-} from "./search-config.ts";
+} from "@lifediary/llm";
 
 /**
  * 搜索源配置接口（2026-11-07 建；2026-11-12 多供应商，web 专用）。

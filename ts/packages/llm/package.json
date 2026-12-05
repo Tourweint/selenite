@@ -1,0 +1,26 @@
+{
+	"name": "@lifediary/llm",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"main": "./src/index.ts",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"@earendil-works/pi-ai": "1.4.0",
+		"@lifediary/chancellor": "workspace:*",
+		"@lifediary/core": "workspace:*",
+		"@lifediary/memory": "workspace:*",
+		"@lifediary/shared": "workspace:*",
+		"socks-proxy-agent": "^10.1.0",
+		"zod": "^3.25.0"
+	},
+	"devDependencies": {
+		"@types/node": "^22.10.0",
+		"typescript": "^5.6.0"
+	}
+}

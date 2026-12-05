@@ -6,9 +6,9 @@
  */
 
 import { stickyThinkingLevel } from "./agent/lifecycle.ts";
-import { readLlmConfig } from "./provider.ts";
+import { readLlmConfig } from "@lifediary/llm";
 import { TaskRenderError, renderTask, resolveTask, taskLabel, taskNames } from "./tasks.ts";
-import { classifyTurn, jevMode } from "./typesafe.ts";
+import { classifyTurn, jevMode } from "@lifediary/llm";
 import { ThinkingLevel, ThinkingLevelSchema } from "@lifediary/shared";
 import { Hono } from "hono";
 import { createHash, randomUUID } from "node:crypto";

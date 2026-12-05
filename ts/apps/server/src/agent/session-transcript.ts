@@ -4,7 +4,7 @@
  * 2026-11-13 从 session.ts 的 L1112–L1622 整段切出；正文原文搬运，未改一行实现。
  */
 
-import { currentModels, readLlmConfig } from "../provider.ts";
+import { currentModels, readLlmConfig } from "@lifediary/llm";
 import {
 	ReminderTask,
 	reminderEnabledOf,

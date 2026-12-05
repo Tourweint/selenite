@@ -4,12 +4,12 @@
  * 2026-11-13 从 session.ts 的 L1–L572 整段切出；正文原文搬运，未改一行实现。
  */
 
-import { auxPinnedModelId, auxiliaryEnabled } from "../auxiliary.ts";
+import { auxPinnedModelId, auxiliaryEnabled } from "@lifediary/llm";
 import { COMPANIONS_ENABLED } from "../partner-contract.ts";
 import { partnersStore } from "../partner-rows.ts";
 import { projectsStore } from "../projects.ts";
 import type { ChatDirPick } from "../projects.ts";
-import { chatModelRef, chatModelRefFor, chatSessionModelEnabled, clampThinkingLevel, currentThinkingLevels, isFaux, levelFromModelId, modelAvailable, readLlmConfig, runtimeThinking, thinkingLevelsFor } from "../provider.ts";
+import { chatModelRef, chatModelRefFor, chatSessionModelEnabled, clampThinkingLevel, currentThinkingLevels, isFaux, levelFromModelId, modelAvailable, readLlmConfig, runtimeThinking, thinkingLevelsFor } from "@lifediary/llm";
 import { markTaskSession } from "../unattended.ts";
 import { getHarness, lifediaryExt, rememberLevel, stickyThinkingLevel } from "./lifecycle.ts";
 import { CTX, ChatKinds, ChatProjects, Chats, ResolvedChat, TASK_CONVERSATION_PREFIX } from "./shared.ts";

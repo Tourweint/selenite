@@ -10,7 +10,7 @@ import {
 } from "@lifediary/shared";
 import { partnersStore } from "./partner-rows.ts";
 import type { GroupRow } from "./partner-types.ts";
-import { readLlmConfig } from "./provider.ts";
+import { readLlmConfig } from "@lifediary/llm";
 import { GroupRouteError, resolveGroupSpeakers } from "./group-routing.ts";
 import { groupRoundRunning, groupRoundStatus, startGroupRound, stopGroupRound, type GroupStreamEvent } from "./group-runtime.ts";
 import { stallWatchdog } from "@lifediary/core";

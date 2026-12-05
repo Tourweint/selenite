@@ -23,8 +23,8 @@ import {
 	type MemoryCandidate,
 	type MemoryScope,
 } from "@lifediary/memory";
-import { auxiliaryModel } from "./auxiliary.ts";
-import { currentModels, isFaux, readLlmConfig } from "./provider.ts";
+import { auxiliaryModel } from "@lifediary/llm";
+import { currentModels, isFaux, readLlmConfig } from "@lifediary/llm";
 import { flagEnabled, flagValue } from "@lifediary/core";
 
 /**

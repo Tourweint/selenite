@@ -18,8 +18,8 @@
 
 import { contentText } from "@earendil-works/pi-ai";
 import type { MemoryEngine, MemoryKind, MemoryRecord } from "@lifediary/memory";
-import { auxiliaryModel } from "./auxiliary.ts";
-import { currentModels, isFaux, readLlmConfig, type ModelRef } from "./provider.ts";
+import { auxiliaryModel } from "@lifediary/llm";
+import { currentModels, isFaux, readLlmConfig, type ModelRef } from "@lifediary/llm";
 import { applySplitPlan, type SplitPlanItem, type SplitPreview } from "./memory-split.ts";
 
 /** 单条长记忆的模型调用超时：与整理建议同档。 */

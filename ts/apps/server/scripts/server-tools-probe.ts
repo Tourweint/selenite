@@ -12,7 +12,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildApi } from "../src/provider.ts";
+import { buildApi } from "@lifediary/llm";
 
 const envPath = join(import.meta.dirname, "..", ".env");
 try {

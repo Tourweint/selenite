@@ -32,7 +32,7 @@ import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
 import { partnersStore } from "./partner-rows.ts";
 import { dispatchOwnerOf, taskChatTitle } from "./task-chat-owner.ts";
 import { ticketWorkerView, type TaskWorkerView } from "./ticket-worker.ts";
-import { readLlmConfig } from "./provider.ts";
+import { readLlmConfig } from "@lifediary/llm";
 
 export interface TaskChatEntry {
 	/** 任务专线会话对外 id（`task-<票号>`），前端直接 openConversation 用它 */

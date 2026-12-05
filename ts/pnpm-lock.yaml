@@ -67,6 +67,9 @@ importers:
       '@lifediary/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@lifediary/llm':
+        specifier: workspace:*
+        version: link:../../packages/llm
       '@lifediary/memory':
         specifier: workspace:*
         version: link:../../packages/memory
@@ -144,6 +147,37 @@ importers:
       hono:
         specifier: ^4.7.0
         version: 4.13.14
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.5
+      typescript:
+        specifier: ^5.6.0
+        version: 5.9.3
+
+  packages/llm:
+    dependencies:
+      '@earendil-works/pi-ai':
+        specifier: 1.4.0
+        version: 1.4.0(patch_hash=0445b9deecd082eeea65a432ecc48fc2b39e53e8afe4eed8e687c0fca9766301)(@aws-sdk/credential-provider-node@3.972.89)(@modelcontextprotocol/sdk@1.32.2(zod@3.25.76))(@smithy/signature-v4@5.7.4)(ws@8.22.0)(zod@3.25.76)
+      '@lifediary/chancellor':
+        specifier: workspace:*
+        version: link:../chancellor
+      '@lifediary/core':
+        specifier: workspace:*
+        version: link:../core
+      '@lifediary/memory':
+        specifier: workspace:*
+        version: link:../memory
+      '@lifediary/shared':
+        specifier: workspace:*
+        version: link:../shared
+      socks-proxy-agent:
+        specifier: ^10.1.0
+        version: 10.1.0
+      zod:
+        specifier: ^3.25.0
+        version: 3.25.76
     devDependencies:
       '@types/node':
         specifier: ^22.10.0

@@ -25,7 +25,7 @@ import { partnersStore } from "./partner-rows.ts";
 import type { PartnerRow } from "./partner-types.ts";
 import type { PartnersStore } from "./partner-store.ts";
 import { effectivePersonaModules, personaModulesEnabled } from "./partner-persona.ts";
-import { currentModels, isFaux, readLlmConfig } from "./provider.ts";
+import { currentModels, isFaux, readLlmConfig } from "@lifediary/llm";
 
 /** 抽取超时：后台动作，宁可丢一次也不挂着。 */
 const REFINE_TIMEOUT_MS = 20_000;

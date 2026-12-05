@@ -13,8 +13,8 @@
  */
 
 import { contentText } from "@earendil-works/pi-ai";
-import { auxiliaryModel } from "./auxiliary.ts";
-import { currentModels, isFaux, readLlmConfig } from "./provider.ts";
+import { auxiliaryModel } from "@lifediary/llm";
+import { currentModels, isFaux, readLlmConfig } from "@lifediary/llm";
 
 /** 单次判定超时：例行轮本来就是后台动作，不能挂住整条 lane。 */
 export const CONDITION_TIMEOUT_MS = 15_000;

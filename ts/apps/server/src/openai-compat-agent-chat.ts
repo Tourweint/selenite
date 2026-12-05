@@ -7,7 +7,7 @@
 
 import { TASK_CONVERSATION_PREFIX } from "./agent/shared.ts";
 import { applyChatMode, chatStream, configureTaskChat, conversationThinkingLevel, openChat, openOrCreateChat } from "./agent/session.ts";
-import { chatModelRef, readLlmConfig, taskModelRef } from "./provider.ts";
+import { chatModelRef, readLlmConfig, taskModelRef } from "@lifediary/llm";
 import { stallWatchdog } from "@lifediary/core";
 import { streamSSE } from "hono/streaming";
 import { Context } from "hono";

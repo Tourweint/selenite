@@ -19,7 +19,7 @@ import { buildPoolRegistry, releasePoolConversation } from "../pool/pool-tools.t
 import { bashTimeoutSeconds, poolHarnessSettings } from "../pool/pool-settings.ts";
 import { createPoolModels, configurePoolModel } from "../pool/pool-models.ts";
 import { runTicketOnHarness, type TicketRunState } from "../pool/run-ticket.ts";
-import { contextWindowsByRef } from "../provider.ts";
+import { contextWindowsByRef } from "@lifediary/llm";
 import { readWorkerPersona } from "../worker-persona.ts";
 
 /**

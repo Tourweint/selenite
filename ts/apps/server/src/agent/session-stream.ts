@@ -13,7 +13,7 @@ import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "../partner-contract.ts";
 import { partnersStore } from "../partner-rows.ts";
 import { applyPartnerToolSelection } from "../partner-tools.ts";
 import { noteSessionChatKind } from "../tool-visibility.ts";
-import { describeStreamError } from "../stream-error.ts";
+import { describeStreamError } from "@lifediary/llm";
 import { getHarness } from "./lifecycle.ts";
 import type { ToolEvent, TurnPhase } from "./shared.ts";
 import { CTX, ChatKinds, ResolvedChat, watchPhase, watchTool } from "./shared.ts";

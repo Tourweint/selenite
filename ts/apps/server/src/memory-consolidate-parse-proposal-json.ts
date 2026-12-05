@@ -13,8 +13,8 @@
  * 原始错误只留摘要（可能带上游地址）。
  */
 
-import { auxiliaryModel } from "./auxiliary.ts";
-import { currentModels, isFaux, readLlmConfig } from "./provider.ts";
+import { auxiliaryModel } from "@lifediary/llm";
+import { currentModels, isFaux, readLlmConfig } from "@lifediary/llm";
 import { contentText } from "@earendil-works/pi-ai";
 import type { MemoryRecord, MemoryScope } from "@lifediary/memory";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";

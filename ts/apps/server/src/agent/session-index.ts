@@ -8,7 +8,7 @@ import { memoryExtractMode, preferenceExtractionEnabled } from "../memory-extrac
 import { partnersStore } from "../partner-rows.ts";
 import type { PartnerSessionLinkRow } from "../partner-types.ts";
 import { projectsStore } from "../projects.ts";
-import { readLlmConfig } from "../provider.ts";
+import { readLlmConfig } from "@lifediary/llm";
 import { memoryEngine } from "./assist.ts";
 import { resolveChatWorkdir } from "./chat-workdir.ts";
 import type { ChatWorkdir } from "./chat-workdir.ts";

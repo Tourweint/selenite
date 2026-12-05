@@ -53,7 +53,7 @@ import { routineEngine } from "./routines.ts";
 import { applyGoalAction, goalModeEnabled, goalView, onGoalTextChanged } from "./goal-mode.ts";
 // triggers 校验上移到 routine-manage.ts：HTTP 端点与 routine_manage 工具共用一份。
 import { validateTriggers } from "./routine-manage.ts";
-import { validateModelChain, type ModelChainItem } from "./model-chain.ts";
+import { validateModelChain, type ModelChainItem } from "@lifediary/llm";
 import {
 	exportPartnerBundle,
 	importPartnerBundle,

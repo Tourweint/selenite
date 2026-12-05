@@ -38,7 +38,7 @@ import {
   normalizeCustomExecutors,
   normalizeExecutorBin,
 } from "./custom-executor.ts";
-import { providerCatalog, readLlmConfig } from "./provider.ts";
+import { providerCatalog, readLlmConfig } from "@lifediary/llm";
 import { workerRuntimeAllows } from "@lifediary/core";
 
 /** 内置清单（2026-12-05 起是"内置"清单，不再是执行器全集）。 */
