@@ -16,7 +16,7 @@
  * 按需取的，不受这里约束——主动查多查少由模型判断。
  */
 
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 
 /** 只作边界与默认值，改这里 = 改行为，必须进变更记录。 */
 export const MEMORY_INJECT_DEFAULTS = {

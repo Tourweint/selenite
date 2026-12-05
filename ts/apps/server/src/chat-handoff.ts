@@ -16,7 +16,7 @@
  */
 
 import type { TranscriptMessage } from "./agent/session.ts";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 
 /** 默认包含的轮数（一轮 = 一条 user 消息 + 其后到下一问之前的回答） */
 export const HANDOFF_DEFAULT_TURNS = 30;

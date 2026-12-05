@@ -32,7 +32,7 @@ process.env.COMPANIONS_ENABLED = "false";
 
 const { Hono } = await import("hono");
 const { mountMemoryApi } = await import("./memory-api.ts");
-const { memoryEngine } = await import("./agent.ts");
+const { memoryEngine } = await import("./agent/assist.ts");
 const { projectsStore } = await import("./projects.ts");
 
 function newApp() {

@@ -153,6 +153,29 @@ test("拒绝续跑指令同样带反馈（async 路径）", () => {
 	);
 });
 
+// ── 执行器与 MCP 管理（2026-12-05）──────────────────────────
+test("执行器与 MCP：5 个写工具在 ask 档要问、none 不问；2 个读工具不问", () => {
+	const writes = ["executor_add", "executor_remove", "mcp_add", "mcp_remove", "mcp_test"];
+	for (const tool of writes) {
+		assert.ok(WRITE_TOOLS.has(tool), `${tool} 应进 WRITE_TOOLS`);
+		assert.ok(
+			(DEFAULT_CRITICAL_TOOLS as readonly string[]).includes(tool),
+			`${tool} 应在高危清单`,
+		);
+		assert.deepEqual(verdict("ask-all", tool), { kind: "ask" }, `${tool} ask-all`);
+		assert.deepEqual(verdict("ask-critical", tool), { kind: "ask" }, `${tool} ask-critical`);
+		assert.deepEqual(verdict("none", tool), { kind: "allow" }, `${tool} none`);
+		// sideEffectScope=external + destructive：在工作区内修改档也拦（isMcpWriteTool 同判据）。
+		assert.notEqual(accessBlockReason("no-shell", tool), undefined, `${tool} no-shell 应拦`);
+	}
+	for (const tool of ["executor_scan", "mcp_list"]) {
+		for (const level of LEVELS) {
+			assert.deepEqual(verdict(level, tool), { kind: "allow" }, `${tool} ${level}`);
+		}
+		assert.equal(accessBlockReason("no-shell", tool), undefined, `${tool} no-shell 应放行`);
+	}
+});
+
 // ── persona_recall / persona_write 已退役（2026-11-24）────────────
 test("persona_recall / persona_write：已退役，不在闸门与高危清单里", () => {
 	// 2026-11-24 旧形态退役：工具面收敛为恒 2 个（recall / remember），两个 persona 工具

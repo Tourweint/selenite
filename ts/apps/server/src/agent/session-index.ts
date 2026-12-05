@@ -5,7 +5,7 @@
  */
 
 import { memoryExtractMode, preferenceExtractionEnabled } from "../memory-extract.ts";
-import { partnersStore } from "../partners.ts";
+import { partnersStore } from "../partner-rows.ts";
 import type { PartnerSessionLinkRow } from "../partner-types.ts";
 import { projectsStore } from "../projects.ts";
 import { readLlmConfig } from "../provider.ts";

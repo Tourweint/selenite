@@ -11,7 +11,7 @@
  * 依赖方向：server 可以 import chancellor；本文件不 import index.ts（避免环）。
  */
 
-import type { EmployeeKind } from "../../../packages/chancellor/src/types.ts";
+import type { EmployeeKind } from "@lifediary/chancellor/types";
 
 /** 池控制面只要这两个方法（supervisor.ts 的 WorkerPoolSupervisor 满足它）。 */
 export interface PoolControl {

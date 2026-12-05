@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Hono } from "hono";
 import type { MemoryScope } from "@lifediary/memory";
-import type { ChancellorEvent, ChancellorRequest, TicketResult } from "../../../packages/chancellor/src/index.ts";
-import { flagEnabled } from "./flags.ts";
+import type { ChancellorEvent, ChancellorRequest, TicketResult } from "@lifediary/chancellor";
+import { flagEnabled } from "@lifediary/core";
 import {
 	executorForDelegation,
 	readExecutorConfig,
@@ -14,7 +14,7 @@ import {
 	type CustomExecutorDef,
 } from "./executor-config.ts";
 import { resetDelegationMessages } from "./delegation-messages.ts";
-import { startDelegation } from "./delegation.ts";
+import { startDelegation } from "./delegation-start-delegation.ts";
 
 /**
  * 四档开关（2026-12-05 双运行时方案 §三）：delegate 工具面 + 全关语义。

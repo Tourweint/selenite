@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createHostEmployee, setHostClient } from "../../../../packages/chancellor/src/employee/host.ts";
-import type { EmployeeTask } from "../../../../packages/chancellor/src/employee/index.ts";
+import { createHostEmployee, setHostClient } from "@lifediary/chancellor/employee/host";
+import type { EmployeeTask } from "@lifediary/chancellor/employee/index";
 
 /**
  * host 工人（2026-12-05 双运行时方案 §4.5）：与池同一份 run 载荷映射，但

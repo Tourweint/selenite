@@ -111,7 +111,7 @@ test("接线：注入过的条目 recall 不再返回；清掉后恢复；开关
 
 test("群聊：内置记忆整段不召回、不注入；普通会话照旧", async () => {
 	const { memoryRecallProvider, recallContext } = await import("./agent/assist.ts");
-	const { partnersStore } = await import("./partners.ts");
+	const { partnersStore } = await import("./partner-rows.ts");
 	const store = partnersStore();
 	const member = store.create("群成员");
 	const groupSession = 4242;

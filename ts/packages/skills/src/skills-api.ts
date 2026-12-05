@@ -10,8 +10,8 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { isAbsolute, join, parse, resolve as resolvePath } from "node:path";
-import { insideOrEqual, realTargetOf } from "./path-guard.ts";
-import { flagEnabled } from "./flags.ts";
+import { insideOrEqual, realTargetOf } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core";
 import {
 	findSkillInDir,
 	resolveSkillsDir,

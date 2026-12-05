@@ -5,8 +5,8 @@
  * 内含：startDelegation
  */
 
-import { ChancellorEvent, ChancellorRequest, TicketResult } from "../../../packages/chancellor/src/index.ts";
-import type { EmployeeProfile } from "../../../packages/chancellor/src/types.ts";
+import { ChancellorEvent, ChancellorRequest, TicketResult } from "@lifediary/chancellor";
+import type { EmployeeProfile } from "@lifediary/chancellor/types";
 import { TAKEOVER_HINT } from "./agent/turn-gate.ts";
 import { authorityRecheckEnabled, recheckAuthority } from "./delegation-authority.ts";
 import {
@@ -17,14 +17,14 @@ import {
 } from "./executor-config.ts";
 import type { DelegationSenderKind } from "./delegation-messages.ts";
 import { delegationMessages } from "./delegation-messages.ts";
-import { failureStreak, takeoverHintEnabled } from "./failure-streak.ts";
+import { failureStreak, takeoverHintEnabled } from "@lifediary/core";
 import { noteWorkSettlementForConversation } from "./partner-living.ts";
 import { WorkStatus } from "./work-record.ts";
 import { DelegationPhase } from "@lifediary/shared";
 import { formatMessageLine, formatProgressLine, formatReport, truncate } from "./delegation-delegation-kickoff.ts";
 import type { DelegationKickoff, DelegationReport, DelegationRuntime } from "./delegation-delegation-kickoff.ts";
 import { registerTicketAbort, unregisterTicketAbort } from "./worker-control.ts";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 import { appendTaskWork } from "./task-work-log.ts";
 
 export function startDelegation(

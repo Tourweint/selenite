@@ -47,14 +47,15 @@
 import type { Conversation } from "@earendil-works/pi-durable";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { COMPANIONS_ENABLED, partnersStore } from "./partners.ts";
+import { COMPANIONS_ENABLED } from "./partner-contract.ts";
+import { partnersStore } from "./partner-rows.ts";
 import {
 	ensurePartnerSession,
 	runPartnerTurn,
 	type PartnerTurnOptions,
 	type PartnerTurnResult,
 } from "./partner-runtime.ts";
-import type { DelegationReport } from "./delegation.ts";
+import type { DelegationReport } from "./delegation-delegation-kickoff.ts";
 import type { BgJobWakePayload } from "./bash-background.ts";
 import { continueConversation, conversationExists, conversationIsBusy } from "./agent/session.ts";
 import { maybeScheduleNudge } from "./partner-proactive.ts";

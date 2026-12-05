@@ -14,14 +14,16 @@
 
 import { join } from "node:path";
 import { contentText } from "@earendil-works/pi-ai";
-import { flagValue } from "./flags.ts";
+import { flagValue } from "@lifediary/core";
 import {
 	PARTNER_VOICE_LIMITS,
 	PartnerVoiceRuleSchema,
 	type PartnerVoiceRule,
 	type PartnerVoiceView,
 } from "@lifediary/shared";
-import { partnersStore, type PartnerRow, type PartnersStore } from "./partners.ts";
+import { partnersStore } from "./partner-rows.ts";
+import type { PartnerRow } from "./partner-types.ts";
+import type { PartnersStore } from "./partner-store.ts";
 import { effectivePersonaModules, personaModulesEnabled } from "./partner-persona.ts";
 import { currentModels, isFaux, readLlmConfig } from "./provider.ts";
 

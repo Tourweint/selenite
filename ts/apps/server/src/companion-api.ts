@@ -14,16 +14,9 @@ import {
 	type PartnerPersonaModule,
 	type PartnerPersonaView,
 } from "@lifediary/shared";
-import {
-	COMPANIONS_ENABLED,
-	PARTNER_SLOT_LIMIT,
-	partnerContractEnabled,
-	partnerDisciplineEditEnabled,
-	partnersStore,
-	type PartnerRow,
-	type PartnerStatus,
-	type RoutineTrigger,
-} from "./partners.ts";
+import { COMPANIONS_ENABLED, PARTNER_SLOT_LIMIT, partnerContractEnabled, partnerDisciplineEditEnabled } from "./partner-contract.ts";
+import { partnersStore } from "./partner-rows.ts";
+import type { PartnerRow, PartnerStatus, RoutineTrigger } from "./partner-types.ts";
 // 项目记忆归属（2026-11-15 跟人走方案）：PATCH 校验 uuid 要命中已登记的项目。
 import { projectsStore } from "./project-api.ts";
 // 人格模块（2026-11-14 批1）：开关算法 / 静态内容读写都在这一层，端点只做形状映射。
@@ -52,8 +45,8 @@ import {
 	validateDisciplineSource,
 } from "./agent/partner-context.ts";
 import { workSummaryFor } from "./work-record.ts";
-import { findSkillInDir, resolveSkillsDir } from "./skills.ts";
-import { getSkillState, skillStateEnabled } from "./skill-state.ts";
+import { findSkillInDir, resolveSkillsDir } from "@lifediary/skills";
+import { getSkillState, skillStateEnabled } from "@lifediary/skills";
 import { runPartnerTurn, openPartnerConversation, partnerGreetingEnabled } from "./partner-runtime.ts";
 import { routineEngine } from "./routines.ts";
 // 目标模式（2026-11-25，默认关 GOAL_MODE）：状态行与用户动作的业务都在 goal-mode.ts，端点只做形状映射。
@@ -70,8 +63,8 @@ import {
 import { getHarness } from "./agent/lifecycle.ts";
 // 副会话选择器（2026-11-17 批1）：列/建会话只在这里做 HTTP 形状映射，
 // 真正的身份对齐与链接登记在 partner-runtime 一侧。
-import { externalChatIds, listChats, openChat } from "./agent.ts";
-import type { ResolvedChat } from "./agent.ts";
+import { externalChatIds, listChats, openChat } from "./agent/session.ts";
+import type { ResolvedChat } from "./agent/shared.ts";
 import { chatIndexEntriesOf } from "./agent/session-index.ts";
 import { renameChat, readChatMeta } from "./agent/session-meta.ts";
 import { sessionArchivable, sideSessionsEnabled } from "./partner-session-role.ts";

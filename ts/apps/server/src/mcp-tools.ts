@@ -35,7 +35,7 @@ import {
 	registerRuntimeToolCapabilities,
 	type ToolCapability,
 } from "./tool-capability.ts";
-import { estimateTokens } from "./token-estimate.ts";
+import { estimateTokens } from "@lifediary/core";
 
 export const MCP_TOOL_NAME_MAX = 64;
 export const MCP_TOOL_PREFIX = "mcp__";

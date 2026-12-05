@@ -6,15 +6,15 @@ import { test } from "node:test";
 import {
 	buildClaudeInvocation,
 	parseClaudeStepLine,
-} from "../../../packages/chancellor/src/employee/claude.ts";
-import { parseCodexStepLine } from "../../../packages/chancellor/src/employee/codex.ts";
+} from "@lifediary/chancellor/employee/claude";
+import { parseCodexStepLine } from "@lifediary/chancellor/employee/codex";
 import {
 	doubaoStepEvents,
 	interpretDoubao,
 	parseDoubaoStdout,
-} from "../../../packages/chancellor/src/employee/doubao.ts";
-import { parseOpencodeStepLine } from "../../../packages/chancellor/src/employee/opencode.ts";
-import { runCliProcess } from "../../../packages/chancellor/src/employee/cli.ts";
+} from "@lifediary/chancellor/employee/doubao";
+import { parseOpencodeStepLine } from "@lifediary/chancellor/employee/opencode";
+import { runCliProcess } from "@lifediary/chancellor/employee/cli";
 import {
 	emptyToolStats,
 	formatStatsLine,
@@ -23,11 +23,11 @@ import {
 	STEPS_FILE,
 	summarizeSteps,
 	type CliStepEvent,
-} from "../../../packages/chancellor/src/employee/steps.ts";
-import type { Employee } from "../../../packages/chancellor/src/employee/index.ts";
-import { cliStreamEventsEnabled } from "../../../packages/chancellor/src/config.ts";
-import { dispatchTask } from "../../../packages/chancellor/src/dispatch.ts";
-import type { PlannedTask, Ticket } from "../../../packages/chancellor/src/types.ts";
+} from "@lifediary/chancellor/employee/steps";
+import type { Employee } from "@lifediary/chancellor/employee/index";
+import { cliStreamEventsEnabled } from "@lifediary/chancellor/config";
+import { dispatchTask } from "@lifediary/chancellor/dispatch";
+import type { PlannedTask, Ticket } from "@lifediary/chancellor/types";
 
 /* ── Claude Code（2026-11-23 实测：stream-json + --verbose）──────────── */
 

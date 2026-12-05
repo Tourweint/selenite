@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import type { Ticket } from "../../../packages/chancellor/src/types.ts";
+import type { Ticket } from "@lifediary/chancellor/types";
 import { cancelTicketAction, forwardWorkerMessageAction } from "./delegation-actions.ts";
 import { deadLetterStore } from "./delegation-jobs.ts";
 import { DelegationReceipts } from "./delegation-receipts.ts";

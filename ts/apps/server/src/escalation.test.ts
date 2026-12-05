@@ -12,7 +12,7 @@ import {
 	triggerChiefTurn,
 	type EscalationRoutingDeps,
 } from "./escalation.ts";
-import type { DelegationEvent } from "./delegation.ts";
+import type { DelegationEvent } from "./delegation-delegation-kickoff.ts";
 
 /** 上报事件构造器（形状与 DelegationEvent 的 escalation 成员一致）。 */
 function escalationEvent(overrides: Partial<Extract<DelegationEvent, { type: "escalation" }>> = {}) {

@@ -21,8 +21,8 @@ process.env.AGENT_CHAT_META_PATH = metaPath;
 process.env.DELEGATIONS_DB_PATH = join(root, "delegations.sqlite");
 
 const { mountDelegationApi } = await import("./delegation-mount.ts");
-const { Store } = await import("../../../packages/chancellor/src/store.ts");
-type Ticket = import("../../../packages/chancellor/src/types.ts").Ticket;
+const { Store } = await import("@lifediary/chancellor/store");
+type Ticket = import("@lifediary/chancellor/types").Ticket;
 
 function makeTicket(id: string, workRoot: string): Ticket {
 	const now = new Date().toISOString();

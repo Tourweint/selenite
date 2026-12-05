@@ -20,15 +20,16 @@
  * 回滚：`SIDEBAR_TASK_GROUPS=false`（flags）→ 端点不下发 `tasks` 键。
  */
 
-import type { Ticket } from "../../../packages/chancellor/src/types.ts";
-import { externalChatIds, getHarness } from "./agent.ts";
+import type { Ticket } from "@lifediary/chancellor/types";
+import { externalChatIds } from "./agent/session.ts";
+import { getHarness } from "./agent/lifecycle.ts";
 import { readChatMeta } from "./agent/session-meta.ts";
 import { PARTNER_CONVERSATION_PREFIX, readConversationActivity } from "./agent/session-index.ts";
 import { Chats, CTX, TASK_CONVERSATION_PREFIX } from "./agent/shared.ts";
 import { findTicket } from "./delegation-mount.ts";
 import { applyCancelProjection, deadLetterStore } from "./delegation-jobs.ts";
-import { chancellorWorkRoot } from "./delegation.ts";
-import { partnersStore } from "./partners.ts";
+import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
+import { partnersStore } from "./partner-rows.ts";
 import { dispatchOwnerOf, taskChatTitle } from "./task-chat-owner.ts";
 import { ticketWorkerView, type TaskWorkerView } from "./ticket-worker.ts";
 import { readLlmConfig } from "./provider.ts";

@@ -11,14 +11,10 @@ import type {
 	ChancellorOptions,
 	ChancellorRequest,
 	TicketResult,
-} from "../../../packages/chancellor/src/index.ts";
-import {
-	startDelegation,
-	watchDelegation,
-	type DelegationEvent,
-	type DelegationReport,
-	type DelegationRuntime,
-} from "../src/delegation.ts";
+} from "@lifediary/chancellor";
+import { startDelegation } from "../src/delegation-start-delegation.ts";
+import { watchDelegation } from "../src/delegation-delegation-kickoff.ts";
+import type { DelegationEvent, DelegationReport, DelegationRuntime } from "../src/delegation-delegation-kickoff.ts";
 import { createTools } from "../src/tools.ts";
 import { DelegationReceipts } from "../src/delegation-receipts.ts";
 import { DelegationMessages } from "../src/delegation-messages.ts";

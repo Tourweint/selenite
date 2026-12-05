@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PartnerPersonaModule } from "@lifediary/shared";
-import { listManagers } from "../../../../packages/chancellor/src/manager/registry.ts";
-import { Store } from "../../../../packages/chancellor/src/store.ts";
-import type { Ticket } from "../../../../packages/chancellor/src/types.ts";
+import { listManagers } from "@lifediary/chancellor/manager/registry";
+import { Store } from "@lifediary/chancellor/store";
+import type { Ticket } from "@lifediary/chancellor/types";
 import { approvalStore } from "../approvals.ts";
 import { TERMINAL_TICKET_STATUS } from "../delegation-receipts.ts";
 import {
@@ -20,15 +20,10 @@ import {
 	WORK_REVIEW_HINT,
 	WORK_SILENCE_DISCIPLINE,
 	chancellorWorkRoot,
-} from "../delegation.ts";
-import {
-	CHIEF_PARTNER_ID,
-	PARTNER_CONTRACT_SECTIONS,
-	partnerContractEnabled,
-	partnerDisciplineEditEnabled,
-	partnersStore,
-	type PartnersStore,
-} from "../partners.ts";
+} from "../delegation-delegation-kickoff.ts";
+import { CHIEF_PARTNER_ID, PARTNER_CONTRACT_SECTIONS, partnerContractEnabled, partnerDisciplineEditEnabled } from "../partner-contract.ts";
+import { partnersStore } from "../partner-rows.ts";
+import type { PartnersStore } from "../partner-store.ts";
 import { effectivePersonaModules, personaModulesEnabled } from "../partner-persona.ts";
 import { buildLivingSections, type LivingSections } from "../partner-living.ts";
 import { buildLearningSection } from "../partner-learning.ts";

@@ -10,7 +10,7 @@ import {
 	lastRequestInjectionsOf,
 	noteRequestInjections,
 } from "./context-inspect.ts";
-import { estimateTokens } from "./token-estimate.ts";
+import { estimateTokens } from "@lifediary/core";
 
 /**
  * 设置 → 上下文（2026-11-16）。

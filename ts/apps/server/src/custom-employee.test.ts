@@ -6,20 +6,20 @@ import { test } from "node:test";
 import {
 	createCustomEmployee,
 	CUSTOM_CAPABILITIES,
-} from "../../../packages/chancellor/src/employee/custom.ts";
-import { capabilitiesOf } from "../../../packages/chancellor/src/employee/index.ts";
-import { resolveProfile } from "../../../packages/chancellor/src/config.ts";
+} from "@lifediary/chancellor/employee/custom";
+import { capabilitiesOf } from "@lifediary/chancellor/employee/index";
+import { resolveProfile } from "@lifediary/chancellor/config";
 import {
 	decideResume,
 	dispatchTask,
 	RESUME_NOTICE_UNSUPPORTED,
-} from "../../../packages/chancellor/src/dispatch.ts";
-import { classifyRun } from "../../../packages/chancellor/src/stage.ts";
+} from "@lifediary/chancellor/dispatch";
+import { classifyRun } from "@lifediary/chancellor/stage";
 import type {
 	CustomEmployeeSpec,
 	EmployeeProfile,
 	Ticket,
-} from "../../../packages/chancellor/src/types.ts";
+} from "@lifediary/chancellor/types";
 
 /**
  * 自定义 CLI 通用适配器（2026-12-05）。

@@ -18,7 +18,7 @@
  */
 
 import { Hono } from "hono";
-import { resolveCliLauncher, resolveExecutable } from "../../../packages/chancellor/src/employee/cli.ts";
+import { resolveCliLauncher, resolveExecutable } from "@lifediary/chancellor/employee/cli";
 import {
   EXECUTOR_KINDS,
   executorConfigEnabled,
@@ -42,7 +42,7 @@ import {
 } from "./custom-executor.ts";
 import { inspectLocalClis, runVersion } from "./executor-doctor.ts";
 import { probeExecutor, probeNeedsThrottle } from "./executor-probe.ts";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled, setFlag, workerRuntimeAllows } from "@lifediary/core";
 
 /** 检测按钮的简单节流：同一个进程 3 秒内只跑一次，避免连点起一堆 CLI。 */
 let lastProbeAt = 0;
@@ -112,20 +112,48 @@ export function mountExecutorApi(app: Hono): void {
       return c.json({ message: configDisabledMessage() }, 400);
     }
     const body = await readJsonObject(c);
-    const parsed = parseExecutorInput(body, readExecutorConfig());
+    // 2026-12-05 双运行时方案 §七：默认派给谁选中 host、而 WORKER_RUNTIME 还不允许时，
+    // 服务端先按现有规则校验其余字段，通过后写 WORKER_RUNTIME=both，再写 executor。
+    // `off` 时选 host 会重开派活（写 both），这是已拍板行为；前端 toast 负责说明。
+    const raw = asRecord(body);
+    const wantsHost =
+      typeof raw?.employee === "string" && raw.employee.trim().toLowerCase() === "host";
+    const needsBoth = wantsHost && !workerRuntimeAllows("host");
+    const parsed = parseExecutorInput(body, readExecutorConfig(), process.env, {
+      allowHostWithoutRuntime: needsBoth,
+    });
     if (!parsed.ok) return c.json({ message: parsed.message }, 400);
+
+    if (needsBoth) {
+      let flagError: string | null = null;
+      try {
+        const result = setFlag("WORKER_RUNTIME", "both");
+        if (!result.ok) flagError = result.message;
+      } catch (error) {
+        flagError = error instanceof Error ? error.message : "派活运行时没存成";
+      }
+      // 开关写失败：两者都不动（executor 还没写）。
+      if (flagError !== null) return c.json({ message: flagError }, 400);
+    }
+
     try {
       writeExecutorConfig(parsed.value);
     } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "执行器配置没存成";
+      // 开关已写成功：保留 both（池仍可用），如实说明 executor 没存。
       return c.json(
-        {
-          message:
-            error instanceof Error ? error.message : "执行器配置没存成",
-        },
+        needsBoth
+          ? { message, restartRequired: true, runtimeChanged: "both" }
+          : { message },
         400,
       );
     }
-    return c.json(executorView());
+    return c.json(
+      needsBoth
+        ? { ...executorView(), restartRequired: true, runtimeChanged: "both" }
+        : executorView(),
+    );
   });
 
   /**

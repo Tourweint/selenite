@@ -23,7 +23,7 @@ process.env.PARTNER_DISCIPLINE_EDIT = "true";
 process.env.USER_PROFILE_ENABLED = "true";
 
 const { createPersonaTools } = await import("./persona-tools.ts");
-const { partnersStore } = await import("./partners.ts");
+const { partnersStore } = await import("./partner-rows.ts");
 const { readUserProfile } = await import("./user-profile.ts");
 
 const store = partnersStore();

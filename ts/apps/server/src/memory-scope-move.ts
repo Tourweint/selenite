@@ -9,7 +9,7 @@
  * 就这个惯例：delegation / partners 都是动态拉，避免启动期把 agent 链拖进项目模块）。
  */
 
-import { memoryEngine } from "./agent.ts";
+import { memoryEngine } from "./agent/assist.ts";
 import { validTargetScope } from "./memory-consolidate.ts";
 import { projectsStore } from "./projects.ts";
 

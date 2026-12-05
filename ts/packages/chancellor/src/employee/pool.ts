@@ -79,7 +79,7 @@ export function poolAvailable(): boolean {
 }
 
 function selectedPoolTools(): string[] | undefined {
-  const allowed = workerAllowedTools();
+  const allowed = workerAllowedTools("pool");
   if (allowed === null) return undefined;
   // canonical 四件按勾选过滤；escalate / write_plan 是池工人的通信与目标卡通道，恒开。
   return [...effectiveWorkerTools(allowed), "write_plan", "escalate"];

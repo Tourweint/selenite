@@ -5,8 +5,9 @@ import {
 	scopeKey,
 	type MemoryRecord,
 } from "@lifediary/memory";
-import { CHIEF_PARTNER_ID, partnersStore } from "./partners.ts";
-import { flagEnabled } from "./flags.ts";
+import { CHIEF_PARTNER_ID } from "./partner-contract.ts";
+import { partnersStore } from "./partner-rows.ts";
+import { flagEnabled } from "@lifediary/core";
 
 /**
  * 工作履历的落账与读取（2026-11-08 员工人格化刀二 E2）。

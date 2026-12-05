@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import type { Harness, Registry } from "@earendil-works/pi-durable";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { QueuedRun, RunHandle, RunResult, TicketEvent } from "../pool/run-queue.ts";
+import { runTicketOnHarness } from "../pool/run-ticket.ts";
 import { HostWorkerSupervisor, hostDbDir, hostWorkerSize } from "./host-worker.ts";
 
 /**
@@ -192,4 +198,79 @@ test("signal 已中止：不进队列，直接返回 aborted", async () => {
 	const result = await supervisor.run(makeRun("a"), () => {}, controller.signal);
 	assert.deepEqual(result, { ok: false, reason: "aborted" });
 	assert.deepEqual(started, []);
+});
+
+/** 2026-12-05 双运行时方案 §六：host 票的 system prompt 用人设参数、工具按 run.tools。 */
+test("host 跑票载荷：persona 原样进 instructions；run.tools 决定工具面", async () => {
+	const root = mkdtempSync(join(tmpdir(), "host-ticket-persona-"));
+	try {
+		const dir = join(root, "T-1", "01-task");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(
+			join(dir, "REPORT.md"),
+			'```json\n{"status":"ready","summary":"完成"}\n```\n',
+			"utf8",
+		);
+		const toolNames = ["read", "write", "edit", "bash", "escalate", "write_plan"];
+		const conversation = {
+			id: 901,
+			submit: async () => ({ wait: async () => undefined }),
+			context: async () => ({ messages: [] }),
+			abort: async () => undefined,
+		};
+		let captured: Record<string, unknown> | null = null;
+		const harness = {
+			createConversation: async (init: Record<string, unknown>) => {
+				captured = init;
+				return conversation;
+			},
+			conversation: async () => undefined,
+		} as unknown as Harness;
+		const registry = {
+			snapshot: () => ({
+				tools: () => toolNames.map((name) => ({ tool: { name } })),
+			}),
+		} as unknown as Registry;
+		const run: QueuedRun = {
+			ticketId: "T-1",
+			dir,
+			workDir: dir,
+			instruction: "写 REPORT",
+			doneWhen: "REPORT 存在",
+			tools: ["write", "edit", "bash"],
+		};
+		const controller = new AbortController();
+		const handle: RunHandle = {
+			emit: () => undefined,
+			signal: controller.signal,
+			onSay: () => () => undefined,
+		};
+		const result: RunResult = await runTicketOnHarness({
+			harness,
+			registry,
+			ctx: BACKGROUND_CONTEXT,
+			run,
+			handle,
+			model: { provider: "faux", modelId: "faux-1" },
+			persona: "宿主内专用人设正文。",
+			logPrefix: "[host]",
+			bind: () => undefined,
+			unbind: () => undefined,
+			sessionExtra: { runtime: "host" },
+			sessionDir: dir,
+			agentCwd: dir,
+		});
+		assert.deepEqual(result, { ok: true });
+		assert.ok(captured, "已新建会话");
+		const agent = (captured as { agent: { instructions: string; tools: Array<{ name: string }> } })
+			.agent;
+		assert.match(agent.instructions, /宿主内专用人设正文/);
+		assert.deepEqual(
+			agent.tools.map((tool) => tool.name),
+			["write", "edit", "bash", "escalate", "write_plan"],
+			"run.tools 生效，escalate / write_plan 恒开",
+		);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
 });

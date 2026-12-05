@@ -5,12 +5,10 @@ import {
 	type EntryDraft,
 	type ToolRegistration,
 } from "@earendil-works/pi-durable";
-import {
-	CHIEF_PARTNER_ID,
-	partnersStore,
-	type PartnerRow,
-	type PartnersStore,
-} from "./partners.ts";
+import { CHIEF_PARTNER_ID } from "./partner-contract.ts";
+import { partnersStore } from "./partner-rows.ts";
+import type { PartnerRow } from "./partner-types.ts";
+import type { PartnersStore } from "./partner-store.ts";
 import { runIdentityKey as relayRunKey } from "./run-key.ts";
 import { encodeToolResult, err, ok, type ToolResult } from "./tool-result.ts";
 

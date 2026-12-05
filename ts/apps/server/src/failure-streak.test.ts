@@ -7,7 +7,7 @@ import {
 	failureStreak,
 	takeoverHintEnabled,
 	type FailureCategory,
-} from "./failure-streak.ts";
+} from "@lifediary/core";
 
 /**
  * 同类失败连击（2026-11-10 批 12 §一.4）：三次触发一次建议接管 / 成功清零 /

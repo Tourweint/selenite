@@ -8,7 +8,7 @@ import type {
 	ChancellorEvent,
 	ChancellorRequest,
 	TicketResult,
-} from "../../../packages/chancellor/src/index.ts";
+} from "@lifediary/chancellor";
 import type { WorkSettlementInput } from "./work-record.ts";
 
 /**
@@ -27,8 +27,9 @@ process.env.COMPANIONS_ENABLED = "true";
 process.env.PARTNER_WORK_RECORD = "true";
 // 不设 MEMORY_ENABLED（本文件进程内缺省 = 开）；也不 import assist.ts，避免起全局记忆引擎。
 
-const { partnersStore, PartnersStore } = await import("./partners.ts");
-const { startDelegation } = await import("./delegation.ts");
+const { partnersStore } = await import("./partner-rows.ts");
+const { PartnersStore } = await import("./partner-store.ts");
+const { startDelegation } = await import("./delegation-start-delegation.ts");
 const {
 	closeWorkStore,
 	experienceInsight,
@@ -588,7 +589,7 @@ test("routine_manage 工具：非执事会话拒；执事会话 create 落库并
 
 	// 2026-11-26：完整盘点流程搬进 core 技能 work_review；描述只留一行指路。
 	assert.match(String(tool.description), /skill\(\{name:"work_review"\}\)/);
-	const manual = readFileSync(new URL("../skills/work_review.md", import.meta.url), "utf8");
+	const manual = readFileSync(new URL("../../../packages/skills/skills/work_review.md", import.meta.url), "utf8");
 	assert.match(manual, /不打分、不列 KPI 数字/);
 	assert.match(manual, /不要自己悄悄创建回顾规则/);
 });

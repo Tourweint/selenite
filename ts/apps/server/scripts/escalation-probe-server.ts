@@ -12,9 +12,9 @@
  *
  * 只给探针用：不注册任何对外路由，正常启动入口仍是 src/index.ts。
  */
-import type { QoderCall } from "../../../packages/chancellor/src/dispatch.ts";
-import type { QoderResult } from "../../../packages/chancellor/src/types.ts";
-import { setInternalAsk } from "../../../packages/chancellor/src/index.ts";
+import type { QoderCall } from "@lifediary/chancellor/dispatch";
+import type { QoderResult } from "@lifediary/chancellor/types";
+import { setInternalAsk } from "@lifediary/chancellor";
 
 let planCalls = 0;
 

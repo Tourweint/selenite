@@ -5,7 +5,8 @@
  */
 
 import { auxPinnedModelId, auxiliaryEnabled } from "../auxiliary.ts";
-import { COMPANIONS_ENABLED, partnersStore } from "../partners.ts";
+import { COMPANIONS_ENABLED } from "../partner-contract.ts";
+import { partnersStore } from "../partner-rows.ts";
 import { projectsStore } from "../projects.ts";
 import type { ChatDirPick } from "../projects.ts";
 import { chatModelRef, chatModelRefFor, chatSessionModelEnabled, clampThinkingLevel, currentThinkingLevels, isFaux, levelFromModelId, modelAvailable, readLlmConfig, runtimeThinking, thinkingLevelsFor } from "../provider.ts";

@@ -20,6 +20,7 @@ import { bashTimeoutSeconds, poolHarnessSettings } from "../pool/pool-settings.t
 import { createPoolModels, configurePoolModel } from "../pool/pool-models.ts";
 import { runTicketOnHarness, type TicketRunState } from "../pool/run-ticket.ts";
 import { contextWindowsByRef } from "../provider.ts";
+import { readWorkerPersona } from "../worker-persona.ts";
 
 /**
  * host 运行时（2026-12-05 双运行时方案 §4）。
@@ -346,6 +347,8 @@ export class HostWorkerSupervisor {
 			run,
 			handle,
 			model,
+			// host 票读宿主人设（2026-12-05 双运行时方案 §六）：与池文件分开，缺文件回内置默认。
+			persona: readWorkerPersona(process.env, "host"),
 			logPrefix: "[host]",
 			bind: (conversationId, state) => {
 				this.states.set(conversationId, { ...state, emit: handle.emit, workDir: run.workDir });

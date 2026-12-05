@@ -37,7 +37,7 @@ const session = await import("./session.ts");
 const lifecycle = await import("./lifecycle.ts");
 const { deletePartnerSession } = await import("./partner-session-delete.ts");
 const { Chats, ChatKinds, ChatOrigins } = await import("./shared.ts");
-const { partnersStore } = await import("../partners.ts");
+const { partnersStore } = await import("../partner-rows.ts");
 
 after(async () => {
   try {

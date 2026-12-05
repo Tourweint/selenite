@@ -15,8 +15,8 @@ import {
 	toolDetail,
 	type CliStepEvent,
 	type PlanStep,
-} from "../../../../packages/chancellor/src/employee/steps.ts";
-import { pathBlockReason } from "../../../../packages/chancellor/src/work-task-profile.ts";
+} from "@lifediary/chancellor/employee/steps";
+import { pathBlockReason } from "@lifediary/chancellor/work-task-profile";
 import { LOOP_GUARD_BLOCK_MESSAGE } from "../agent/turn-gate.ts";
 import { loopGuardEnabled, loopGuardFor } from "../loop-guard.ts";
 import { POOL_MAX_TURNS } from "./pool-settings.ts";

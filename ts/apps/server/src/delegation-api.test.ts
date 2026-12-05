@@ -8,8 +8,8 @@ import {
 	mountDelegationApi,
 	projectTicketBgJobs,
 } from "./delegation-api.ts";
-import { Store } from "../../../packages/chancellor/src/store.ts";
-import type { Ticket } from "../../../packages/chancellor/src/types.ts";
+import { Store } from "@lifediary/chancellor/store";
+import type { Ticket } from "@lifediary/chancellor/types";
 import { appendTaskWork, resetTaskWorkSeq } from "./task-work-log.ts";
 
 function temp(prefix: string): string {

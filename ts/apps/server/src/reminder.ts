@@ -1,5 +1,5 @@
 import { defineTask } from "@earendil-works/pi-durable";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 import { recordReminderRun } from "./reminder-runs.ts";
 import { invokeScheduledRun } from "./scheduled-run-deliverer.ts";
 

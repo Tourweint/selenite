@@ -5,10 +5,12 @@
  * 内含：collectConversations / chatDirName / uniqueDir / collectMemory …
  */
 
-import type { ChatIndexEntry } from "./agent.ts";
-import { listChatsForExport, memoryEngine, openChat, readTranscript, usageSummary } from "./agent.ts";
-import { listFlags } from "./flags.ts";
-import { COMPANIONS_ENABLED, partnersStore } from "./partners.ts";
+import type { ChatIndexEntry } from "./agent/session.ts";
+import { listChatsForExport, openChat, readTranscript, usageSummary } from "./agent/session.ts";
+import { memoryEngine } from "./agent/assist.ts";
+import { listFlags } from "@lifediary/core";
+import { COMPANIONS_ENABLED } from "./partner-contract.ts";
+import { partnersStore } from "./partner-rows.ts";
 import { projectsStore } from "./projects.ts";
 import { modelCatalog, readLlmConfig } from "./provider.ts";
 import { MemoryRecord } from "@lifediary/memory";

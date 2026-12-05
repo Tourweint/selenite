@@ -1,7 +1,8 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { COMPANIONS_ENABLED, partnersStore, resolvePartnerScope } from "./partners.ts";
-import { flagEnabled } from "./flags.ts";
+import { COMPANIONS_ENABLED } from "./partner-contract.ts";
+import { partnersStore, resolvePartnerScope } from "./partner-rows.ts";
+import { flagEnabled } from "@lifediary/core";
 import { runtimeModelInfo } from "./provider.ts";
 import { TASK_CONVERSATION_PREFIX } from "./agent/shared.ts";
 

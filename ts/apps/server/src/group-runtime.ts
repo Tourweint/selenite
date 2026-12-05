@@ -1,12 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { FinishReason, GroupSender, TurnPhase } from "@lifediary/shared";
-import {
-	chatStream,
-	openOrCreateChat,
-	stopChat,
-	type ResolvedChat,
-} from "./agent.ts";
+import { chatStream, openOrCreateChat, stopChat } from "./agent/session.ts";
+import type { ResolvedChat } from "./agent/shared.ts";
 import {
 	GroupRouteError,
 	MEMBER_TURN_LIMIT,
@@ -16,11 +12,8 @@ import {
 import { noteGroupTurn } from "./partner-living.ts";
 import { personaRefreshNeeded, personaSignature } from "./partner-persona.ts";
 import { renderPartnerIdentity } from "./partner-runtime.ts";
-import {
-	partnersStore,
-	type GroupMessageRow,
-	type GroupRow,
-} from "./partners.ts";
+import { partnersStore } from "./partner-rows.ts";
+import type { GroupMessageRow, GroupRow } from "./partner-types.ts";
 
 /**
  * 群组回合编排器（2026-11-06 群组方案 §2.4）。

@@ -12,7 +12,7 @@
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 import {
 	SEARCH_VENDORS,
 	searchVendorOf,

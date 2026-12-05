@@ -5,16 +5,18 @@
  * 内含：CTX / partnerCanonicalExternalId / renderPartnerIdentity / partnerSkillsIndex …
  */
 
-import type { ResolvedChat } from "./agent.ts";
-import { chatStream, openOrCreateChat } from "./agent.ts";
+import type { ResolvedChat } from "./agent/shared.ts";
+import { chatStream, openOrCreateChat } from "./agent/session.ts";
 import { sayInConversation } from "./agent/lifecycle.ts";
 import { sessionCwd } from "./agent/shared.ts";
 import { markAutonomyTurn, unmarkAutonomyTurn } from "./autonomy-state.ts";
 import { nextChainCandidate } from "./model-chain.ts";
-import type { PartnerRow, PartnersStore } from "./partners.ts";
-import { COMPANIONS_ENABLED, partnersStore } from "./partners.ts";
+import type { PartnerRow } from "./partner-types.ts";
+import type { PartnersStore } from "./partner-store.ts";
+import { COMPANIONS_ENABLED } from "./partner-contract.ts";
+import { partnersStore } from "./partner-rows.ts";
 import { sideSessionsEnabled } from "./partner-session-role.ts";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 import { projectsStore } from "./projects.ts";
 import { personaRefreshNeeded, personaSignature, renderPersonaFieldBlocks } from "./partner-persona.ts";
 import { ROUTINE_QUIET_INSTRUCTION, assessRoutineOutputGuarded, routineQuietEnabled } from "./routine-quiet.ts";

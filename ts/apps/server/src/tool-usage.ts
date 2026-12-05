@@ -17,7 +17,7 @@
  */
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 
 export interface ToolUsageEntry {
 	/** 真实执行次数（成败都算）。 */

@@ -13,11 +13,12 @@
 
 import process from "node:process";
 
-import { allocateTicketId } from "../../../packages/chancellor/src/intake.ts";
-import { runChancellor } from "../../../packages/chancellor/src/index.ts";
+import { allocateTicketId } from "@lifediary/chancellor/intake";
+import { runChancellor } from "@lifediary/chancellor";
 import { deadLetterStore } from "./delegation-jobs.ts";
-import { chancellorWorkRoot, startDelegation } from "./delegation.ts";
-import type { DelegationMirrorEntry, DelegationRuntime } from "./delegation.ts";
+import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
+import { startDelegation } from "./delegation-start-delegation.ts";
+import type { DelegationMirrorEntry, DelegationRuntime } from "./delegation-delegation-kickoff.ts";
 import {
 	executorCustomEnabled,
 	executorForDelegation,
@@ -25,7 +26,7 @@ import {
 	executorRuntimeIssue,
 	readExecutorConfig,
 } from "./executor-config.ts";
-import { workerRuntime } from "./flags.ts";
+import { workerRuntime } from "@lifediary/core";
 import { projectsStore, resolveDelegationProject } from "./projects.ts";
 import {
 	appendTaskEvent,

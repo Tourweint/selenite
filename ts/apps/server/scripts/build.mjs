@@ -37,6 +37,8 @@ const DIST = join(ROOT, "dist");
 const BUNDLE = join(DIST, "src", "index.js");
 /** 按 import.meta.url 相对位复制的资源目录（源码里就这三处） */
 const RESOURCES = ["web", "skills", "prompts"];
+/** skills 包搬出后内置手册随源码走（2026-12-05）。 */
+const RESOURCE_SOURCES = { skills: join(ROOT, "..", "..", "packages", "skills", "skills") };
 
 const nodeTarget = `node${process.versions.node.split(".")[0]}`;
 
@@ -66,7 +68,8 @@ await build({
 });
 
 // 插件清单是运行期输入（flags.ts 用 import.meta.url 相对读）：必须跟着 bundle 落到同一层
-await cp(join(ROOT, "src", "plugins.json"), join(DIST, "src", "plugins.json"));
+// 2026-12-05：flags.ts 搬到 packages/core，清单跟着源码走，复制源改到那里。
+await cp(join(ROOT, "..", "..", "packages", "core", "src", "plugins.json"), join(DIST, "src", "plugins.json"));
 const manifest = await stat(join(DIST, "src", "plugins.json")).catch(() => null);
 if (!manifest?.isFile()) throw new Error("插件清单没复制成功：dist/src/plugins.json");
 
@@ -80,7 +83,7 @@ await writeFile(
 );
 
 for (const dir of RESOURCES) {
-	const from = join(ROOT, dir);
+	const from = RESOURCE_SOURCES[dir] ?? join(ROOT, dir);
 	const to = join(DIST, dir);
 	await cp(from, to, { recursive: true });
 	await assertCopy(from, to);

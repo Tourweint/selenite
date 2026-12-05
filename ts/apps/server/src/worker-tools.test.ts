@@ -18,13 +18,16 @@ import {
 import {
   setWorkerToolsSource,
   workerAllowedTools,
-} from "../../../packages/chancellor/src/worker-tools-source.ts";
+} from "@lifediary/chancellor/worker-tools-source";
 
 const root = mkdtempSync(join(tmpdir(), "lifediary-worker-tools-"));
-const env = { WORKER_TOOLS_PATH: join(root, "worker-tools.json") };
+const POOL_FILE = join(root, "worker-tools.json");
+const HOST_FILE = join(root, "worker-tools-host.json");
+const env = { WORKER_TOOLS_PATH: POOL_FILE, WORKER_TOOLS_HOST_PATH: HOST_FILE };
 
 after(() => {
-  setWorkerToolsSource(null);
+  setWorkerToolsSource(null, "pool");
+  setWorkerToolsSource(null, "host");
   try {
     rmSync(root, { recursive: true, force: true });
   } catch {
@@ -42,10 +45,31 @@ test("目录：canonical 四件，server 不新增工具", () => {
 test("默认（无文件）：全部可用，granted = 全集，dispatch 开", () => {
   const payload = workerToolsPayload(env);
   assert.equal(payload.ok, true);
+  assert.equal(payload.runtime, "pool");
   assert.deepEqual(payload.disabled, []);
   assert.deepEqual(payload.granted, ["read", "write", "edit", "bash"]);
   assert.equal(payload.enabled.read, true);
   assert.equal(payload.dispatch, true);
+});
+
+test("两档分开：host 缺文件 = 全开、不读池文件；响应带 runtime", () => {
+  try {
+    writeFileSync(POOL_FILE, JSON.stringify({ disabled: ["bash"] }), "utf8");
+    rmSync(HOST_FILE, { force: true });
+    const pool = workerToolsPayload(env, "pool");
+    assert.deepEqual(pool.granted, ["read", "write", "edit"]);
+    assert.equal(pool.runtime, "pool");
+    const host = workerToolsPayload(env, "host");
+    assert.deepEqual(host.disabled, [], "host 缺文件回全开，不读池文件");
+    assert.deepEqual(host.granted, ["read", "write", "edit", "bash"]);
+    assert.equal(host.runtime, "host");
+    writeFileSync(HOST_FILE, JSON.stringify({ disabled: ["read"] }), "utf8");
+    assert.deepEqual(workerToolsPayload(env, "host").granted, ["write", "edit", "bash"]);
+    assert.deepEqual(workerToolsPayload(env, "pool").granted, ["read", "write", "edit"], "写 host 不影响池");
+  } finally {
+    rmSync(POOL_FILE, { force: true });
+    rmSync(HOST_FILE, { force: true });
+  }
 });
 
 test("PUT 端点：写取消名单并回读；未知工具 400 带名单；坏 body 400", async () => {
@@ -62,10 +86,12 @@ test("PUT 端点：写取消名单并回读；未知工具 400 带名单；坏 b
   assert.equal(ok.status, 200);
   const okBody = (await ok.json()) as {
     ok: boolean;
+    runtime: string;
     disabled: string[];
     granted: string[];
     enabled: Record<string, boolean>;
   };
+  assert.equal(okBody.runtime, "pool");
   assert.deepEqual(okBody.disabled, ["edit", "bash"]);
   assert.deepEqual(okBody.granted, ["read", "write"]);
   assert.equal(okBody.enabled.edit, false);
@@ -79,6 +105,38 @@ test("PUT 端点：写取消名单并回读；未知工具 400 带名单；坏 b
   assert.equal(bad.status, 400);
   const badBody = (await bad.json()) as { error?: string };
   assert.equal(badBody.error, "bad_request");
+
+  rmSync(POOL_FILE, { force: true });
+});
+
+test("端点 runtime：PUT host 落 host 文件、池不变；非法 runtime 400", async () => {
+  rmSync(POOL_FILE, { force: true });
+  rmSync(HOST_FILE, { force: true });
+  const app = new Hono();
+  mountWorkerToolsRoutes(app, env);
+  const putHost = await app.request("/api/v1/agent/worker-tools?runtime=host", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ disabled: ["bash"] }),
+  });
+  assert.equal(putHost.status, 200);
+  const body = (await putHost.json()) as { runtime: string; granted: string[] };
+  assert.equal(body.runtime, "host");
+  assert.deepEqual(body.granted, ["read", "write", "edit"]);
+  assert.deepEqual(workerToolsPayload(env, "pool").granted, [
+    "read",
+    "write",
+    "edit",
+    "bash",
+  ], "写 host 不动池文件");
+
+  const bad = await app.request("/api/v1/agent/worker-tools?runtime=cli");
+  assert.equal(bad.status, 400);
+  assert.equal(((await bad.json()) as { error: string }).error, "bad_request");
+  const empty = await app.request("/api/v1/agent/worker-tools?runtime=");
+  assert.equal(empty.status, 400);
+  rmSync(POOL_FILE, { force: true });
+  rmSync(HOST_FILE, { force: true });
 });
 
 test("写盘文件坏 JSON → 回落全开，不让配置卡派活", () => {
@@ -97,20 +155,28 @@ test("回滚开关：WORKER_TOOLS_DISPATCH=false → granted 全集 + 来源不�
   assert.equal(payload.dispatch, false);
 });
 
-test("installWorkerToolsDispatch：开 → chancellor 拿到补集且每单现读；关 → null", () => {
+test("installWorkerToolsDispatch：两档来源都推、每单现读；关 → 两档都 null", () => {
   try {
+    writeFileSync(POOL_FILE, JSON.stringify({ disabled: ["edit"] }), "utf8");
+    writeFileSync(HOST_FILE, JSON.stringify({ disabled: ["bash"] }), "utf8");
     assert.equal(installWorkerToolsDispatch(env), true);
-    assert.deepEqual(workerAllowedTools(), ["read", "write"]);
+    assert.deepEqual(workerAllowedTools("pool"), ["read", "write", "bash"]);
+    assert.deepEqual(workerAllowedTools("host"), ["read", "write", "edit"]);
+    assert.deepEqual(workerAllowedTools(), ["read", "write", "bash"], "缺省 runtime = pool，旧调用不变");
     // 改文件（模拟下一单前用户在界面改了）：来源惰性，现读生效
     writeFileSync(
       env.WORKER_TOOLS_PATH,
       JSON.stringify({ disabled: ["read", "write", "edit", "bash"] }),
       "utf8",
     );
-    assert.deepEqual(workerAllowedTools(), [], "全关也如实下发空集");
+    assert.deepEqual(workerAllowedTools("pool"), [], "全关也如实下发空集");
     assert.equal(installWorkerToolsDispatch({ ...env, WORKER_TOOLS_DISPATCH: "0" }), false);
-    assert.equal(workerAllowedTools(), null, "开关关 = 来源不推，worker 全开");
+    assert.equal(workerAllowedTools("pool"), null, "开关关 = 池来源不推，worker 全开");
+    assert.equal(workerAllowedTools("host"), null, "开关关 = host 来源也不推");
   } finally {
-    setWorkerToolsSource(null);
+    setWorkerToolsSource(null, "pool");
+    setWorkerToolsSource(null, "host");
+    rmSync(POOL_FILE, { force: true });
+    rmSync(HOST_FILE, { force: true });
   }
 });

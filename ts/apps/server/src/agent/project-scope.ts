@@ -1,6 +1,6 @@
 import { scopeKey, type MemoryScope } from "@lifediary/memory";
 import { CHIEF_PARTNER_ID } from "../partner-contract.ts";
-import { partnersStore } from "../partners.ts";
+import { partnersStore } from "../partner-rows.ts";
 import type { PartnersStore } from "../partner-store.ts";
 
 /**

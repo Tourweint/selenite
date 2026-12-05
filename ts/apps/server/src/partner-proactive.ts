@@ -16,8 +16,9 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { SqliteMemoryStore } from "@lifediary/memory";
-import type { PartnerRow, PartnersStore } from "./partners.ts";
-import { partnersStore } from "./partners.ts";
+import type { PartnerRow } from "./partner-types.ts";
+import type { PartnersStore } from "./partner-store.ts";
+import { partnersStore } from "./partner-rows.ts";
 import { effectivePersonaModules, personaModulesEnabled } from "./partner-persona.ts";
 import type { PartnerProactivityView } from "@lifediary/shared";
 
@@ -185,13 +186,17 @@ export function buildNudgeText(partnerName: string, quote: string): string {
  */
 async function sendViaExistingReminder(partnerId: string, text: string): Promise<boolean> {
 	try {
-		const [{ ensurePartnerSession }, { conversationIsBusy }, { ReminderTask }, { CTX }] =
-			await Promise.all([
-				import("./partner-runtime.ts"),
-				import("./agent/session.ts"),
-				import("./reminder.ts"),
-				import("./agent/shared.ts"),
-			]);
+		const [
+			{ ensurePartnerSession },
+			{ conversationIsBusy },
+			{ ReminderTask },
+			{ BACKGROUND_CONTEXT: CTX },
+		] = await Promise.all([
+			import("./partner-runtime.ts"),
+			import("./agent/session.ts"),
+			import("./reminder.ts"),
+			import("@earendil-works/chord/context"),
+		]);
 		const chat = await ensurePartnerSession(partnerId);
 		if (!chat) return false;
 		// 不主动搭话打扰正在跑的会话：忙就放弃这一次（当天晚些时候还能再试）。

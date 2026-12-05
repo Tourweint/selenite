@@ -3,24 +3,19 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import {
-	DELEGATION_STEPS_MAX,
-	DELEGATION_STEP_MAX_CHARS,
-	normalizeDelegationIsolation,
-	normalizeDelegationSteps,
-	startDelegation,
-} from "./delegation.ts";
-import { runChancellor } from "../../../packages/chancellor/src/index.ts";
-import { intake } from "../../../packages/chancellor/src/intake.ts";
-import { appendPlanSteps } from "../../../packages/chancellor/src/plan.ts";
-import { Store } from "../../../packages/chancellor/src/store.ts";
+import { DELEGATION_STEPS_MAX, DELEGATION_STEP_MAX_CHARS, normalizeDelegationIsolation, normalizeDelegationSteps } from "./delegation-delegation-kickoff.ts";
+import { startDelegation } from "./delegation-start-delegation.ts";
+import { runChancellor } from "@lifediary/chancellor";
+import { intake } from "@lifediary/chancellor/intake";
+import { appendPlanSteps } from "@lifediary/chancellor/plan";
+import { Store } from "@lifediary/chancellor/store";
 import { resetDelegationMessages } from "./delegation-messages.ts";
 import type {
 	ChancellorEvent,
 	ChancellorRequest,
 	Ticket,
 	TicketResult,
-} from "../../../packages/chancellor/src/types.ts";
+} from "@lifediary/chancellor/types";
 
 /**
  * 计划附件（2026-11-09 保证实现纵深 §2）：delegate 参数校验 + 落点 + 规划器可见。

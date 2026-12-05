@@ -14,17 +14,18 @@ import { bgJobWakePayload, canceledResult, moveToBackground, replacedResult, tim
 import { setApprovalLevelSource } from "../delegation-authority.ts";
 import { workerSteerEnabled } from "../delegation-gates.ts";
 import { wakeOnBgJobFinish, wakeOnDelegationReport } from "../delegation-wake.ts";
-import { chancellorWorkRoot, emitDelegation } from "../delegation.ts";
-import { failureStreak } from "../failure-streak.ts";
-import type { GateBlockCategory } from "../gate-audit.ts";
-import { auditGateBlock } from "../gate-audit.ts";
+import { chancellorWorkRoot, emitDelegation } from "../delegation-delegation-kickoff.ts";
+import { failureStreak } from "@lifediary/core";
+import type { GateBlockCategory } from "@lifediary/core";
+import { auditGateBlock } from "@lifediary/core";
 import { loopGuardEnabled, loopGuardFor, resetLoopGuard } from "../loop-guard.ts";
 import type { RelayDeliverResult, RelaySenderContext } from "../partner-relay.ts";
 import { RELAY_AUTONOMY_BLOCK_MESSAGE, RELAY_CALLER_BLOCK_MESSAGE, RELAY_CHIEF_BLOCK_MESSAGE, RELAY_GROUP_BLOCK_MESSAGE, RELAY_HOP_BLOCK_MESSAGE, RELAY_TOOL_NAME, beginRelayRun, claimRelayTarget, clearRelayTarget, currentRelayRunKey, emitRelayReceipt, isRelayRun, markRelayRun, markRelayTarget, partnerRelayEnabled, partnerRelayReceiptEnabled, partnerRelayWhenBusy, relayEntryOf, relayOutcomeEntry, relaySettledText } from "../partner-relay.ts";
-import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED, partnersStore } from "../partners.ts";
+import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "../partner-contract.ts";
+import { partnersStore } from "../partner-rows.ts";
 import { createPartnerSideSession, ensurePartnerSession } from "../partner-runtime.ts";
 import { partnerSelfSessionEnabled } from "../partner-session-role.ts";
-import { pathGuardBlockReason } from "../path-guard.ts";
+import { pathGuardBlockReason } from "@lifediary/core";
 // 记忆库槽位（2026-11-23 外部记忆库接入；2026-11-24 旧形态退役）：recall / remember 恒按槽位分发。
 import {
 	activeBank,
@@ -40,7 +41,7 @@ import { PROGRESS_TOOL_NAME, progressReportAllowed, progressReportEnabled } from
 import { projectsStore, workspaceRootsReal } from "../projects.ts";
 import { currentModels, contextWindowsByRef, readLlmConfig } from "../provider.ts";
 import { compactionSummary, readCompactionConfig } from "../compaction-settings.ts";
-import { isReadOnlyShellCommand, readAllowlistEnabled } from "../read-allowlist.ts";
+import { isReadOnlyShellCommand, readAllowlistEnabled } from "@lifediary/core";
 import { noteRequestInjections } from "../context-inspect.ts";
 import { buildHarnessSettings, reliabilitySummary } from "../reliability.ts";
 import { ReminderTask } from "../reminder.ts";
@@ -48,8 +49,8 @@ import { RoutineTask, routineEngine, routineSelfServiceEnabled } from "../routin
 import { GoalContinueTask } from "../goal-mode.ts";
 import { runIdentityKey } from "../run-key.ts";
 import { searchModule } from "../search.ts";
-import { makeSkillAdviceSaver, skillAdviceEnabled, skillAdvicePath } from "../skill-advice.ts";
-import { WORKER_SKILL_OWNER, workerSkillScopeEnabled } from "../skill-state.ts";
+import { makeSkillAdviceSaver, skillAdviceEnabled, skillAdvicePath } from "@lifediary/skills";
+import { WORKER_SKILL_OWNER, workerSkillScopeEnabled } from "@lifediary/skills";
 import {
 	makeReminderAdviceSaver,
 	reminderAdviceEnabled,
@@ -97,7 +98,7 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { setProjectionDeps, wrapShellTool } from "../tool-projection.ts";
 import type { AgentState, EntryRecord, Extension, PromptSection, ToolExecutionResult, ToolHookCall } from "@earendil-works/pi-durable";
 import type { CompactionArchiveStore } from "../compaction-archive.ts";
-import { flagEnabled } from "../flags.ts";
+import { flagEnabled } from "@lifediary/core";
 import { AgentDoc, GenerationTask, Harness, LiveDoc, ToolTask, createRegistry, defineExtension, hook } from "@earendil-works/pi-durable";
 import { mkdirSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";

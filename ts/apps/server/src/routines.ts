@@ -2,15 +2,13 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { defineTask } from "@earendil-works/pi-durable";
-import type { GlobalAgentEvent } from "./agent.ts";
-import { watchAllDelegationEvents, type DelegationEvent } from "./delegation.ts";
-import {
-	COMPANIONS_ENABLED,
-	partnersStore,
-	type RoutineDef,
-	type RoutineTrigger,
-} from "./partners.ts";
-import { flagEnabled } from "./flags.ts";
+import type { GlobalAgentEvent } from "./agent/shared.ts";
+import { watchAllDelegationEvents } from "./delegation-delegation-kickoff.ts";
+import type { DelegationEvent } from "./delegation-delegation-kickoff.ts";
+import { COMPANIONS_ENABLED } from "./partner-contract.ts";
+import { partnersStore } from "./partner-rows.ts";
+import type { RoutineDef, RoutineTrigger } from "./partner-types.ts";
+import { flagEnabled } from "@lifediary/core";
 import { ensurePartnerSession, runPartnerTurn } from "./partner-runtime.ts";
 import {
 	buildRoutinePrompt,

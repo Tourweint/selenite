@@ -8,7 +8,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 import {
 	PERSONA_WRITE_BODY_MAX,
 	PERSONA_WRITE_WHY_MAX,

@@ -21,17 +21,35 @@ import { defaultSoul, toDisabledTools, toGroup, toGroupMessage, toLink, toPartne
 import { PartnerGoalStore } from "./partner-goal-store.ts";
 
 /**
- * 新建执事默认关闭的工具（2026-11-26）。
+ * 新建执事默认关闭的工具（2026-11-26；2026-12-05 扩执行器 / MCP 管理）。
  *
  * `partner_manage`（建 / 停 / 列执事、切派发权）与 `group_manage`（建群 / 列群）
  * 都只有总管 / 主对话能调用，普通执事即使拿到工具也会被权限闸拒。
- * 默认放进取消名单：人设页「能用的工具」显示未勾选，不再让新执事看得见却用不了。
+ * 2026-12-05 的 7 个执行器 / MCP 管理工具同理：改的是整机派活设置与外部连接，
+ * 应总管专用（像 partner_manage / group_manage），默认放进取消名单。
+ * 默认取消后，人设页「能用的工具」显示未勾选，不再让新执事看得见却用不了。
  * 总管是虚拟 id（`chief`），不落 partners 表，不受影响。
  */
-const DEFAULT_PARTNER_DISABLED_TOOLS = ["partner_manage", "group_manage"] as const;
+const DEFAULT_PARTNER_DISABLED_TOOLS = [
+	"partner_manage",
+	"group_manage",
+	// 2026-12-05 执行器与 MCP 管理工具：整机设置 / 外部连接，应总管专用。
+	"executor_scan",
+	"executor_add",
+	"executor_remove",
+	"mcp_list",
+	"mcp_add",
+	"mcp_remove",
+	"mcp_test",
+] as const;
 
-/** 一次性迁移标记（PRAGMA user_version）：存量执事合并默认名单只跑一次。 */
-const DEFAULT_TOOLS_MIGRATION_VERSION = 1;
+/**
+ * 一次性迁移标记（PRAGMA user_version）：存量执事合并默认名单只跑一次。
+ *
+ * v2（2026-12-05）：除 v1 的两个总管专用工具外，再并入执行器 / MCP 管理 7 件；
+ * 存量执事下次启动时补齐，之后主人手动勾回的不会被再次覆盖。
+ */
+const DEFAULT_TOOLS_MIGRATION_VERSION = 2;
 
 export class PartnersStore {
 	private readonly db: DatabaseSync;
@@ -263,7 +281,8 @@ export class PartnersStore {
 			this.migrateModelChainOutOfVersions();
 			this.db.exec("DROP TABLE partner_versions");
 		}
-		// 存量执事补默认取消名单（2026-11-26）：`partner_manage` / `group_manage` 只有总管能调用，
+		// 存量执事补默认取消名单（2026-11-26；2026-12-05 v2 扩执行器 / MCP 管理）：
+		// `partner_manage` / `group_manage` 与 7 个执行器 / MCP 管理工具都只有总管能调用，
 		// 新档案由 create() 写入；旧档案（含主人建过的）在这里并进去。PRAGMA user_version 标记
 		// 只跑一次——之后主人在人设页把工具勾回去，不会被启动迁移再次覆盖。
 		const version = Number(

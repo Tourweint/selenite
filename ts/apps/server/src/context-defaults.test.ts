@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -29,6 +29,10 @@ process.env.ROUTINES_STATE_PATH = join(root, "routines.json");
 process.env.AGENT_SKILLS_STATE_PATH = join(root, "skills-state.json");
 process.env.PARTNER_TOOLS_ENABLED = "true";
 process.env.WORKER_TOOLS_PATH = join(root, "worker-tools.json");
+// 2026-12-05 双运行时方案：两档人设 / 工具分开，测试同样指到临时目录。
+process.env.WORKER_PERSONA_PATH = join(root, "worker-persona.md");
+process.env.WORKER_PERSONA_HOST_PATH = join(root, "worker-persona-host.md");
+process.env.WORKER_TOOLS_HOST_PATH = join(root, "worker-tools-host.json");
 // 2026-11-26 按需池默认 9 件：把池配置也挪到临时目录，断言默认名单时不受 .data/tool-pool.json 影响。
 process.env.AGENT_TOOL_POOL_PATH = join(root, "tool-pool.json");
 
@@ -37,7 +41,7 @@ const {
   completeDefaultSections,
   contextDefaultPayload,
 } = await import("./context-defaults.ts");
-const { partnersStore } = await import("./partners.ts");
+const { partnersStore } = await import("./partner-rows.ts");
 const { CHIEF_PARTNER_ID } = await import("./partner-contract.ts");
 
 after(() => {
@@ -166,6 +170,60 @@ test("dispatch-worker：池任务 profile 的九段 + 五件工具（2026-11-22�
     ["read", "write", "edit", "bash", "escalate"],
   );
   assert.equal(payload!.skills.count, 0, "池工人不读技能索引");
+});
+
+
+test("dispatch-worker-host：同一套九段，人设与工具各取 host 配置；池角色不变", async () => {
+  const prevChancellor = process.env.CHANCELLOR_ENABLED;
+  const prevDispatch = process.env.WORKER_TOOLS_DISPATCH;
+  // WORKER_TOOLS_DISPATCH 有父门 CHANCELLOR_ENABLED：这个用例要验勾选过滤，先临时打开。
+  process.env.CHANCELLOR_ENABLED = "true";
+  process.env.WORKER_TOOLS_DISPATCH = "true";
+  try {
+    writeFileSync(process.env.WORKER_PERSONA_PATH!, "池工人人设正文。", "utf8");
+    writeFileSync(process.env.WORKER_PERSONA_HOST_PATH!, "宿主内工人人设正文。", "utf8");
+    writeFileSync(process.env.WORKER_TOOLS_PATH!, JSON.stringify({ disabled: ["bash"] }), "utf8");
+    writeFileSync(process.env.WORKER_TOOLS_HOST_PATH!, JSON.stringify({ disabled: ["read"] }), "utf8");
+
+    const roles = (await contextDefaultPayload("chief"))!.roles ?? [];
+    assert.ok(roles.some((role) => role.id === "dispatch-worker"), "池角色仍在");
+    const hostRole = roles.find((role) => role.id === "dispatch-worker-host");
+    assert.ok(hostRole, "角色目录新增宿主内派活工人");
+    assert.equal(hostRole!.label, "派活工人（宿主内）");
+    assert.equal(hostRole!.kind, "dispatch");
+
+    const pool = await contextDefaultPayload("dispatch-worker");
+    const host = await contextDefaultPayload("dispatch-worker-host");
+    assert.ok(pool && host);
+    assert.equal(pool!.role.id, "dispatch-worker");
+    assert.equal(host!.role.id, "dispatch-worker-host");
+    // 段结构与池同源：host 不另写一套清单。
+    assert.deepEqual(
+      host!.system.sections.map((section) => section.key),
+      pool!.system.sections.map((section) => section.key),
+    );
+    const personaText = (payload: NonNullable<typeof pool>) =>
+      payload.system.sections.find((section) => section.key === "persona")?.text ?? "";
+    assert.match(personaText(pool!), /池工人人设正文/);
+    assert.match(personaText(host!), /宿主内工人人设正文/);
+    assert.doesNotMatch(personaText(host!), /池工人人设正文/, "host 预览不串池人设");
+
+    assert.deepEqual(
+      pool!.tools.items.map((tool) => tool.name),
+      ["read", "write", "edit", "escalate"],
+      "池按池工具配置（bash 被关）",
+    );
+    assert.deepEqual(
+      host!.tools.items.map((tool) => tool.name),
+      ["write", "edit", "bash", "escalate"],
+      "host 按 host 工具配置（read 被关）",
+    );
+  } finally {
+    if (prevChancellor === undefined) delete process.env.CHANCELLOR_ENABLED;
+    else process.env.CHANCELLOR_ENABLED = prevChancellor;
+    if (prevDispatch === undefined) delete process.env.WORKER_TOOLS_DISPATCH;
+    else process.env.WORKER_TOOLS_DISPATCH = prevDispatch;
+  }
 });
 
 

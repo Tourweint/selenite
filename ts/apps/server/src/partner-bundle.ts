@@ -6,7 +6,10 @@ import {
 	type MemoryEngine,
 	type MemoryKind,
 } from "@lifediary/memory";
-import { PARTNER_SLOT_LIMIT, partnersStore, type PartnerRow, type PartnersStore } from "./partners.ts";
+import { PARTNER_SLOT_LIMIT } from "./partner-contract.ts";
+import { partnersStore } from "./partner-rows.ts";
+import type { PartnerRow } from "./partner-types.ts";
+import type { PartnersStore } from "./partner-store.ts";
 import { memoryEngine } from "./agent/assist.ts";
 
 /**

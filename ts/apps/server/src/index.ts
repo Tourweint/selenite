@@ -19,56 +19,13 @@ import {
   type TurnUsage,
 } from "@lifediary/shared";
 import { scopeKey } from "@lifediary/memory";
-import {
-  addReminder,
-  applyChatMode,
-  archiveChatGuarded,
-  cancelReminder,
-  chatKindOf,
-  chatMetaSummary,
-  chatWorkdirOf,
-  pruneChatMetaOrphans,
-  chatStream,
-  chatTitles,
-  contextUsageOf,
-  externalChatIds,
-  truncateForEdit,
-  getHarness,
-  getPolicy,
-  listArchivedChats,
-  listChats,
-  listReminders,
-  missingChats,
-  memoryEngine,
-  openChat,
-  pinChat,
-  preferenceScopeOf,
-  readTranscript,
-  refreshSkillStore,
-  rememberLevel,
-  reminderTaskById,
-  renameChat,
-  rescheduleReminder,
-  restoreArchivedChats,
-  sayInChat,
-  sayInConversation,
-  seedChiefPartner,
-  sessionModelInfo,
-  startChatCompaction,
-  turnSettledHandler,
-  unarchiveChat,
-  waitChatCompaction,
-  searchTranscripts,
-  setPolicy,
-  stopChat,
-  usageSummary,
-  workerChatEnabled,
-  // 对话历史倒序游标分页（2026-11-13）：/messages 的可选 page/before 走这条。
-  HISTORY_PAGE_DEFAULT,
-  HISTORY_PAGE_MAX,
-  decodeHistoryCursor,
-  readTranscriptPage,
-} from "./agent.ts";
+import { addReminder, applyChatMode, archiveChatGuarded, cancelReminder, chatKindOf, chatMetaSummary, chatWorkdirOf, pruneChatMetaOrphans, chatStream, chatTitles, contextUsageOf, externalChatIds, truncateForEdit, listArchivedChats, listChats, listReminders, missingChats, openChat, pinChat, readTranscript, reminderTaskById, renameChat, rescheduleReminder, restoreArchivedChats, sessionModelInfo, startChatCompaction, unarchiveChat, waitChatCompaction, searchTranscripts, stopChat, usageSummary } from "./agent/session.ts";
+import { getHarness, rememberLevel, sayInChat, sayInConversation } from "./agent/lifecycle.ts";
+import { getPolicy, setPolicy } from "./agent/policy.ts";
+import { memoryEngine, preferenceScopeOf, refreshSkillStore, seedChiefPartner, workerChatEnabled } from "./agent/assist.ts";
+import { turnSettledHandler } from "./agent/settled.ts";
+// 对话历史倒序游标分页（2026-11-13）：/messages 的可选 page/before 走这条。
+import { HISTORY_PAGE_DEFAULT, HISTORY_PAGE_MAX, decodeHistoryCursor, readTranscriptPage } from "./agent/transcript-page.ts";
 // 会话画板（2026-11-17 画板批）：只读投影 + 单条消息详情；开关 CHAT_MAP_ENABLED。
 import {
   buildChatMap,
@@ -81,10 +38,10 @@ import {
   attachmentsEnabled,
   editResendEnabled,
   fileAttachmentsEnabled,
-} from "./attachments.ts";
+} from "@lifediary/core";
 // 浏览器上传的附件落盘（2026-11-13 附件走路径）：壳里走原生选择器，这里只服务浏览器。
-import { saveUploadedAttachment } from "./attachment-files.ts";
-import { createAuthMiddleware, isLoopback } from "./auth.ts";
+import { saveUploadedAttachment } from "@lifediary/core";
+import { createAuthMiddleware, isLoopback } from "@lifediary/core";
 // 导出数据打包（2026-11-13）：format=zip 的采集与拼包全在这个模块，端点只管参数与响应头。
 import {
   buildExportBundle,
@@ -99,7 +56,7 @@ import { ChatEventStore, sseSeqEnabled } from "./chat-events.ts";
 import { CompactionArchiveStore } from "./compaction-archive.ts";
 import { closeCompactionArchiveStore, setCompactionArchiveStore } from "./agent/lifecycle.ts";
 // stream_stalled 看门狗（2026-11-09 任务书 T3 §4）：只记账，不改行为、不中断。
-import { stallWatchdog } from "./watchdog.ts";
+import { stallWatchdog } from "@lifediary/core";
 import { mountOpenAiCompat } from "./openai-compat.ts";
 import {
   PairingStore,
@@ -116,7 +73,7 @@ import {
   startUsbProvisionLoop,
   usbAutoPairingEnabled,
   wifiTapPairEnabled,
-} from "./pairing.ts";
+} from "@lifediary/core";
 import { pairPage } from "./pair-page.ts";
 import { mountPhoneWorker } from "./phone-worker.ts";
 import { mountProjects, projectsStore, resolveChatDir, seedDefaultWorkspace, type ChatDirPick } from "./projects.ts";
@@ -127,7 +84,7 @@ import {
   flagsUiEnabled,
   loadFlagOverrides,
   mountFlags,
-} from "./flags.ts";
+} from "@lifediary/core";
 import { toolUsageEnabled, toolUsageRows } from "./tool-usage.ts";
 // 全局工具池（2026-11-17 设置→工具页）：目录与摘要复用 partner-tools，避免另抄一份。
 import { modelToolCatalog, toolSummaryOf } from "./partner-tools.ts";
@@ -176,7 +133,7 @@ import { createPartnerSideSession } from "./partner-runtime-run-partner-turn.ts"
 import type { Tx } from "@earendil-works/pi-durable";
 // 壁纸（2026-11-14 外观页扩展）：.data/appearance 存一张图 + GET/POST/DELETE 三个端点。
 // AGENT_APPEARANCE_WALLPAPER=0 时整组不挂（界面那块也自己藏掉）。
-import { mountAppearanceWallpaper, wallpaperEnabled } from "./appearance-wallpaper.ts";
+import { mountAppearanceWallpaper, wallpaperEnabled } from "@lifediary/core";
 import { mountDelegationApi } from "./delegation-api.ts";
 import { initEscalationRouting, mountEscalationApi } from "./escalation-api.ts";
 // 执行器设置（2026-11-16 多 CLI 打手适配）：任务中心派活用哪个 CLI + 模型/权限。
@@ -189,7 +146,8 @@ import { mountCompanions } from "./companion-api.ts";
 import { mountGroups } from "./group-api.ts";
 // 搜索配置（2026-11-07，2026-11-12 多供应商）：设置页配搜索源 + 连接测试。
 import { mountSearch } from "./search-api.ts";
-import { COMPANIONS_ENABLED, partnersStore } from "./partners.ts";
+import { COMPANIONS_ENABLED } from "./partner-contract.ts";
+import { partnersStore } from "./partner-rows.ts";
 import { ensurePartnerSession } from "./partner-runtime.ts";
 // 定时任务重做（2026-11-17）：暂停/可见性归一 + 执行历史存储 + 立即跑回调。
 import { reminderEnabledOf, reminderVisibilityOf, type ReminderRepeat, type ReminderVisibility } from "./reminder.ts";
@@ -203,7 +161,7 @@ import { installScheduledRunHandler } from "./scheduled-run-handler.ts";
 import { routineEngine } from "./routines.ts";
 // 目标模式（2026-11-25，默认关 GOAL_MODE）：装配 sink、首页主对话轮末结算、Stop 即暂停。
 import { installGoalMode, pauseGoalOnStop, settleGoalForChat } from "./goal-mode.ts";
-import { watchAllEvents } from "./agent.ts";
+import { watchAllEvents } from "./agent/shared.ts";
 import { mountApprovalApi } from "./approval-api.ts";
 // 提问超时（2026-12-02）：到点结算 ask_user pending 并向会话续跑一轮；审批超时不在此列。
 import { installAskUserTimeoutHandler, startAskUserTimeoutWatcher } from "./ask-user-timeout.ts";
@@ -215,7 +173,7 @@ import { mountMemoryApi } from "./memory-api.ts";
 import { startMemoryNightlyScheduler } from "./memory-nightly.ts";
 // 技能管理（2026-11-08 扫尾批 9-S）：设置页「技能」分区的增删改查，写操作锁死在技能目录内。
 // SKILLS_ADMIN=false 时 mountSkills 内部直接返回，整组路由 404（同 COMPANIONS 口径）。
-import { mountSkills } from "./skills-api.ts";
+import { mountSkills } from "@lifediary/skills";
 // 提醒沉淀（2026-11-19 批4）：候选收集（reminder-distill）与建议快照 / 采纳（reminder-advice）。
 // REMINDER_DISTILL_ENABLED=false 时两组路由各回 404（= 未启用）。
 import { mountReminderCandidates } from "./reminder-distill.ts";
@@ -295,7 +253,7 @@ import {
   searchSessionsPage,
   sessionSearchApiEnabled,
 } from "./agent/session-search.ts";
-import { chancellorWorkRoot } from "./delegation.ts";
+import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
 import { DelegationReceipts } from "./delegation-receipts.ts";
 import { delegationMessages } from "./delegation-messages.ts";
 import { findTicket } from "./delegation-mount.ts";
@@ -309,7 +267,7 @@ import {
 	reportRecoveredTickets,
 	type DeadLetterChild,
 } from "./recovery-report.ts";
-import { recoverDelegations, type RecoveredTicket } from "../../../packages/chancellor/src/index.ts";
+import { recoverDelegations, type RecoveredTicket } from "@lifediary/chancellor";
 // 恢复注记（2026-11-09 任务书 T3 §5）：只有进程内记账，无存储依赖。
 import { markRecoverResume, recoverNoteEnabled } from "./agent/recover-note.ts";
 // 注入审计（2026-11-10 批 26b §二）：只回元数据、不回正文的框架注入清单。
@@ -317,12 +275,12 @@ import { auditInjections, injectionAuditEnabled } from "./agent/injection.ts";
 import { INJECTION_REGISTRY } from "./agent/injection-registry.ts";
 // 错误分类（2026-11-10 批 32）：上游/模型错误 → 脱敏短句 + 稳定 code，给前端错误卡。
 import { describeStreamError } from "./stream-error.ts";
-import { Store } from "../../../packages/chancellor/src/store.ts";
-import { listManagers } from "../../../packages/chancellor/src/manager/registry.ts";
+import { Store } from "@lifediary/chancellor/store";
+import { listManagers } from "@lifediary/chancellor/manager/registry";
 // 执行器池（2026-11-22 方案 §5.3/§5.4）：池进程由宿主 supervisor 起，client 推给 chancellor。
 // 依赖方向单向：chancellor 不 import 宿主，只收宿主注入的 PoolClient（同 workerPersona 先例）。
-import { setPoolClient } from "../../../packages/chancellor/src/employee/pool.ts";
-import { setHostClient } from "../../../packages/chancellor/src/employee/host.ts";
+import { setPoolClient } from "@lifediary/chancellor/employee/pool";
+import { setHostClient } from "@lifediary/chancellor/employee/host";
 import { WorkerPoolSupervisor } from "./pool/supervisor.ts";
 // host 运行时（2026-12-05 双运行时方案 §4）：同进程、独立 Harness，懒开——构造不建库。
 import { HostWorkerSupervisor } from "./host-worker/host-worker.ts";
@@ -331,8 +289,8 @@ import { setPoolControl } from "./worker-control.ts";
 import { setHostControl } from "./worker-control.ts";
 // 调度状态只读投影（2026-11-22 M2b，方案 §5.5）：票据队列 / 车道 / 池快照拼一份给任务中心。
 // 闸门状态只向 chancellor 要（不在宿主重算容量），池状态只向 supervisor 要。
-import { admissionSnapshot } from "../../../packages/chancellor/src/admission.ts";
-import { laneCooldown, laneSnapshot } from "../../../packages/chancellor/src/lane.ts";
+import { admissionSnapshot } from "@lifediary/chancellor/admission";
+import { laneCooldown, laneSnapshot } from "@lifediary/chancellor/lane";
 import { collectSchedulerStatus, schedulerEnabledFromEnv } from "./scheduler-status.ts";
 
 // Node 20.12+ 自带 .env 加载；文件不存在时静默跳过，不让本地启动被环境文件卡住。

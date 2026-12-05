@@ -4,7 +4,7 @@
  * 2026-11-13 从 lifecycle.ts 的 L1161–L1360 整段切出；正文原文搬运，未改一行实现。
  */
 
-import type { DelegationReport } from "../delegation.ts";
+import type { DelegationReport } from "../delegation-delegation-kickoff.ts";
 import { delegationMessages } from "../delegation-messages.ts";
 import { chatModelRef, clampThinkingLevel, currentThinkingLevels, readLlmConfig } from "../provider.ts";
 import { CTX, ResolvedChat } from "./shared.ts";

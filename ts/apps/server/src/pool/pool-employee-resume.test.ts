@@ -7,8 +7,8 @@ import {
 	createPoolEmployee,
 	setPoolClient,
 	type PoolClient,
-} from "../../../../packages/chancellor/src/employee/pool.ts";
-import type { EmployeeTask } from "../../../../packages/chancellor/src/employee/index.ts";
+} from "@lifediary/chancellor/employee/pool";
+import type { EmployeeTask } from "@lifediary/chancellor/employee/index";
 
 /**
  * 池工人续跑（2026-12-02）：session.json 里的 conversation id / poolIndex 要原样

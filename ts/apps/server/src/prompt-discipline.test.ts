@@ -4,22 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { MemoryScope } from "@lifediary/memory";
-import type { ChancellorEvent, ChancellorRequest, TicketResult } from "../../../packages/chancellor/src/index.ts";
-import type { SkillStore } from "./skills.ts";
+import type { ChancellorEvent, ChancellorRequest, TicketResult } from "@lifediary/chancellor";
+import type { SkillStore } from "@lifediary/skills";
 import { createTools } from "./tools.ts";
-import {
-	ATTENTION_ONE_QUESTION,
-	CLARIFY_CONTRACT,
-	GROUNDING_DISCIPLINE,
-	REPORT_FOUR_LINES,
-	WORK_SILENCE_DISCIPLINE,
-	clarifyContractEnabled,
-	clarifyContractFor,
-	formatReport,
-	startDelegation,
-	type DelegationEvent,
-	type DelegationReport,
-} from "./delegation.ts";
+import { ATTENTION_ONE_QUESTION, CLARIFY_CONTRACT, GROUNDING_DISCIPLINE, REPORT_FOUR_LINES, WORK_SILENCE_DISCIPLINE, clarifyContractEnabled, clarifyContractFor, formatReport } from "./delegation-delegation-kickoff.ts";
+import { startDelegation } from "./delegation-start-delegation.ts";
+import type { DelegationEvent, DelegationReport } from "./delegation-delegation-kickoff.ts";
 import {
 	RULING_DISCIPLINE,
 	TAKEOVER_HINT,
@@ -34,8 +24,9 @@ import {
 	buildPartnerTurnContext,
 	ownerDataDisciplineEnabled,
 } from "./agent/partner-context.ts";
-import { PARTNER_CONTRACT_SECTIONS, PartnersStore, partnerContractTemplate } from "./partners.ts";
-import { failureStreak } from "./failure-streak.ts";
+import { PARTNER_CONTRACT_SECTIONS, partnerContractTemplate } from "./partner-contract.ts";
+import { PartnersStore } from "./partner-store.ts";
+import { failureStreak } from "@lifediary/core";
 
 /**
  * 批 12（保证实现提示词七件）的口径断言：常量实文、装配点、四行回报、
@@ -231,7 +222,7 @@ test("delegate 描述：只留指路句，四行回报与裁决纪律全文在 d
 	assert.match(description, /第一次派活前先调 skill/, "指路句写明什么时候读手册");
 	assert.match(description, /skill\(\{name:"delegate"\}\)/, "指路句写明工具名与技能名");
 	// 手册是常驻内置技能（core），正文含两段原文
-	const manual = readFileSync(new URL("../skills/delegate.md", import.meta.url), "utf8");
+	const manual = readFileSync(new URL("../../../packages/skills/skills/delegate.md", import.meta.url), "utf8");
 	assert.ok(manual.includes(REPORT_FOUR_LINES), "四行回报原文在 delegate 手册里");
 	assert.ok(manual.includes(RULING_DISCIPLINE), "裁决纪律原文在 delegate 手册里");
 });

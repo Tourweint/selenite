@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { dirname, resolve } from "node:path";
 import type { MemoryEngine } from "@lifediary/memory";
 import type { Hono } from "hono";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 
 /**
  * 提醒沉淀 · 建议快照与采纳（2026-11-19 批4，照 skill-advice.ts 批 30 同款分工）。

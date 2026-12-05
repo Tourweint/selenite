@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MemoryScope } from "@lifediary/memory";
 import { DEFAULT_CRITICAL_TOOLS, WRITE_TOOLS, declaredCriticalTools } from "./approval-policy.ts";
-import type { SkillStore } from "./skills.ts";
+import type { SkillStore } from "@lifediary/skills";
 import { createTools, type ToolDeps } from "./tools.ts";
 import { TOOL_CAPABILITIES, capabilityOf, declaredToolNames } from "./tool-capability.ts";
 
@@ -86,6 +86,14 @@ const EXPECTED_TOOLS = [
 		"persona_read",
 		"persona_edit",
 		"user_profile_write",
+		// 2026-12-05 执行器与 MCP 管理：读 2 + 写 5
+		"executor_scan",
+		"executor_add",
+		"executor_remove",
+		"mcp_list",
+		"mcp_add",
+		"mcp_remove",
+		"mcp_test",
 		// 2026-11-16 C 段：tool_search（createTools 末尾注册，非 deferred）
 		"tool_search",
 	].sort();

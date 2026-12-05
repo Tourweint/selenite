@@ -20,7 +20,7 @@ process.env.MEMORY_DB_PATH = join(root, "memory.db");
 delete process.env.PARTNER_PERSONA_MODULES;
 delete process.env.MEMORY_ENABLED;
 
-const { PartnersStore } = await import("./partners.ts");
+const { PartnersStore } = await import("./partner-store.ts");
 const { defaultPersonaModules } = await import("./partner-persona.ts");
 const {
 	MOOD_FAIL_STREAK,

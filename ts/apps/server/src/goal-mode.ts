@@ -22,11 +22,11 @@
 
 import { defineTask } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { ResolvedChat } from "./agent.ts";
+import type { ResolvedChat } from "./agent/shared.ts";
 import { chatKindOf } from "./agent/session-open.ts";
 import { conversationIsBusy } from "./agent/session.ts";
 import { approvalStore } from "./approvals.ts";
-import { flagEnabled, flagValue } from "./flags.ts";
+import { flagEnabled, flagValue } from "@lifediary/core";
 import {
 	buildGoalContinuationPrompt,
 	clampGoalMaxRounds,
@@ -37,7 +37,8 @@ import {
 	type GoalState,
 	type GoalUsage,
 } from "./goal-settlement.ts";
-import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED, partnersStore } from "./partners.ts";
+import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "./partner-contract.ts";
+import { partnersStore } from "./partner-rows.ts";
 import {
 	ensurePartnerSession,
 	runPartnerTurn,

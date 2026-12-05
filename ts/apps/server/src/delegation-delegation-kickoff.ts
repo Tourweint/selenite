@@ -12,12 +12,12 @@
  * "工具钩子写、对话流读"的一对多通道。只是借传输，与派活语义无关。
  */
 
-import { ChancellorEvent, ChancellorRequest, TicketResult } from "../../../packages/chancellor/src/index.ts";
-import type { EmployeeProfile } from "../../../packages/chancellor/src/types.ts";
+import { ChancellorEvent, ChancellorRequest, TicketResult } from "@lifediary/chancellor";
+import type { EmployeeProfile } from "@lifediary/chancellor/types";
 import { TAKEOVER_HINT } from "./agent/turn-gate.ts";
 import type { DelegationSenderKind } from "./delegation-messages.ts";
 import type { CustomExecutorDef, ExecutorKind } from "./executor-config.ts";
-import { CHIEF_PARTNER_ID } from "./partners.ts";
+import { CHIEF_PARTNER_ID } from "./partner-contract.ts";
 import { ProjectRef } from "./projects.ts";
 import { taskConversationExternalId } from "./task-conversation.ts";
 import { WorkSettlementInput } from "./work-record.ts";

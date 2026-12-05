@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { Hono } from "hono";
-import { attachLocalCredential } from "./auth.ts";
+import { attachLocalCredential } from "@lifediary/core";
 
 /**
  * 界面（`web/`）由服务自己发。

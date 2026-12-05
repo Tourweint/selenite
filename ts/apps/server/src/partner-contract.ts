@@ -5,7 +5,7 @@
  */
 
 import { join } from "node:path";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 
 export const COMPANIONS_ENABLED =
 	(process.env.COMPANIONS_ENABLED?.trim() || "true").toLowerCase() !== "false";

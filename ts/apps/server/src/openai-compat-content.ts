@@ -18,7 +18,7 @@
  */
 
 import type { ChatMessage } from "@lifediary/shared";
-import { assembleUserContent, attachmentsEnabled, type OutgoingPart } from "./attachments.ts";
+import { assembleUserContent, attachmentsEnabled, type OutgoingPart } from "@lifediary/core";
 
 /** 兼容层消息解析后的形状。`parts` 仅当这条消息带图时才有值。 */
 export interface OpenAiPlainMessage {

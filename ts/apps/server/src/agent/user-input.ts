@@ -1,5 +1,5 @@
-import { flagEnabled } from "../flags.ts";
-import type { OutgoingPart } from "../attachments.ts";
+import { flagEnabled } from "@lifediary/core";
+import type { OutgoingPart } from "@lifediary/core";
 
 /**
  * 人的消息的提交形状（2026-11-09 主动性与例行 T2 §5；2026-11-19 插话统一 批1 改口径）。

@@ -32,7 +32,7 @@ const { CTX } = await import("./agent/shared.ts");
 const { openOrCreateChat } = await import("./agent/session.ts");
 const { archiveChat } = await import("./agent/session-meta.ts");
 const lifecycle = await import("./agent/lifecycle.ts");
-const { partnersStore } = await import("./partners.ts");
+const { partnersStore } = await import("./partner-rows.ts");
 const { listTaskChats } = await import("./task-chat-index.ts");
 
 after(async () => {

@@ -9,17 +9,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createSkillStore } from "./skills.ts";
-import {
-	CHIEF_PARTNER_ID,
-	PartnersStore,
-	chiefPartnerEnabled,
-	chiefSkillsDir,
-	chiefSoul,
-	effectivePartnerIdOfSession,
-	resolvePartnerScope,
-	resolvePersona,
-} from "./partners.ts";
+import { createSkillStore } from "@lifediary/skills";
+import { CHIEF_PARTNER_ID, chiefPartnerEnabled, chiefSkillsDir } from "./partner-contract.ts";
+import { PartnersStore } from "./partner-store.ts";
+import { chiefSoul, effectivePartnerIdOfSession, resolvePartnerScope, resolvePersona } from "./partner-rows.ts";
 
 /**
  * 总管身份化（批次D D1）单测。

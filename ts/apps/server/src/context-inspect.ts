@@ -11,8 +11,8 @@
 import { contentText, getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import type { ContextView } from "@earendil-works/pi-durable";
 import { memoryInjectLimit, memoryInjectMaxChars } from "./memory-inject.ts";
-import { estimateTokens } from "./token-estimate.ts";
-import { flagEnabled } from "./flags.ts";
+import { estimateTokens } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core";
 
 export type ContextSectionStability = "fixed" | "session" | "turn";
 

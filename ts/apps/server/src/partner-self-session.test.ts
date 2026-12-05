@@ -34,7 +34,8 @@ process.env.PARTNER_SELF_SESSION_ENABLED = "true";
 process.env.LLM_PROVIDER = "faux";
 
 const { Hono } = await import("hono");
-const { partnersStore, CHIEF_PARTNER_ID } = await import("./partners.ts");
+const { partnersStore } = await import("./partner-rows.ts");
+const { CHIEF_PARTNER_ID } = await import("./partner-contract.ts");
 const { createTools } = await import("./tools.ts");
 const { createPartnerSideSession } = await import("./partner-runtime.ts");
 const { partnerSelfSessionEnabled } = await import("./partner-session-role.ts");

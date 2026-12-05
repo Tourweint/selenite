@@ -4,7 +4,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Conversation } from "@earendil-works/pi-durable";
-import type { DelegationReport } from "./delegation.ts";
+import type { DelegationReport } from "./delegation-delegation-kickoff.ts";
 import type { BgJobWakePayload } from "./bash-background.ts";
 import type { PartnerTurnOptions, PartnerTurnResult } from "./partner-runtime.ts";
 

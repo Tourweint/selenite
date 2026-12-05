@@ -21,7 +21,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { bashBackgroundEnabled } from "./bash-background.ts";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 import { bashTimeoutSeconds } from "./reliability.ts";
 
 /* ── 类型 ─────────────────────────────────────────────────── */

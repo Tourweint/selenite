@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createTools } from "./tools.ts";
-import { CHIEF_PARTNER_ID, PartnersStore } from "./partners.ts";
+import { CHIEF_PARTNER_ID } from "./partner-contract.ts";
+import { PartnersStore } from "./partner-store.ts";
 import { createGroupChecked, resolvePartnersByName } from "./group-manage.ts";
 
 /**

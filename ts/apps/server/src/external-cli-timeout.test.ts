@@ -4,7 +4,7 @@ import { test } from "node:test";
 import {
 	runCliProcess,
 	type CliProcessCall,
-} from "../../../packages/chancellor/src/employee/cli.ts";
+} from "@lifediary/chancellor/employee/cli";
 
 /**
  * 外部 CLI 的超时口径（2026-11-22 M2a）。

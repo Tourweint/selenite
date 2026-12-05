@@ -13,7 +13,7 @@
  * 不碰记忆、附件文件、磁盘目录。
  */
 
-import { partnersStore } from "../partners.ts";
+import { partnersStore } from "../partner-rows.ts";
 import {
 	closeHarnessForMaintenance,
 	deleteCompactionArchives,

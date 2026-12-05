@@ -12,15 +12,15 @@
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { redactSecrets, scopeKey, type MemoryEngine, type MemoryKind, type MemoryScope } from "@lifediary/memory";
-import { listManagers } from "../../../packages/chancellor/src/manager/registry.ts";
-import { Store } from "../../../packages/chancellor/src/store.ts";
+import { listManagers } from "@lifediary/chancellor/manager/registry";
+import { Store } from "@lifediary/chancellor/store";
 import { listBgJobs, readBgJobLog } from "./bash-background.ts";
 import type { ArchiveSearchHit, CompactionArchiveStore } from "./compaction-archive.ts";
-import { chancellorWorkRoot } from "./delegation.ts";
+import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
 import { findTicket } from "./delegation-mount.ts";
 import { TERMINAL_TICKET_STATUS } from "./delegation-receipts.ts";
 import { readTicketJson } from "./delegation-summary.ts";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 import { projectsStore } from "./projects.ts";
 import { encodeToolResult, err, ok, type ToolResult } from "./tool-result.ts";
 

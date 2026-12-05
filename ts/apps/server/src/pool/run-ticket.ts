@@ -12,7 +12,6 @@ import { poolBoundaryDirs } from "./pool-tools.ts";
 import { buildTaskProfile } from "./task-profile.ts";
 import { poolEscalationWaitMs } from "./pool-settings.ts";
 import { poolFauxResponseFactory } from "./pool-models.ts";
-import { readWorkerPersona } from "../worker-persona.ts";
 // 续行预算 / 无进展保险丝 / REPORT 状态解析：与 worker-main 共用同一套纯函数
 // （`worker-continue.ts` 是 chancellor 的零 IO 模块，宿主 import 它不破依赖方向）。
 import {
@@ -22,8 +21,8 @@ import {
 	markReportBlocked,
 	nextNoProgressStreak,
 	planNextRound,
-} from "../../../../packages/chancellor/src/worker-continue.ts";
-import { workerTurnBudget } from "../../../../packages/chancellor/src/escalation-payload.ts";
+} from "@lifediary/chancellor/worker-continue";
+import { workerTurnBudget } from "@lifediary/chancellor/escalation-payload";
 
 /**
  * 一票的完整跑票循环（池进程 / host 运行时共用，2026-12-05 双运行时方案 §4.2–§4.5）。
@@ -57,6 +56,12 @@ export interface TicketRunArgs {
 	 * 池按 `run.model` / `run.modelRoute` 现配，host 按自己的 Models 配；本模块只把它写进会话。
 	 */
 	model: ModelRef;
+	/**
+	 * 本票的 system prompt 人设正文（2026-12-05 双运行时方案 §六）。由调用方按自己的运行时传：
+	 * 池传 `readWorkerPersona("pool")`，host 传 `readWorkerPersona("host")`；
+	 * 本模块不再自己读文件，两档不会再共用同一份人设。
+	 */
+	persona: string;
 	/** 日志前缀："[pool]" / "[host]" */
 	logPrefix: string;
 	/** 会话建立后绑定状态；池实现写进程级 current，host 实现写 Map<cid,state> */
@@ -77,7 +82,7 @@ export interface TicketRunArgs {
 }
 
 export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult> {
-	const { harness, registry, ctx, run, handle, model, logPrefix, sessionExtra, armFaux, sessionDir } =
+	const { harness, registry, ctx, run, handle, model, persona, logPrefix, sessionExtra, armFaux, sessionDir } =
 		args;
 	const state: TicketRunState = {
 		dirs: poolBoundaryDirs(run.dir, run.workDir, run.roots ?? []),
@@ -90,7 +95,7 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 		armFaux?.(poolFauxResponseFactory(() => run.dir));
 
 		const profile = buildTaskProfile({
-			persona: readWorkerPersona(process.env),
+			persona,
 			instruction: run.instruction,
 			doneWhen: run.doneWhen,
 			...(run.upstream ? { upstream: run.upstream } : {}),

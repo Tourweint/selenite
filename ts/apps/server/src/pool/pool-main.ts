@@ -16,6 +16,7 @@ import { buildPoolRegistry, releasePoolConversation } from "./pool-tools.ts";
 import { bashTimeoutSeconds, poolHarnessSettings } from "./pool-settings.ts";
 import { createPoolModels, configurePoolModel } from "./pool-models.ts";
 import { runTicketOnHarness, type TicketRunState } from "./run-ticket.ts";
+import { readWorkerPersona } from "../worker-persona.ts";
 
 /**
  * 池进程入口（P2 骨架，设计文档 §4.3 / §5.2 / §5.9）。
@@ -133,6 +134,8 @@ async function main(): Promise<void> {
 			run,
 			handle,
 			model: currentModel,
+			// 池票读池人设（2026-12-05 双运行时方案 §六）：host 票由 host-worker 传 host 人设。
+			persona: readWorkerPersona(process.env, "pool"),
 			logPrefix: "[pool]",
 			bind: (_conversationId, state) => {
 				current = { ...state, emit: handle.emit, workDir: run.workDir };

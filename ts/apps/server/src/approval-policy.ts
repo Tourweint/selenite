@@ -69,6 +69,12 @@ export const WRITE_TOOLS = new Set([
 	"memory_supersede",
 	"task_control",
 	"bgjob_kill",
+	// 2026-12-05 执行器与 MCP 管理：新增可执行命令定义 / 外部连接 / 本机子进程。
+	"executor_add",
+	"executor_remove",
+	"mcp_add",
+	"mcp_remove",
+	"mcp_test",
 ]);
 
 export interface ApprovalPolicy {
@@ -123,6 +129,12 @@ export const DEFAULT_CRITICAL_TOOLS = [
 	"bgjob_kill",
 	"reminder_run_now",
 	"context_compact",
+	// 2026-12-05 执行器与 MCP 管理：改派活设置 / 新增外部连接，与 bash 同档。
+	"executor_add",
+	"executor_remove",
+	"mcp_add",
+	"mcp_remove",
+	"mcp_test",
 ] as const;
 
 /**

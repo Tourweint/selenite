@@ -47,7 +47,7 @@ after(async () => {
     /* 已关 */
   }
   try {
-    const { partnersStore } = await import("../partners.ts");
+    const { partnersStore } = await import("../partner-rows.ts");
     partnersStore().close();
   } catch {
     /* 没开过 */
@@ -304,7 +304,7 @@ test("sweepOnce：老普通对话与已结束的任务专线收进归档；在�
 });
 
 test("flags 端点写 ARCHIVE_AUTO_DAYS：数值校验走 min=1（PUT 0 拒、PUT 7 收）", async () => {
-  const { mountFlags } = await import("../flags.ts");
+  const { mountFlags } = await import("@lifediary/core");
   const app = new Hono();
   mountFlags(app);
   const bad = await app.request("/api/v1/agent/flags/ARCHIVE_AUTO_DAYS", {

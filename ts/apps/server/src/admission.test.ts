@@ -3,13 +3,13 @@ import { existsSync, readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { runChancellor, type ChancellorEvent } from "../../../packages/chancellor/src/index.ts";
+import { runChancellor, type ChancellorEvent } from "@lifediary/chancellor";
 import {
 	acquireAdmission,
 	admissionSnapshot,
 	resetAdmissionForTest,
 	type AdmissionLease,
-} from "../../../packages/chancellor/src/admission.ts";
+} from "@lifediary/chancellor/admission";
 import { priorityOfRunSource, type RunSource } from "./run-source.ts";
 
 /**

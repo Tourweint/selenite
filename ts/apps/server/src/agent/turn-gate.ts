@@ -1,5 +1,5 @@
 import { approvalStore, type ApprovalOutcome, type PendingApproval } from "../approvals.ts";
-import { CHIEF_PARTNER_ID } from "../partners.ts";
+import { CHIEF_PARTNER_ID } from "../partner-contract.ts";
 
 /**
  * 等一次审批：答复 / 超时 / 本轮中止，谁先到算谁。

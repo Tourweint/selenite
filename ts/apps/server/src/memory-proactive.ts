@@ -11,7 +11,7 @@
  *   - 群会话本来就不走记忆引擎，不在这里判断。
  */
 
-import { flagValue } from "./flags.ts";
+import { flagValue } from "@lifediary/core";
 
 /** 主动提起总开关（默认关）：观望型能力保持严格 opt-in——只有显式 true / 1 / on 才开，拼错不开。 */
 export function memoryProactiveEnabled(env: NodeJS.ProcessEnv = process.env): boolean {

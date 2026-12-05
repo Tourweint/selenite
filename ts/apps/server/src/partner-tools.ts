@@ -11,10 +11,10 @@
  * 失败只 warn，绝不挡对话；不动工具实现 / extension / 审批闸门。
  */
 
+import { BACKGROUND_CONTEXT as CTX } from "@earendil-works/chord/context";
 import type { Conversation, ToolRegistration } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { lifediaryExt } from "./agent/lifecycle-harness.ts";
-import { CTX } from "./agent/shared.ts";
 import type { PartnerRow } from "./partner-types.ts";
 import { TOOL_GROUPS, toolGroupOf } from "./tool-groups.ts";
 

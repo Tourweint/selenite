@@ -1,4 +1,4 @@
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 import {
 	PERSONA_GROUP_ORDER,
 	type PersonaAskResult,

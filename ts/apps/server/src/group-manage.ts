@@ -3,13 +3,11 @@ import {
 	GROUP_MEMBER_MIN,
 	type GroupResponderKind,
 } from "@lifediary/shared";
-import {
-	COMPANIONS_ENABLED,
-	partnersStore,
-	type GroupRow,
-	type PartnersStore,
-} from "./partners.ts";
-import { flagEnabled } from "./flags.ts";
+import { COMPANIONS_ENABLED } from "./partner-contract.ts";
+import { partnersStore } from "./partner-rows.ts";
+import type { GroupRow } from "./partner-types.ts";
+import type { PartnersStore } from "./partner-store.ts";
+import { flagEnabled } from "@lifediary/core";
 
 /**
  * 群组核心（2026-11-07 群组入口统一）：**唯一一份**建群校验与落库实现。

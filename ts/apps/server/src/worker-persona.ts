@@ -5,6 +5,10 @@
  * 文件不存在 / 空 / 读失败 → 回落代码默认 `workerPersonaDefault()`；
  * 空串写入 = 删文件（回默认）。`WORKER_PERSONA_EDIT=false/0/off` = 关编辑（PUT 400）。
  *
+ * 2026-12-05 双运行时方案 §三：池与宿主内两档分开存——host 走
+ * `.data/worker-persona-host.md`（`WORKER_PERSONA_HOST_PATH`），缺文件回内置默认、不读池文件；
+ * 池文件与池 env 逐字节不变。runtime 参数缺省 pool，旧调用不受影响。
+ *
  * 注入侧每轮现读 `readWorkerPersona()`，所以改完下一轮生效；不按会话存、不按人分。
  * 默认正文固定字节（改它 = 打掉一次上游缓存），顺序不要动，也不要改写成多段。
  *
@@ -19,8 +23,8 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Hono } from "hono";
-import { flagEnabled } from "./flags.ts";
-import { setWorkerPersonaSource } from "../../../packages/chancellor/src/worker-persona-source.ts";
+import { flagEnabled } from "@lifediary/core";
+import { setWorkerPersonaSource } from "@lifediary/chancellor/worker-persona-source";
 
 /** 默认正文（共享层）：只有身份与作风，工具提示不在这里。 */
 const WORKER_PERSONA_DEFAULT_TEXT = [
@@ -39,18 +43,35 @@ export const WORKER_PERSONA_CHAT_TOOLS =
 /** 人设正文字节上限（UTF-8 计）。 */
 export const WORKER_PERSONA_LIMIT = 8192;
 
+/**
+ * 两档本机运行时（2026-12-05 双运行时方案 §三）：池与宿主内各存一份配置。
+ * 池保持 `.data/worker-persona.md` / `WORKER_PERSONA_PATH` 逐字节不变；
+ * host 走 `.data/worker-persona-host.md` / `WORKER_PERSONA_HOST_PATH`，
+ * 缺文件 / 空 / 读失败回内置默认，**不读池文件**。
+ */
+export type WorkerConfigRuntime = "pool" | "host";
+
 export function workerPersonaDefault(): string {
   return WORKER_PERSONA_DEFAULT_TEXT;
 }
 
-export function workerPersonaPath(env: NodeJS.ProcessEnv = process.env): string {
+export function workerPersonaPath(
+  env: NodeJS.ProcessEnv = process.env,
+  runtime: WorkerConfigRuntime = "pool",
+): string {
+  if (runtime === "host") {
+    return env.WORKER_PERSONA_HOST_PATH?.trim() || ".data/worker-persona-host.md";
+  }
   return env.WORKER_PERSONA_PATH?.trim() || ".data/worker-persona.md";
 }
 
 /** 文件优先；不存在 / 空 / 读失败 → 默认。读到的正文统一 trim，空串当默认。 */
-export function readWorkerPersona(env: NodeJS.ProcessEnv = process.env): string {
+export function readWorkerPersona(
+  env: NodeJS.ProcessEnv = process.env,
+  runtime: WorkerConfigRuntime = "pool",
+): string {
   try {
-    const text = readFileSync(workerPersonaPath(env), "utf8").trim();
+    const text = readFileSync(workerPersonaPath(env, runtime), "utf8").trim();
     return text || workerPersonaDefault();
   } catch {
     return workerPersonaDefault();
@@ -58,8 +79,12 @@ export function readWorkerPersona(env: NodeJS.ProcessEnv = process.env): string 
 }
 
 /** trim 后空 = 删文件（回默认）；否则原子写（临时文件 + rename），超限抛错。 */
-export function writeWorkerPersona(text: string, env: NodeJS.ProcessEnv = process.env): void {
-  const path = workerPersonaPath(env);
+export function writeWorkerPersona(
+  text: string,
+  env: NodeJS.ProcessEnv = process.env,
+  runtime: WorkerConfigRuntime = "pool",
+): void {
+  const path = workerPersonaPath(env, runtime);
   const content = String(text ?? "").trim();
   if (!content) {
     rmSync(path, { force: true });
@@ -106,6 +131,8 @@ export function installWorkerPersonaDispatch(env: NodeJS.ProcessEnv = process.en
 
 export interface WorkerPersonaPayload {
   ok: true;
+  /** 这份配置属于哪一档（2026-12-05 双运行时方案 §四）：pool / host。 */
+  runtime: WorkerConfigRuntime;
   persona: string;
   isDefault: boolean;
   editable: boolean;
@@ -113,11 +140,25 @@ export interface WorkerPersonaPayload {
   chars: number;
 }
 
+/**
+ * `?runtime=` 解析（GET / PUT 共用）：缺省 pool；不是 pool / host → null（端点 400）。
+ * 空串也算非法——只有"没带参数"才是缺省。
+ */
+export function parseWorkerRuntimeParam(raw: string | undefined): WorkerConfigRuntime | null {
+  if (raw === undefined) return "pool";
+  if (raw === "pool" || raw === "host") return raw;
+  return null;
+}
+
 /** GET / PUT 共用的响应形状；isDefault = 文件不存在或内容与默认一致。 */
-export function workerPersonaPayload(env: NodeJS.ProcessEnv = process.env): WorkerPersonaPayload {
-  const persona = readWorkerPersona(env);
+export function workerPersonaPayload(
+  env: NodeJS.ProcessEnv = process.env,
+  runtime: WorkerConfigRuntime = "pool",
+): WorkerPersonaPayload {
+  const persona = readWorkerPersona(env, runtime);
   return {
     ok: true,
+    runtime,
     persona,
     isDefault: persona === workerPersonaDefault(),
     editable: workerPersonaEditEnabled(env),
@@ -130,13 +171,24 @@ export function workerPersonaPayload(env: NodeJS.ProcessEnv = process.env): Work
  * 端点定义收在本模块（与 mountCompanions / mountSkills 同款），由 index.ts 在
  * `/api/v1/agent/context-defaults` 附近挂载——鉴权沿用主 app 的 `/api/v1/*` 中间件，这里不另写。
  * 拆出挂载函数只是为了让 HTTP 断言能真起 Hono 路由，不 import index.ts（它会 serve 活端口）。
+ *
+ * 2026-12-05 双运行时方案 §四：`?runtime=pool|host`，缺省 pool，非法 400；
+ * 响应带 `runtime`。两档各写各的文件，互不影响。
  */
 export function mountWorkerPersonaRoutes(app: Hono): void {
   app.get("/api/v1/agent/worker-persona", (c) => {
+    const runtime = parseWorkerRuntimeParam(c.req.query("runtime"));
+    if (!runtime) {
+      return c.json({ error: "bad_request", message: "runtime 只能是 pool / host" }, 400);
+    }
     c.header("cache-control", "no-store");
-    return c.json(workerPersonaPayload());
+    return c.json(workerPersonaPayload(process.env, runtime));
   });
   app.put("/api/v1/agent/worker-persona", async (c) => {
+    const runtime = parseWorkerRuntimeParam(c.req.query("runtime"));
+    if (!runtime) {
+      return c.json({ error: "bad_request", message: "runtime 只能是 pool / host" }, 400);
+    }
     const body = (await c.req.json().catch(() => null)) as { persona?: unknown } | null;
     if (!body || typeof body.persona !== "string") {
       return c.json({ error: "bad_request", message: "persona 必须是字符串" }, 400);
@@ -154,8 +206,8 @@ export function mountWorkerPersonaRoutes(app: Hono): void {
         400,
       );
     }
-    writeWorkerPersona(text);
+    writeWorkerPersona(text, process.env, runtime);
     c.header("cache-control", "no-store");
-    return c.json(workerPersonaPayload());
+    return c.json(workerPersonaPayload(process.env, runtime));
   });
 }

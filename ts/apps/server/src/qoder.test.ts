@@ -7,19 +7,19 @@ import {
 	isCliSuccess,
 	parseCliStdout,
 	STDIN_PROMPT_THRESHOLD,
-} from "../../../packages/chancellor/src/employee/cli.ts";
+} from "@lifediary/chancellor/employee/cli";
 import {
 	EXTERNAL_CLI_ORDER,
 	selectExternalCli,
-} from "../../../packages/chancellor/src/employee/external.ts";
+} from "@lifediary/chancellor/employee/external";
 import {
 	buildQoderInvocation,
 	createQoderEmployee,
 	qoderPermissionMode,
 	resolveQoderBinary,
 	type QoderCall,
-} from "../../../packages/chancellor/src/employee/qoder.ts";
-import { profileEnv, resolveProfile } from "../../../packages/chancellor/src/config.ts";
+} from "@lifediary/chancellor/employee/qoder";
+import { profileEnv, resolveProfile } from "@lifediary/chancellor/config";
 
 function call(prompt: string, tools: "none" | "all" = "all") {
 	return {

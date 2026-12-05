@@ -8,12 +8,12 @@ import {
 	isClaudeSuccess,
 	parseClaudeStdout,
 	runClaude,
-} from "../../../packages/chancellor/src/employee/claude.ts";
+} from "@lifediary/chancellor/employee/claude";
 import {
 	buildCodexInvocation,
 	parseCodexStdout,
 	runCodex,
-} from "../../../packages/chancellor/src/employee/codex.ts";
+} from "@lifediary/chancellor/employee/codex";
 import {
 	buildDoubaoInvocation,
 	createDoubaoEmployee,
@@ -22,21 +22,21 @@ import {
 	parseDoubaoStdout,
 	runDoubao,
 	type DoubaoCall,
-} from "../../../packages/chancellor/src/employee/doubao.ts";
+} from "@lifediary/chancellor/employee/doubao";
 import {
 	buildOpencodeInvocation,
 	parseOpencodeStdout,
 	runOpencode,
-} from "../../../packages/chancellor/src/employee/opencode.ts";
+} from "@lifediary/chancellor/employee/opencode";
 import {
 	resolveCliLauncher,
 	runCliProcess,
-} from "../../../packages/chancellor/src/employee/cli.ts";
-import { profileEnv, resolveProfile } from "../../../packages/chancellor/src/config.ts";
+} from "@lifediary/chancellor/employee/cli";
+import { profileEnv, resolveProfile } from "@lifediary/chancellor/config";
 import {
 	DOUBAO_MODEL,
 	DOUBAO_PERMISSION,
-} from "../../../packages/chancellor/src/config.ts";
+} from "@lifediary/chancellor/config";
 
 /* ── Claude Code ─────────────────────────────────────────── */
 

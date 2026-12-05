@@ -8,7 +8,7 @@
 
 import { PROACTIVE_HIDDEN_MARKER } from "@lifediary/shared";
 import { CHIEF_PARTNER_ID } from "./partner-contract.ts";
-import { partnersStore } from "./partners.ts";
+import { partnersStore } from "./partner-rows.ts";
 import { runPartnerTurn } from "./partner-runtime.ts";
 import { setScheduledRunHandler, type ScheduledRunInput } from "./scheduled-run-deliverer.ts";
 

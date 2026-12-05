@@ -5,7 +5,7 @@
  * 内含：PlainMessage / OpenAiMessage / OpenAiChatRequest / UPSTREAM_ERROR_TEXT …
  */
 
-import { stickyThinkingLevel } from "./agent.ts";
+import { stickyThinkingLevel } from "./agent/lifecycle.ts";
 import { readLlmConfig } from "./provider.ts";
 import { TaskRenderError, renderTask, resolveTask, taskLabel, taskNames } from "./tasks.ts";
 import { classifyTurn, jevMode } from "./typesafe.ts";

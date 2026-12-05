@@ -5,32 +5,29 @@ import {
 	type DelegationPhase,
 	type RemoteDelegationStatus,
 } from "@lifediary/shared";
-import type { Ticket } from "../../../packages/chancellor/src/types.ts";
-import { runChancellor } from "../../../packages/chancellor/src/index.ts";
+import type { Ticket } from "@lifediary/chancellor/types";
+import { runChancellor } from "@lifediary/chancellor";
 // agent.ts 经 tools.ts → 本文件被静态可达（arch-guard 等测试要先设 env 再加载 agent），
 // 因此这里只做函数内懒加载，不建立模块级依赖（依赖方向纪律）。
-import type { ResolvedChat } from "./agent.ts";
+import type { ResolvedChat } from "./agent/shared.ts";
 // 证据裁判（2026-11-10 批 14）：本机受理的远程单同样带裁判。
 import {
 	autoRequestId,
 	DelegationReceipts,
 	requestFingerprint,
 } from "./delegation-receipts.ts";
-import {
-	chancellorWorkRoot,
-	emitDelegation,
-	startDelegation,
-	type DelegationEvent,
-} from "./delegation.ts";
+import { chancellorWorkRoot, emitDelegation } from "./delegation-delegation-kickoff.ts";
+import { startDelegation } from "./delegation-start-delegation.ts";
+import type { DelegationEvent } from "./delegation-delegation-kickoff.ts";
 import { currentAuthority } from "./delegation-authority.ts";
 // 任务专线双写（2026-11-08 扫尾批 8g）：远程单在本机受理/运行，任务详情同样有一条专线。
 import { taskConversationMirror } from "./task-conversation.ts";
 import { projectsStore, resolveDelegationProject, type ProjectRef } from "./projects.ts";
 import { RelayInvokeError, type RelayClient } from "./relay-client.ts";
-import { chancellorRuntimeEnabled } from "./flags.ts";
+import { chancellorRuntimeEnabled } from "@lifediary/core";
 import { autoCandidates, queryBusyMaps, selectAutoDevice } from "./relay-auto.ts";
 // 忙碌位附带排队深度（2026-11-22 M4）：纯增量，读不到就退回只报 active 的旧形状。
-import { admissionSnapshot } from "../../../packages/chancellor/src/admission.ts";
+import { admissionSnapshot } from "@lifediary/chancellor/admission";
 import {
 	deviceAutoDispatchEnabled,
 	deviceMatrixEnabled,
@@ -300,7 +297,7 @@ export async function dispatchRemoteDelegation(
 		} catch (error) {
 			// 受理失败 = 没有单、没有回执：把原因直接告诉会话，不排队不重试。
 			const message = error instanceof Error ? error.message.slice(0, 200) : "受理失败";
-			await (await import("./agent.ts")).sayInConversation(input.originInternalId, `远端派活没有受理（设备「${target.name}」）：${message}。目标在线后再派。`).catch(
+			await (await import("./agent/lifecycle.ts")).sayInConversation(input.originInternalId, `远端派活没有受理（设备「${target.name}」）：${message}。目标在线后再派。`).catch(
 				() => {},
 			);
 		}
@@ -355,7 +352,7 @@ async function pollOnce(client: RelayClient, requestId: string, round: number, r
 			row.finishedAt = Date.now();
 			store.put(row);
 			const line = `远端单 ${row.targetTicketId || requestId.slice(0, 8)}（设备「${row.targetDeviceName}」）${phaseLabel(row.phase)}${row.report ? `：${row.report}` : ""}`;
-			await (await import("./agent.ts")).sayInConversation(row.originInternalId, line).catch(() => {});
+			await (await import("./agent/lifecycle.ts")).sayInConversation(row.originInternalId, line).catch(() => {});
 			return;
 		}
 	}
@@ -445,13 +442,14 @@ export function createMatrixChannels(): MatrixChannels {
 				throw new RelayInvokeError("remote_disabled", "本机未启用派活（WORKER_RUNTIME=off 或 CHANCELLOR_ENABLED=false）");
 			}
 			// 锚点会话：远端单在本机也要有一个家——恢复/看板/汇报机制才能原样工作。
-			const agent = await import("./agent.ts");
-			const chat = await agent.openChat(undefined);
+			const session = await import("./agent/session.ts");
+			const lifecycle = await import("./agent/lifecycle.ts");
+			const chat = await session.openChat(undefined);
 			if (!chat) throw new RelayInvokeError("internal", "本机没有可用的模型配置，不能受理远端单");
-			void agent.renameChat(chat.externalId, `远端单 ${input.requestId.slice(0, 8)}`);
+			void session.renameChat(chat.externalId, `远端单 ${input.requestId.slice(0, 8)}`);
 			// 锚点里落一行受理回执：空会话不进 durable 的列表快照，写一条才有 firstText，
 			// 本机会话索引与镜像端才能看到这张单（探针实测踩过）。
-			await agent.sayInChat(chat as ResolvedChat, `远端单 ${input.requestId.slice(0, 8)} 已受理（来自设备 ${input.originDeviceId.slice(0, 8)}）：${input.prompt.slice(0, 120)}`);
+			await lifecycle.sayInChat(chat as ResolvedChat, `远端单 ${input.requestId.slice(0, 8)} 已受理（来自设备 ${input.originDeviceId.slice(0, 8)}）：${input.prompt.slice(0, 120)}`);
 
 			let project: ProjectRef | undefined;
 			if (input.project?.trim()) {

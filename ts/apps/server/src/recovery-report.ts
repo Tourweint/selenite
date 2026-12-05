@@ -1,5 +1,5 @@
-import type { RecoveredTicket } from "../../../packages/chancellor/src/index.ts";
-import { truncate } from "./delegation.ts";
+import type { RecoveredTicket } from "@lifediary/chancellor";
+import { truncate } from "./delegation-delegation-kickoff.ts";
 import { TERMINAL_TICKET_STATUS } from "./delegation-receipts.ts";
 
 /**

@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { CliStepEvent } from "../../../packages/chancellor/src/employee/steps.ts";
-import { flagEnabled } from "./flags.ts";
+import type { CliStepEvent } from "@lifediary/chancellor/employee/steps";
+import { flagEnabled } from "@lifediary/core";
 
 /**
  * 工人工作过程旁路日志（2026-12-01，方案《工人工作可见与续跑》Phase 1）。

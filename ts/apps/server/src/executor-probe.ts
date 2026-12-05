@@ -33,7 +33,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 import process from "node:process";
 import {
 	CLAUDE_BIN,
@@ -46,35 +46,35 @@ import {
 	QODER_BIN,
 	QODER_CN_BIN,
 	QODER_CN_MODEL,
-} from "../../../packages/chancellor/src/config.ts";
-import { resolveCliLauncher } from "../../../packages/chancellor/src/employee/cli.ts";
+} from "@lifediary/chancellor/config";
+import { resolveCliLauncher } from "@lifediary/chancellor/employee/cli";
 import {
 	type ClaudeCall,
 	runClaude,
-} from "../../../packages/chancellor/src/employee/claude.ts";
+} from "@lifediary/chancellor/employee/claude";
 import {
 	type CodexCall,
 	runCodex,
-} from "../../../packages/chancellor/src/employee/codex.ts";
+} from "@lifediary/chancellor/employee/codex";
 import {
 	type CodeBuddyCall,
 	runCodeBuddy,
-} from "../../../packages/chancellor/src/employee/codebuddy.ts";
+} from "@lifediary/chancellor/employee/codebuddy";
 import {
 	type DoubaoCall,
 	runDoubao,
-} from "../../../packages/chancellor/src/employee/doubao.ts";
+} from "@lifediary/chancellor/employee/doubao";
 import {
 	type OpencodeCall,
 	runOpencode,
-} from "../../../packages/chancellor/src/employee/opencode.ts";
+} from "@lifediary/chancellor/employee/opencode";
 import {
 	type QoderCall,
 	resolveQoderBinary,
 	runQoderCn,
 	runQoderIntl,
-} from "../../../packages/chancellor/src/employee/qoder.ts";
-import type { ExternalCliResult } from "../../../packages/chancellor/src/types.ts";
+} from "@lifediary/chancellor/employee/qoder";
+import type { ExternalCliResult } from "@lifediary/chancellor/types";
 import {
   readExecutorConfig,
   type SelectableExecutorKind,

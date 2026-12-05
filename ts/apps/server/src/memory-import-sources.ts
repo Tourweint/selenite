@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 import { DatabaseSync } from "node:sqlite";
 import type { MemoryKind } from "@lifediary/memory";
 import { importMemory } from "./memory-consolidate.ts";

@@ -7,10 +7,12 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { Hono } from "hono";
 import {
   WORKER_PERSONA_CHAT_TOOLS,
   WORKER_PERSONA_LIMIT,
   installWorkerPersonaDispatch,
+  mountWorkerPersonaRoutes,
   workerPersonaDefault,
   workerPersonaDispatchEnabled,
   workerPersonaEditEnabled,
@@ -22,11 +24,12 @@ import {
 import {
   setWorkerPersonaSource,
   workerPersonaText,
-} from "../../../packages/chancellor/src/worker-persona-source.ts";
+} from "@lifediary/chancellor/worker-persona-source";
 
 const root = mkdtempSync(join(tmpdir(), "lifediary-worker-persona-"));
 const FILE = join(root, "worker-persona.md");
-const env = { WORKER_PERSONA_PATH: FILE };
+const HOST_FILE = join(root, "worker-persona-host.md");
+const env = { WORKER_PERSONA_PATH: FILE, WORKER_PERSONA_HOST_PATH: HOST_FILE };
 
 after(() => {
   try {
@@ -38,7 +41,9 @@ after(() => {
 
 test("路径：env 覆盖 / 缺省落点", () => {
   assert.equal(workerPersonaPath(env), FILE);
+  assert.equal(workerPersonaPath(env, "host"), HOST_FILE);
   assert.equal(workerPersonaPath({}), ".data/worker-persona.md");
+  assert.equal(workerPersonaPath({}, "host"), ".data/worker-persona-host.md");
 });
 
 test("文件不存在 → 默认正文；isDefault 成立", () => {
@@ -80,6 +85,74 @@ test("写默认值本身 → isDefault 仍为 true（内容与默认一致）", 
   writeWorkerPersona(workerPersonaDefault(), env);
   assert.equal(workerPersonaPayload(env).isDefault, true);
   writeWorkerPersona("", env); // 收尾：删文件，避免影响同进程其它 case
+});
+
+// ── 双运行时（2026-12-05 方案 §三 / §四）：两档分开存，host 缺文件回内置默认 ──
+
+test("两档分开读写：host 缺文件回内置默认、不读池文件；响应带 runtime", () => {
+  writeWorkerPersona("", env);
+  writeWorkerPersona("", env, "host");
+  writeWorkerPersona("池的人设", env);
+  assert.equal(readWorkerPersona(env, "host"), workerPersonaDefault(), "host 缺文件不读池文件");
+  assert.notEqual(readWorkerPersona(env, "host"), "池的人设");
+
+  writeWorkerPersona("宿主内的人设", env, "host");
+  assert.equal(readWorkerPersona(env, "pool"), "池的人设", "写 host 不影响池");
+  assert.equal(readWorkerPersona(env, "host"), "宿主内的人设");
+  assert.equal(existsSync(HOST_FILE), true);
+  assert.equal(workerPersonaPayload(env).runtime, "pool");
+  assert.equal(workerPersonaPayload(env, "host").runtime, "host");
+  assert.equal(workerPersonaPayload(env, "host").persona, "宿主内的人设");
+
+  writeWorkerPersona("", env, "host");
+  assert.equal(existsSync(HOST_FILE), false, "空串删 host 文件");
+  assert.equal(readWorkerPersona(env, "host"), workerPersonaDefault());
+  assert.equal(readWorkerPersona(env), "池的人设", "删 host 不影响池");
+  writeWorkerPersona("", env);
+});
+
+test("端点：?runtime=host 落 host 文件、响应带 runtime；非法 runtime 400", async () => {
+  const savedPool = process.env.WORKER_PERSONA_PATH;
+  const savedHost = process.env.WORKER_PERSONA_HOST_PATH;
+  process.env.WORKER_PERSONA_PATH = FILE;
+  process.env.WORKER_PERSONA_HOST_PATH = HOST_FILE;
+  try {
+    writeWorkerPersona("", env);
+    writeWorkerPersona("", env, "host");
+    const app = new Hono();
+    mountWorkerPersonaRoutes(app);
+
+    const get = await app.request("/api/v1/agent/worker-persona?runtime=host");
+    assert.equal(get.status, 200);
+    const got = (await get.json()) as { runtime: string; isDefault: boolean };
+    assert.equal(got.runtime, "host");
+    assert.equal(got.isDefault, true);
+
+    const put = await app.request("/api/v1/agent/worker-persona?runtime=host", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ persona: "宿主内专用人设" }),
+    });
+    assert.equal(put.status, 200);
+    const saved = (await put.json()) as { runtime: string; persona: string };
+    assert.equal(saved.runtime, "host");
+    assert.equal(saved.persona, "宿主内专用人设");
+    assert.equal(readWorkerPersona(env, "host"), "宿主内专用人设");
+    assert.equal(readWorkerPersona(env, "pool"), workerPersonaDefault(), "池文件未被写");
+
+    const bad = await app.request("/api/v1/agent/worker-persona?runtime=worker");
+    assert.equal(bad.status, 400);
+    assert.equal(((await bad.json()) as { error: string }).error, "bad_request");
+    const empty = await app.request("/api/v1/agent/worker-persona?runtime=");
+    assert.equal(empty.status, 400, "空串不是合法 runtime");
+  } finally {
+    writeWorkerPersona("", env);
+    writeWorkerPersona("", env, "host");
+    if (savedPool === undefined) delete process.env.WORKER_PERSONA_PATH;
+    else process.env.WORKER_PERSONA_PATH = savedPool;
+    if (savedHost === undefined) delete process.env.WORKER_PERSONA_HOST_PATH;
+    else process.env.WORKER_PERSONA_HOST_PATH = savedHost;
+  }
 });
 
 test("编辑开关：缺省开；false / 0 / off（含大小写与空白）关", () => {

@@ -19,7 +19,9 @@ import {
 	type PartnerPersonaProfileSnapshot,
 	type PartnerPersonaModule,
 } from "@lifediary/shared";
-import { partnersStore, type PartnerRow, type PartnersStore } from "./partners.ts";
+import { partnersStore } from "./partner-rows.ts";
+import type { PartnerRow } from "./partner-types.ts";
+import type { PartnersStore } from "./partner-store.ts";
 import {
 	derivePresetFromModules,
 	effectivePersonaModules,

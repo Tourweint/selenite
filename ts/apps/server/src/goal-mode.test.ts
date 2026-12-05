@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { goalModeEnabled, scheduleGoalContinuation, settleGoalTurn } from "./goal-mode.ts";
-import { partnersStore } from "./partners.ts";
+import { partnersStore } from "./partner-rows.ts";
 
 /**
  * 目标模式运行时的回归（2026-11-25 返工：两处可靠性小口）。

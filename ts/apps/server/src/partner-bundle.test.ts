@@ -37,7 +37,8 @@ process.env.AGENT_SKILLS_STATE_PATH = join(root, "skill-state.json");
 
 const { Hono } = await import("hono");
 const { mountCompanions } = await import("./companion-api.ts");
-const { PartnersStore, partnersStore } = await import("./partners.ts");
+const { PartnersStore } = await import("./partner-store.ts");
+const { partnersStore } = await import("./partner-rows.ts");
 const { exportPartnerBundle, importPartnerBundle, SAFE_ARRIVAL, partnerBundleEnabled } =
 	await import("./partner-bundle.ts");
 

@@ -12,7 +12,7 @@
  * - 读文件：解析失败 → 丢弃该条并 console.warn（坏文件不拖垮派活）。
  */
 
-import type { EmployeePermission } from "../../../packages/chancellor/src/types.ts";
+import type { EmployeePermission } from "@lifediary/chancellor/types";
 import type {
   CustomExecutorDef,
   ExecutorConfig,

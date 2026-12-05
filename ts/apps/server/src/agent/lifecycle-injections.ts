@@ -20,14 +20,9 @@ import {
 	type InjectionEntry,
 	type InjectionProvider,
 } from "./injection.ts";
-import {
-	CHIEF_PARTNER_ID,
-	COMPANIONS_ENABLED,
-	effectivePartnerIdOfSession,
-	partnersStore,
-	resolvePersona,
-} from "../partners.ts";
-import { clarifyContractEnabled, clarifyContractFor } from "../delegation.ts";
+import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "../partner-contract.ts";
+import { effectivePartnerIdOfSession, partnersStore, resolvePersona } from "../partner-rows.ts";
+import { clarifyContractEnabled, clarifyContractFor } from "../delegation-delegation-kickoff.ts";
 import {
 	MAX_TURNS,
 	TURN_LIMIT_APPROACHING_INSTRUCTION,
@@ -41,9 +36,9 @@ import { currentProjectEnabled, projectsStore } from "../projects.ts";
 import { PERSONA, memoryRecallProvider, projectIndexProvider, skillStore } from "./assist.ts";
 import { readUserProfile, renderUserProfileSection, userProfileEnabled } from "../user-profile.ts";
 import { readWorkerPersona, WORKER_PERSONA_CHAT_TOOLS } from "../worker-persona.ts";
-import { skillSlashOf } from "../skills.ts";
-import { WORKER_SKILL_OWNER, workerSkillScopeEnabled } from "../skill-state.ts";
-import { recordSkillUse } from "../skill-usage.ts";
+import { skillSlashOf } from "@lifediary/skills";
+import { WORKER_SKILL_OWNER, workerSkillScopeEnabled } from "@lifediary/skills";
+import { recordSkillUse } from "@lifediary/skills";
 import { buildPartnerTurnContext } from "./partner-context.ts";
 import { workSummaryFor } from "../work-record.ts";
 import { takeRecoverNote } from "./recover-note.ts";

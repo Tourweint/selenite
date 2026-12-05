@@ -8,11 +8,12 @@ import {
 	type FinishReason,
 	type GroupSender,
 } from "@lifediary/shared";
-import { partnersStore, type GroupRow } from "./partners.ts";
+import { partnersStore } from "./partner-rows.ts";
+import type { GroupRow } from "./partner-types.ts";
 import { readLlmConfig } from "./provider.ts";
 import { GroupRouteError, resolveGroupSpeakers } from "./group-routing.ts";
 import { groupRoundRunning, groupRoundStatus, startGroupRound, stopGroupRound, type GroupStreamEvent } from "./group-runtime.ts";
-import { stallWatchdog } from "./watchdog.ts";
+import { stallWatchdog } from "@lifediary/core";
 // 建群校验与落库的唯一实现在 group-manage（模型侧 group_manage 工具共用同一份）。
 // 开关也从那里 re-export：工具装配要按同一个开关决定注不注册，不能再各写一份。
 import {

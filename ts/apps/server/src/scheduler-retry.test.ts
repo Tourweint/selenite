@@ -10,17 +10,17 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { resetSchedulingForTest, laneCooldown } from "../../../packages/chancellor/src/lane.ts";
-import { runScheduledTasks } from "../../../packages/chancellor/src/scheduler.ts";
-import { taskDirName } from "../../../packages/chancellor/src/dispatch.ts";
-import { Store } from "../../../packages/chancellor/src/store.ts";
+import { resetSchedulingForTest, laneCooldown } from "@lifediary/chancellor/lane";
+import { runScheduledTasks } from "@lifediary/chancellor/scheduler";
+import { taskDirName } from "@lifediary/chancellor/dispatch";
+import { Store } from "@lifediary/chancellor/store";
 import type {
 	PlannedTask,
 	ProjectRef,
 	Task,
 	TaskRun,
 	Ticket,
-} from "../../../packages/chancellor/src/types.ts";
+} from "@lifediary/chancellor/types";
 
 /**
  * attempt 重试与退避（2026-11-22 M3）。

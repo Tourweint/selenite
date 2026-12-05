@@ -31,7 +31,7 @@ import {
 	type PartnerPersonaValues,
 } from "@lifediary/shared";
 import { join } from "node:path";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 
 /** 回滚开关：默认开；`PARTNER_PERSONA_MODULES=false` → 不读开关、不注静态模块、端点回默认值。 */
 export function personaModulesEnabled(env: NodeJS.ProcessEnv = process.env): boolean {

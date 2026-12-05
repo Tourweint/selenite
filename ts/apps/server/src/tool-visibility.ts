@@ -16,7 +16,8 @@
  * 注入记录同一套做法（那里已经确立了"进程内小表 + LRU"的先例）。
  */
 
-import { CHIEF_PARTNER_ID, partnersStore } from "./partners.ts";
+import { CHIEF_PARTNER_ID } from "./partner-contract.ts";
+import { partnersStore } from "./partner-rows.ts";
 
 export type SessionChatKind = "chief" | "worker" | "partner";
 

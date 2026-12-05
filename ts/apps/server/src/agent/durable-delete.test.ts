@@ -52,7 +52,7 @@ after(async () => {
     /* 已关 */
   }
   try {
-    const { partnersStore } = await import("../partners.ts");
+    const { partnersStore } = await import("../partner-rows.ts");
     partnersStore().close();
   } catch {
     /* 没开过 */
@@ -279,7 +279,7 @@ test("预检 blocked：not-archived（门槛第一）；kind（chief / task- / p
   }
 
   // kind=partner：执事专线（partner_session_links 决定，客户端不能自报）
-  const partners = await import("../partners.ts");
+  const partners = await import("../partner-rows.ts");
   const store = partners.partnersStore();
   const partner = store.create("删除测试执事");
   const partnerChat = await session.openChat(undefined);
@@ -315,7 +315,7 @@ test("预检 blocked：not-archived（门槛第一）；kind（chief / task- / p
 });
 
 test("归档页永久删除：放行 side 副会话、清链接；有未归档子分支先拦", async () => {
-  const partners = await import("../partners.ts");
+  const partners = await import("../partner-rows.ts");
   const store = partners.partnersStore();
   const partner = store.create("副会话删除执事");
   const chat = await createWorkerChat("归档副会话");

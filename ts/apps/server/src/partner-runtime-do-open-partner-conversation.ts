@@ -5,10 +5,11 @@
  * 内含：GreetingStatus / GreetingState / PartnerGreetingDoc / Claim …
  */
 
-import type { ResolvedChat } from "./agent.ts";
-import { chatStream, configureTaskChat, openOrCreateChat } from "./agent.ts";
-import type { PartnerRow } from "./partners.ts";
-import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED, partnersStore } from "./partners.ts";
+import type { ResolvedChat } from "./agent/shared.ts";
+import { chatStream, configureTaskChat, openOrCreateChat } from "./agent/session.ts";
+import type { PartnerRow } from "./partner-types.ts";
+import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "./partner-contract.ts";
+import { partnersStore } from "./partner-rows.ts";
 import { isRelayEntryKind } from "./partner-relay.ts";
 import type { ConversationId, Cursor, EntryDraft, JsonObject, Tx } from "@earendil-works/pi-durable";
 import { InboxDoc, SettledSubmissionRecord, defineDoc } from "@earendil-works/pi-durable";

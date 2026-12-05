@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { ChancellorEvent, TicketResult } from "../../../packages/chancellor/src/index.ts";
+import type { ChancellorEvent, TicketResult } from "@lifediary/chancellor";
 import {
 	authorityRank,
 	authorityRecheckEnabled,
@@ -12,7 +12,7 @@ import {
 	recheckAuthority,
 } from "./delegation-authority.ts";
 import { DelegationReceipts } from "./delegation-receipts.ts";
-import { startDelegation } from "./delegation.ts";
+import { startDelegation } from "./delegation-start-delegation.ts";
 
 /**
  * 批 19 §六：授权依据写入 + 续跑前重验。纯函数 + 回执库 + 假 chancellor，不碰真实 `.data/`。

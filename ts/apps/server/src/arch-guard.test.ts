@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { MemoryScope } from "@lifediary/memory";
 import { WRITE_TOOLS } from "./approval-policy.ts";
-import type { SkillStore } from "./skills.ts";
+import type { SkillStore } from "@lifediary/skills";
 // 只取类型：`import type` 会被擦除，不会在设 env 之前触发模块图加载。
 import type { CompactionArchiveStore } from "./compaction-archive.ts";
 // 只取类型：`import type` 会被擦除，不会在设 env 之前触发 tools.ts 的模块图加载。
@@ -17,7 +17,7 @@ import type { ToolDeps } from "./tools.ts";
  *
  * 2026-11-04 核对：提醒工具的注册名是 `set_reminder`（tools.ts 里变量叫 remind、
  * 但 name 字段是 set_reminder）。任务书写的 `remind` 是变量名不是工具名 —— 以代码为准。
- * `readOnlyBlockReason` 实际定义在 agent.ts，不在 approval-policy.ts，下面按真实位置加载。
+ * `readOnlyBlockReason` 实际定义在 agent/policy.ts，不在 approval-policy.ts，下面按真实位置加载。
  */
 
 // ── 路径 ────────────────────────────────────────────────
@@ -75,6 +75,10 @@ const READ_TOOLS = new Set([
 	"reminder_run_now",
 	"project_update",
 	"tool_search",
+	// 2026-12-05 执行器与 MCP 管理：executor_scan / mcp_list 只解析路径 / 读掩码配置，
+	// 不写盘、不起进程、不派活；5 个写工具进 WRITE_TOOLS（能力声明 destructive）。
+	"executor_scan",
+	"mcp_list",
 ]);
 /** 内核五件：pi-durable 的 CodingTools（read/write/edit/bash/powershell）。 */
 const KERNEL_TOOLS = new Set(["read", "write", "edit", "bash", "powershell"]);
@@ -131,6 +135,39 @@ function escapes(root: string, target: string): boolean {
 	return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
 }
 
+/** 扫源码时跳过的目录：.data 里是运行时 worktree 副本，不是本仓源码。 */
+const SKIP_DIRS = new Set([".data", "node_modules", "web", ".git"]);
+
+function sourceFiles(dir: string, exts: string[] = [".ts"]): string[] {
+	const out: string[] = [];
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		const full = join(dir, entry.name);
+		if (entry.isDirectory()) {
+			if (SKIP_DIRS.has(entry.name)) continue;
+			out.push(...sourceFiles(full, exts));
+		} else if (entry.isFile() && exts.some((x) => entry.name.endsWith(x))) out.push(full);
+	}
+	return out;
+}
+
+/** 逐行抽 import 说明符并带行号：违规信息要能定位到 file:line。 */
+function specifierLines(source: string): { spec: string; line: number }[] {
+	const out: { spec: string; line: number }[] = [];
+	const patterns = [
+		/\bfrom\s+["']([^"']+)["']/g,
+		/\bimport\s+["']([^"']+)["']/g,
+		/\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
+	];
+	source.split("\n").forEach((text, i) => {
+		for (const re of patterns) {
+			re.lastIndex = 0;
+			let m: RegExpExecArray | null;
+			while ((m = re.exec(text)) !== null) out.push({ spec: m[1], line: i + 1 });
+		}
+	});
+	return out;
+}
+
 // ── readOnlyBlockReason 的加载 ──────────────────────────
 // 它实际在 agent.ts，模块加载即读 policy、建 memoryEngine。先把 env 设好再动态 import：
 //  - MEMORY_ENABLED=false：不建记忆库，避免单测写盘（红线：不碰 .data/）
@@ -155,7 +192,7 @@ test.after(() => rmSync(poolRoot, { recursive: true, force: true }));
 // 静态 import 会在上面设 env 之前就把 policy 读成 full（2026-11-20 变更记录已登记）。
 // 这里改成设完 env 再动态加载，只读闸门断言才真的验的是 read-only。
 const { createTools } = await import("./tools.ts");
-const agentModule = import("./agent.ts");
+const agentModule = import("./agent/policy.ts");
 
 // ===== 1.1 闸门完整性 =====
 
@@ -252,6 +289,82 @@ test("依赖方向：memory 包不许反向依赖 server / 逃出包", () => {
 		}
 	}
 	assert.deepEqual(bad, [], `发现反向 / 逃包导入：\n${bad.join("\n")}`);
+});
+
+// ===== 1.2b 包边界 =====
+
+const SERVER_ROOT = resolve(HERE, "..");
+const PACKAGES_ROOT = join(TS_ROOT, "packages");
+
+test("边界：apps/server 不许用 .. 相对路径穿透到 packages/", () => {
+	const bad: string[] = [];
+	for (const file of sourceFiles(SERVER_ROOT, [".ts", ".mjs"])) {
+		for (const { spec, line } of specifierLines(readFileSync(file, "utf8"))) {
+			if (/^(\.\.\/)+packages\//.test(spec)) {
+				bad.push(`${relative(TS_ROOT, file)}:${line} -> ${spec}`);
+			}
+		}
+	}
+	assert.deepEqual(
+		bad,
+		[],
+		`apps/server 还有穿透到 packages/ 的相对导入（应改包名导入）：\n${bad.join("\n")}`,
+	);
+});
+
+test("边界：packages/* 不许反向依赖 apps/", () => {
+	const bad: string[] = [];
+	for (const file of sourceFiles(PACKAGES_ROOT)) {
+		const name = relative(PACKAGES_ROOT, file).split(sep)[0];
+		for (const { spec, line } of specifierLines(readFileSync(file, "utf8"))) {
+			const where = `${relative(TS_ROOT, file)}:${line}`;
+			if (spec.startsWith("@lifediary/server") || /(^|\/)apps\//.test(spec)) {
+				bad.push(`${where} -> ${spec}`);
+			} else if (spec.startsWith(".") && escapes(join(PACKAGES_ROOT, name), resolve(dirname(file), spec))) {
+				bad.push(`${where} -> ${spec}（逃出包）`);
+			}
+		}
+	}
+	assert.deepEqual(bad, [], `packages/* 有反向 / 逃包导入：\n${bad.join("\n")}`);
+});
+
+/** 各包允许依赖的工作区包（每搬出一个包加一行；后续批次只加白名单，不改断言）。 */
+const WORKSPACE_DEP_ALLOWLIST: Record<string, readonly string[]> = {
+	skills: ["@lifediary/core", "@lifediary/memory", "@lifediary/shared"],
+};
+
+test("边界：工作区包只许依赖白名单内的包", () => {
+	const bad: string[] = [];
+	for (const [pkg, allowed] of Object.entries(WORKSPACE_DEP_ALLOWLIST)) {
+		for (const file of sourceFiles(join(PACKAGES_ROOT, pkg))) {
+			for (const { spec, line } of specifierLines(readFileSync(file, "utf8"))) {
+				if (!spec.startsWith("@lifediary/")) continue;
+				if (allowed.includes(spec)) continue;
+				bad.push(`${relative(TS_ROOT, file)}:${line} -> ${spec}`);
+			}
+		}
+	}
+	assert.deepEqual(bad, [], `包依赖超出自名单：\n${bad.join("\n")}`);
+});
+
+// B5a（2026-12-05）：三个纯再导出桶已删除，引用方直连真实模块；不得回头再长出桶。
+test("边界：agent.ts / partners.ts / delegation.ts 三个桶不得重新出现", () => {
+	const buckets = ["agent.ts", "partners.ts", "delegation.ts"].map((name) =>
+		join(SERVER_ROOT, "src", name),
+	);
+	const bad: string[] = [];
+	for (const file of buckets) {
+		if (existsSync(file)) bad.push(`${relative(TS_ROOT, file)}（文件重新出现）`);
+	}
+	for (const file of sourceFiles(SERVER_ROOT, [".ts", ".mjs"])) {
+		for (const { spec, line } of specifierLines(readFileSync(file, "utf8"))) {
+			if (!spec.startsWith(".")) continue;
+			if (buckets.includes(resolve(dirname(file), spec))) {
+				bad.push(`${relative(TS_ROOT, file)}:${line} -> ${spec}`);
+			}
+		}
+	}
+	assert.deepEqual(bad, [], `桶文件 / 桶导入不得重新出现：\n${bad.join("\n")}`);
 });
 
 // ===== 1.3 只读闸门行为回归 =====

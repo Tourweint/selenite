@@ -80,6 +80,7 @@ test("PARTNER_TOOL_GROUPS 固定顺序；toolGroupOf 未知归其他、MCP 单�
 		"资料与技能",
 		"执事与人设",
 		"上下文与用量",
+		"执行器与 MCP",
 		"外部 MCP",
 		"其他",
 	]);

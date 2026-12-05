@@ -21,7 +21,7 @@ process.env.COMPANIONS_ENABLED = "false";
 const { createTools } = await import("./tools.ts");
 type MemoryBankAccess = import("./tools.ts").MemoryBankAccess;
 type PersonaRecallResult = import("./tools.ts").PersonaRecallResult;
-const { partnersStore } = await import("./partners.ts");
+const { partnersStore } = await import("./partner-rows.ts");
 
 const BASE_DEPS = {
 	memory: null,

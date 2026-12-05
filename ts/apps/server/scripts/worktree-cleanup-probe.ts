@@ -19,13 +19,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { recoverDelegations } from "../../../packages/chancellor/src/index.ts";
-import { startInflight, readInflight, inflightPath } from "../../../packages/chancellor/src/inflight.ts";
-import { taskDirName } from "../../../packages/chancellor/src/dispatch.ts";
-import { runScheduledTasks } from "../../../packages/chancellor/src/scheduler.ts";
-import { setPoolClient } from "../../../packages/chancellor/src/employee/pool.ts";
-import { Store } from "../../../packages/chancellor/src/store.ts";
-import type { PlannedTask, ProjectRef, Task, Ticket, TaskRun } from "../../../packages/chancellor/src/types.ts";
+import { recoverDelegations } from "@lifediary/chancellor";
+import { startInflight, readInflight, inflightPath } from "@lifediary/chancellor/inflight";
+import { taskDirName } from "@lifediary/chancellor/dispatch";
+import { runScheduledTasks } from "@lifediary/chancellor/scheduler";
+import { setPoolClient } from "@lifediary/chancellor/employee/pool";
+import { Store } from "@lifediary/chancellor/store";
+import type { PlannedTask, ProjectRef, Task, Ticket, TaskRun } from "@lifediary/chancellor/types";
 
 process.env.LLM_PROVIDER = "faux";
 process.env.CHANCELLOR_LLM_PROVIDER = "faux";

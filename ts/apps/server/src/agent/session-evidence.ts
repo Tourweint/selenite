@@ -5,7 +5,7 @@
  * 证据引文查找 `findEvidence` 已退役（2026-11-17，方案 docs/设计方案/2026-11-17-整理建议证据引文退役.md）。
  */
 
-import { partnersStore } from "../partners.ts";
+import { partnersStore } from "../partner-rows.ts";
 import { projectsStore } from "../projects.ts";
 import { readLlmConfig } from "../provider.ts";
 import { getHarness } from "./lifecycle.ts";

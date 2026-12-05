@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ProjectError, ProjectsStore } from "./projects.ts";
-import { PartnersStore } from "./partners.ts";
+import { PartnersStore } from "./partner-store.ts";
 
 /**
  * 项目合并（2026-11-17 项目合并与记忆迁移）：只测登记表这一层。

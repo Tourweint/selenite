@@ -7,9 +7,12 @@
  * 目录在 chancellor、labels 在这边——server 不 guess 工具集，只给人话名字。
  * 语义照抄执事工具勾选：存**取消名单**，未来给 worker 加新工具默认可见。
  *
- * 装配（`installWorkerToolsDispatch`，index.ts 启动调一次）：把「取消名单的补集」
- * 推给 chancellor 注入口，每张单现读文件，改完**下一单**生效。
- * 回滚：`WORKER_TOOLS_DISPATCH=false/0/off` → 不推来源 = 全开（旧行为）。
+ * 装配（`installWorkerToolsDispatch`，index.ts 启动调一次）：把池与宿主内两档的
+ * 「取消名单的补集」分别推给 chancellor 注入口，每张单现读文件，改完**下一单**生效。
+ * 回滚：`WORKER_TOOLS_DISPATCH=false/0/off` → 两档都不推来源 = 全开（旧行为）。
+ *
+ * 2026-12-05 双运行时方案 §三：host 落点 `.data/worker-tools-host.json`
+ * （`WORKER_TOOLS_HOST_PATH`），缺文件 / 坏 JSON = 全开，**不读池文件**；池落点不变。
  *
  * 刻意不管：外部 CLI（它们用自己的内置工具，宿主不下发——2026-11-17 用户拍板）；
  * worker 会话（chatKind=worker）的工具面（全量 harness，另一条链路）。
@@ -18,13 +21,17 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { Hono } from "hono";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 import {
   WORKER_TOOL_NAMES,
   effectiveWorkerTools,
   setWorkerToolsSource,
-} from "../../../packages/chancellor/src/worker-tools-source.ts";
-import { workerEscalateToolEnabled } from "../../../packages/chancellor/src/escalation-payload.ts";
+} from "@lifediary/chancellor/worker-tools-source";
+import { workerEscalateToolEnabled } from "@lifediary/chancellor/escalation-payload";
+import {
+  parseWorkerRuntimeParam,
+  type WorkerConfigRuntime,
+} from "./worker-persona.ts";
 
 /** 给人看的目录（canonical 的中文名与边界；工具集本身以 chancellor 为准，server 不新增）。 */
 export const WORKER_TOOL_CATALOG: ReadonlyArray<{
@@ -54,7 +61,13 @@ export const WORKER_TOOL_CATALOG: ReadonlyArray<{
   },
 ];
 
-export function workerToolsPath(env: NodeJS.ProcessEnv = process.env): string {
+export function workerToolsPath(
+  env: NodeJS.ProcessEnv = process.env,
+  runtime: WorkerConfigRuntime = "pool",
+): string {
+  if (runtime === "host") {
+    return env.WORKER_TOOLS_HOST_PATH?.trim() || ".data/worker-tools-host.json";
+  }
   return env.WORKER_TOOLS_PATH?.trim() || ".data/worker-tools.json";
 }
 
@@ -89,6 +102,8 @@ function writeDisabledList(path: string, disabled: string[]): void {
 
 export interface WorkerToolsPayload {
   ok: true;
+  /** 这份配置属于哪一档（2026-12-05 双运行时方案 §四）：pool / host。 */
+  runtime: WorkerConfigRuntime;
   catalog: ReadonlyArray<{ name: string; label: string; note: string }>;
   disabled: string[];
   /** 每件工具当前是否可用（canonical 全集 × 取消名单）。 */
@@ -100,8 +115,11 @@ export interface WorkerToolsPayload {
   escalate: boolean;
 }
 
-export function workerToolsPayload(env: NodeJS.ProcessEnv = process.env): WorkerToolsPayload {
-  const disabled = readDisabledList(workerToolsPath(env));
+export function workerToolsPayload(
+  env: NodeJS.ProcessEnv = process.env,
+  runtime: WorkerConfigRuntime = "pool",
+): WorkerToolsPayload {
+  const disabled = readDisabledList(workerToolsPath(env, runtime));
   const granted = effectiveWorkerTools(
     workerToolsDispatchEnabled(env)
       ? WORKER_TOOL_NAMES.filter((name) => !disabled.includes(name))
@@ -109,6 +127,7 @@ export function workerToolsPayload(env: NodeJS.ProcessEnv = process.env): Worker
   );
   return {
     ok: true,
+    runtime,
     catalog: WORKER_TOOL_CATALOG,
     disabled,
     enabled: Object.fromEntries(
@@ -122,27 +141,38 @@ export function workerToolsPayload(env: NodeJS.ProcessEnv = process.env): Worker
 
 /**
  * 进程启动装配一次（index.ts 紧随 installWorkerPersonaDispatch）：
- * 把取消名单补集推给 chancellor；每张单现读文件（惰性来源），改完下一单生效。
+ * 把两档（池 / 宿主内）的取消名单补集分别推给 chancellor；每张单现读文件，改完下一单生效。
+ * 开关关着 = 两档来源都不推（全开，旧行为）。
  */
 export function installWorkerToolsDispatch(env: NodeJS.ProcessEnv = process.env): boolean {
   const enabled = workerToolsDispatchEnabled(env);
-  setWorkerToolsSource(
-    enabled
-      ? () =>
-          WORKER_TOOL_NAMES.filter((name) => !readDisabledList(workerToolsPath(env)).includes(name))
-      : null,
-  );
+  const sourceOf =
+    (runtime: WorkerConfigRuntime) =>
+    (): string[] =>
+      WORKER_TOOL_NAMES.filter(
+        (name) => !readDisabledList(workerToolsPath(env, runtime)).includes(name),
+      );
+  setWorkerToolsSource(enabled ? sourceOf("pool") : null, "pool");
+  setWorkerToolsSource(enabled ? sourceOf("host") : null, "host");
   return enabled;
 }
 
 /** GET / PUT 挂载（worker-persona 同款）；鉴权沿用主 app 的 /api/v1/* 中间件。
- *  env 可注入（单测换临时路径），缺省 process.env。 */
+ *  `?runtime=pool|host` 缺省 pool、非法 400；env 可注入（单测换临时路径），缺省 process.env。 */
 export function mountWorkerToolsRoutes(app: Hono, env: NodeJS.ProcessEnv = process.env): void {
   app.get("/api/v1/agent/worker-tools", (c) => {
+    const runtime = parseWorkerRuntimeParam(c.req.query("runtime"));
+    if (!runtime) {
+      return c.json({ error: "bad_request", message: "runtime 只能是 pool / host" }, 400);
+    }
     c.header("cache-control", "no-store");
-    return c.json(workerToolsPayload(env));
+    return c.json(workerToolsPayload(env, runtime));
   });
   app.put("/api/v1/agent/worker-tools", async (c) => {
+    const runtime = parseWorkerRuntimeParam(c.req.query("runtime"));
+    if (!runtime) {
+      return c.json({ error: "bad_request", message: "runtime 只能是 pool / host" }, 400);
+    }
     const body = (await c.req.json().catch(() => null)) as { disabled?: unknown } | null;
     if (!body || !Array.isArray(body.disabled) || body.disabled.some((item) => typeof item !== "string")) {
       return c.json(
@@ -162,8 +192,8 @@ export function mountWorkerToolsRoutes(app: Hono, env: NodeJS.ProcessEnv = proce
         400,
       );
     }
-    writeDisabledList(workerToolsPath(env), [...new Set(body.disabled)]);
+    writeDisabledList(workerToolsPath(env, runtime), [...new Set(body.disabled)]);
     c.header("cache-control", "no-store");
-    return c.json(workerToolsPayload(env));
+    return c.json(workerToolsPayload(env, runtime));
   });
 }

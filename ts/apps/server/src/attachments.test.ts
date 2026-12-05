@@ -17,8 +17,8 @@ import {
 	attachmentsEnabled,
 	base64Bytes,
 	editResendEnabled,
-} from "./attachments.ts";
-import { saveUploadedAttachment } from "./attachment-files.ts";
+} from "@lifediary/core";
+import { saveUploadedAttachment } from "@lifediary/core";
 import { conversationSeedOf, parseOpenAiMessages } from "./openai-compat-content.ts";
 
 /**

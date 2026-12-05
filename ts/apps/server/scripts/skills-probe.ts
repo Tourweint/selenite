@@ -39,7 +39,7 @@ const RUNTIME = ".data/probe-skills-runtime.json";
  * 批 11 把内置手册从 2 条扩到 6 条后没人重跑本探针，断言停在 `length === 2` 被绊住
  * （2026-11-10 接入 ego-browser 技能时撞见，改为按目录自同步）。
  */
-const BUILTIN_DIR = fileURLToPath(new URL("../skills", import.meta.url));
+const BUILTIN_DIR = fileURLToPath(new URL("../../../packages/skills/skills", import.meta.url));
 const BUILTIN_NAMES = existsSync(BUILTIN_DIR)
 	? readdirSync(BUILTIN_DIR)
 			.filter((file) => file.endsWith(".md"))

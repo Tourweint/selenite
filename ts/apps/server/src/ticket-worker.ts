@@ -9,7 +9,7 @@
  * 详情页）显示同一句话，拼法只有这一份——前端不再各自拼字段，省得说法漂移。
  */
 
-import type { EmployeePermission, Ticket } from "../../../packages/chancellor/src/types.ts";
+import type { EmployeePermission, Ticket } from "@lifediary/chancellor/types";
 import { executorLabel, ticketWorkerText, type ExecutorKind } from "./executor-config.ts";
 
 export interface TaskWorkerView {

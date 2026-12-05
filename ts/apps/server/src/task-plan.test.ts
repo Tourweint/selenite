@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { resolveRequestTasks } from "../../../packages/chancellor/src/plan.ts";
+import { resolveRequestTasks } from "@lifediary/chancellor/plan";
 
 /**
  * 拆单归属（2026-11-23 调度简化批 7）：resolveRequestTasks 的确定性校验与单任务兜底。

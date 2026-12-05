@@ -17,7 +17,7 @@ import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { realTargetOf } from "./path-guard.ts";
+import { realTargetOf } from "@lifediary/core";
 import { isInside, samePath } from "./project-types.ts";
 import { workspaceRootsReal } from "./projects.ts";
 import { encodeToolResult, err, ok, type ToolErr, type ToolResult } from "./tool-result.ts";

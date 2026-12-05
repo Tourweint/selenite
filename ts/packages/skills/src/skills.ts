@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 import {
 	extraSkillDirsEnabled,
 	readCustomSkillDirs,
@@ -71,10 +71,10 @@ export interface SkillStore {
 }
 
 /**
- * 应用自带的技能目录（`apps/server/skills/`，两条内置手册）。
+ * 应用自带的技能手册目录（`packages/skills/skills/`，10 个内置手册；2026-12-05 随包从 apps/server 拆出）。
  *
  * 落点跟着代码走：源码 `src/skills.ts` → `../skills`；dist 里 `dist/src/skills.js` →
- * `dist/skills`（build.mjs 会把 skills/ 抄过去），与 `agent/assist.ts` 的老口径同址。
+ * `dist/skills`（build.mjs 会把手册抄过去）。
  */
 export const APP_SKILLS_DIR = fileURLToPath(new URL("../skills", import.meta.url));
 

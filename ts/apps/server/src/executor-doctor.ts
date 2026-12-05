@@ -28,10 +28,10 @@ import process from "node:process";
 import {
 	resolveCliLauncher,
 	resolveExecutable,
-} from "../../../packages/chancellor/src/employee/cli.ts";
-import { resolveCodeBuddyLauncher } from "../../../packages/chancellor/src/employee/codebuddy.ts";
-import { killTree } from "../../../packages/chancellor/src/employee/kill.ts";
-import { resolveQoderBinary } from "../../../packages/chancellor/src/employee/qoder.ts";
+} from "@lifediary/chancellor/employee/cli";
+import { resolveCodeBuddyLauncher } from "@lifediary/chancellor/employee/codebuddy";
+import { killTree } from "@lifediary/chancellor/employee/kill";
+import { resolveQoderBinary } from "@lifediary/chancellor/employee/qoder";
 import {
 	BUILTIN_CLI_KINDS,
 	EXECUTOR_KIND_INFO,
@@ -200,6 +200,100 @@ export async function inspectLocalClis(
 		selected.map((target) => inspectOne(target, env, config, deps.resolve, run)),
 	);
 	return { checkedAt: Date.now(), results };
+}
+
+/**
+ * 浅检测结果（2026-12-05 对话工具 `executor_scan`）：
+ * 只回答「解析得到可执行路径吗、当前加载吗」，不跑 `--version`、不调模型。
+ * 与深度体检 `inspectLocalClis` 同源（同一套 `resolveBuiltinTarget` / `resolveCustomTarget`），
+ * 区别只在于这里不 spawn。
+ */
+export interface LocalCliDetection {
+	/** 内置 kind 或自定义执行器 id。 */
+	id: string;
+	label: string;
+	origin: "builtin" | "custom";
+	/** 当前是否已加载（`EXECUTOR_PLUGINS=false` 时一律 true）。 */
+	loaded: boolean;
+	/** 解析到了可执行文件 / 命令。 */
+	detected: boolean;
+	/** 与派活实际会 spawn 的文件同源；解析不到时 null。 */
+	path: string | null;
+	source: DoctorSource;
+	/** 该适配器是否需要显式命令路径（Qoder 两项为 true）。 */
+	requiresBin: boolean;
+}
+
+/**
+ * 浅检测（2026-12-05 方案 §三 `executor_scan`）：7 个内置 CLI（含 Qoder）+ 已定义自定义。
+ *
+ * 刻意不调用 `runVersion`：扫描是只读工具，不能因为「看一眼」就起一堆子进程。
+ * `scope:"unloaded"` 的过滤由工具层做（这里返回全集，保持纯解析）。
+ */
+export function detectLocalClis(
+	env: NodeJS.ProcessEnv = process.env,
+	options: { config?: ExecutorConfig } = {},
+): LocalCliDetection[] {
+	const config = options.config ?? readExecutorConfig(env);
+	const plugins = executorPluginsEnabled(env);
+
+	const targets: DoctorScanTarget[] = [];
+	for (const kind of BUILTIN_CLI_KINDS) {
+		targets.push({
+			id: kind,
+			origin: "builtin",
+			loaded: plugins ? config.loaded.includes(kind) : true,
+		});
+	}
+	if (executorCustomEnabled(env)) {
+		for (const def of config.custom) {
+			targets.push({
+				id: def.id,
+				origin: "custom",
+				loaded: plugins ? config.loaded.includes(def.id) : true,
+				def,
+			});
+		}
+	}
+
+	return targets.map((target) => {
+		const label =
+			target.def?.label ??
+			EXECUTOR_KIND_INFO.find((info) => info.id === target.id)?.label ??
+			target.id;
+		let resolved: DoctorTarget;
+		try {
+			resolved = target.def
+				? resolveCustomTarget(target.def, env)
+				: resolveBuiltinTarget(target.id as DoctorKind, env, config);
+		} catch (error) {
+			// 与深度体检同一套兜底：单档解析失败不拖垮整次扫描，按未检测到报。
+			console.warn(
+				`[executor-doctor] 浅检测 ${target.id} 解析失败：${
+					error instanceof Error ? error.message.slice(0, 200) : "unknown"
+				}`,
+			);
+			const fallbackBin = target.def?.command ?? target.id;
+			resolved = {
+				launcher: { command: fallbackBin, prefixArgs: [], file: null },
+				source: target.def ? "custom" : "default",
+				bin: fallbackBin,
+			};
+		}
+		return {
+			id: target.id,
+			label,
+			origin: target.origin,
+			loaded: target.loaded,
+			detected: resolved.launcher.file !== null,
+			path: resolved.launcher.file,
+			source: resolved.source,
+			requiresBin:
+				target.def !== undefined
+					? false
+					: EXECUTOR_KIND_INFO.find((info) => info.id === target.id)?.requiresBin === true,
+		};
+	});
 }
 
 async function inspectOne(

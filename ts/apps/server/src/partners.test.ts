@@ -9,7 +9,8 @@ import {
 	partnerAvatarProblem,
 	PARTNER_AVATAR_MAX_BYTES,
 } from "@lifediary/shared";
-import { PARTNER_SLOT_LIMIT, PartnersStore } from "./partners.ts";
+import { PARTNER_SLOT_LIMIT } from "./partner-contract.ts";
+import { PartnersStore } from "./partner-store.ts";
 import { toDisabledTools } from "./partner-rows.ts";
 // 人格挂载的纯解析（2026-11-15 跟人走立项、同日多挂载方案扩化）：纯函数收 store，单测直接喂临时库。
 import {
@@ -664,10 +665,20 @@ test("执事：setDisabledTools 往返 + 坏 JSON 当空 + 不 bump 身份版本
 	try {
 		const partner = store.create("工具勾选测试");
 		assert.equal(partner.currentVersion, 1);
-		// 2026-11-26：新档案默认只关掉总管专用的两个工具，其余全开。
+		// 2026-11-26：新档案默认关掉总管专用工具；2026-12-05 扩到执行器 / MCP 管理 7 件，其余全开。
 		assert.deepEqual(
 			partner.disabledTools,
-			["partner_manage", "group_manage"],
+			[
+				"partner_manage",
+				"group_manage",
+				"executor_scan",
+				"executor_add",
+				"executor_remove",
+				"mcp_list",
+				"mcp_add",
+				"mcp_remove",
+				"mcp_test",
+			],
 			"新档案默认关掉总管专用工具",
 		);
 
@@ -707,12 +718,33 @@ test("存量迁移：旧执事补默认取消名单，且只跑一次（2026-11-
 	try {
 		assert.deepEqual(
 			migrated.get(bare.id)?.disabledTools,
-			["partner_manage", "group_manage"],
+			[
+				"partner_manage",
+				"group_manage",
+				"executor_scan",
+				"executor_add",
+				"executor_remove",
+				"mcp_list",
+				"mcp_add",
+				"mcp_remove",
+				"mcp_test",
+			],
 			"全开的旧档案补上默认名单",
 		);
 		assert.deepEqual(
 			migrated.get(custom.id)?.disabledTools,
-			["write", "partner_manage", "group_manage"],
+			[
+				"write",
+				"partner_manage",
+				"group_manage",
+				"executor_scan",
+				"executor_add",
+				"executor_remove",
+				"mcp_list",
+				"mcp_add",
+				"mcp_remove",
+				"mcp_test",
+			],
 			"已有取消名单的档案只追加、不覆盖",
 		);
 		// 迁移后主人手动勾回去

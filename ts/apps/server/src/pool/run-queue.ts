@@ -1,5 +1,5 @@
 import { basename, isAbsolute } from "node:path";
-import type { CliStepEvent } from "../../../../packages/chancellor/src/employee/steps.ts";
+import type { CliStepEvent } from "@lifediary/chancellor/employee/steps";
 import type { EscalationInput } from "./pool-tools.ts";
 
 /** 池的一票要用的项目文件夹（2026-11-24）：结构对齐 chancellor 的 ProjectRootRef。 */

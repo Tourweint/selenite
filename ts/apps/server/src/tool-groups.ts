@@ -22,6 +22,7 @@ export const TOOL_GROUPS = [
 	"资料与技能",
 	"执事与人设",
 	"上下文与用量",
+	"执行器与 MCP",
 	"外部 MCP",
 	"其他",
 ] as const;
@@ -92,6 +93,14 @@ const TOOL_GROUP_OF: Record<string, string> = {
 	context_compact: "上下文与用量",
 	usage_summary: "上下文与用量",
 	tool_search: "上下文与用量",
+	// 执行器与 MCP（2026-12-05 对话管理工具）
+	executor_scan: "执行器与 MCP",
+	executor_add: "执行器与 MCP",
+	executor_remove: "执行器与 MCP",
+	mcp_list: "执行器与 MCP",
+	mcp_add: "执行器与 MCP",
+	mcp_remove: "执行器与 MCP",
+	mcp_test: "执行器与 MCP",
 };
 
 /** 外部 MCP 工具统一前缀（`mcp__<server>__<tool>`，见 mcp-tools.ts）。 */

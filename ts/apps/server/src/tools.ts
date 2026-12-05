@@ -1,11 +1,7 @@
 import { Type } from "@earendil-works/pi-ai";
 import { join } from "node:path";
-import {
-	CHIEF_PARTNER_ID,
-	COMPANIONS_ENABLED,
-	effectivePartnerIdOfSession,
-	partnersStore,
-} from "./partners.ts";
+import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "./partner-contract.ts";
+import { effectivePartnerIdOfSession, partnersStore } from "./partner-rows.ts";
 // 执事的建/停/列核心（批次D D3）：与 companion-api 端点共用，工具只做校验与文案包装。
 import {
 	createMinisterPartner,
@@ -18,7 +14,12 @@ import {
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { askUserEnabled, createAskUserTool } from "./ask-user.ts";
 import { createRespondEscalationTool, respondEscalationAvailable } from "./escalation.ts";
-import { executorRuntimeIssue, executorForDelegation, executorSummary } from "./executor-config.ts";
+import {
+	executorConfigEnabled,
+	executorRuntimeIssue,
+	executorForDelegation,
+	executorSummary,
+} from "./executor-config.ts";
 import { scopeKey, type MemoryEngine, type MemoryKind, type MemoryScope } from "@lifediary/memory";
 // 群组核心（2026-11-07）：建群校验与落库的唯一实现，HTTP 端点共用同一份。
 import {
@@ -33,19 +34,12 @@ import {
 // 跑的是 .ts 源码，装进 node_modules 后 node 不会给里面的 .ts 剥类型
 // （ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING），所以不能走 file: 依赖。
 // 只有这一处引用它，挪仓库时改这一行。
-import { runChancellor } from "../../../packages/chancellor/src/index.ts";
-import { MAX_TASKS_DEFAULT } from "../../../packages/chancellor/src/config.ts";
-import { validateTaskInput } from "../../../packages/chancellor/src/plan.ts";
-import {
-	WORK_REVIEW_HINT,
-	chancellorWorkRoot,
-	emitDelegation,
-	normalizeDelegationIsolation,
-	normalizeDelegationSteps,
-	startDelegation,
-	type DelegationMirrorEntry,
-	type DelegationReport,
-} from "./delegation.ts";
+import { runChancellor } from "@lifediary/chancellor";
+import { MAX_TASKS_DEFAULT } from "@lifediary/chancellor/config";
+import { validateTaskInput } from "@lifediary/chancellor/plan";
+import { WORK_REVIEW_HINT, chancellorWorkRoot, emitDelegation, normalizeDelegationIsolation, normalizeDelegationSteps } from "./delegation-delegation-kickoff.ts";
+import { startDelegation } from "./delegation-start-delegation.ts";
+import type { DelegationMirrorEntry, DelegationReport } from "./delegation-delegation-kickoff.ts";
 // 证据裁判（2026-11-10 批 14）：验收 fail 时起 read-only 子会话，结论回传 chancellor 返工判定。
 // 派活注入项目记忆（2026-11-16）：本机池与外部 CLI 都只读 TASK.md，
 // 记忆只能随 requirement 送过去；只取单子所属项目的 scope。
@@ -62,7 +56,7 @@ import {
 	type RoutineManageAction,
 	type RoutineManageResult,
 } from "./routine-manage.ts";
-import type { RoutineTrigger } from "./partners.ts";
+import type { RoutineTrigger } from "./partner-types.ts";
 import {
 	autoRequestId,
 	DelegationReceipts,
@@ -89,7 +83,7 @@ import {
 // 工作履历：派单终态结算落一条 work 记录（2026-11-08 刀二 E2）。
 import { recordWorkSettlement } from "./work-record.ts";
 // 技能用量账（2026-11-10 批 17 §四）：skill 工具每取一次手册 +1（旁路审计，失败不挡工具）。
-import { recordSkillUse } from "./skill-usage.ts";
+import { recordSkillUse } from "@lifediary/skills";
 // 执事间递话（2026-11-08 扫尾批 8d）：通道与工具定义在 partner-relay.ts，
 // 送达函数由装配层注入（本文件不持有 harness）。
 import { createSendToAgentTool, type PartnerRelayDeps } from "./partner-relay.ts";
@@ -110,7 +104,7 @@ import {
 	recallKeywordGateEnabled,
 	workerRuntime,
 	workerRuntimeAllows,
-} from "./flags.ts";
+} from "@lifediary/core";
 // 设备矩阵（2026-11-05 阶段二）：远程分支晚绑定取中继客户端。
 // relay-matrix → agent → tools 的环是运行期安全的（agent 绑定只在函数体内解引用）。
 import {
@@ -121,8 +115,8 @@ import {
 import { RelayInvokeError } from "./relay-client.ts";
 import { dispatchRemoteDelegation } from "./relay-matrix.ts";
 import { nextReminderAt, ReminderTask } from "./reminder.ts";
-import type { SkillStore } from "./skills.ts";
-import type { SkillAdviceSaveResult } from "./skill-advice.ts";
+import type { SkillStore } from "@lifediary/skills";
+import type { SkillAdviceSaveResult } from "@lifediary/skills";
 import { SAVE_REMINDER_ADVICE_DESCRIPTION, type ReminderAdviceSaveResult } from "./reminder-advice.ts";
 // 搜索工具（2026-11-07 建；2026-11-20 与课题开关解耦）：从 deps 注入，测试可替换、缺失不注册。
 import type { SearchHit, SearchModule } from "./search.ts";
@@ -148,6 +142,9 @@ import { createPersonaTools } from "./persona-tools.ts";
 // 控制类（2026-12-01）：会话改名归档、任务取消/重试/插话、提醒改/删/立即跑、
 // 后台任务 kill、项目改名/归档/文件夹。
 import { createAdminTools } from "./admin-tools.ts";
+// 执行器与 MCP 管理工具（2026-12-05）：对话里扫 / 加 / 删 / 测；总闸 SETTINGS_ADMIN_TOOLS。
+import { createSettingsTools } from "./settings-tools.ts";
+import { mcpEnabled } from "./mcp-config.ts";
 
 /**
  * 我们自己的工具。
@@ -647,6 +644,18 @@ export function titleFromMessage(message: string): string {
 			.map((line) => line.replace(/^[#>*\s]+/, "").trim())
 			.find((line) => line !== "") ?? "";
 	return [...first].slice(0, 40).join("");
+}
+
+/**
+ * 执行器 / MCP 管理工具的总闸（2026-12-05）。
+ *
+ * 默认开；`false / 0 / off` 时这 7 个工具整批不注册。刻意用本地 helper 而不是
+ * `flagEnabled()`：后者只认 plugins.json 清单里登记过的键，未登记的键一律返回 false，
+ * 会把默认开的开关误判成关。
+ */
+function settingsAdminToolsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.SETTINGS_ADMIN_TOOLS ?? "").trim().toLowerCase();
+	return !["false", "0", "off"].includes(raw);
 }
 
 export function createTools(deps: ToolDeps) {
@@ -2621,6 +2630,17 @@ export function createTools(deps: ToolDeps) {
 	tools.push(...createMaintenanceTools({ memory, scopeOf }));
 	// 人设（2026-12-01）：读 / 写 SOUL、契约、纪律、全局关于我。
 	tools.push(...createPersonaTools());
+	// 执行器与 MCP 管理（2026-12-05）：对话里扫描 / 添加 / 移除 / 测试。
+	// 总闸 SETTINGS_ADMIN_TOOLS=false 时整批不注册；执行器 / MCP 工具各自跟随
+	// EXECUTOR_CONFIG / MCP_ENABLED（关掉的底层能力不该露出工具）。
+	if (settingsAdminToolsEnabled()) {
+		tools.push(
+			...createSettingsTools({
+				includeExecutor: executorConfigEnabled(),
+				includeMcp: mcpEnabled(),
+			}),
+		);
+	}
 
 	// 低频工具索引（2026-11-16 C 段）：默认开。末尾追加，既有工具的注册顺序一个不动
 	// （注册顺序是缓存前缀资产）。

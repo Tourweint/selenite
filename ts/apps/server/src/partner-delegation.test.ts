@@ -4,17 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { DOMAIN_PATTERN } from "../../../packages/chancellor/src/manager/registry.ts";
+import { DOMAIN_PATTERN } from "@lifediary/chancellor/manager/registry";
 import type {
 	ChancellorEvent,
 	ChancellorRequest,
 	TicketResult,
-} from "../../../packages/chancellor/src/index.ts";
-import { startDelegation } from "./delegation.ts";
-import {
-	delegationSoulSeed,
-	PartnersStore,
-} from "./partners.ts";
+} from "@lifediary/chancellor";
+import { startDelegation } from "./delegation-start-delegation.ts";
+import { delegationSoulSeed } from "./partner-api.ts";
+import { PartnersStore } from "./partner-store.ts";
 
 function tempRoot(): { db: string; homes: string; cleanup: () => void } {
 	const root = mkdtempSync(join(tmpdir(), "lifediary-d2-"));

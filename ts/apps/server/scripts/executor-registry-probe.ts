@@ -730,7 +730,7 @@ async function runEndToEnd(root: string): Promise<void> {
 
   // 子进程脚本写在临时目录里（不进仓），用 file URL 引仓内模块。
   const executorConfigUrl = new URL("../src/executor-config.ts", import.meta.url).href;
-  const chancellorUrl = new URL("../../../packages/chancellor/src/index.ts", import.meta.url).href;
+  const chancellorUrl = new URL("@lifediary/chancellor", import.meta.url).href;
   // .mts：临时目录里没有 package.json，`.ts` 会被 tsx 按 CJS 处理（顶层 await 报错）。
   const helperPath = join(root, "run-e2e.mts");
   const resultPath = join(root, "e2e-result.json");

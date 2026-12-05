@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import { Store } from "../../../../packages/chancellor/src/store.ts";
-import type { Ticket } from "../../../../packages/chancellor/src/types.ts";
+import { Store } from "@lifediary/chancellor/store";
+import type { Ticket } from "@lifediary/chancellor/types";
 import {
 	BRIEF_CARD_RULES,
 	briefCardRulesEnabled,
@@ -17,13 +17,9 @@ import {
 	splitContractSections,
 	validateDisciplineSource,
 } from "./partner-context.ts";
-import { ATTENTION_REPLY_GUIDANCE } from "../delegation.ts";
-import {
-	PARTNER_CONTRACT_SECTIONS,
-	PartnersStore,
-	partnerContractEnabled,
-	partnerContractTemplate,
-} from "../partners.ts";
+import { ATTENTION_REPLY_GUIDANCE } from "../delegation-delegation-kickoff.ts";
+import { PARTNER_CONTRACT_SECTIONS, partnerContractEnabled, partnerContractTemplate } from "../partner-contract.ts";
+import { PartnersStore } from "../partner-store.ts";
 import {
 	PartnerPersonaScenarioSchema,
 	PartnerPersonaStyleSchema,

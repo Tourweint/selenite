@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { RelayInvokePayloadSchema } from "@lifediary/shared";
-import type { ChatIndexEntry } from "./agent.ts";
+import type { ChatIndexEntry } from "./agent/session.ts";
 import type { ChatEventStore } from "./chat-events.ts";
 import type { ApprovalStore } from "./approvals.ts";
 import type { MatrixChannels } from "./relay-matrix.ts";

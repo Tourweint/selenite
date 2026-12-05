@@ -12,8 +12,8 @@ import type {
 	ChancellorOptions,
 	ChancellorRequest,
 	TicketResult,
-} from "../../../packages/chancellor/src/index.ts";
-import type { DelegationEvent } from "../src/delegation.ts";
+} from "@lifediary/chancellor";
+import type { DelegationEvent } from "../src/delegation-delegation-kickoff.ts";
 
 const temp = mkdtempSync(join(tmpdir(), "lifediary-concurrent-"));
 const RUNS = join(temp, "work");
@@ -27,7 +27,7 @@ mkdirSync(RUNS, { recursive: true });
 
 // 必须先设 env 再 import：受理回执库等单例都在首次用到时才按 env 落盘。
 const { createTools } = await import("../src/tools.ts");
-const { watchDelegation } = await import("../src/delegation.ts");
+const { watchDelegation } = await import("../src/delegation-delegation-kickoff.ts");
 const { DelegationReceipts } = await import("../src/delegation-receipts.ts");
 
 type Runner = (req: ChancellorRequest, opts?: ChancellorOptions) => Promise<TicketResult>;

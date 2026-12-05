@@ -41,7 +41,7 @@ process.env.AGENT_FLAGS_PATH = join(root, "agent-flags.json");
 
 const { Hono } = await import("hono");
 const { mountMemoryApi } = await import("./memory-api.ts");
-const { memoryEngine } = await import("./agent.ts");
+const { memoryEngine } = await import("./agent/assist.ts");
 const { pendingProposalCount } = await import("./memory-consolidate.ts");
 
 type Generator = (input: { system: string; user: string }) => Promise<string | null>;

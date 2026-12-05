@@ -25,7 +25,7 @@ import {
 } from "@lifediary/memory";
 import { auxiliaryModel } from "./auxiliary.ts";
 import { currentModels, isFaux, readLlmConfig } from "./provider.ts";
-import { flagEnabled, flagValue } from "./flags.ts";
+import { flagEnabled, flagValue } from "@lifediary/core";
 
 /**
  * `MEMORY_EXTRACT`（2026-11-06，回滚开关；2026-11-18 加 `off` 档）：

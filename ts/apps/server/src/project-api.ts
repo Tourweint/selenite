@@ -4,7 +4,7 @@
  * 2026-11-13 从 projects.ts 的 L1238–L1650 整段切出；正文原文搬运，未改一行实现。
  */
 
-import { chancellorWorkRoot } from "./delegation.ts";
+import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
 import { Context, Hono } from "hono";
 import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -520,7 +520,7 @@ export function mountProjects(app: Hono): void {
 			// 连带解除执事挂载（2026-11-15 界面恢复删除入口）：先解除、后删登记，
 			// 顺序反了登记删掉就没人负责清这些悬空引用了。数量带回给界面提示；
 			// 删除失败时挂载已清，但那只是把"指着存活项目的挂载"提前摘掉，重试即成。
-			const { partnersStore } = await import("./partners.ts");
+			const { partnersStore } = await import("./partner-rows.ts");
 			const detachedPartners = partnersStore().detachProject(id);
 			store.deleteProject(id);
 			return c.json({ ok: true, id, detachedPartners, memory });
@@ -568,7 +568,7 @@ export function mountProjects(app: Hono): void {
 			}
 
 			const { rebindChatsOfProject } = await import("./agent/session.ts");
-			const { partnersStore } = await import("./partners.ts");
+			const { partnersStore } = await import("./partner-rows.ts");
 			const memoryMod = await import("./memory-scope-move.ts");
 
 			const chatsRebound = await rebindChatsOfProject(sourceId, targetId);

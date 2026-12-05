@@ -1,6 +1,6 @@
 import { hostname } from "node:os";
 import type { RelayClient } from "./relay-client.ts";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 
 /**
  * 中继客户端配置（2026-11-05 多端同步方案）。

@@ -5,7 +5,7 @@ import {
 	renderPersonaInner,
 	renderRootLine,
 	renderWritesText,
-} from "../../../../packages/chancellor/src/work-task-profile.ts";
+} from "@lifediary/chancellor/work-task-profile";
 
 /**
  * 任务模式的上下文装配（池进程 / P2 骨架，设计文档 §5.6 字段表）。
@@ -22,7 +22,7 @@ import {
  */
 
 /** 任务会话的硬白名单：定义层只给这六件，`beforeTool` 再拦一次。 */
-export { POOL_TOOL_NAMES } from "../../../../packages/chancellor/src/work-task-profile.ts";
+export { POOL_TOOL_NAMES } from "@lifediary/chancellor/work-task-profile";
 
 /** 项目文件夹（2026-11-24）：结构对齐 chancellor / 池 run payload 的 roots。 */
 export interface TaskProjectRoot {

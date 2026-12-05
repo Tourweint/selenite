@@ -1,8 +1,8 @@
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { Type } from "@earendil-works/pi-ai";
 import { approvalStore } from "./approvals.ts";
-import { flagEnabled, flagValue } from "./flags.ts";
-import { emitDelegation } from "./delegation.ts";
+import { flagEnabled, flagValue } from "@lifediary/core";
+import { emitDelegation } from "./delegation-delegation-kickoff.ts";
 import { encodeToolResult, err, ok } from "./tool-result.ts";
 
 /**

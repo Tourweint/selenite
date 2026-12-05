@@ -525,6 +525,81 @@ export const TOOL_CAPABILITIES: Record<string, ToolCapability> = {
 		notes: "写全局「关于我」；影响所有 Agent，必须审批。",
 	},
 
+	// ── 执行器与 MCP 管理（2026-12-05）──────────────────────
+	// 读两件只窥探本机状态；写五件会改派活设置 / 新增外部连接或本机子进程，
+	// 与 bash 同档（destructive + external + critical）。external 让 agent/policy.ts 的
+	// isMcpWriteTool() 在「在工作区内修改」档一并拦住这 5 件，不依赖名字前缀。
+	executor_scan: {
+		name: "executor_scan",
+		readOnly: true,
+		destructive: false,
+		sideEffectScope: "none",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "浅扫本机 CLI：只解析可执行路径与加载状态，不跑 --version、不起进程。",
+	},
+	executor_add: {
+		name: "executor_add",
+		readOnly: false,
+		destructive: true,
+		sideEffectScope: "external",
+		riskLevel: "high",
+		needsApproval: "critical",
+		concurrentSafe: false,
+		notes: "把执行器加入已加载，或创建自定义 CLI 定义；写入派活配置。",
+	},
+	executor_remove: {
+		name: "executor_remove",
+		readOnly: false,
+		destructive: true,
+		sideEffectScope: "external",
+		riskLevel: "high",
+		needsApproval: "critical",
+		concurrentSafe: false,
+		notes: "卸载执行器 / 删除自定义定义；改派活配置，默认是它则回池。",
+	},
+	mcp_list: {
+		name: "mcp_list",
+		readOnly: true,
+		destructive: false,
+		sideEffectScope: "none",
+		riskLevel: "low",
+		needsApproval: "never",
+		concurrentSafe: true,
+		notes: "列已配置 MCP 服务与状态；密钥掩码，不连 server。",
+	},
+	mcp_add: {
+		name: "mcp_add",
+		readOnly: false,
+		destructive: true,
+		sideEffectScope: "external",
+		riskLevel: "high",
+		needsApproval: "critical",
+		concurrentSafe: false,
+		notes: "新增 / 整体替换 MCP 服务配置；写 .data/mcp.json，重启后生效。",
+	},
+	mcp_remove: {
+		name: "mcp_remove",
+		readOnly: false,
+		destructive: true,
+		sideEffectScope: "external",
+		riskLevel: "high",
+		needsApproval: "critical",
+		concurrentSafe: false,
+		notes: "删除一条 MCP 服务配置；写 .data/mcp.json，重启后生效。",
+	},
+	mcp_test: {
+		name: "mcp_test",
+		readOnly: false,
+		destructive: true,
+		sideEffectScope: "external",
+		riskLevel: "high",
+		needsApproval: "critical",
+		concurrentSafe: false,
+		notes: "临时连接 MCP server 取工具清单；会起子进程 / 出网，不落盘。",
+	},
+
 	// ── 维护类（2026-12-01）──────────────────────────────
 	memory_delete: {
 		name: "memory_delete",

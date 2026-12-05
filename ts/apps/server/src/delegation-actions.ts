@@ -4,16 +4,17 @@
  * 2026-11-13 从 delegation-api.ts 的 L1053–L1243 整段切出；正文原文搬运，未改一行实现。
  */
 
-import { runChancellor } from "../../../packages/chancellor/src/index.ts";
-import { listManagers } from "../../../packages/chancellor/src/manager/registry.ts";
-import { Store } from "../../../packages/chancellor/src/store.ts";
-import { Ticket } from "../../../packages/chancellor/src/types.ts";
+import { runChancellor } from "@lifediary/chancellor";
+import { listManagers } from "@lifediary/chancellor/manager/registry";
+import { Store } from "@lifediary/chancellor/store";
+import { Ticket } from "@lifediary/chancellor/types";
 import { currentApprovalLevel, currentAuthority } from "./delegation-authority.ts";
 import { workerSteerEnabled } from "./delegation-gates.ts";
 import { deadLetterStore } from "./delegation-jobs.ts";
 import { DelegationReceipts, TERMINAL_TICKET_STATUS, requestFingerprint } from "./delegation-receipts.ts";
-import type { DelegationRuntime } from "./delegation.ts";
-import { chancellorWorkRoot, emitDelegation, startDelegation } from "./delegation.ts";
+import type { DelegationRuntime } from "./delegation-delegation-kickoff.ts";
+import { chancellorWorkRoot, emitDelegation } from "./delegation-delegation-kickoff.ts";
+import { startDelegation } from "./delegation-start-delegation.ts";
 import { ProjectRef } from "./projects.ts";
 import { appendTaskEvent, ensureTaskConversation, submitTaskReply, taskConversationMirror, taskTicketIdOfConversation } from "./task-conversation.ts";
 import { recordWorkSettlement } from "./work-record.ts";
@@ -24,7 +25,7 @@ import type { TicketActionResult } from "./delegation-checks.ts";
 import { readTicketJson } from "./delegation-summary.ts";
 import { findTicket } from "./delegation-mount.ts";
 import { abortWorkerTicket, abortTicket, sayWorker } from "./worker-control.ts";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 
 function internalConversationId(
 	ticket: Ticket,
@@ -88,7 +89,7 @@ function defaultRetryRuntime(store: DelegationReceipts): DelegationRuntime {
 						});
 						return;
 					}
-					return import("./agent.ts")
+					return import("./agent/lifecycle.ts")
 						.then((module) => module.reportDelegationResult(conversationId, report))
 						.then(() =>
 							import("./delegation-wake.ts").then((wake) =>

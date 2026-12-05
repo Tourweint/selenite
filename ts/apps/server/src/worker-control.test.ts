@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { EmployeeKind } from "../../../packages/chancellor/src/types.ts";
+import type { EmployeeKind } from "@lifediary/chancellor/types";
 import {
 	abortTicket,
 	registerTicketAbort,

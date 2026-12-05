@@ -1,6 +1,6 @@
 import { redactSecrets, type MemoryEngine } from "@lifediary/memory";
 import type { Hono } from "hono";
-import { flagEnabled } from "./flags.ts";
+import { flagEnabled } from "@lifediary/core";
 import {
 	readTranscriptSources,
 	type SessionReader,

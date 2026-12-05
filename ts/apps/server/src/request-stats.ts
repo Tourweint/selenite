@@ -18,8 +18,8 @@ import {
 	contextSectionLabel,
 	type ContextInspectView,
 } from "./context-inspect.ts";
-import { flagEnabled } from "./flags.ts";
-import { estimateTokens } from "./token-estimate.ts";
+import { flagEnabled } from "@lifediary/core";
+import { estimateTokens } from "@lifediary/core";
 
 /** durable 的读取上下文（`BACKGROUND_CONTEXT`）；从方法签名取，不另造一份类型。 */
 type ReadContext = Parameters<Conversation["entries"]>[3];

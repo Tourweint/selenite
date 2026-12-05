@@ -20,7 +20,7 @@ delete process.env.PARTNER_PERSONA_MODULES;
 delete process.env.MEMORY_ENABLED;
 delete process.env.PARTNER_LEARNING_FREQUENCY;
 
-const { PartnersStore } = await import("./partners.ts");
+const { PartnersStore } = await import("./partner-store.ts");
 const { defaultPersonaModules } = await import("./partner-persona.ts");
 const { buildPartnerTurnContext } = await import("./agent/partner-context.ts");
 const {

@@ -5,10 +5,10 @@
  * 内含：EXPORT_PART_IDS / ExportPartId / EXPORT_PART_LABELS / EXPORT_MESSAGE_LIMIT …
  */
 
-import type { ChatIndexEntry, TranscriptMessage } from "./agent.ts";
-import type { ZipEntry } from "./zip.ts";
-import { buildZip } from "./zip.ts";
-import { flagEnabled } from "./flags.ts";
+import type { ChatIndexEntry, TranscriptMessage } from "./agent/session.ts";
+import type { ZipEntry } from "@lifediary/core";
+import { buildZip } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core";
 
 export const EXPORT_PART_IDS = ["conversations", "memory", "library", "team", "config"] as const;
 

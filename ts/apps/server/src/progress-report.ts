@@ -1,8 +1,9 @@
 import { Type } from "@earendil-works/pi-ai";
 import { LiveDoc, defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
-import { CHIEF_PARTNER_ID, partnersStore } from "./partners.ts";
-import { emitDelegation } from "./delegation.ts";
-import { flagEnabled } from "./flags.ts";
+import { CHIEF_PARTNER_ID } from "./partner-contract.ts";
+import { partnersStore } from "./partner-rows.ts";
+import { emitDelegation } from "./delegation-delegation-kickoff.ts";
+import { flagEnabled } from "@lifediary/core";
 import { isTaskSession } from "./unattended.ts";
 import { encodeToolResult, err, ok, type ToolResult } from "./tool-result.ts";
 import { runIdentityKey as progressRunKey } from "./run-key.ts";

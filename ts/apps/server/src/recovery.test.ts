@@ -11,10 +11,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { prepareTaskWorktree, removeWorktree } from "../../../packages/chancellor/src/isolation.ts";
-import { recoverDelegations, type RecoveredTicket } from "../../../packages/chancellor/src/index.ts";
-import { readJson, Store } from "../../../packages/chancellor/src/store.ts";
-import type { ProjectRef, Ticket } from "../../../packages/chancellor/src/types.ts";
+import { prepareTaskWorktree, removeWorktree } from "@lifediary/chancellor/isolation";
+import { recoverDelegations, type RecoveredTicket } from "@lifediary/chancellor";
+import { readJson, Store } from "@lifediary/chancellor/store";
+import type { ProjectRef, Ticket } from "@lifediary/chancellor/types";
 import {
 	collectDeadLetters,
 	formatRecoveryLine,

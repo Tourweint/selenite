@@ -33,13 +33,13 @@ import { dirname, resolve } from "node:path";
 import type {
   EmployeePermission,
   EmployeeProfile,
-} from "../../../packages/chancellor/src/types.ts";
+} from "@lifediary/chancellor/types";
 import {
   normalizeCustomExecutors,
   normalizeExecutorBin,
 } from "./custom-executor.ts";
 import { providerCatalog, readLlmConfig } from "./provider.ts";
-import { workerRuntimeAllows } from "./flags.ts";
+import { workerRuntimeAllows } from "@lifediary/core";
 
 /** 内置清单（2026-12-05 起是"内置"清单，不再是执行器全集）。 */
 export const EXECUTOR_KINDS = [
@@ -97,7 +97,8 @@ export const DEFAULT_LOADED_EXECUTOR_KINDS = [
 
 /** 界面能选的本地执行器；phone / mcp 是部署形态，只在 env 里切。
  *  2026-12-05 四档开关：host 也在这张表里，但 `isSelectableExecutorKind()` 只在
- *  `WORKER_RUNTIME` 含 host（host / both）时放行；单档 pool 时 executorView 不展示它。 */
+ *  `WORKER_RUNTIME` 含 host（host / both）时放行；单档 pool 时它仍出现在 executorView 的
+ *  kinds 里（`defaultable` 恒 true），选中由 PUT 自动改 both。 */
 export const SELECTABLE_EXECUTOR_KINDS = [
   "pool",
   "host",
@@ -190,6 +191,11 @@ export interface ExecutorKindInfo {
   label: string;
   /** 界面下拉是否可选；false = 只显示当前值 + 说明。 */
   selectable: boolean;
+  /**
+   * 「可设为默认」标记（2026-12-05 双运行时方案 §七）：下拉按它过滤，而不是按 selectable。
+   * host 恒为 true（选中后服务端自动写 `WORKER_RUNTIME=both`），即使当前运行时没开。
+   */
+  defaultable: boolean;
   /** null = 权限档固定，不画控件。 */
   permissions: EmployeePermission[] | null;
   /**
@@ -215,7 +221,7 @@ export interface ExecutorKindInfo {
 
 type ExecutorKindBaseInfo = Omit<
   ExecutorKindInfo,
-  "origin" | "loaded" | "removable" | "requiresBin" | "custom"
+  "origin" | "loaded" | "removable" | "requiresBin" | "custom" | "defaultable"
 >;
 
 const EXECUTOR_KIND_BASE_INFO: ExecutorKindBaseInfo[] = [
@@ -336,9 +342,10 @@ const EXECUTOR_KIND_BASE_INFO: ExecutorKindBaseInfo[] = [
       "模型 id 必须带 person- 前缀，不能用显示名。",
   },
   {
-    // 2026-12-05 双运行时方案 §六步 5：host 是四档开关（WORKER_RUNTIME=host / both）
-    // 打开的本机运行时；基表 selectable=false，executorView 在它允许时才置 true 并展示。
-    // 与池同一套工具面 / 提示词 / 模型分工，差别只是不另起进程（方案 §4）。
+    // 2026-12-05 双运行时方案 §七：host 是四档开关（WORKER_RUNTIME=host / both）打开的本机运行时；
+    // executorView 恒列出它，`selectable` 按运行时是否已开算，`defaultable` 恒 true
+    //（作为默认时服务端自动写 WORKER_RUNTIME=both）。与池同一套工具面 / 提示词 / 模型分工，
+    // 差别只是不另起进程（方案 §4）。
     id: "host",
     label: "宿主内运行时",
     selectable: false,
@@ -378,18 +385,20 @@ export const EXECUTOR_KIND_INFO: ExecutorKindInfo[] = EXECUTOR_KIND_BASE_INFO.ma
 
 function executorKindTraits(
   id: ExecutorKind,
-): Pick<ExecutorKindInfo, "origin" | "loaded" | "removable" | "requiresBin"> {
+): Pick<ExecutorKindInfo, "origin" | "loaded" | "removable" | "requiresBin" | "defaultable"> {
   if (id === "pool" || id === "host") {
-    return { origin: "runtime", loaded: true, removable: false, requiresBin: false };
+    // 两个本机运行时都可设为默认；host 恒可设（选中会自动写 WORKER_RUNTIME=both）。
+    return { origin: "runtime", loaded: true, removable: false, requiresBin: false, defaultable: true };
   }
   if (id === "phone" || id === "mcp") {
-    return { origin: "deployment", loaded: false, removable: false, requiresBin: false };
+    return { origin: "deployment", loaded: false, removable: false, requiresBin: false, defaultable: false };
   }
   return {
     origin: "builtin",
     loaded: (DEFAULT_LOADED_EXECUTOR_KINDS as readonly string[]).includes(id),
     removable: true,
     requiresBin: id === "qoder-intl" || id === "qoder-cn",
+    defaultable: (DEFAULT_LOADED_EXECUTOR_KINDS as readonly string[]).includes(id),
   };
 }
 
@@ -738,14 +747,13 @@ export function executorView(env: NodeJS.ProcessEnv = process.env): ExecutorView
   const config = readExecutorConfig(env);
   const plugins = executorPluginsEnabled(env);
   const customEnabled = executorCustomEnabled(env);
-  // 四档开关（2026-12-05）：单档 pool 时设置页看不到 host（选一个没开的档只会让派单失败）；
-  // host / both 时它和池一样可选。
+  // 四档开关（2026-12-05）：host 恒出现在 kinds 里（下拉按 defaultable 过滤，选中会自动写 both），
+  // 但 selectable 仍按"运行时已开"算——卡片区只展示当前真能用的运行时。
   const hostAllowed = workerRuntimeAllows("host", env);
   const kinds: ExecutorKindInfo[] = [];
   const deployment: ExecutorKindInfo[] = [];
 
   for (const info of EXECUTOR_KIND_INFO) {
-    if (info.id === "host" && !hostAllowed) continue;
     const loaded = plugins
       ? info.id === "pool"
         ? true
@@ -762,7 +770,10 @@ export function executorView(env: NodeJS.ProcessEnv = process.env): ExecutorView
           ? loaded && (info.id !== "host" || hostAllowed)
           : (SELECTABLE_EXECUTOR_KINDS as readonly string[]).includes(info.id) &&
             (info.id !== "host" || hostAllowed);
-    const projected: ExecutorKindInfo = { ...info, loaded, selectable };
+    // 可设为默认：host 恒 true（服务端会把 WORKER_RUNTIME 写成 both）；其余跟"能选"一致。
+    const defaultable =
+      info.id === "host" ? true : info.id === "phone" || info.id === "mcp" ? false : selectable;
+    const projected: ExecutorKindInfo = { ...info, loaded, selectable, defaultable };
     if (info.id === "phone" || info.id === "mcp") deployment.push(projected);
     else kinds.push(projected);
   }
@@ -804,6 +815,7 @@ function customKindInfo(def: CustomExecutorDef, loaded: boolean): ExecutorKindIn
     id: def.id,
     label: def.label,
     selectable: loaded,
+    defaultable: loaded,
     permissions: tiers.length > 0 ? [...tiers] : null,
     ...(tiers.length > 0
       ? {
@@ -969,11 +981,18 @@ export function executorSummary(
   return `${label}（模型 ${model || "跟随 CLI 默认"}，${info?.permissions ? `权限 ${permission}` : permission}）`;
 }
 
-/** PUT 的入参校验；返回错误文案由端点原样 400。 */
+/**
+ * PUT 的入参校验；返回错误文案由端点原样 400。
+ *
+ * `opts.allowHostWithoutRuntime`（2026-12-05 双运行时方案 §七）：选中 host 且当前
+ * `WORKER_RUNTIME` 不允许时，端点会先按同一套规则校验其余字段、通过后自动写 both；
+ * 这里只放宽"host 是否可选"，其余校验一条不放。
+ */
 export function parseExecutorInput(
   input: unknown,
   current: ExecutorConfig,
   env: NodeJS.ProcessEnv = process.env,
+  opts: { allowHostWithoutRuntime?: boolean } = {},
 ): { ok: true; value: unknown } | { ok: false; message: string } {
   if (!isRecord(input)) return { ok: false, message: "请求体必须是对象" };
   const plugins = executorPluginsEnabled(env);
@@ -990,10 +1009,13 @@ export function parseExecutorInput(
       };
     }
     // 关闭插件时回到旧口径：只认静态清单里的内置执行器（host 仍看四档开关）。
-    const allowed = plugins
-      ? isSelectableExecutorKind(employee, env, current)
-      : (SELECTABLE_EXECUTOR_KINDS as readonly string[]).includes(employee) &&
-        (employee !== "host" || workerRuntimeAllows("host", env));
+    const allowed =
+      employee === "host" && opts.allowHostWithoutRuntime === true
+        ? true
+        : plugins
+          ? isSelectableExecutorKind(employee, env, current)
+          : (SELECTABLE_EXECUTOR_KINDS as readonly string[]).includes(employee) &&
+            (employee !== "host" || workerRuntimeAllows("host", env));
     if (!allowed) {
       return {
         ok: false,

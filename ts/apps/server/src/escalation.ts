@@ -32,13 +32,15 @@ import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { Type } from "@earendil-works/pi-ai";
-import { watchAllDelegationEvents, type DelegationEvent } from "./delegation.ts";
+import { watchAllDelegationEvents } from "./delegation-delegation-kickoff.ts";
+import type { DelegationEvent } from "./delegation-delegation-kickoff.ts";
 import { delegationMessages } from "./delegation-messages.ts";
-import { COMPANIONS_ENABLED, partnersStore } from "./partners.ts";
+import { COMPANIONS_ENABLED } from "./partner-contract.ts";
+import { partnersStore } from "./partner-rows.ts";
 import { approvalStore } from "./approvals.ts";
 import { approvalTimeoutSeconds } from "./approval-policy.ts";
 import { askUserArgsSummary, validateAskUserArgs } from "./ask-user.ts";
-import { chancellorRuntimeEnabled } from "./flags.ts";
+import { chancellorRuntimeEnabled } from "@lifediary/core";
 import { encodeToolResult, err, ok, type ToolResult } from "./tool-result.ts";
 
 /** 统一契约形态的工具输出（与 tools.ts 的 textToolResult 同构；tools.ts 那份不导出）。 */
@@ -213,7 +215,7 @@ function createAskUserPendingForEscalation(input: {
 		kind: "ask_user",
 	});
 	// 与 ask_user 工具同一事件通道：客户端把 tool=ask_user 画成问题卡。
-	void import("./delegation.ts").then(({ emitDelegation }) =>
+	void import("./delegation-delegation-kickoff.ts").then(({ emitDelegation }) =>
 		emitDelegation(input.conversationId, {
 			type: "approval",
 			callId: pending.record.callId,

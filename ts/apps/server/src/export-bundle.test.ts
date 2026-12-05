@@ -15,7 +15,7 @@ import {
 	type BundlePart,
 	EXPORT_MESSAGE_LIMIT,
 } from "./export-bundle.ts";
-import type { ChatIndexEntry } from "./agent.ts";
+import type { ChatIndexEntry } from "./agent/session.ts";
 import type { ExportMessage } from "./export-bundle.ts";
 
 /**

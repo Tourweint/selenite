@@ -12,23 +12,23 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { LeaseManager } from "../../../packages/chancellor/src/lease.ts";
+import { LeaseManager } from "@lifediary/chancellor/lease";
 import {
 	collectTaskChanges,
 	mergeTaskChanges,
 	prepareTaskWorktree,
-} from "../../../packages/chancellor/src/isolation.ts";
-import { coveredByAny } from "../../../packages/chancellor/src/paths.ts";
-import { runScheduledTasks } from "../../../packages/chancellor/src/scheduler.ts";
-import { taskDirName } from "../../../packages/chancellor/src/dispatch.ts";
-import { Store } from "../../../packages/chancellor/src/store.ts";
+} from "@lifediary/chancellor/isolation";
+import { coveredByAny } from "@lifediary/chancellor/paths";
+import { runScheduledTasks } from "@lifediary/chancellor/scheduler";
+import { taskDirName } from "@lifediary/chancellor/dispatch";
+import { Store } from "@lifediary/chancellor/store";
 import type {
 	PlannedTask,
 	ProjectRef,
 	Task,
 	TaskRun,
 	Ticket,
-} from "../../../packages/chancellor/src/types.ts";
+} from "@lifediary/chancellor/types";
 
 function temp(prefix: string): string {
 	return mkdtempSync(join(tmpdir(), `lifediary-${prefix}-`));

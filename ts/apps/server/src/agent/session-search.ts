@@ -10,7 +10,7 @@ import {
 	stripAskUserTimeoutInstruction,
 } from "./turn-gate.ts";
 import { stripScheduledRunHeader } from "../scheduled-run-context.ts";
-import { flagEnabled } from "../flags.ts";
+import { flagEnabled } from "@lifediary/core";
 
 /**
  * 会话考古：跨会话检索 transcript（2026-11-09 T4 §4）。

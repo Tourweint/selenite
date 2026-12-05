@@ -11,6 +11,7 @@
  * 这不是“第二个请求”，也不是请求历史：它只是把装配函数用默认参数跑一遍。
  */
 
+import process from "node:process";
 import type { Message, SystemMessage, Tool } from "@earendil-works/pi-ai";
 import type { ContextView, ToolRegistration } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
@@ -26,14 +27,9 @@ import {
 import { buildPartnerTurnContext, splitContractSections } from "./agent/partner-context.ts";
 import { chancellorEnabled, PERSONA, memoryEngine, skillStore } from "./agent/assist.ts";
 import { executorLine } from "./executor-config.ts";
-import { readWorkerPersona } from "./worker-persona.ts";
-import {
-  CHIEF_PARTNER_ID,
-  COMPANIONS_ENABLED,
-  PARTNER_CONTRACT_SECTIONS,
-  partnersStore,
-  resolvePersona,
-} from "./partners.ts";
+import { readWorkerPersona, type WorkerConfigRuntime } from "./worker-persona.ts";
+import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED, PARTNER_CONTRACT_SECTIONS } from "./partner-contract.ts";
+import { partnersStore, resolvePersona } from "./partner-rows.ts";
 import { renderPartnerIdentityParts } from "./partner-runtime-run-partner-turn.ts";
 import {
   contextInspectPayloadOf,
@@ -106,7 +102,20 @@ export function contextDefaultRoles(): ContextDefaultRole[] {
     kind: "dispatch",
     chatKind: "worker",
   });
+  // 宿主内运行时独立一档（2026-12-05 双运行时方案 §六）：人设 / 工具各取自己的配置。
+  // 未启用 WORKER_RUNTIME=host 也列出——注入页是"配置预览"，不按运行时开关隐藏。
+  roles.push({
+    id: "dispatch-worker-host",
+    label: "派活工人（宿主内）",
+    kind: "dispatch",
+    chatKind: "worker",
+  });
   return roles;
+}
+
+/** 派活角色 → 配置 runtime；非 host 角色一律池档（池行为不变）。 */
+function dispatchRuntimeOf(role: ContextDefaultRole): WorkerConfigRuntime {
+  return role.id === "dispatch-worker-host" ? "host" : "pool";
 }
 
 function roleOf(roleId: string | undefined, roles: ContextDefaultRole[]): ContextDefaultRole | null {
@@ -360,8 +369,8 @@ const DISPATCH_PLACEHOLDER_DONE = "（完成标准：由拆单器写入）";
  * 交付契约、工作边界都取真实实现；任务/项目记忆/前置任务用占位或 0 字槽位。
  * 这样设置页看到的不是手抄的第二份清单，而是池进程真正会读到的那几段。
  */
-function buildDispatchSections(): Array<{ key: string; text: string }> {
-  const persona = readWorkerPersona();
+function buildDispatchSections(runtime: WorkerConfigRuntime): Array<{ key: string; text: string }> {
+  const persona = readWorkerPersona(process.env, runtime);
   const taskSections = buildTaskProfileSections({
     persona,
     instruction: DISPATCH_PLACEHOLDER_TASK,
@@ -396,10 +405,10 @@ function buildDispatchSections(): Array<{ key: string; text: string }> {
     });
 }
 
-/** 池工人实际可用的五件（按 worker-tools 当前勾选过滤；escalate 恒开）。 */
-function dispatchTools(): ToolRegistration[] {
+/** 派活工人实际可用的五件（按对应 runtime 的 worker-tools 勾选过滤；escalate 恒开）。 */
+function dispatchTools(runtime: WorkerConfigRuntime): ToolRegistration[] {
   try {
-    const payload = workerToolsPayload();
+    const payload = workerToolsPayload(process.env, runtime);
     const allowed = new Set([
       ...payload.granted,
       ...(payload.escalate ? ["escalate"] : []),
@@ -445,12 +454,13 @@ export async function contextDefaultPayload(
   if (!role) return null;
 
   const isDispatch = role.kind === "dispatch";
-  // 池工人预览不依赖宿主 Harness：段与工具都从池自己的 profile 取。
+  const dispatchRuntime = isDispatch ? dispatchRuntimeOf(role) : "pool";
+  // 派活工人预览不依赖宿主 Harness：段与工具都从对应 runtime 自己的配置取。
   if (!isDispatch) await getHarness();
   const disabled = disabledToolsOfRole(role);
-  const tools = isDispatch ? dispatchTools() : defaultTools(disabled);
+  const tools = isDispatch ? dispatchTools(dispatchRuntime) : defaultTools(disabled);
   const sections = isDispatch
-    ? buildDispatchSections()
+    ? buildDispatchSections(dispatchRuntime)
     : completeDefaultSections(buildDefaultSections(role, disabled));
   const view = defaultView(sections, tools);
   const payload = contextInspectPayloadOf({

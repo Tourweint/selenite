@@ -5,9 +5,10 @@
  * 内含：agentChat
  */
 
-import { TASK_CONVERSATION_PREFIX, applyChatMode, chatStream, configureTaskChat, conversationThinkingLevel, openChat, openOrCreateChat } from "./agent.ts";
+import { TASK_CONVERSATION_PREFIX } from "./agent/shared.ts";
+import { applyChatMode, chatStream, configureTaskChat, conversationThinkingLevel, openChat, openOrCreateChat } from "./agent/session.ts";
 import { chatModelRef, readLlmConfig, taskModelRef } from "./provider.ts";
-import { stallWatchdog } from "./watchdog.ts";
+import { stallWatchdog } from "@lifediary/core";
 import { streamSSE } from "hono/streaming";
 import { Context } from "hono";
 import { UPSTREAM_ERROR_TEXT, conversationIdFor, decideMode, observeRoute } from "./openai-compat-mount-open-ai-compat.ts";

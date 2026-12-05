@@ -1,11 +1,9 @@
-import { DOMAIN_PATTERN } from "../../../packages/chancellor/src/manager/registry.ts";
-import { chancellorWorkRoot } from "./delegation.ts";
-import {
-	delegationSoulSeed,
-	partnersStore,
-	type PartnerRow,
-	type PartnersStore,
-} from "./partners.ts";
+import { DOMAIN_PATTERN } from "@lifediary/chancellor/manager/registry";
+import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
+import { delegationSoulSeed } from "./partner-api.ts";
+import { partnersStore } from "./partner-rows.ts";
+import type { PartnerRow } from "./partner-types.ts";
+import type { PartnersStore } from "./partner-store.ts";
 
 /**
  * 执事（chancellor 分管宰相）的建 / 停 / 列（批次D D3）。

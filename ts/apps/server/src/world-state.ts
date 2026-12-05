@@ -1,6 +1,6 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
-import { realTargetOf } from "./path-guard.ts";
+import { realTargetOf } from "@lifediary/core";
 
 /**
  * 审批放行的「世界状态重验」（2026-11-10 批 19 §七；全景调研四 §9.2）。

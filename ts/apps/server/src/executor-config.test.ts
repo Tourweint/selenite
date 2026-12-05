@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -282,10 +282,16 @@ test("四档开关：host 只在 host / both 档可选；默认存 host 而档�
 		parseExecutorInput({ employee: "host" }, readExecutorConfig(poolEnv), poolEnv).ok,
 		false,
 	);
+	const poolHost = executorView(poolEnv).kinds.find((kind) => kind.id === "host");
+	assert.ok(poolHost, "单档 pool 时 kinds 仍列出 host（2026-12-05 双运行时方案 §七）");
+	assert.equal(poolHost!.selectable, false, "卡片区仍按运行时是否已开算");
+	assert.equal(poolHost!.defaultable, true, "host 恒可设为默认（服务端会自动写 both）");
 	assert.equal(
-		executorView(poolEnv).kinds.some((kind) => kind.id === "host"),
-		false,
-		"单档 pool 时设置页看不到 host",
+		parseExecutorInput({ employee: "host" }, readExecutorConfig(poolEnv), poolEnv, {
+			allowHostWithoutRuntime: true,
+		}).ok,
+		true,
+		"PUT 走自动 both 时放宽 host 的运行时门槛（其余校验不放）",
 	);
 
 	const hostEnv = baseEnv("host");
@@ -317,7 +323,115 @@ test("四档开关：host 只在 host / both 档可选；默认存 host 而档�
 	const offEnv = baseEnv("off");
 	assert.match(executorRuntimeIssue("pool", offEnv) ?? "", /这个执行器没开/);
 	assert.equal(executorRuntimeIssue("codex", offEnv), null);
-	assert.equal(executorView(offEnv).kinds.some((kind) => kind.id === "host"), false);
+	const offHost = executorView(offEnv).kinds.find((kind) => kind.id === "host");
+	assert.ok(offHost, "off 档 kinds 仍列出 host（可设为默认会重开派活）");
+	assert.equal(offHost!.selectable, false);
+	assert.equal(offHost!.defaultable, true);
+});
+
+test("默认派给谁选 host：WORKER_RUNTIME=pool 时自动写 both，响应 restartRequired", async () => {
+	const saved = {
+		EXECUTOR_CONFIG_PATH: process.env.EXECUTOR_CONFIG_PATH,
+		AGENT_FLAGS_PATH: process.env.AGENT_FLAGS_PATH,
+		WORKER_RUNTIME: process.env.WORKER_RUNTIME,
+	};
+	const configPath = tempPath();
+	const flagsPath = `${configPath}.flags.json`;
+	process.env.EXECUTOR_CONFIG_PATH = configPath;
+	process.env.AGENT_FLAGS_PATH = flagsPath;
+	process.env.WORKER_RUNTIME = "pool";
+	try {
+		const app = new Hono();
+		mountExecutorApi(app);
+		const put = await app.request("/api/v1/agent/executor", {
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ employee: "host", profiles: { host: { model: "cheap" } } }),
+		});
+		assert.equal(put.status, 200);
+		const view = (await put.json()) as {
+			employee: string;
+			restartRequired?: boolean;
+			runtimeChanged?: string;
+			kinds: Array<{ id: string; selectable: boolean; defaultable: boolean }>;
+		};
+		assert.equal(view.employee, "host");
+		assert.equal(view.restartRequired, true);
+		assert.equal(view.runtimeChanged, "both");
+		assert.equal(readExecutorConfig(process.env).employee, "host");
+		const flags = JSON.parse(readFileSync(flagsPath, "utf8")) as Record<string, string>;
+		assert.equal(flags.WORKER_RUNTIME, "both", "开关先写 both");
+		assert.equal(view.kinds.find((kind) => kind.id === "host")?.selectable, true);
+	} finally {
+		for (const [key, value] of Object.entries(saved)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+	}
+});
+
+test("选 host 校验失败：400，executor 与 WORKER_RUNTIME 都不动", async () => {
+	const saved = {
+		EXECUTOR_CONFIG_PATH: process.env.EXECUTOR_CONFIG_PATH,
+		AGENT_FLAGS_PATH: process.env.AGENT_FLAGS_PATH,
+		WORKER_RUNTIME: process.env.WORKER_RUNTIME,
+	};
+	const configPath = tempPath();
+	const flagsPath = `${configPath}.flags.json`;
+	process.env.EXECUTOR_CONFIG_PATH = configPath;
+	process.env.AGENT_FLAGS_PATH = flagsPath;
+	process.env.WORKER_RUNTIME = "pool";
+	try {
+		const app = new Hono();
+		mountExecutorApi(app);
+		const put = await app.request("/api/v1/agent/executor", {
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				employee: "host",
+				profiles: { host: { permission: "root" } },
+			}),
+		});
+		assert.equal(put.status, 400);
+		assert.equal(readExecutorConfig(process.env).employee, "pool", "executor 未写");
+		assert.equal(existsSync(flagsPath), false, "开关也没写");
+	} finally {
+		for (const [key, value] of Object.entries(saved)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+	}
+});
+
+test("选 host 开关写失败：400，executor 不动", async () => {
+	const saved = {
+		EXECUTOR_CONFIG_PATH: process.env.EXECUTOR_CONFIG_PATH,
+		AGENT_FLAGS_PATH: process.env.AGENT_FLAGS_PATH,
+		WORKER_RUNTIME: process.env.WORKER_RUNTIME,
+	};
+	const configPath = tempPath();
+	// 把 flags 路径指到一个目录：setFlag 的原子写必然失败。
+	const badFlags = mkdtempSync(join(tmpdir(), "executor-flags-dir-"));
+	createdDirs.push(badFlags);
+	process.env.EXECUTOR_CONFIG_PATH = configPath;
+	process.env.AGENT_FLAGS_PATH = badFlags;
+	process.env.WORKER_RUNTIME = "pool";
+	try {
+		const app = new Hono();
+		mountExecutorApi(app);
+		const put = await app.request("/api/v1/agent/executor", {
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ employee: "host", profiles: {} }),
+		});
+		assert.equal(put.status, 400);
+		assert.equal(readExecutorConfig(process.env).employee, "pool", "开关失败不写 executor");
+	} finally {
+		for (const [key, value] of Object.entries(saved)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+	}
 });
 
 test("端点：GET 读当前值，PUT 写文件并返回新视图；非法值 400", async () => {

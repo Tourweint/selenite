@@ -25,7 +25,7 @@ process.env.AGENT_FLAGS_PATH = join(root, "agent-flags.json");
 const { memoryNightlyEnabled, memoryNightlyAt, memoryNightlySplitEnabled, nextNightlyAt, runMemoryNightlyReview } = await import(
 	"./memory-nightly.ts"
 );
-const { memoryEngine } = await import("./agent.ts");
+const { memoryEngine } = await import("./agent/assist.ts");
 
 function local(date: Date): string {
 	const pad = (n: number) => String(n).padStart(2, "0");

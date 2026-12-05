@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { isDestructiveTool, type ApprovalLevel } from "../approval-policy.ts";
 import { capabilityOf } from "../tool-capability.ts";
-import { isViewOnlyShellCommand, viewCommandsInReadTiers } from "../read-allowlist.ts";
+import { isViewOnlyShellCommand, viewCommandsInReadTiers } from "@lifediary/core";
 import { bashTimeoutSeconds } from "../reliability.ts";
 
 /** full = 全部放行；read-only = 只允许读（写文件/跑命令一律拦住） */

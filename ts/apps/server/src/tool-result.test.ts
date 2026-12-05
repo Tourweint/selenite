@@ -230,7 +230,7 @@ test("propose_project：成功保留结构化字段，needs_project 是业务分
 });
 
 test("partner_skill_write：成功是 ok + data.message；越权/非法 slug 走 err", async () => {
-	const { partnersStore } = await import("./partners.ts");
+	const { partnersStore } = await import("./partner-rows.ts");
 	const store = partnersStore();
 	// 工具按会话反查执事：把会话 7 挂到一位临时执事上（库在 tmp，不碰 .env）。
 	const partner = store.create("写技能的执事");

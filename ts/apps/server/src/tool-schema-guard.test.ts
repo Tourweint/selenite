@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { MemoryScope } from "@lifediary/memory";
-import type { SkillStore } from "./skills.ts";
+import type { SkillStore } from "@lifediary/skills";
 import type { SearchModule } from "./search.ts";
 // 只取类型（擦除）：压缩摘要检索的 store 依赖，桩不会被执行。
 import type { CompactionArchiveStore } from "./compaction-archive.ts";
@@ -89,6 +89,16 @@ const REGISTERED_ORDER = [
 	"persona_read",
 	"persona_edit",
 	"user_profile_write",
+	// 执行器与 MCP 管理（2026-12-05）：插在人设工具之后、tool_search 之前；
+	// 条件注册（SETTINGS_ADMIN_TOOLS=false 时整批不上架）。新增这七件会改变前缀，
+	// 已在 docs/变更记录/2026-12-05-执行器与 MCP 管理工具.md 交代。
+	"executor_scan",
+	"executor_add",
+	"executor_remove",
+	"mcp_list",
+	"mcp_add",
+	"mcp_remove",
+	"mcp_test",
 	"tool_search",
 ];
 

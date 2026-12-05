@@ -14,10 +14,10 @@ import {
 	setLaneCooldown,
 	type GateWaitInfo,
 	type LaneLease,
-} from "../../../packages/chancellor/src/lane.ts";
-import { runScheduledTasks } from "../../../packages/chancellor/src/scheduler.ts";
-import { taskDirName } from "../../../packages/chancellor/src/dispatch.ts";
-import { Store } from "../../../packages/chancellor/src/store.ts";
+} from "@lifediary/chancellor/lane";
+import { runScheduledTasks } from "@lifediary/chancellor/scheduler";
+import { taskDirName } from "@lifediary/chancellor/dispatch";
+import { Store } from "@lifediary/chancellor/store";
 import type {
 	ChancellorEvent,
 	PlannedTask,
@@ -26,7 +26,7 @@ import type {
 	TaskRun,
 	Ticket,
 	WorkerKind,
-} from "../../../packages/chancellor/src/types.ts";
+} from "@lifediary/chancellor/types";
 
 /**
  * 任务级车道帽（2026-11-22 M1a；2026-12-05 C2-2 删同领域串行）。

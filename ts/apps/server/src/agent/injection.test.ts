@@ -72,9 +72,10 @@ const { LIFECYCLE_SECTIONS } = await import("./lifecycle.ts");
 const { PERSONA, skillStore } = await import("./assist.ts");
 const { readWorkerPersona, WORKER_PERSONA_CHAT_TOOLS } = await import("../worker-persona.ts");
 const { buildPartnerTurnContext } = await import("./partner-context.ts");
-const { PartnersStore, partnersStore } = await import("../partners.ts");
+const { PartnersStore } = await import("../partner-store.ts");
+const { partnersStore } = await import("../partner-rows.ts");
 const { MAX_TURNS, TURN_LIMIT_INSTRUCTION, VERIFICATION_IRON_LAW } = await import("./turn-gate.ts");
-const { CLARIFY_CONTRACT } = await import("../delegation.ts");
+const { CLARIFY_CONTRACT } = await import("../delegation-delegation-kickoff.ts");
 const { markRecoverResume } = await import("./recover-note.ts");
 
 after(() => {

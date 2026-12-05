@@ -34,7 +34,7 @@ export function hostAvailable(): boolean {
 }
 
 function selectedHostTools(): string[] | undefined {
-  const allowed = workerAllowedTools();
+  const allowed = workerAllowedTools("host");
   if (allowed === null) return undefined;
   // 与池同一份口径：canonical 四件按勾选过滤；escalate / write_plan 恒开。
   return [...effectiveWorkerTools(allowed), "write_plan", "escalate"];

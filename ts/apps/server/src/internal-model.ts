@@ -10,9 +10,9 @@
  */
 
 import { contentText } from "@earendil-works/pi-ai";
-import type { QoderCall } from "../../../packages/chancellor/src/dispatch.ts";
-import { setInternalAsk } from "../../../packages/chancellor/src/index.ts";
-import type { QoderResult } from "../../../packages/chancellor/src/types.ts";
+import type { QoderCall } from "@lifediary/chancellor/dispatch";
+import { setInternalAsk } from "@lifediary/chancellor";
+import type { QoderResult } from "@lifediary/chancellor/types";
 import { currentModels, isFaux, readLlmConfig } from "./provider.ts";
 
 const SYSTEM_PROMPT =

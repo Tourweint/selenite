@@ -13,14 +13,9 @@
  */
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
-import {
-	CHIEF_PARTNER_ID,
-	PARTNER_SLOT_LIMIT,
-	partnerContractEnabled,
-	partnerDisciplineEditEnabled,
-	partnersStore,
-	type PartnerRow,
-} from "./partners.ts";
+import { CHIEF_PARTNER_ID, PARTNER_SLOT_LIMIT, partnerContractEnabled, partnerDisciplineEditEnabled } from "./partner-contract.ts";
+import { partnersStore } from "./partner-rows.ts";
+import type { PartnerRow } from "./partner-types.ts";
 import { encodeToolResult, err, ok, type ToolResult } from "./tool-result.ts";
 import {
 	USER_PROFILE_LIMIT,

@@ -5,12 +5,12 @@ import {
 	cooldownUntil,
 	parseResetAt,
 	retryDecision,
-} from "../../../packages/chancellor/src/failure-class.ts";
+} from "@lifediary/chancellor/failure-class";
 import type {
 	PlannedTask,
 	TaskRun,
 	WorkerReport,
-} from "../../../packages/chancellor/src/types.ts";
+} from "@lifediary/chancellor/types";
 
 /**
  * 失败分类 + attempt 退避口径（2026-11-22 M3）。

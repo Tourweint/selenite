@@ -6,7 +6,7 @@
  */
 
 import { readLlmConfig } from "../provider.ts";
-import { partnersStore } from "../partners.ts";
+import { partnersStore } from "../partner-rows.ts";
 import { closeHarnessForMaintenance, deleteCompactionArchives, getHarness, getHarnessForMaintenance, runExclusiveMaintenance } from "./lifecycle.ts";
 import { chatKindOfInternal, purgeChatMetaEntries, readChatMeta, readChatStats } from "./session.ts";
 import { CTX, ChatKinds, ChatOrigins, ChatProjects, Chats, DB_PATH, TASK_CONVERSATION_PREFIX } from "./shared.ts";

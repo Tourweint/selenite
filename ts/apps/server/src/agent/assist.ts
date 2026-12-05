@@ -1,19 +1,12 @@
 import { createMemoryEngine, scopeKey, type MemoryEngine, type MemoryScope } from "@lifediary/memory";
-import { flagEnabled } from "../flags.ts";
+import { flagEnabled } from "@lifediary/core";
 import { NOOP_EXTRACTOR, memoryExtractMode, memoryFallbackExtractor, preferenceExtractor } from "../memory-extract.ts";
 import { INJECTION_ORDER, type InjectionEntry, type InjectionProvider } from "./injection.ts";
-import {
-	COMPANIONS_ENABLED,
-	CHIEF_PARTNER_ID,
-	chiefPartnerEnabled,
-	chiefSkillsDir,
-	ensureChiefPartner,
-	partnersStore,
-	resolvePartnerScope,
-} from "../partners.ts";
-import { createSkillStore, resolveSkillsDir, skillsIndexSummaryChars, type SkillStore } from "../skills.ts";
-import { isCoreSkill } from "../core-skills.ts";
-import { getSkillState, skillStateEnabled } from "../skill-state.ts";
+import { COMPANIONS_ENABLED, CHIEF_PARTNER_ID, chiefPartnerEnabled, chiefSkillsDir } from "../partner-contract.ts";
+import { ensureChiefPartner, partnersStore, resolvePartnerScope } from "../partner-rows.ts";
+import { createSkillStore, resolveSkillsDir, skillsIndexSummaryChars, type SkillStore } from "@lifediary/skills";
+import { isCoreSkill } from "@lifediary/skills";
+import { getSkillState, skillStateEnabled } from "@lifediary/skills";
 import { proactiveForTurn } from "../memory-proactive.ts";
 import { memoryInjectDedupeEnabled, memoryInjectLimit, memoryInjectMaxChars } from "../memory-inject.ts";
 import { memoryScoreProfile } from "../memory-score.ts";

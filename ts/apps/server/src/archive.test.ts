@@ -229,7 +229,7 @@ test("项目归档端点：/archive 主入口与 /remove 别名带 archivedChats
 
 test("项目删除端点：只删登记 + 连带解除执事挂载（2026-11-15 界面恢复入口）", async () => {
 	const projects = await import("./projects.ts");
-	const { partnersStore } = await import("./partners.ts");
+	const { partnersStore } = await import("./partner-rows.ts");
 	const { Hono } = await import("hono");
 	const savedDb = process.env.PROJECTS_DB_PATH;
 	const savedPartners = process.env.PARTNERS_DB_PATH;

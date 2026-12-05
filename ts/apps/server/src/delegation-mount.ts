@@ -4,12 +4,12 @@
  * 2026-11-13 从 delegation-api.ts 的 L644–L1052 整段切出；正文原文搬运，未改一行实现。
  */
 
-import { listManagers } from "../../../packages/chancellor/src/manager/registry.ts";
-import { readJson, Store } from "../../../packages/chancellor/src/store.ts";
-import { Ticket } from "../../../packages/chancellor/src/types.ts";
+import { listManagers } from "@lifediary/chancellor/manager/registry";
+import { readJson, Store } from "@lifediary/chancellor/store";
+import { Ticket } from "@lifediary/chancellor/types";
 import { bashJobsDir, listBgJobs } from "./bash-background.ts";
 import { DelegationReceipts } from "./delegation-receipts.ts";
-import { chancellorWorkRoot } from "./delegation.ts";
+import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
 import { appendTaskEvent, getTaskConversation, setTaskBaselineProvider } from "./task-conversation.ts";
 import { Hono } from "hono";
 import fs from "node:fs";
@@ -23,7 +23,7 @@ import type { DelegationApiOptions } from "./delegation-summary.ts";
 import { ticketWorkerView } from "./ticket-worker.ts";
 import { cancelTicketAction, continueTaskReplyAction, defaultRetryRuntime, forwardWorkerMessageAction, retryTicketAction } from "./delegation-actions.ts";
 import { createDirectTask } from "./direct-task.ts";
-import { chancellorRuntimeEnabled } from "./flags.ts";
+import { chancellorRuntimeEnabled } from "@lifediary/core";
 import { readTaskWork } from "./task-work-log.ts";
 import { readChatMeta } from "./agent/session-meta.ts";
 import { TASK_CONVERSATION_PREFIX } from "./agent/shared.ts";

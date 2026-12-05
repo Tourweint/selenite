@@ -14,8 +14,8 @@ import {
 	resolveCodeBuddyLauncher,
 	STDIN_PROMPT_THRESHOLD,
 	type CodeBuddyCall,
-} from "../../../packages/chancellor/src/employee/codebuddy.ts";
-import { profileEnv, resolveProfile } from "../../../packages/chancellor/src/config.ts";
+} from "@lifediary/chancellor/employee/codebuddy";
+import { profileEnv, resolveProfile } from "@lifediary/chancellor/config";
 
 /** 与真实 `--output-format json` 同形：数组，最后一项 type=result。 */
 function realShape(patch: Record<string, unknown> = {}): string {

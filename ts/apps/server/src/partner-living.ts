@@ -34,7 +34,9 @@ import {
 	type PartnerMood,
 	type PartnerOwnerTier,
 } from "@lifediary/shared";
-import { partnersStore, type PartnerRow, type PartnersStore, type RoutineDef } from "./partners.ts";
+import { partnersStore } from "./partner-rows.ts";
+import type { PartnerRow, RoutineDef } from "./partner-types.ts";
+import type { PartnersStore } from "./partner-store.ts";
 import { effectivePersonaModules, personaModulesEnabled } from "./partner-persona.ts";
 
 // ── 可见规则常量（改这里 = 改行为，必须同步变更记录）──────────

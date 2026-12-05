@@ -39,9 +39,10 @@ process.env.WORKER_PERSONA_PATH = join(root, "worker-persona.md");
 
 const { Hono } = await import("hono");
 const { mountCompanions } = await import("./companion-api.ts");
-const { mountSkills } = await import("./skills-api.ts");
-const { PARTNER_SLOT_LIMIT, partnersStore } = await import("./partners.ts");
-const { getSkillState } = await import("./skill-state.ts");
+const { mountSkills } = await import("@lifediary/skills");
+const { PARTNER_SLOT_LIMIT } = await import("./partner-contract.ts");
+const { partnersStore } = await import("./partner-rows.ts");
+const { getSkillState } = await import("@lifediary/skills");
 const {
   mountWorkerPersonaRoutes,
   workerPersonaDefault,
@@ -475,7 +476,7 @@ test("currentGoal：老库（partners 无 current_goal 列）打开不炸、旧�
 			.run("legacy-goal", "老执事", now, now);
 		legacy.close();
 
-		const { PartnersStore } = await import("./partners.ts");
+		const { PartnersStore } = await import("./partner-store.ts");
 		const migrated = new PartnersStore(dbPath, join(dir, "homes"));
 		try {
 			assert.equal(migrated.get("legacy-goal")?.currentGoal, null, "缺列 = null，不补数据");
@@ -626,7 +627,7 @@ test("tagline：老库（partners 无 tagline 列）打开不炸、旧行读出 
 			.run("legacy-tagline", "老执事", now, now);
 		legacy.close();
 
-		const { PartnersStore } = await import("./partners.ts");
+		const { PartnersStore } = await import("./partner-store.ts");
 		const migrated = new PartnersStore(dbPath, join(dir, "homes"));
 		try {
 			assert.equal(migrated.get("legacy-tagline")?.tagline, null, "缺列 = null，不补数据");
@@ -1165,7 +1166,7 @@ test("GET /partners/:id/greeting：定位开场问候的隐藏生成会话（取
 	assert.equal(none.conversationId, null);
 
 	// 建 canonical + 两条问候生成会话（attempt 1 / 2）→ 端点取最大 attempt
-	const { openOrCreateChat } = await import("./agent.ts");
+	const { openOrCreateChat } = await import("./agent/session.ts");
 	const { partnerCanonicalExternalId } = await import("./partner-runtime.ts");
 	const canonical = await openOrCreateChat(partnerCanonicalExternalId(partner.id));
 	store.linkSession({
@@ -1297,7 +1298,7 @@ test("persona 端点鉴权：没凭据 403 空体", async () => {
 	const partner = store.create("人格执事戊");
 	// 本机凭据落盘也要隔离（auth 首次取 localSecret 时会写这个文件）
 	process.env.AGENT_LOCAL_SECRET_PATH = join(root, "local-secret");
-	const { createAuthMiddleware } = await import("./auth.ts");
+	const { createAuthMiddleware } = await import("@lifediary/core");
 	const secured = new Hono();
 	secured.use("/api/v1/*", createAuthMiddleware("secret-token"));
 	mountCompanions(secured);
@@ -1373,12 +1374,32 @@ test("GET /partners/:id/tools：默认只关总管专用工具 + 固定形状 + 
 	};
 	assert.equal(body.ok, true);
 	assert.equal(body.enabled, true);
-	// 2026-11-26：新建执事默认关掉总管专用的两个工具，其余仍全开。
-	assert.deepEqual(body.disabled, ["partner_manage", "group_manage"]);
-	// 2026-12-05：分组表已扩到 9 组（e7dcd40）
-	assert.equal(body.groups.length, 9);
+	// 2026-11-26：新建执事默认关掉总管专用的工具；2026-12-05 扩到执行器 / MCP 管理 7 件。
+	assert.deepEqual(body.disabled, [
+		"partner_manage",
+		"group_manage",
+		"executor_scan",
+		"executor_add",
+		"executor_remove",
+		"mcp_list",
+		"mcp_add",
+		"mcp_remove",
+		"mcp_test",
+	]);
+	// 2026-12-05：分组表已扩到 10 组（新增「执行器与 MCP」）。
+	assert.equal(body.groups.length, 10);
 	assert.ok(body.tools.length > 0, "真实 extension 已装：目录非空");
-	const reserved = new Set(["partner_manage", "group_manage"]);
+	const reserved = new Set([
+		"partner_manage",
+		"group_manage",
+		"executor_scan",
+		"executor_add",
+		"executor_remove",
+		"mcp_list",
+		"mcp_add",
+		"mcp_remove",
+		"mcp_test",
+	]);
 	assert.ok(
 		body.tools.every(
 			(tool) =>
@@ -1415,10 +1436,20 @@ test("PUT /partners/:id/tools：未知名 400、保存回读、清空回全开�
 	const badBody = (await bad.json()) as { message: string; unknown: string[] };
 	assert.match(badBody.message, /未知工具：no_such_tool、another_bad/);
 	assert.deepEqual(badBody.unknown, ["no_such_tool", "another_bad"]);
-	// 2026-11-26：新档案默认关掉两个总管专用工具；非法 PUT 不改这份默认名单。
+	// 2026-11-26：新档案默认关掉总管专用工具；2026-12-05 扩到执行器 / MCP 管理 7 件。
 	assert.deepEqual(
 		store.get(partner.id)?.disabledTools,
-		["partner_manage", "group_manage"],
+		[
+			"partner_manage",
+			"group_manage",
+			"executor_scan",
+			"executor_add",
+			"executor_remove",
+			"mcp_list",
+			"mcp_add",
+			"mcp_remove",
+			"mcp_test",
+		],
 		"400 不写入",
 	);
 

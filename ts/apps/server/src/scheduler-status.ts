@@ -13,8 +13,8 @@
  */
 
 import process from "node:process";
-import type { AdmissionSnapshot } from "../../../packages/chancellor/src/admission.ts";
-import type { LaneSnapshot } from "../../../packages/chancellor/src/lane.ts";
+import type { AdmissionSnapshot } from "@lifediary/chancellor/admission";
+import type { LaneSnapshot } from "@lifediary/chancellor/lane";
 
 /** 车道快照 + 冷却截止（epoch ms）；冷却由 lane.ts 另一张表维护，调用方拼进来。 */
 export interface SchedulerLaneSnapshot extends LaneSnapshot {

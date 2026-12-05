@@ -25,7 +25,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { spawn, spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
-import { resolveCliLauncher } from "../../../packages/chancellor/src/employee/cli.ts";
+import { resolveCliLauncher } from "@lifediary/chancellor/employee/cli";
 import {
 	missingEnvVarsOf,
 	resolveMcpServerValues,

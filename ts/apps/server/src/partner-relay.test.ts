@@ -32,7 +32,7 @@ import {
 	resolveRelayTarget,
 	takeRelaySlot,
 } from "./partner-relay.ts";
-import type { PartnerRow } from "./partners.ts";
+import type { PartnerRow } from "./partner-types.ts";
 
 /**
  * 执事间递话单测（2026-11-08 扫尾批 8d，方案 §三）。

@@ -4,21 +4,15 @@ import { createSseDecoder, encodeSseEvent, type ChatEvent } from "@lifediary/sha
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-	formatMessageLine,
-	formatProgressLine,
-	formatReport,
-	startDelegation,
-	type DelegationEvent,
-	type DelegationMirrorEntry,
-	type DelegationReport,
-} from "./delegation.ts";
+import { formatMessageLine, formatProgressLine, formatReport } from "./delegation-delegation-kickoff.ts";
+import { startDelegation } from "./delegation-start-delegation.ts";
+import type { DelegationEvent, DelegationMirrorEntry, DelegationReport } from "./delegation-delegation-kickoff.ts";
 import { DelegationMessages } from "./delegation-messages.ts";
 import type {
 	ChancellorEvent,
 	ChancellorRequest,
 	TicketResult,
-} from "../../../packages/chancellor/src/index.ts";
+} from "@lifediary/chancellor";
 
 function result(overrides: Partial<TicketResult> = {}): TicketResult {
 	return {

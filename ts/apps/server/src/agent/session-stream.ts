@@ -5,11 +5,12 @@
  */
 
 import { approvalStore } from "../approvals.ts";
-import { OutgoingPart } from "../attachments.ts";
-import type { DelegationEvent } from "../delegation.ts";
-import { watchDelegation } from "../delegation.ts";
+import { OutgoingPart } from "@lifediary/core";
+import type { DelegationEvent } from "../delegation-delegation-kickoff.ts";
+import { watchDelegation } from "../delegation-delegation-kickoff.ts";
 import { watchChiefNotice, watchRelayReceipt } from "../partner-relay.ts";
-import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED, partnersStore } from "../partners.ts";
+import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "../partner-contract.ts";
+import { partnersStore } from "../partner-rows.ts";
 import { applyPartnerToolSelection } from "../partner-tools.ts";
 import { noteSessionChatKind } from "../tool-visibility.ts";
 import { describeStreamError } from "../stream-error.ts";
