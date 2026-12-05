@@ -33,6 +33,10 @@ process.env.LLM_PROVIDER = "faux";
 // 「在办的单不收」这条。测试里只放两张假的 ticket.json。
 process.env.CHANCELLOR_WORK_ROOT = join(root, "runs");
 
+// B7：agent → delegation 端口（测试不是发布代码，装真实实现）。
+const { installRealAgentDelegationPort } = await import("../agent-delegation-port.test-support.ts");
+installRealAgentDelegationPort();
+
 const { BACKGROUND_CONTEXT: CTX } = await import("@earendil-works/chord/context");
 const { LiveDoc } = await import("@earendil-works/pi-durable");
 const session = await import("./session.ts");

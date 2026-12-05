@@ -25,35 +25,19 @@ import { dirname } from "node:path";
 import type { Hono } from "hono";
 import { flagEnabled } from "@lifediary/core";
 import { setWorkerPersonaSource } from "@lifediary/chancellor/worker-persona-source";
+import {
+  WORKER_PERSONA_CHAT_TOOLS,
+  workerPersonaDefault,
+  type WorkerConfigRuntime,
+} from "./delegation-vocab.ts";
 
-/** 默认正文（共享层）：只有身份与作风，工具提示不在这里。 */
-const WORKER_PERSONA_DEFAULT_TEXT = [
-  "你是一个普通任务助手，负责把交到你手上的具体事情办完。",
-  "交代的事一定办到底：不推、不挑、不抱怨；办不成要说清卡在哪一步、缺什么。",
-  "说话直接、克制、就事论事，给结论也给依据；不冒充总管，也不代表任何执事。",
-  "涉及真实文件、真实数据、真实日程或当前时间的事，必须先用工具去看，不许凭印象回答或编造；看不到就说明缺什么。",
-  "做不到、做不完或做偏了就如实说，不硬凑结果，更不谎报完成。",
-  "没有预设的私人档案，也不主动建立执事身份。",
-].join("");
-
-/** 会话工具提示（仅 chatKind=worker 注入；派活工人没有这三件工具，不进 TASK.md）。 */
-export const WORKER_PERSONA_CHAT_TOOLS =
-  "需要长期记住的事用 remember；想不起对方说过什么用 recall；要定时提醒用 set_reminder。";
+// 默认正文 / 会话工具提示 / WorkerConfigRuntime 已下沉 delegation-vocab.ts（B7）：
+// agent 与 delegation 都要用，放任一侧都会造成反向依赖；这里只做再导出保持旧引用。
+export { WORKER_PERSONA_CHAT_TOOLS, workerPersonaDefault };
+export type { WorkerConfigRuntime };
 
 /** 人设正文字节上限（UTF-8 计）。 */
 export const WORKER_PERSONA_LIMIT = 8192;
-
-/**
- * 两档本机运行时（2026-12-05 双运行时方案 §三）：池与宿主内各存一份配置。
- * 池保持 `.data/worker-persona.md` / `WORKER_PERSONA_PATH` 逐字节不变；
- * host 走 `.data/worker-persona-host.md` / `WORKER_PERSONA_HOST_PATH`，
- * 缺文件 / 空 / 读失败回内置默认，**不读池文件**。
- */
-export type WorkerConfigRuntime = "pool" | "host";
-
-export function workerPersonaDefault(): string {
-  return WORKER_PERSONA_DEFAULT_TEXT;
-}
 
 export function workerPersonaPath(
   env: NodeJS.ProcessEnv = process.env,

@@ -26,8 +26,8 @@ import {
 } from "./agent/lifecycle-injections.ts";
 import { buildPartnerTurnContext, splitContractSections } from "./agent/partner-context.ts";
 import { chancellorEnabled, PERSONA, memoryEngine, skillStore } from "./agent/assist.ts";
-import { executorLine } from "./executor-config.ts";
-import { readWorkerPersona, type WorkerConfigRuntime } from "./worker-persona.ts";
+import { getAgentDelegationPort } from "./agent-delegation-port.ts";
+import { type WorkerConfigRuntime } from "./delegation-vocab.ts";
 import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED, PARTNER_CONTRACT_SECTIONS } from "./partner-contract.ts";
 import { partnersStore, resolvePersona } from "./partner-rows.ts";
 import { renderPartnerIdentityParts } from "./partner-runtime-run-partner-turn.ts";
@@ -312,7 +312,7 @@ function buildDefaultSections(
   pushField(sections, "injection_guard", providerText(guardProvider, baseCtx));
   pushField(sections, "current_project", providerText(currentProjectProvider, baseCtx));
   // 当前派活执行器（2026-11-16）：与 live 系统提示同一行；默认开销页也要能看见。
-  pushSection(sections, "delegate_executor", chancellorEnabled() ? executorLine() : null);
+  pushSection(sections, "delegate_executor", chancellorEnabled() ? getAgentDelegationPort().executorLine() : null);
 
   // 低频工具索引（2026-11-16 C 段）2026-11-25 起不在 system：默认名单为空 = 全部常驻，
   // 索引段只会在显式 opt-in 的按需池里出现，且走请求尾部消息注入——默认开销页不列它。
@@ -370,7 +370,7 @@ const DISPATCH_PLACEHOLDER_DONE = "（完成标准：由拆单器写入）";
  * 这样设置页看到的不是手抄的第二份清单，而是池进程真正会读到的那几段。
  */
 function buildDispatchSections(runtime: WorkerConfigRuntime): Array<{ key: string; text: string }> {
-  const persona = readWorkerPersona(process.env, runtime);
+  const persona = getAgentDelegationPort().readWorkerPersona(process.env, runtime);
   const taskSections = buildTaskProfileSections({
     persona,
     instruction: DISPATCH_PLACEHOLDER_TASK,

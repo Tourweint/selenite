@@ -39,6 +39,9 @@ process.env.WORKER_PERSONA_PATH = join(root, "worker-persona.md");
 
 const { installRealPartnerAgentPort } = await import("./agent-port.test-support.ts");
 installRealPartnerAgentPort();
+// B7：agent → delegation 端口（测试不是发布代码，装真实实现）。
+const { installRealAgentDelegationPort } = await import("./agent-delegation-port.test-support.ts");
+installRealAgentDelegationPort();
 
 const { Hono } = await import("hono");
 const { mountCompanions } = await import("./companion-api.ts");

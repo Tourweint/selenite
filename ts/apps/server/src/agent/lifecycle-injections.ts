@@ -22,7 +22,7 @@ import {
 } from "./injection.ts";
 import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "../partner-contract.ts";
 import { effectivePartnerIdOfSession, partnersStore, resolvePersona } from "../partner-rows.ts";
-import { clarifyContractEnabled, clarifyContractFor } from "../delegation-delegation-kickoff.ts";
+import { getAgentDelegationPort } from "../agent-delegation-port.ts";
 import {
 	MAX_TURNS,
 	TURN_LIMIT_APPROACHING_INSTRUCTION,
@@ -35,7 +35,7 @@ import { currentProject, sessionBoundCwd, sessionCwd } from "./shared.ts";
 import { currentProjectEnabled, projectsStore } from "../projects.ts";
 import { PERSONA, memoryRecallProvider, projectIndexProvider, skillStore } from "./assist.ts";
 import { readUserProfile, renderUserProfileSection, userProfileEnabled } from "../user-profile.ts";
-import { readWorkerPersona, WORKER_PERSONA_CHAT_TOOLS } from "../worker-persona.ts";
+import { WORKER_PERSONA_CHAT_TOOLS } from "../delegation-vocab.ts";
 import { skillSlashOf } from "@lifediary/skills";
 import { WORKER_SKILL_OWNER, workerSkillScopeEnabled } from "@lifediary/skills";
 import { recordSkillUse } from "@lifediary/skills";
@@ -99,7 +99,7 @@ export const personaProvider: InjectionProvider = (ctx) => {
 	// 同日批2 拆层：正文（共享层，派活同吃）+ 会话工具提示（只有会话有这三件工具）。
 	const text =
 		ctx.chatKind === "worker"
-			? readWorkerPersona() + WORKER_PERSONA_CHAT_TOOLS
+			? getAgentDelegationPort().readWorkerPersona() + WORKER_PERSONA_CHAT_TOOLS
 			: resolvePersona(partnersStore, PERSONA);
 	return entry("persona", text, INJECTION_ORDER.persona, "system");
 };
@@ -166,11 +166,11 @@ export const verificationIronLawProvider: InjectionProvider = (ctx) => {
 
 /** 开工前先问清：只给总管 / 主对话；普通执事的提问纪律在 partner-context。 */
 export const clarifyContractProvider: InjectionProvider = (ctx) => {
-	if (!clarifyContractEnabled()) return undefined;
+	if (!getAgentDelegationPort().clarifyContractEnabled()) return undefined;
 	const partnerId = ctx.partnerId ?? null;
 	if (isNonChiefPartner(partnerId)) return undefined;
 	if (ctx.chatKind === "worker") return undefined;
-	const text = clarifyContractFor(partnerId);
+	const text = getAgentDelegationPort().clarifyContractFor(partnerId);
 	if (!text) return undefined;
 	return entry("clarify_contract", text, INJECTION_ORDER.clarify_contract, "system");
 };

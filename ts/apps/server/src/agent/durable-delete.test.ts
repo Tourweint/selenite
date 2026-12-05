@@ -36,6 +36,10 @@ process.env.PROJECTS_DB_PATH = join(root, "projects.sqlite");
 // 只为 readLlmConfig() 不空：faux 假模型，条目全走 write submission，零模型调用
 process.env.LLM_PROVIDER = "faux";
 
+// B7：agent → delegation 端口（测试不是发布代码，装真实实现）。
+const { installRealAgentDelegationPort } = await import("../agent-delegation-port.test-support.ts");
+installRealAgentDelegationPort();
+
 const { BACKGROUND_CONTEXT: CTX } = await import("@earendil-works/chord/context");
 const { LiveDoc } = await import("@earendil-works/pi-durable");
 const session = await import("./session.ts");

@@ -22,6 +22,10 @@ const dir = mkdtempSync(join(tmpdir(), "ask-user-"));
 process.env.AGENT_APPROVALS_PATH = join(dir, "approvals.json");
 process.env.AGENT_FLAGS_PATH = join(dir, "agent-flags.json");
 
+// B7：agent → delegation 端口（测试不是发布代码，装真实实现）。
+const { installRealAgentDelegationPort } = await import("./agent-delegation-port.test-support.ts");
+installRealAgentDelegationPort();
+
 test("提问等待时间：默认 120、0 = 不限制、clamp 0–1800", () => {
 	const env = { AGENT_FLAGS_PATH: join(dir, "agent-flags.json") };
 	assert.equal(askUserTimeoutSeconds(env), ASK_USER_TIMEOUT_DEFAULT_S);

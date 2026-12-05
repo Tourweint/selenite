@@ -11,10 +11,8 @@ import { ASK_USER_TOOL_NAME, ASK_USER_WAITING_MESSAGE, askUserEnabled, createAsk
 
 import { isAutonomyTurn } from "../autonomy-state.ts";
 import { bgJobWakePayload, canceledResult, moveToBackground, replacedResult, timeoutSecondsFromResult } from "../bash-background.ts";
-import { setApprovalLevelSource } from "../delegation-authority.ts";
-import { workerSteerEnabled } from "../delegation-gates.ts";
-import { wakeOnBgJobFinish, wakeOnDelegationReport } from "../delegation-wake.ts";
-import { chancellorWorkRoot, emitDelegation } from "../delegation-delegation-kickoff.ts";
+import { getAgentDelegationPort, registerApprovalLevelSource } from "../agent-delegation-port.ts";
+import { runIdentityKey } from "../delegation-vocab.ts";
 import { failureStreak } from "@lifediary/core";
 import type { GateBlockCategory } from "@lifediary/core";
 import { auditGateBlock } from "@lifediary/core";
@@ -47,7 +45,6 @@ import { buildHarnessSettings, reliabilitySummary } from "../reliability.ts";
 import { ReminderTask } from "../reminder.ts";
 import { RoutineTask, routineEngine, routineSelfServiceEnabled } from "../routines.ts";
 import { GoalContinueTask } from "../goal-mode.ts";
-import { runIdentityKey } from "../run-key.ts";
 import { searchModule } from "../search.ts";
 import { makeSkillAdviceSaver, skillAdviceEnabled, skillAdvicePath } from "@lifediary/skills";
 import { WORKER_SKILL_OWNER, workerSkillScopeEnabled } from "@lifediary/skills";
@@ -56,7 +53,6 @@ import {
 	reminderAdviceEnabled,
 	reminderAdvicePath,
 } from "../reminder-advice.ts";
-import { mirrorTaskNotice, taskConversationMirror } from "../task-conversation.ts";
 import { capabilityOf } from "../tool-capability.ts";
 import { markDeferred } from "../tool-index.ts";
 import { recordToolUse } from "../tool-usage.ts";
@@ -69,7 +65,6 @@ import { UNATTENDED_SKIP_MESSAGE, isUnattended, noteTurnToolError, noteUnattende
 import { WORLD_STATE_TOOLS, confirmWorldStateEnabled, verifyWorldState, worldStateTarget } from "../world-state.ts";
 import { approvalArgsHash } from "./approval-key.ts";
 import { chancellorEnabled, memoryEngine, scopeOf, skillStore } from "./assist.ts";
-import { executorLine } from "../executor-config.ts";
 import { setChatKindsSource, setProjectBindingsSource, setProjectLabelResolver, setProjectStateResolver } from "./project-scope.ts";
 import { guardRelayDelivery } from "./injection-guard.ts";
 import {
@@ -104,7 +99,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { reportDelegationResult, sayInChat, sayInConversation, switchThinkingOnTool } from "./lifecycle-thinking.ts";
 
-setApprovalLevelSource(() => policy.approvalLevel);
+registerApprovalLevelSource(() => policy.approvalLevel);
 
 /**
  * 路径类工具报错的兜底提示（2026-11-17）。
@@ -779,7 +774,7 @@ export const LIFECYCLE_SECTIONS: readonly PromptSection[] = [
 	// 读 .data/executor.json；设置变了这一行跟着变，前缀缓存失效一次是用户主动改的预期。
 	{
 		key: "delegate_executor",
-		render: () => (chancellorEnabled() ? executorLine() : undefined),
+		render: () => (chancellorEnabled() ? getAgentDelegationPort().executorLine() : undefined),
 	},
 	// L1 技能索引（2026-10-31 方案 D5）：按会话冻结（provider 内部走 indexFor）。
 	{
@@ -859,11 +854,11 @@ async function openHarness(): Promise<Harness> {
 		reportDelegation: (conversationId, report) => {
 			void reportDelegationResult(conversationId, report);
 			// 汇报写了就唤醒（批 29）：两条结算路径都汇到这个回调，结构保证不漏。
-			void wakeOnDelegationReport(conversationId, report);
+			void getAgentDelegationPort().wakeOnDelegationReport(conversationId, report);
 		},
 		// 任务专线双写（2026-11-08 扫尾批 8g）：进度 / REPORT / out 留言同步一份
 		// 进 `task-<票号>` 会话。开关在 task-conversation 内部（TASK_AS_CONVERSATION）。
-		mirrorDelegation: taskConversationMirror,
+		mirrorDelegation: getAgentDelegationPort().taskConversationMirror,
 		// web_search 的整次调用预算（2026-11-24 M1）：每次调用现读策略。
 		// 总开关关 → 不传第三参 = 与今天逐字节相同（每源 20s，没有整次预算）。
 		search: {
@@ -889,19 +884,20 @@ async function openHarness(): Promise<Harness> {
 			COMPANIONS_ENABLED && partnerRelayEnabled()
 				? {
 						deliver: deliverPartnerRelay,
-						...(workerSteerEnabled()
+						...(getAgentDelegationPort().workerSteerEnabled()
 							? {
 									workerSteer: {
 										forward: (ticketId, mode, text, senderConversationId) =>
-											import("../delegation-actions.ts")
-												.then(({ forwardWorkerMessageAction }) =>
-													forwardWorkerMessageAction(
-														chancellorWorkRoot(),
+											Promise.resolve()
+												.then(() => {
+													const delegationPort = getAgentDelegationPort();
+													return delegationPort.forwardWorkerMessageAction(
+														delegationPort.chancellorWorkRoot(),
 														ticketId,
 														{ mode, text },
 														senderConversationId,
-													),
-												)
+													);
+												})
 												.then((result) => {
 													const body = result.body as {
 														ok?: boolean;
@@ -927,7 +923,7 @@ async function openHarness(): Promise<Harness> {
 		// agent 中途播报（2026-11-10 批 13 §三）：默认开；AGENT_PROGRESS_REPORT=false → 不上架。
 		// 任务专线镜像只在"当前会话正好是 task- 专线"时写一条，没有则什么也不做。
 		progressReport: progressReportEnabled(),
-		mirrorTaskNotice,
+		mirrorTaskNotice: getAgentDelegationPort().mirrorTaskNotice,
 		// 技能分类建议落盘（2026-11-10 批 30 修订）：SKILL_ADVICE=false → save_skill_advice
 		// 不上架。评估在总管对话里做（设置页预填提示词 → 总管逐条评估 → 本工具写快照），
 		// 快照路径与 skills-api 的 advice 端点同一个文件（skillAdvicePath）。
@@ -1243,7 +1239,7 @@ async function openHarness(): Promise<Harness> {
 									})(),
 								});
 								// 借派活通道发给对话流（见 delegation.ts 模块头注释）
-								emitDelegation(api.conversationId, {
+								getAgentDelegationPort().emitDelegation(api.conversationId, {
 									type: "approval",
 									callId: pending.record.callId,
 									tool: pending.record.tool,
@@ -1425,7 +1421,7 @@ async function openHarness(): Promise<Harness> {
 													// 批3（唤醒管道）：完成即唤醒——在写记录之外投一条 bgjob 信封，
 													// 唤醒轮落在发起会话所属执事的 canonical 主会话。信封只递原料
 													//（命令摘要 / 退出码 / 尾部 ≤400 字），说不说由执事自己定。
-													wakeOnBgJobFinish(
+													getAgentDelegationPort().wakeOnBgJobFinish(
 														api.conversationId,
 														bgJobWakePayload(record, tail, record.status === "done" ? "done" : "failed"),
 													);
@@ -1433,7 +1429,7 @@ async function openHarness(): Promise<Harness> {
 												// 批3：运行中输出变化检测（ZCode 式）。间隔 BG_JOB_WATCH_INTERVAL_S
 												// （默认 0=关，仅完成唤醒）；检测在 bash-background，投递走同一入口。
 												onOutputChange: (record, logTail) => {
-													wakeOnBgJobFinish(
+													getAgentDelegationPort().wakeOnBgJobFinish(
 														api.conversationId,
 														bgJobWakePayload(record, logTail, "running"),
 													);

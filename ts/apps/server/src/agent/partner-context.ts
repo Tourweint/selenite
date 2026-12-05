@@ -5,7 +5,8 @@ import { listManagers } from "@lifediary/chancellor/manager/registry";
 import { Store } from "@lifediary/chancellor/store";
 import type { Ticket } from "@lifediary/chancellor/types";
 import { approvalStore } from "../approvals.ts";
-import { TERMINAL_TICKET_STATUS } from "../delegation-receipts.ts";
+import { getAgentDelegationPort } from "../agent-delegation-port.ts";
+import { TERMINAL_TICKET_STATUS } from "../delegation-vocab.ts";
 import {
 	INJECTION_ORDER,
 	collectInjections,
@@ -19,8 +20,7 @@ import {
 	GROUNDING_DISCIPLINE,
 	WORK_REVIEW_HINT,
 	WORK_SILENCE_DISCIPLINE,
-	chancellorWorkRoot,
-} from "../delegation-delegation-kickoff.ts";
+} from "../delegation-vocab.ts";
 import { CHIEF_PARTNER_ID, PARTNER_CONTRACT_SECTIONS, partnerContractEnabled, partnerDisciplineEditEnabled } from "../partner-contract.ts";
 import { partnersStore } from "../partner-rows.ts";
 import type { PartnersStore } from "../partner-store.ts";
@@ -331,7 +331,7 @@ export function buildPartnerStatusSection(
 	const showHistory = deps.persona?.workHistory ?? true;
 	const sessionIds = showCurrent ? new Set(store.sessionIdsOf(partnerId)) : new Set<number>();
 	const tickets = sessionIds.size
-		? ticketsOfPartner(deps.workRoot ?? chancellorWorkRoot(), sessionIds, deps.ticketLimit ?? 200)
+		? ticketsOfPartner(deps.workRoot ?? getAgentDelegationPort().chancellorWorkRoot(), sessionIds, deps.ticketLimit ?? 200)
 		: [];
 	const active = tickets.filter((ticket) => !TERMINAL_TICKET_STATUS.has(ticket.status));
 	const last = tickets.find((ticket) => TERMINAL_TICKET_STATUS.has(ticket.status));

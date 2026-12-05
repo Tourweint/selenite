@@ -31,6 +31,10 @@ process.env.PARTNER_SIDE_SESSIONS = "true";
 process.env.PARTNER_SESSION_MANAGE = "true";
 process.env.LLM_PROVIDER = "faux";
 
+// B7：agent → delegation 端口（测试不是发布代码，装真实实现）。
+const { installRealAgentDelegationPort } = await import("../agent-delegation-port.test-support.ts");
+installRealAgentDelegationPort();
+
 const { BACKGROUND_CONTEXT: CTX } = await import("@earendil-works/chord/context");
 const { LiveDoc } = await import("@earendil-works/pi-durable");
 const session = await import("./session.ts");

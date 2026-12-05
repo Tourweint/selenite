@@ -12,6 +12,10 @@ import { Store } from "@lifediary/chancellor/store";
 import type { Ticket } from "@lifediary/chancellor/types";
 import { appendTaskWork, resetTaskWorkSeq } from "./task-work-log.ts";
 
+// B7：agent → delegation 端口（测试不是发布代码，装真实实现）。
+const { installRealAgentDelegationPort } = await import("./agent-delegation-port.test-support.ts");
+installRealAgentDelegationPort();
+
 function temp(prefix: string): string {
 	return mkdtempSync(join(tmpdir(), `lifediary-${prefix}-`));
 }

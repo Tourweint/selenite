@@ -38,6 +38,10 @@ process.env.LLM_FAUX_TOOL = "";
 process.env.CHANCELLOR_ENABLED = "false";
 process.env.COMPANIONS_ENABLED = "false";
 
+// B7：agent → delegation 端口（测试不是发布代码，装真实实现）。
+const { installRealAgentDelegationPort } = await import("./agent-delegation-port.test-support.ts");
+installRealAgentDelegationPort();
+
 const { Hono } = await import("hono");
 const { mountApprovalApi } = await import("./approval-api.ts");
 const { approvalStore } = await import("./approvals.ts");

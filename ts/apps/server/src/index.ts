@@ -255,11 +255,18 @@ import {
   searchSessionsPage,
   sessionSearchApiEnabled,
 } from "./agent/session-search.ts";
-import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
+import { chancellorWorkRoot, clarifyContractEnabled, clarifyContractFor, emitDelegation, watchDelegation } from "./delegation-delegation-kickoff.ts";
 import { DelegationReceipts } from "./delegation-receipts.ts";
 import { delegationMessages } from "./delegation-messages.ts";
 import { findTicket } from "./delegation-mount.ts";
-import { restoreDelegationWakeQueue, wakeOnDelegationReport } from "./delegation-wake.ts";
+import { restoreDelegationWakeQueue, wakeOnBgJobFinish, wakeOnDelegationReport } from "./delegation-wake.ts";
+import { setApprovalLevelSource } from "./delegation-authority.ts";
+import { workerSteerEnabled } from "./delegation-gates.ts";
+import { executorLine } from "./executor-config.ts";
+import { forwardWorkerMessageAction } from "./delegation-actions.ts";
+import { mirrorTaskNotice, taskConversationMirror } from "./task-conversation.ts";
+import { readWorkerPersona } from "./worker-persona.ts";
+import { setAgentDelegationPort } from "./agent-delegation-port.ts";
 import { listTaskChats } from "./task-chat-index.ts";
 import {
 	collectDeadLetters,
@@ -368,6 +375,25 @@ setPartnerAgentPort({
 	conversationIsBusy,
 	memoryEngine,
 	lifediaryExt: () => lifediaryExt,
+});
+
+// agent → delegation 端口（B7）：agent 域不直接 import delegation 实现，启动早期在这里接线。
+setAgentDelegationPort({
+	setApprovalLevelSource,
+	workerSteerEnabled,
+	clarifyContractEnabled,
+	clarifyContractFor,
+	readWorkerPersona,
+	chancellorWorkRoot,
+	executorLine,
+	emitDelegation,
+	watchDelegation,
+	wakeOnDelegationReport,
+	wakeOnBgJobFinish,
+	delegationMessages,
+	taskConversationMirror,
+	mirrorTaskNotice,
+	forwardWorkerMessageAction,
 });
 
 const app = new Hono();

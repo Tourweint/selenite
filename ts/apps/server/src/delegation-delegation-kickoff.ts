@@ -23,121 +23,21 @@ import { taskConversationExternalId } from "./task-conversation.ts";
 import { WorkSettlementInput } from "./work-record.ts";
 import { DelegationPhase } from "@lifediary/shared";
 import path from "node:path";
-
-export type DelegationEvent =
-	/** 进度：这张单在哪个阶段、办到第几件、共几件、这件叫什么 */
-	| {
-			type: "delegate";
-			ticketId: string;
-			domain: string;
-			phase: DelegationPhase;
-			done: number;
-			total: number;
-			current: string;
-			message?: string;
-			/** 项目名；没有项目的旧链路为空。 */
-			project?: string;
-			/** 最近一次动作，和 current 同源，但读接口按这个口径展示。 */
-			lastAction?: string;
-			/** 发事件这一刻的心跳；客户端据此判断「还活着」。 */
-			lastHeartbeat?: string;
-			/** 等文件租约时被谁卡住。 */
-			waitingOn?: string;
-	  }
-	/** 需要人：一个问题，不是一句「出错了」 */
-	| {
-			type: "attention";
-			ticketId: string;
-			domain: string;
-			kind: "need_input" | "need_decision" | "need_action";
-			question: string;
-	  }
-	/** 写类工具要人确认（2026-11-04 批次二）；借本通道传输，与派活无关 */
-	| {
-			type: "approval";
-			callId: string;
-			tool: string;
-			args: string;
-			deadlineAt: string;
-			/** 自主轮标记（批次C C2）：例行轮的审批卡，纯增量字段 */
-			origin?: "autonomous";
-	  }
-	/**
-	 * agent 中途播报（2026-11-10 批 13 §三，`report_progress`）。
-	 *
-	 * 只借本通道送到**正在流式的那条会话**（conversationId 就是发射方），
-	 * 与派活进度同款：进程内轻事件，没开流就收不到、不落盘。
-	 */
-	| { type: "notice"; text: string }
-	/**
-	 * worker 决策上报（2026-11-19 批2：worker→总管→用户上报链）。
-	 *
-	 * 本机池 worker 跑动中调 `escalate` 上报一个要拍板的事，chancellor 原样透传上来。
-	 * 借本通道送到**派活方会话**出上报卡；路由（唤醒总管 / 升级用户 / 限流）在
-	 * escalation.ts。与 attention 的分工：那个是 worker 退场后从 REPORT 读出的终态
-	 * 问题，这个是跑动中的实时上报，worker 不退场、等插话答复继续跑。
-	 */
-	| {
-			type: "escalation";
-			ticketId: string;
-			domain: string;
-			escalationId: string;
-			question: string;
-			context: string;
-			options?: string[];
-			urgency: "low" | "normal" | "high";
-	  };
-
-export interface DelegationReport {
-	ticketId: string;
-	domain: string;
-	phase: DelegationPhase;
-	/** 写回会话的一行话，已截断到 80 字 */
-	text: string;
-	/**
-	 * 产物目录指针（批 31 痕迹协作补课）：`result.tasks[].dir`，最多 3 个，与
-	 * work 履历同口径。**只进唤醒提示词**（delegation-wake.ts 渲染成"落点"行），
-	 * 汇报正文与镜像不动；没有任务目录的旧结果缺省无此字段。
-	 */
-	productDirs?: string[];
-	/**
-	 * 失败回执的可续接信息（2026-11-13 工具层结果契约化批次二，ZCode 教训 §1.4：
-	 * 父模型拿不到 agentId，跑几十步的子代理无法续接）。只在 phase = failed / aborted 时带：
-	 * - id：子单号（uuid），GET /api/v1/tickets/:id 可查，父模型可据此查进度 / 续派；
-	 * - conversationId：子单任务专线会话的对外 id（`task-<id>`，确定性；未建过时读详情
-	 *   自然 404，不拉 harness）——续接这个会话就能看到子代理已跑出的过程；
-	 * - partialReport：失败前的最后一行结论（已折行、截到 160 字），交接信息与错误对象分离。
-	 * 交接信息（给模型）与错误对象（给系统）分离：UI / 事件流不多字段，旧客户端忽略即可
-	 * （回执 JSON 旧字段只增不改，手机端零改动）。
-	 */
-	resume?: {
-		id: string;
-		conversationId: string;
-		partialReport: string;
-	};
-	/**
-	 * 终止回执（2026-11-23）：失败 / 中止的结构化信息，只进唤醒提示词与任务线程，
-	 * 不进汇报正文、不改旧客户端字段。
-	 */
-	failure?: {
-		class: string;
-		retryable: boolean;
-		canceled?: boolean;
-		timedOut?: boolean;
-	};
-	/**
-	 * 送达记账行 id（2026-11-15 回信送达兜底，方案 §A）：settle 落 in 留言时的
-	 * delegation_messages 自增 id。reportDelegationResult 写回成功销 1、会话已
-	 * 不存在销 2、写回异常留 0（启动补送兜底）。缺省 = 这份汇报没有待送达行
-	 * （fail 路径 / 重试直报），不参与记账。服务端内部字段，不进对外契约。
-	 */
-	deliveryMessageId?: number;
-}
-
-export interface DelegationMirrorEntry {
-	kind: "notice" | "report" | "message";
-	text: string;
-}
+// 事件 / 汇报 / 镜像类型与派活纪律提示词已下沉 delegation-vocab.ts（B7）：
+// agent 与 delegation 都要用，放任一侧都会造成反向依赖；这里再导出保持旧引用。
+import type {
+	DelegationEvent,
+	DelegationMirrorEntry,
+	DelegationReport,
+} from "./delegation-vocab.ts";
+export type { DelegationEvent, DelegationMirrorEntry, DelegationReport };
+export {
+	ATTENTION_ONE_QUESTION,
+	ATTENTION_REPLY_GUIDANCE,
+	GROUNDING_DISCIPLINE,
+	WORK_REVIEW_HINT,
+	WORK_SILENCE_DISCIPLINE,
+} from "./delegation-vocab.ts";
 
 /**
  * 按单隔离（2026-11-23）：auto = 跟随全局 `CHANCELLOR_TASK_ISOLATION`（且只在
@@ -369,24 +269,6 @@ export function normalizeDelegationSteps(
 	return { ok: true, steps };
 }
 
-export const ATTENTION_REPLY_GUIDANCE = [
-	"工人回报「需要你」（need_input / need_decision / need_action）时：",
-	"- 答得了就直接答（缺什么信息就补什么，要主人拍板的就明确说是哪一项）。",
-	"- 一时答不了，就明确告诉工人：「这一项先跳过，继续其余部分，这项回头再补」——不要让整单停在这一项上，也不要自己猜一个答案糊过去。",
-].join("\n");
-
-export const ATTENTION_ONE_QUESTION = [
-	"【提问纪律】",
-	"- 一次只问一个具体问题，别把三个问题塞进一段话。",
-	"- 问题要点名对象与期望：「第 2 条的标题你想要哪种：A / B」，不要问「这样可以吗」。",
-	"- 问题若是因为某条消息 / 某个文件引起的，点名那条消息或文件，别让人自己去回忆。",
-].join("\n");
-
-// 2026-11-26：完整盘点流程搬进 core 技能 skills/work_review.md（工具描述与执事上下文
-// 各只留一行指路，按需 skill() 取）。这里只留指路句，别再回拼原文。
-export const WORK_REVIEW_HINT =
-	"要做周期盘点（总结这一阵子接单、成败、教训）时，先调 skill({name:\"work_review\"}) 读流程。";
-
 // 2026-11-30 P7：四行口径与工人侧 REPORT 模板统一——不再各说各的（工人回的是 JSON REPORT，
 // 这里给的是同一件事的四行说法；status 枚举 / 解锁行写法两个仓一个版本）。
 export const REPORT_FOUR_LINES = [
@@ -394,20 +276,6 @@ export const REPORT_FOUR_LINES = [
 	"结果：summary —— 一句话说清做成了什么（不是过程）",
 	"证据：artifacts 里的产物相对路径 + 写完读回自检；没产物就写清跑了什么、看到什么输出",
 	"解锁：blocked 时填 attention.question（kind：need_input / need_decision / need_action）；没卡住就不带 attention，等同「无」",
-].join("\n");
-
-export const WORK_SILENCE_DISCIPLINE = [
-	"【干活期间】",
-	"- 接单确认只发一次，点名说清要干什么；之后干活期间不说话（不播报「我正在…」）。",
-	"- 再开口只有三种情况：有结果了 / 需要人做决定 / 干不完要交代。",
-	"- 交付物必须自己带着验收证据：改了哪个文件、跑了什么、看到什么。没有证据的「做完了」不算完成。",
-].join("\n");
-
-export const GROUNDING_DISCIPLINE = [
-	"【答案接地】",
-	"- 汇报里的数值、日期、引文，必须真的能在记忆 / transcript / 文件里查到；查不到就不写。",
-	"- 说「你上次说过 X」之前，先用 recall 或 recall_sessions 确认 X 真的存在。",
-	"- 查不到就说「我记不清了」，不要编；宁可少说一句，不要补一个像真的细节。",
 ].join("\n");
 
 export const CLARIFY_CONTRACT = [

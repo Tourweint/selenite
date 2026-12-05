@@ -28,6 +28,10 @@ process.env.CHANCELLOR_WORK_ROOT = workRoot;
 process.env.MEMORY_ENABLED = "false";
 process.env.LLM_PROVIDER = "faux";
 
+// B7：agent → delegation 端口（测试不是发布代码，装真实实现）。
+const { installRealAgentDelegationPort } = await import("./agent-delegation-port.test-support.ts");
+installRealAgentDelegationPort();
+
 const { CTX } = await import("./agent/shared.ts");
 const { openOrCreateChat } = await import("./agent/session.ts");
 const { archiveChat } = await import("./agent/session-meta.ts");

@@ -17,7 +17,7 @@ import {
 	splitContractSections,
 	validateDisciplineSource,
 } from "./partner-context.ts";
-import { ATTENTION_REPLY_GUIDANCE } from "../delegation-delegation-kickoff.ts";
+import { ATTENTION_REPLY_GUIDANCE } from "../delegation-vocab.ts";
 import { PARTNER_CONTRACT_SECTIONS, partnerContractEnabled, partnerContractTemplate } from "../partner-contract.ts";
 import { PartnersStore } from "../partner-store.ts";
 import {

@@ -6,8 +6,8 @@
 
 import { approvalStore } from "../approvals.ts";
 import { OutgoingPart } from "@lifediary/core";
-import type { DelegationEvent } from "../delegation-delegation-kickoff.ts";
-import { watchDelegation } from "../delegation-delegation-kickoff.ts";
+import type { DelegationEvent } from "../delegation-vocab.ts";
+import { getAgentDelegationPort } from "../agent-delegation-port.ts";
 import { watchChiefNotice, watchRelayReceipt } from "../partner-relay.ts";
 import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "../partner-contract.ts";
 import { partnersStore } from "../partner-rows.ts";
@@ -300,7 +300,7 @@ export async function* chatStream(
 		phases.push(phase);
 		notify();
 	});
-	const unwatchDelegation = watchDelegation(conversationId, (event) => {
+	const unwatchDelegation = getAgentDelegationPort().watchDelegation(conversationId, (event) => {
 		delegations.push(event);
 		notify();
 	});

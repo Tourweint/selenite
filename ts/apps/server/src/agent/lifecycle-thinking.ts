@@ -4,8 +4,8 @@
  * 2026-11-13 从 lifecycle.ts 的 L1161–L1360 整段切出；正文原文搬运，未改一行实现。
  */
 
-import type { DelegationReport } from "../delegation-delegation-kickoff.ts";
-import { delegationMessages } from "../delegation-messages.ts";
+import type { DelegationReport } from "../delegation-vocab.ts";
+import { getAgentDelegationPort } from "../agent-delegation-port.ts";
 import { chatModelRef, clampThinkingLevel, currentThinkingLevels, readLlmConfig } from "../provider.ts";
 import { CTX, ResolvedChat } from "./shared.ts";
 import { Context } from "@earendil-works/chord";
@@ -153,7 +153,7 @@ export async function reportDelegationResult(
 function settleReportDelivery(report: DelegationReport, state: 1 | 2): void {
 	if (report.deliveryMessageId == null) return;
 	try {
-		delegationMessages().markDelivery(report.deliveryMessageId, state);
+		getAgentDelegationPort().delegationMessages().markDelivery(report.deliveryMessageId, state);
 	} catch (error) {
 		console.warn(
 			`[agent] 任务 ${report.ticketId} 送达销账失败（留待启动重扫）: ${

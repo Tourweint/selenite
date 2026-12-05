@@ -2,7 +2,7 @@ import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { Type } from "@earendil-works/pi-ai";
 import { approvalStore } from "./approvals.ts";
 import { flagEnabled, flagValue } from "@lifediary/core";
-import { emitDelegation } from "./delegation-delegation-kickoff.ts";
+import { getAgentDelegationPort } from "./agent-delegation-port.ts";
 import { encodeToolResult, err, ok } from "./tool-result.ts";
 
 /**
@@ -184,7 +184,7 @@ export function createAskUserPending(input: {
 		kind: "ask_user",
 	});
 	// 与审批同一通道：客户端把 tool=ask_user 的画成问题卡（SSE 契约不改，question 在 args 里）
-	emitDelegation(input.conversationId, {
+	getAgentDelegationPort().emitDelegation(input.conversationId, {
 		type: "approval",
 		callId: pending.record.callId,
 		tool: pending.record.tool,

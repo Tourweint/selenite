@@ -14,7 +14,7 @@ import { clearInjectedMemoryText, noteInjectedMemoryText } from "../memory-injec
 import { isExternalBankActive } from "../memory-bank.ts";
 import {
 } from "../partner-contract.ts";
-import { workerPersonaDefault } from "../worker-persona.ts";
+import { workerPersonaDefault } from "../delegation-vocab.ts";
 import {
 	composeProjectRecallScopes,
 	isRecallableProjectId,

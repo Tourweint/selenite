@@ -44,6 +44,10 @@ writeFileSync(
 	"utf8",
 );
 
+// B7：agent → delegation 端口（测试不是发布代码，装真实实现）。
+const { installRealAgentDelegationPort } = await import("../agent-delegation-port.test-support.ts");
+installRealAgentDelegationPort();
+
 const { INJECTION_GUARD } = await import("./injection-guard.ts");
 const {
 	INJECTION_ORDER,

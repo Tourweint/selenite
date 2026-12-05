@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { MemoryScope } from "@lifediary/memory";
 import { WRITE_TOOLS } from "./approval-policy.ts";
@@ -165,6 +165,25 @@ function specifierLines(source: string): { spec: string; line: number }[] {
 			while ((m = re.exec(text)) !== null) out.push({ spec: m[1], line: i + 1 });
 		}
 	});
+	return out;
+}
+
+/**
+ * 逐条抽 import 语句（含跨行），并标出是否 `import type`。
+ * 跨行 import 的 `from` 行看不出类型，必须按整条语句判。
+ */
+function importStatements(source: string): { spec: string; line: number; typeOnly: boolean }[] {
+	const out: { spec: string; line: number; typeOnly: boolean }[] = [];
+	const lineOf = (i: number): number => source.slice(0, i).split("\n").length;
+	const fromRe = /\bimport\s+(type\s+)?(?:[\s\S]*?\bfrom\s*)?["']([^"']+)["']/g;
+	let m: RegExpExecArray | null;
+	while ((m = fromRe.exec(source)) !== null) {
+		out.push({ spec: m[2], line: lineOf(m.index), typeOnly: Boolean(m[1]) });
+	}
+	const dynamicRe = /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g;
+	while ((m = dynamicRe.exec(source)) !== null) {
+		out.push({ spec: m[1], line: lineOf(m.index), typeOnly: false });
+	}
 	return out;
 }
 
@@ -365,6 +384,54 @@ test("边界：agent.ts / partners.ts / delegation.ts 三个桶不得重新出�
 		}
 	}
 	assert.deepEqual(bad, [], `桶文件 / 桶导入不得重新出现：\n${bad.join("\n")}`);
+});
+
+// B7（2026-12-06）：agent 域对 delegation 域的依赖已倒置。实现只能走两个中立出口：
+//   - delegation-vocab.ts（纯常量 / 纯类型 / 纯函数）
+//   - agent-delegation-port.ts（有行为 / 状态的依赖，装配层注入）
+// `import type` 编译期擦除，不构成运行期反向依赖，放行。
+test("边界：agent 域不得直接 import delegation 域实现（B7）", () => {
+	// agent 域的根目录文件（其余都在 src/agent/ 下）；这是域定义，不是"被禁文件清单"。
+	const AGENT_DOMAIN_ROOT = [
+		"autonomy-state",
+		"autonomy-risk",
+		"goal-mode",
+		"goal-settlement",
+		"unattended",
+		"constraint-ledger",
+		"loop-guard",
+		"chat-context",
+		"chat-events",
+		"compaction-settings",
+		"context-defaults",
+		"ask-user",
+		"user-input",
+	];
+	// 按命名规则判 delegation 域；delegation-vocab.ts 是允许的中立词汇层。
+	const DELEGATION_MODULE =
+		/^(?:delegation-(?!vocab\.).+|worker-persona|task-conversation|run-key|executor-config)\.ts$/;
+
+	const files = sourceFiles(join(SERVER_ROOT, "src", "agent")).filter(
+		(file) => !file.endsWith(".test.ts"),
+	);
+	for (const name of AGENT_DOMAIN_ROOT) {
+		const file = join(SERVER_ROOT, "src", `${name}.ts`);
+		if (existsSync(file)) files.push(file);
+	}
+
+	const bad: string[] = [];
+	for (const file of files) {
+		for (const { spec, line, typeOnly } of importStatements(readFileSync(file, "utf8"))) {
+			if (typeOnly || !spec.startsWith(".")) continue;
+			if (!DELEGATION_MODULE.test(basename(resolve(dirname(file), spec)))) continue;
+			bad.push(`${relative(TS_ROOT, file)}:${line} -> ${spec}`);
+		}
+	}
+	assert.deepEqual(
+		bad,
+		[],
+		`agent 域不得直接 import delegation 域实现（应走 delegation-vocab.ts 或 agent-delegation-port.ts）：\n${bad.join("\n")}`,
+	);
 });
 
 // ===== 1.3 只读闸门行为回归 =====
