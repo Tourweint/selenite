@@ -33,6 +33,9 @@ process.env.PARTNER_SIDE_SESSIONS = "true";
 process.env.PARTNER_SELF_SESSION_ENABLED = "true";
 process.env.LLM_PROVIDER = "faux";
 
+const { installRealPartnerAgentPort } = await import("./agent-port.test-support.ts");
+installRealPartnerAgentPort();
+
 const { Hono } = await import("hono");
 const { partnersStore } = await import("./partner-rows.ts");
 const { CHIEF_PARTNER_ID } = await import("./partner-contract.ts");

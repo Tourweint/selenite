@@ -35,6 +35,9 @@ process.env.ROUTINES_STATE_PATH = join(root, "routines.json");
 process.env.AGENT_FLAGS_PATH = join(root, "flags.json");
 process.env.AGENT_SKILLS_STATE_PATH = join(root, "skill-state.json");
 
+const { installRealPartnerAgentPort } = await import("./agent-port.test-support.ts");
+installRealPartnerAgentPort();
+
 const { Hono } = await import("hono");
 const { mountCompanions } = await import("./companion-api.ts");
 const { PartnersStore } = await import("./partner-store.ts");

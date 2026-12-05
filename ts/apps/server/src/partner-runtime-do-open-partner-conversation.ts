@@ -6,7 +6,7 @@
  */
 
 import type { ResolvedChat } from "./agent/shared.ts";
-import { chatStream, configureTaskChat, openOrCreateChat } from "./agent/session.ts";
+import { getPartnerAgentPort } from "./partner-agent-port.ts";
 import type { PartnerRow } from "./partner-types.ts";
 import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "./partner-contract.ts";
 import { partnersStore } from "./partner-rows.ts";
@@ -215,7 +215,7 @@ async function generateGreeting(
 ): Promise<GenerationResult> {
 	let generation: ResolvedChat;
 	try {
-		generation = await openOrCreateChat(claim.generationExternalId);
+		generation = await getPartnerAgentPort().openOrCreateChat(claim.generationExternalId);
 	} catch (error) {
 		console.warn(
 			`[partner] 问候生成会话打不开 ${partnerId.slice(0, 8)}: ${error instanceof Error ? error.message : String(error)}`,
@@ -227,7 +227,7 @@ async function generateGreeting(
 		partnersStore().readSoulFromHome(partnerId)?.trim() ||
 		partner.name;
 	try {
-		await configureTaskChat(generation, [soul, GREETING_REQUIREMENTS].join("\n\n"));
+		await getPartnerAgentPort().configureTaskChat(generation, [soul, GREETING_REQUIREMENTS].join("\n\n"));
 	} catch (error) {
 		console.warn(
 			`[partner] 问候会话配置失败 ${partnerId.slice(0, 8)}: ${error instanceof Error ? error.message : String(error)}`,
@@ -239,7 +239,7 @@ async function generateGreeting(
 	let record: SettledSubmissionRecord | null = null;
 	let unanswered = false;
 	try {
-		for await (const event of chatStream({
+		for await (const event of getPartnerAgentPort().chatStream({
 			conversation: generation.conversation,
 			text: GREETING_REQUEST,
 			// 稳定 requestId：重启后同一 attempt 的 submission 会被认成同一轮

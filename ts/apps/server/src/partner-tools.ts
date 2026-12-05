@@ -14,7 +14,7 @@
 import { BACKGROUND_CONTEXT as CTX } from "@earendil-works/chord/context";
 import type { Conversation, ToolRegistration } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
-import { lifediaryExt } from "./agent/lifecycle-harness.ts";
+import { getPartnerAgentPort } from "./partner-agent-port.ts";
 import type { PartnerRow } from "./partner-types.ts";
 import { TOOL_GROUPS, toolGroupOf } from "./tool-groups.ts";
 
@@ -63,7 +63,7 @@ export function partnerToolsEnabled(
 export function modelToolCatalog(
 	pool: readonly ToolRegistration[] = [
 		...(CodingTools.tools ?? []),
-		...(lifediaryExt?.tools ?? []),
+		...(getPartnerAgentPort().lifediaryExt()?.tools ?? []),
 	],
 ): ToolRegistration[] {
 	const seen = new Set<string>();

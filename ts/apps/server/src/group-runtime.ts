@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { FinishReason, GroupSender, TurnPhase } from "@lifediary/shared";
-import { chatStream, openOrCreateChat, stopChat } from "./agent/session.ts";
 import type { ResolvedChat } from "./agent/shared.ts";
+import { getPartnerAgentPort } from "./partner-agent-port.ts";
 import {
 	GroupRouteError,
 	MEMBER_TURN_LIMIT,
@@ -139,7 +139,7 @@ export async function stopGroupRound(groupId: string): Promise<void> {
 	if (!running.has(groupId)) return;
 	abortedRounds.add(groupId);
 	const chat = liveTurns.get(groupId);
-	if (chat) await stopChat(chat);
+	if (chat) await getPartnerAgentPort().stopChat(chat);
 }
 
 /**
@@ -314,7 +314,7 @@ async function runMemberTurn(
 	const pieces: string[] = [];
 	let aborted = false;
 	try {
-		for await (const event of chatStream({
+		for await (const event of getPartnerAgentPort().chatStream({
 			conversation: chat.conversation,
 			text: body,
 			requestId: randomUUID(),
@@ -498,7 +498,7 @@ async function ensureGroupMemberSession(partnerId: string, groupId: string): Pro
 	const partner = store.get(partnerId);
 	if (!partner || partner.status !== "active") return null;
 
-	const chat = await openOrCreateChat(groupMemberExternalId(partnerId, groupId));
+	const chat = await getPartnerAgentPort().openOrCreateChat(groupMemberExternalId(partnerId, groupId));
 	if (!store.findSessionLink(partnerId, "group", `group:${groupId}`)) {
 		store.linkSession({
 			partnerId,

@@ -10,7 +10,7 @@ import { PARTNER_SLOT_LIMIT } from "./partner-contract.ts";
 import { partnersStore } from "./partner-rows.ts";
 import type { PartnerRow } from "./partner-types.ts";
 import type { PartnersStore } from "./partner-store.ts";
-import { memoryEngine } from "./agent/assist.ts";
+import { getPartnerAgentPort } from "./partner-agent-port.ts";
 
 /**
  * 团队包（2026-11-10 批 25 §二）：把一位执事导出成单文件 JSON，再在另一台机器导入。
@@ -89,7 +89,7 @@ export interface BundleContext {
 }
 
 export function defaultBundleContext(): BundleContext {
-	return { store: partnersStore(), memory: memoryEngine };
+	return { store: partnersStore(), memory: getPartnerAgentPort().memoryEngine };
 }
 
 /** 只导这两种：偏好是"怎么相处"，经验是"这类活怎么做"；work 是本地履历。 */

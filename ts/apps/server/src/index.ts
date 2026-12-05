@@ -19,11 +19,12 @@ import {
   type TurnUsage,
 } from "@lifediary/shared";
 import { scopeKey } from "@lifediary/memory";
-import { addReminder, applyChatMode, archiveChatGuarded, cancelReminder, chatKindOf, chatMetaSummary, chatWorkdirOf, pruneChatMetaOrphans, chatStream, chatTitles, contextUsageOf, externalChatIds, truncateForEdit, listArchivedChats, listChats, listReminders, missingChats, openChat, pinChat, readTranscript, reminderTaskById, renameChat, rescheduleReminder, restoreArchivedChats, sessionModelInfo, startChatCompaction, unarchiveChat, waitChatCompaction, searchTranscripts, stopChat, usageSummary } from "./agent/session.ts";
-import { getHarness, rememberLevel, sayInChat, sayInConversation } from "./agent/lifecycle.ts";
+import { addReminder, applyChatMode, archiveChatGuarded, cancelReminder, chatKindOf, chatMetaSummary, chatWorkdirOf, pruneChatMetaOrphans, chatStream, chatTitles, configureTaskChat, contextUsageOf, externalChatIds, truncateForEdit, listArchivedChats, listChats, listReminders, missingChats, openChat, openOrCreateChat, pinChat, readTranscript, reminderTaskById, renameChat, rescheduleReminder, restoreArchivedChats, sessionModelInfo, startChatCompaction, unarchiveChat, waitChatCompaction, searchTranscripts, stopChat, usageSummary } from "./agent/session.ts";
+import { getHarness, lifediaryExt, rememberLevel, sayInChat, sayInConversation } from "./agent/lifecycle.ts";
 import { getPolicy, setPolicy } from "./agent/policy.ts";
 import { memoryEngine, preferenceScopeOf, refreshSkillStore, seedChiefPartner, workerChatEnabled } from "./agent/assist.ts";
 import { turnSettledHandler } from "./agent/settled.ts";
+import { setPartnerAgentPort } from "./partner-agent-port.ts";
 // 对话历史倒序游标分页（2026-11-13）：/messages 的可选 page/before 走这条。
 import { HISTORY_PAGE_DEFAULT, HISTORY_PAGE_MAX, decodeHistoryCursor, readTranscriptPage } from "./agent/transcript-page.ts";
 // 会话画板（2026-11-17 画板批）：只读投影 + 单条消息详情；开关 CHAT_MAP_ENABLED。
@@ -124,6 +125,7 @@ import {
   ChatKinds as ChatKindsDoc,
   CTX,
   noteSessionFiles,
+  sessionCwd,
 } from "./agent/shared.ts";
 // 从回答分支（2026-11-17 批3a）：复制计划是纯函数，真正的 append 在 init / commit 事务里做。
 import { chatBranchEnabled, planBranchCopy, type BranchPlan } from "./agent/branch-copy.ts";
@@ -354,6 +356,19 @@ setHostControl(workerHost);
 console.log(
 	`[worker-host] 宿主内运行时已接线（懒开 Harness；槽数 ${workerHost.size}；只在 WORKER_RUNTIME=host / both 时使用）`,
 );
+
+// partners → agent 端口（B6b）：partners 域不直接 import agent 实现，启动早期在这里接线。
+setPartnerAgentPort({
+	chatStream,
+	openOrCreateChat,
+	stopChat,
+	configureTaskChat,
+	sayInConversation,
+	sessionCwd,
+	conversationIsBusy,
+	memoryEngine,
+	lifediaryExt: () => lifediaryExt,
+});
 
 const app = new Hono();
 

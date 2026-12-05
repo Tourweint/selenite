@@ -20,6 +20,7 @@ import type { PartnerRow } from "./partner-types.ts";
 import type { PartnersStore } from "./partner-store.ts";
 import { partnersStore } from "./partner-rows.ts";
 import { effectivePersonaModules, personaModulesEnabled } from "./partner-persona.ts";
+import { getPartnerAgentPort } from "./partner-agent-port.ts";
 import type { PartnerProactivityView } from "@lifediary/shared";
 
 /** 挂念正文上限（含身份前缀）。 */
@@ -193,7 +194,7 @@ async function sendViaExistingReminder(partnerId: string, text: string): Promise
 			{ BACKGROUND_CONTEXT: CTX },
 		] = await Promise.all([
 			import("./partner-runtime.ts"),
-			import("./agent/session.ts"),
+			Promise.resolve(getPartnerAgentPort()),
 			import("./reminder.ts"),
 			import("@earendil-works/chord/context"),
 		]);

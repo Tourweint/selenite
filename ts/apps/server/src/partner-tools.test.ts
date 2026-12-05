@@ -18,6 +18,11 @@ import type { PartnerRow } from "./partner-types.ts";
 
 // 本文件只测开关读法（显式 env），apply 用真实 process.env —— 钉成开，避免外部 .env 干扰。
 process.env.PARTNER_TOOLS_ENABLED = "true";
+// 端口注入会加载 agent 实现；关掉记忆引擎，避免测试在默认路径建库。
+process.env.MEMORY_ENABLED = "false";
+
+const { installRealPartnerAgentPort } = await import("./agent-port.test-support.ts");
+installRealPartnerAgentPort();
 
 function tool(name: string, extra: Record<string, unknown> = {}): ToolRegistration {
 	return {

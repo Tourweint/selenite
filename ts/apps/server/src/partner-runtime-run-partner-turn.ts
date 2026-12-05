@@ -6,9 +6,7 @@
  */
 
 import type { ResolvedChat } from "./agent/shared.ts";
-import { chatStream, openOrCreateChat } from "./agent/session.ts";
-import { sayInConversation } from "./agent/lifecycle.ts";
-import { sessionCwd } from "./agent/shared.ts";
+import { getPartnerAgentPort } from "./partner-agent-port.ts";
 import { markAutonomyTurn, unmarkAutonomyTurn } from "./autonomy-state.ts";
 import { nextChainCandidate } from "./model-chain.ts";
 import type { PartnerRow } from "./partner-types.ts";
@@ -207,7 +205,7 @@ function routineErrorNoteEnabled(env: NodeJS.ProcessEnv = process.env): boolean 
 }
 
 function routineErrorNote(tools: string[], conversationId: number): string {
-	const cwd = sessionCwd(conversationId);
+	const cwd = getPartnerAgentPort().sessionCwd(conversationId);
 	let workspace = "";
 	try {
 		workspace = projectsStore().getWorkspace()?.rootPath?.trim() || "";
@@ -263,7 +261,7 @@ async function openPartnerSession(partnerId: string): Promise<ResolvedChat | nul
 	const partner = store.get(partnerId);
 	if (!partner || partner.status !== "active") return null;
 
-	const chat = await openOrCreateChat(partnerCanonicalExternalId(partnerId));
+	const chat = await getPartnerAgentPort().openOrCreateChat(partnerCanonicalExternalId(partnerId));
 	// 主会话链接：一次登记，之后 scopeOf / partnerOfConversation 靠它识别这条会话归谁
 	if (!store.findSessionLink(partnerId, "canonical", "canonical")) {
 		store.linkSession({
@@ -292,12 +290,12 @@ export async function createPartnerSideSession(partnerId: string): Promise<Resol
 
 	const token = randomUUID().slice(0, 8);
 	let externalId = partnerSideExternalId(partnerId, token);
-	let chat = await openOrCreateChat(externalId);
+	let chat = await getPartnerAgentPort().openOrCreateChat(externalId);
 	if (store.findSessionLink(partnerId, "side", externalId)) {
 		// 极小概率撞到已用过的 id：换一个 token 重来一次（INSERT OR IGNORE 兜住并发）
 		const retryToken = randomUUID().slice(0, 8);
 		externalId = partnerSideExternalId(partnerId, retryToken);
-		chat = await openOrCreateChat(externalId);
+		chat = await getPartnerAgentPort().openOrCreateChat(externalId);
 	}
 	store.linkSession({
 		partnerId,
@@ -446,7 +444,7 @@ ${text}${quietEligible ? `\n\n${ROUTINE_QUIET_INSTRUCTION}` : ""}`
 		const runOnce = async (): Promise<void> => {
 			toolCalls = 0;
 			turnUsage = undefined;
-			for await (const event of chatStream({
+			for await (const event of getPartnerAgentPort().chatStream({
 				conversation: chat.conversation,
 				text: body,
 				requestId: randomUUID(),
@@ -527,7 +525,7 @@ ${text}${quietEligible ? `\n\n${ROUTINE_QUIET_INSTRUCTION}` : ""}`
 		if (toolErrors.length > 0 && !verdict.text.trim() && routineErrorNoteEnabled()) {
 			const note = routineErrorNote(toolErrors, chat.internalId);
 			try {
-				await sayInConversation(chat.internalId, note);
+				await getPartnerAgentPort().sayInConversation(chat.internalId, note);
 			} catch (error) {
 				console.warn(
 					`[routine] 兜底消息没写进去: ${error instanceof Error ? error.message : String(error)}`,
@@ -606,7 +604,7 @@ async function ensureFreshPartnerSession(partnerId: string): Promise<ResolvedCha
 	const partner = store.get(partnerId);
 	if (!partner || partner.status !== "active") return null;
 	const externalId = `task-routine-${partnerId.slice(0, 8)}-${Date.now()}`;
-	const chat = await openOrCreateChat(externalId);
+	const chat = await getPartnerAgentPort().openOrCreateChat(externalId);
 	store.linkSession({
 		partnerId,
 		role: "routine",

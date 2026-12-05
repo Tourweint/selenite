@@ -37,6 +37,9 @@ process.env.AGENT_SKILLS_STATE_PATH = join(root, "skills-state.json");
 // 2026-11-16 Worker 人设：同样指到临时文件，不碰真实 .data/worker-persona.md
 process.env.WORKER_PERSONA_PATH = join(root, "worker-persona.md");
 
+const { installRealPartnerAgentPort } = await import("./agent-port.test-support.ts");
+installRealPartnerAgentPort();
+
 const { Hono } = await import("hono");
 const { mountCompanions } = await import("./companion-api.ts");
 const { mountSkills } = await import("@lifediary/skills");
