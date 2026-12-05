@@ -1,0 +1,996 @@
+{
+  "meta": {
+    "createdAt": "2026-12-04T18:16:40.626Z",
+    "fixture": "D:\\Projects\\projects\\lifediary-harness\\ts\\apps\\server\\scripts\\fixtures\\memory-recall-ab-20261205.json",
+    "memoryDb": "D:\\Projects\\projects\\lifediary-harness\\ts\\apps\\server\\.data\\memory.db",
+    "dbReadOnly": true,
+    "systemPrompt": "你是项目记忆检索助手。严格按用户要求输出，不要解释。",
+    "model": {
+      "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "baseUrlSource": "default",
+      "model": "deepseek-v4.1-flash",
+      "temperature": 0,
+      "maxTokens": 64,
+      "enableThinking": false
+    },
+    "recall": {
+      "scopes": "['global', case.scope]",
+      "limit": 5
+    },
+    "auxDiagnostic": "fullRankA/fullRankB = 同一 query 在 limit=200 下的目标排名，仅用于判断 Hit@5 地板效应，不参与主指标",
+    "catalogRule": {
+      "active": "archived_at IS NULL AND superseded_by IS NULL",
+      "kinds": "top 3",
+      "topics": "Intl.Segmenter zh-CN, Han 2-4 chars, stopwords removed, top 4 by doc frequency",
+      "maxBlockChars": 200
+    }
+  },
+  "catalogs": [
+    {
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "projectName": "lifediary",
+      "projectLine": "- 项目：lifediary，120 条记忆，最近更新 2026-11-14，主要类型 fact 62、episode 57、preference 1，常见主题：登录、设置、品牌、设计",
+      "globalLine": "- 全局：43 条记忆，常见主题：偏好、文案、中文、方向",
+      "block": "当前记忆目录：\n- 项目：lifediary，120 条记忆，最近更新 2026-11-14，主要类型 fact 62、episode 57、preference 1，常见主题：登录、设置、品牌、设计\n- 全局：43 条记忆，常见主题：偏好、文案、中文、方向",
+      "project": {
+        "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+        "projectName": "lifediary",
+        "activeCount": 120,
+        "latestDate": "2026-11-14",
+        "kinds": [
+          {
+            "kind": "fact",
+            "count": 62
+          },
+          {
+            "kind": "episode",
+            "count": 57
+          },
+          {
+            "kind": "preference",
+            "count": 1
+          }
+        ],
+        "topics": [
+          "登录",
+          "设置",
+          "品牌",
+          "设计"
+        ]
+      },
+      "global": {
+        "activeCount": 43,
+        "topics": [
+          "偏好",
+          "文案",
+          "中文",
+          "方向"
+        ]
+      }
+    },
+    {
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "projectName": "lifediary-harness",
+      "projectLine": "- 项目：lifediary-harness，117 条记忆，最近更新 2026-11-14，主要类型 fact 104、preference 9、episode 4，常见主题：落地、验收、手机、方案",
+      "globalLine": "- 全局：43 条记忆，常见主题：偏好、文案、中文、方向",
+      "block": "当前记忆目录：\n- 项目：lifediary-harness，117 条记忆，最近更新 2026-11-14，主要类型 fact 104、preference 9、episode 4，常见主题：落地、验收、手机、方案\n- 全局：43 条记忆，常见主题：偏好、文案、中文、方向",
+      "project": {
+        "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+        "projectName": "lifediary-harness",
+        "activeCount": 117,
+        "latestDate": "2026-11-14",
+        "kinds": [
+          {
+            "kind": "fact",
+            "count": 104
+          },
+          {
+            "kind": "preference",
+            "count": 9
+          },
+          {
+            "kind": "episode",
+            "count": 4
+          }
+        ],
+        "topics": [
+          "落地",
+          "验收",
+          "手机",
+          "方案"
+        ]
+      },
+      "global": {
+        "activeCount": 43,
+        "topics": [
+          "偏好",
+          "文案",
+          "中文",
+          "方向"
+        ]
+      }
+    },
+    {
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "projectName": "student-milk-order",
+      "projectLine": "- 项目：student-milk-order，74 条记忆，最近更新 2026-10-25，主要类型 fact 61、preference 11、episode 2，常见主题：配送、模式、约束、套餐",
+      "globalLine": "- 全局：43 条记忆，常见主题：偏好、文案、中文、方向",
+      "block": "当前记忆目录：\n- 项目：student-milk-order，74 条记忆，最近更新 2026-10-25，主要类型 fact 61、preference 11、episode 2，常见主题：配送、模式、约束、套餐\n- 全局：43 条记忆，常见主题：偏好、文案、中文、方向",
+      "project": {
+        "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+        "projectName": "student-milk-order",
+        "activeCount": 74,
+        "latestDate": "2026-10-25",
+        "kinds": [
+          {
+            "kind": "fact",
+            "count": 61
+          },
+          {
+            "kind": "preference",
+            "count": 11
+          },
+          {
+            "kind": "episode",
+            "count": 2
+          }
+        ],
+        "topics": [
+          "配送",
+          "模式",
+          "约束",
+          "套餐"
+        ]
+      },
+      "global": {
+        "activeCount": 43,
+        "topics": [
+          "偏好",
+          "文案",
+          "中文",
+          "方向"
+        ]
+      }
+    },
+    {
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "projectName": "report-video-agent",
+      "projectLine": "- 项目：report-video-agent，7 条记忆，最近更新 2026-07-13，主要类型 fact 7，常见主题：节点、反馈、生成、浏览",
+      "globalLine": "- 全局：43 条记忆，常见主题：偏好、文案、中文、方向",
+      "block": "当前记忆目录：\n- 项目：report-video-agent，7 条记忆，最近更新 2026-07-13，主要类型 fact 7，常见主题：节点、反馈、生成、浏览\n- 全局：43 条记忆，常见主题：偏好、文案、中文、方向",
+      "project": {
+        "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+        "projectName": "report-video-agent",
+        "activeCount": 7,
+        "latestDate": "2026-07-13",
+        "kinds": [
+          {
+            "kind": "fact",
+            "count": 7
+          }
+        ],
+        "topics": [
+          "节点",
+          "反馈",
+          "生成",
+          "浏览"
+        ]
+      },
+      "global": {
+        "activeCount": 43,
+        "topics": [
+          "偏好",
+          "文案",
+          "中文",
+          "方向"
+        ]
+      }
+    }
+  ],
+  "summary": {
+    "caseCount": 20,
+    "hitA": 0,
+    "hitB": 0,
+    "hitRateA": 0,
+    "hitRateB": 0,
+    "mrrA": 0,
+    "mrrB": 0,
+    "winsA": 0,
+    "winsB": 0,
+    "ties": 20,
+    "avgQueryLenA": 29.35,
+    "avgQueryLenB": 22.85,
+    "fallbackCountA": 0,
+    "fallbackCountB": 0,
+    "fallbackCases": [],
+    "auxFullRank": {
+      "avgRankA": 23.35,
+      "avgRankB": 27,
+      "bBetter": 2,
+      "aBetter": 3,
+      "same": 15
+    }
+  },
+  "cases": [
+    {
+      "id": "case-01",
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "projectName": "lifediary",
+      "difficulty": "medium",
+      "question": "我们这个 App 要不要在界面上放个让用户自己选是在闲聊还是写日记的开关？之前定过方向吧？还有写人格提示词的时候，范围该按什么来？",
+      "recordId": "3276e290-67e2-40cc-96e2-7bb2e9d4307c",
+      "queryA": "lifediary 闲聊 写日记 开关 人格提示词 范围 方向",
+      "queryB": "lifediary 闲聊 写日记 开关 人格提示词 范围",
+      "queryLenA": 31,
+      "queryLenB": 28,
+      "hitA": false,
+      "hitB": false,
+      "rrA": 0,
+      "rrB": 0,
+      "rankA": 0,
+      "rankB": 0,
+      "fullRankA": 24,
+      "fullRankB": 24,
+      "fallbackA": false,
+      "fallbackB": false,
+      "rawA": "lifediary 闲聊 写日记 开关 人格提示词 范围 方向",
+      "rawB": "lifediary 闲聊 写日记 开关 人格提示词 范围",
+      "topHitIdsA": [
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "topHitIdsB": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "winner": "tie"
+    },
+    {
+      "id": "case-02",
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "projectName": "lifediary",
+      "difficulty": "easy",
+      "question": "安卓按钮默认那种两头圆的胶囊样子我不想要，想让圆角更连贯，跟设置页那些方框统一，当时是怎么弄的？",
+      "recordId": "9b9ce227-d9bc-4154-9e1c-44eae5b39882",
+      "queryA": "lifediary 安卓按钮 胶囊 圆角 设置页 方框 统一",
+      "queryB": "安卓按钮胶囊圆角改为与设置页方框统一的圆角",
+      "queryLenA": 30,
+      "queryLenB": 21,
+      "hitA": false,
+      "hitB": false,
+      "rrA": 0,
+      "rrB": 0,
+      "rankA": 0,
+      "rankB": 0,
+      "fullRankA": 24,
+      "fullRankB": 24,
+      "fallbackA": false,
+      "fallbackB": false,
+      "rawA": "lifediary 安卓按钮 胶囊 圆角 设置页 方框 统一",
+      "rawB": "安卓按钮胶囊圆角改为与设置页方框统一的圆角",
+      "topHitIdsA": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "topHitIdsB": [
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "winner": "tie"
+    },
+    {
+      "id": "case-03",
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "projectName": "lifediary",
+      "difficulty": "hard",
+      "question": "侧滑菜单收起来时，只有点「新会话」和当前那条会话才用一种特别干脆的回弹，其他关闭方式还是老样子——这个特殊参数为什么、范围卡在哪？",
+      "recordId": "52278cae-9dd0-4355-919b-39554840e6bc",
+      "queryA": "侧滑菜单 收起 新会话 当前会话 回弹 特殊参数 范围",
+      "queryB": "侧滑菜单 收起 回弹 参数 新会话 当前会话 范围",
+      "queryLenA": 27,
+      "queryLenB": 25,
+      "hitA": false,
+      "hitB": false,
+      "rrA": 0,
+      "rrB": 0,
+      "rankA": 0,
+      "rankB": 0,
+      "fullRankA": 26,
+      "fullRankB": 26,
+      "fallbackA": false,
+      "fallbackB": false,
+      "rawA": "侧滑菜单 收起 新会话 当前会话 回弹 特殊参数 范围",
+      "rawB": "侧滑菜单 收起 回弹 参数 新会话 当前会话 范围",
+      "topHitIdsA": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "topHitIdsB": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "winner": "tie"
+    },
+    {
+      "id": "case-04",
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "projectName": "lifediary",
+      "difficulty": "easy",
+      "question": "登录那一屏顶上那条横幅，我想让背景透出来、里面的东西别往下缩，右边看密码的小眼睛照什么画的？月亮图形有什么讲究？",
+      "recordId": "38f56bb3-757a-4993-94e1-16aa0ebd8382",
+      "queryA": "登录横幅 背景透明 内容不缩 密码可见性图标 月亮图形",
+      "queryB": "登录横幅 背景透明 内容不缩放 密码可见性图标 月亮图形 设计规范",
+      "queryLenA": 27,
+      "queryLenB": 33,
+      "hitA": false,
+      "hitB": false,
+      "rrA": 0,
+      "rrB": 0,
+      "rankA": 0,
+      "rankB": 0,
+      "fullRankA": 24,
+      "fullRankB": 24,
+      "fallbackA": false,
+      "fallbackB": false,
+      "rawA": "登录横幅 背景透明 内容不缩 密码可见性图标 月亮图形",
+      "rawB": "登录横幅 背景透明 内容不缩放 密码可见性图标 月亮图形 设计规范",
+      "topHitIdsA": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "topHitIdsB": [
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "winner": "tie"
+    },
+    {
+      "id": "case-05",
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "projectName": "lifediary",
+      "difficulty": "hard",
+      "question": "手机锁用的那串四位数，服务器上存的是明文吗，能不能被逆推出来？连续输错很多次会触发什么？",
+      "recordId": "dfbc56a6-ebe3-4fe6-a7dd-3d9ed751c2fb",
+      "queryA": "lifediary 手机锁 四位数 存储 明文 逆推 连续输错 触发",
+      "queryB": "手机锁 四位数 存储 明文 逆推 连续输错 触发",
+      "queryLenA": 34,
+      "queryLenB": 24,
+      "hitA": false,
+      "hitB": false,
+      "rrA": 0,
+      "rrB": 0,
+      "rankA": 0,
+      "rankB": 0,
+      "fullRankA": 24,
+      "fullRankB": 24,
+      "fallbackA": false,
+      "fallbackB": false,
+      "rawA": "lifediary 手机锁 四位数 存储 明文 逆推 连续输错 触发",
+      "rawB": "手机锁 四位数 存储 明文 逆推 连续输错 触发",
+      "topHitIdsA": [
+        "4ef32558-0073-4551-a670-6ec0cf0ca483",
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc"
+      ],
+      "topHitIdsB": [
+        "4ef32558-0073-4551-a670-6ec0cf0ca483",
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc"
+      ],
+      "winner": "tie"
+    },
+    {
+      "id": "case-06",
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "projectName": "lifediary-harness",
+      "difficulty": "medium",
+      "question": "以后跟我交代结果，别拿一堆术语和表格砸过来，用平常话讲清楚它在哪、我怎么上手；需要我做决定的地方直接给两个选项——这是我之前提过的吧？",
+      "recordId": "4c02b635-f264-44d4-b630-78295fe32a02",
+      "queryA": "用户偏好 交代结果 平常话 位置 上手 决策 两个选项",
+      "queryB": "用户偏好 交代结果 通俗表达 两个选项",
+      "queryLenA": 27,
+      "queryLenB": 19,
+      "hitA": false,
+      "hitB": false,
+      "rrA": 0,
+      "rrB": 0,
+      "rankA": 0,
+      "rankB": 0,
+      "fullRankA": 22,
+      "fullRankB": 24,
+      "fallbackA": false,
+      "fallbackB": false,
+      "rawA": "用户偏好 交代结果 平常话 位置 上手 决策 两个选项",
+      "rawB": "用户偏好 交代结果 通俗表达 两个选项",
+      "topHitIdsA": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "791fff5e-1a73-47cf-8213-316d39c8df65",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc"
+      ],
+      "topHitIdsB": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "winner": "tie"
+    },
+    {
+      "id": "case-07",
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "projectName": "lifediary-harness",
+      "difficulty": "easy",
+      "question": "我不喜欢软件在后台悄悄替我干活。以后设计自动动作，先想想我能不能发现、心里有没有数，对吧？",
+      "recordId": "a8765101-68ea-407c-8b97-94f67ec92b23",
+      "queryA": "自动动作 可发现性 用户知情 设计原则",
+      "queryB": "自动动作 可发现性 用户知情 偏好",
+      "queryLenA": 19,
+      "queryLenB": 17,
+      "hitA": false,
+      "hitB": false,
+      "rrA": 0,
+      "rrB": 0,
+      "rankA": 0,
+      "rankB": 0,
+      "fullRankA": 21,
+      "fullRankB": 21,
+      "fallbackA": false,
+      "fallbackB": false,
+      "rawA": "自动动作 可发现性 用户知情 设计原则",
+      "rawB": "自动动作 可发现性 用户知情 偏好",
+      "topHitIdsA": [
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "99c82767-73d4-433a-9e73-cc9efcf252cf",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc"
+      ],
+      "topHitIdsB": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "99c82767-73d4-433a-9e73-cc9efcf252cf",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc"
+      ],
+      "winner": "tie"
+    },
+    {
+      "id": "case-08",
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "projectName": "lifediary-harness",
+      "difficulty": "hard",
+      "question": "一个工作区挂了好几个不同盘的项目，路径还能随时改、或者先摘掉再挂回来，这种情况下助手到底能碰哪些目录？开了最高权限是不是就哪儿都能碰？",
+      "recordId": "ab1ac425-8a9f-4551-9d7d-b21b01a33894",
+      "queryA": "工作区 多盘 项目 路径变更 摘除 重新挂载 助手 可访问目录 最高权限 范围",
+      "queryB": "工作区多盘项目路径变更摘挂后助手可访问目录范围与最高权限边界",
+      "queryLenA": 39,
+      "queryLenB": 30,
+      "hitA": false,
+      "hitB": false,
+      "rrA": 0,
+      "rrB": 0,
+      "rankA": 0,
+      "rankB": 0,
+      "fullRankA": 16,
+      "fullRankB": 16,
+      "fallbackA": false,
+      "fallbackB": false,
+      "rawA": "工作区 多盘 项目 路径变更 摘除 重新挂载 助手 可访问目录 最高权限 范围",
+      "rawB": "工作区多盘项目路径变更摘挂后助手可访问目录范围与最高权限边界",
+      "topHitIdsA": [
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "topHitIdsB": [
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "winner": "tie"
+    },
+    {
+      "id": "case-09",
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "projectName": "lifediary-harness",
+      "difficulty": "medium",
+      "question": "手机开着流量、无线关掉，直接开浏览器访问我们那个公网地址，是能通的吧？还是必须内网穿透或者跟电脑连同一个网？",
+      "recordId": "3831b6bd-9af6-4816-b75e-e71ae1e42e0f",
+      "queryA": "lifediary-harness 公网访问 内网穿透 手机流量 无线关闭",
+      "queryB": "公网地址 手机 流量 无线关闭 访问 内网穿透 同一网络",
+      "queryLenA": 37,
+      "queryLenB": 28,
+      "hitA": false,
+      "hitB": false,
+      "rrA": 0,
+      "rrB": 0,
+      "rankA": 0,
+      "rankB": 0,
+      "fullRankA": 15,
+      "fullRankB": 15,
+      "fallbackA": false,
+      "fallbackB": false,
+      "rawA": "lifediary-harness 公网访问 内网穿透 手机流量 无线关闭",
+      "rawB": "公网地址 手机 流量 无线关闭 访问 内网穿透 同一网络",
+      "topHitIdsA": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "topHitIdsB": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "winner": "tie"
+    },
+    {
+      "id": "case-10",
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "projectName": "lifediary-harness",
+      "difficulty": "medium",
+      "question": "技能文件里除了开头那段的说明，其他附加信息到底读不读？模型平时看到的是整篇内容，还是只有名字加一句概述？",
+      "recordId": "1f9e4494-ea58-48fd-a677-df6911be6d07",
+      "queryA": "技能文件 附加信息 读取 模型可见内容 名称 概述",
+      "queryB": "技能文件 附加信息 读取 模型可见内容 名字 概述",
+      "queryLenA": 25,
+      "queryLenB": 25,
+      "hitA": false,
+      "hitB": false,
+      "rrA": 0,
+      "rrB": 0,
+      "rankA": 0,
+      "rankB": 0,
+      "fullRankA": 22,
+      "fullRankB": 22,
+      "fallbackA": false,
+      "fallbackB": false,
+      "rawA": "技能文件 附加信息 读取 模型可见内容 名称 概述",
+      "rawB": "技能文件 附加信息 读取 模型可见内容 名字 概述",
+      "topHitIdsA": [
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "99c82767-73d4-433a-9e73-cc9efcf252cf",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc"
+      ],
+      "topHitIdsB": [
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "99c82767-73d4-433a-9e73-cc9efcf252cf",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc"
+      ],
+      "winner": "tie"
+    },
+    {
+      "id": "case-11",
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "projectName": "student-milk-order",
+      "difficulty": "easy",
+      "question": "这个小程序的页面，我说过别放太多解释性的字吧？卡片能一行就一行，颜色条、渐变也别加，答辩时看着要干净。",
+      "recordId": "2bcb04f5-c856-48ec-8d3e-481041ee169d",
+      "queryA": "页面设计 解释性文字 卡片一行 颜色条 渐变 简洁",
+      "queryB": "页面 解释性文字 卡片一行 颜色条 渐变 简洁",
+      "queryLenA": 25,
+      "queryLenB": 23,
+      "hitA": false,
+      "hitB": false,
+      "rrA": 0,
+      "rrB": 0,
+      "rankA": 0,
+      "rankB": 0,
+      "fullRankA": 24,
+      "fullRankB": 24,
+      "fallbackA": false,
+      "fallbackB": false,
+      "rawA": "页面设计 解释性文字 卡片一行 颜色条 渐变 简洁",
+      "rawB": "页面 解释性文字 卡片一行 颜色条 渐变 简洁",
+      "topHitIdsA": [
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "topHitIdsB": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "winner": "tie"
+    },
+    {
+      "id": "case-12",
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "projectName": "student-milk-order",
+      "difficulty": "medium",
+      "question": "我提设计意见时爱按必改、建议、可选三档列清单，你收到这种清单一般怎么处理，会一条条回吗？",
+      "recordId": "b49597bc-f542-4903-a716-f5f72bae32c8",
+      "queryA": "设计意见 必改 建议 可选 处理方式",
+      "queryB": "设计意见 必改 建议 可选 清单 处理方式",
+      "queryLenA": 18,
+      "queryLenB": 21,
+      "hitA": false,
+      "hitB": false,
+      "rrA": 0,
+      "rrB": 0,
+      "rankA": 0,
+      "rankB": 0,
+      "fullRankA": 24,
+      "fullRankB": 24,
+      "fallbackA": false,
+      "fallbackB": false,
+      "rawA": "设计意见 必改 建议 可选 处理方式",
+      "rawB": "设计意见 必改 建议 可选 清单 处理方式",
+      "topHitIdsA": [
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "99c82767-73d4-433a-9e73-cc9efcf252cf",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc"
+      ],
+      "topHitIdsB": [
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "79e3e7bc-23be-4ac4-897d-e684c297742c",
+        "99c82767-73d4-433a-9e73-cc9efcf252cf",
+        "842a442f-2753-4132-87f1-d8bd98be4728"
+      ],
+      "winner": "tie"
+    },
+    {
+      "id": "case-13",
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "projectName": "student-milk-order",
+      "difficulty": "hard",
+      "question": "按学生汇总数据的时候，有些单子根本没写学生是谁，这种数据怎么会合法存在？代码里分组会不会直接崩？",
+      "recordId": "dc0a75c6-8ff0-4ced-9612-971183a87d75",
+      "queryA": "student-milk-order 学生为空 分组 异常处理",
+      "queryB": "学生 空值 分组 汇总 订单",
+      "queryLenA": 31,
+      "queryLenB": 14,
+      "hitA": false,
+      "hitB": false,
+      "rrA": 0,
+      "rrB": 0,
+      "rankA": 0,
+      "rankB": 0,
+      "fullRankA": 25,
+      "fullRankB": 24,
+      "fallbackA": false,
+      "fallbackB": false,
+      "rawA": "student-milk-order 学生为空 分组 异常处理",
+      "rawB": "学生 空值 分组 汇总 订单",
+      "topHitIdsA": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "topHitIdsB": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "winner": "tie"
+    },
+    {
+      "id": "case-14",
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "projectName": "student-milk-order",
+      "difficulty": "hard",
+      "question": "补发或者退钱的时候，系统靠哪条记录找到原来那一盒？如果任务中途被挪到别的日子，得一起改什么，不然会出什么问题？",
+      "recordId": "e60c8598-3725-45bd-99a8-e9cb41da05d3",
+      "queryA": "补发退款 原订单记录 关联 改期 同步修改",
+      "queryB": "补发 退钱 原订单记录 关联 任务 改期 同步修改",
+      "queryLenA": 21,
+      "queryLenB": 25,
+      "hitA": false,
+      "hitB": false,
+      "rrA": 0,
+      "rrB": 0,
+      "rankA": 0,
+      "rankB": 0,
+      "fullRankA": 27,
+      "fullRankB": 82,
+      "fallbackA": false,
+      "fallbackB": false,
+      "rawA": "补发退款 原订单记录 关联 改期 同步修改",
+      "rawB": "补发 退钱 原订单记录 关联 任务 改期 同步修改",
+      "topHitIdsA": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "topHitIdsB": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "99c82767-73d4-433a-9e73-cc9efcf252cf",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc"
+      ],
+      "winner": "tie"
+    },
+    {
+      "id": "case-15",
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "projectName": "student-milk-order",
+      "difficulty": "easy",
+      "question": "家长和班主任都能进小程序吧？班主任要先绑孩子吗？管理员和配送站的人呢，他们从哪儿登？",
+      "recordId": "d9326a13-f198-4c0e-855d-5bef28f01118",
+      "queryA": "student-milk-order 家长 班主任 管理员 配送站 登录入口 绑定孩子",
+      "queryB": "小程序 家长 班主任 登录 绑定孩子 管理员 配送站 入口",
+      "queryLenA": 43,
+      "queryLenB": 29,
+      "hitA": false,
+      "hitB": false,
+      "rrA": 0,
+      "rrB": 0,
+      "rankA": 0,
+      "rankB": 0,
+      "fullRankA": 25,
+      "fullRankB": 25,
+      "fallbackA": false,
+      "fallbackB": false,
+      "rawA": "student-milk-order 家长 班主任 管理员 配送站 登录入口 绑定孩子",
+      "rawB": "小程序 家长 班主任 登录 绑定孩子 管理员 配送站 入口",
+      "topHitIdsA": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "topHitIdsB": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "c41506ab-098d-4aa0-a1c2-a840e72d55d8",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc"
+      ],
+      "winner": "tie"
+    },
+    {
+      "id": "case-16",
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "projectName": "report-video-agent",
+      "difficulty": "easy",
+      "question": "做视频不能一步到位直接出片吧？中间那个分镜得先给我看、我确认完才往下走？旁白和字幕用什么语言，画幅怎么定？",
+      "recordId": "f648cf9d-bd9c-496e-8d07-b715d929dee3",
+      "queryA": "report-video-agent 分镜确认 旁白字幕语言 画幅",
+      "queryB": "分镜确认 旁白字幕语言 画幅",
+      "queryLenA": 33,
+      "queryLenB": 14,
+      "hitA": false,
+      "hitB": false,
+      "rrA": 0,
+      "rrB": 0,
+      "rankA": 0,
+      "rankB": 0,
+      "fullRankA": 25,
+      "fullRankB": 24,
+      "fallbackA": false,
+      "fallbackB": false,
+      "rawA": "report-video-agent 分镜确认 旁白字幕语言 画幅",
+      "rawB": "分镜确认 旁白字幕语言 画幅",
+      "topHitIdsA": [
+        "791fff5e-1a73-47cf-8213-316d39c8df65",
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc"
+      ],
+      "topHitIdsB": [
+        "791fff5e-1a73-47cf-8213-316d39c8df65",
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc"
+      ],
+      "winner": "tie"
+    },
+    {
+      "id": "case-17",
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "projectName": "report-video-agent",
+      "difficulty": "hard",
+      "question": "模型吐出来的东西怎么保证不跑偏？是先查字段格式，再看类型够不够杂、有没有重复？没过的话会怎么处理？",
+      "recordId": "dc505c01-99cb-4a50-a551-941773274ab8",
+      "queryA": "report-video-agent 模型输出校验 字段格式 类型多样性 重复检测 失败处理",
+      "queryB": "模型输出校验 字段格式 类型多样性 重复检测 失败处理",
+      "queryLenA": 46,
+      "queryLenB": 27,
+      "hitA": false,
+      "hitB": false,
+      "rrA": 0,
+      "rrB": 0,
+      "rankA": 0,
+      "rankB": 0,
+      "fullRankA": 24,
+      "fullRankB": 24,
+      "fallbackA": false,
+      "fallbackB": false,
+      "rawA": "report-video-agent 模型输出校验 字段格式 类型多样性 重复检测 失败处理",
+      "rawB": "模型输出校验 字段格式 类型多样性 重复检测 失败处理",
+      "topHitIdsA": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "topHitIdsB": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "winner": "tie"
+    },
+    {
+      "id": "case-18",
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "projectName": "report-video-agent",
+      "difficulty": "medium",
+      "question": "那个取大模型配置的函数，不传参数时默认走哪家？我记得不能在代码里把某一家写死，不然某些流程会悄悄用错服务商——这事定过吗？",
+      "recordId": "b29aff62-247e-4826-98dd-64360198adef",
+      "queryA": "取大模型配置 默认服务商 不写死 决策",
+      "queryB": "取大模型配置函数 默认服务商 不写死",
+      "queryLenA": 19,
+      "queryLenB": 18,
+      "hitA": false,
+      "hitB": false,
+      "rrA": 0,
+      "rrB": 0,
+      "rankA": 0,
+      "rankB": 0,
+      "fullRankA": 27,
+      "fullRankB": 27,
+      "fallbackA": false,
+      "fallbackB": false,
+      "rawA": "取大模型配置 默认服务商 不写死 决策",
+      "rawB": "取大模型配置函数 默认服务商 不写死",
+      "topHitIdsA": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "99c82767-73d4-433a-9e73-cc9efcf252cf",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc"
+      ],
+      "topHitIdsB": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "99c82767-73d4-433a-9e73-cc9efcf252cf",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc"
+      ],
+      "winner": "tie"
+    },
+    {
+      "id": "case-19",
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "projectName": "report-video-agent",
+      "difficulty": "medium",
+      "question": "网页预览那块，整页宽度按什么设？导出缩放时用哪种缩放方式居中才不歪？还有叠层怎么放才能盖对地方？",
+      "recordId": "47d0a180-02b1-4ba4-a187-3fdd42c1c6c4",
+      "queryA": "网页预览 整页宽度 导出缩放 居中 叠层 放置",
+      "queryB": "网页预览 整页宽度 导出缩放 居中 叠层 放置",
+      "queryLenA": 23,
+      "queryLenB": 23,
+      "hitA": false,
+      "hitB": false,
+      "rrA": 0,
+      "rrB": 0,
+      "rankA": 0,
+      "rankB": 0,
+      "fullRankA": 24,
+      "fullRankB": 24,
+      "fallbackA": false,
+      "fallbackB": false,
+      "rawA": "网页预览 整页宽度 导出缩放 居中 叠层 放置",
+      "rawB": "网页预览 整页宽度 导出缩放 居中 叠层 放置",
+      "topHitIdsA": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "topHitIdsB": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "winner": "tie"
+    },
+    {
+      "id": "case-20",
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "projectName": "report-video-agent",
+      "difficulty": "medium",
+      "question": "生成画面排版时，是不是有一批现成模板可以给模型参考？大概多少种版式？",
+      "recordId": "f83942c3-d620-4e1f-a9f6-251c48f09433",
+      "queryA": "report-video-agent 画面排版 模板 版式 数量",
+      "queryB": "画面排版 模板 版式 数量",
+      "queryLenA": 32,
+      "queryLenB": 13,
+      "hitA": false,
+      "hitB": false,
+      "rrA": 0,
+      "rrB": 0,
+      "rankA": 0,
+      "rankB": 0,
+      "fullRankA": 24,
+      "fullRankB": 42,
+      "fallbackA": false,
+      "fallbackB": false,
+      "rawA": "report-video-agent 画面排版 模板 版式 数量",
+      "rawB": "画面排版 模板 版式 数量",
+      "topHitIdsA": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "topHitIdsB": [
+        "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+        "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+        "842a442f-2753-4132-87f1-d8bd98be4728",
+        "63e81137-adf0-4523-94cd-675f6fff3dbc",
+        "791fff5e-1a73-47cf-8213-316d39c8df65"
+      ],
+      "winner": "tie"
+    }
+  ]
+}

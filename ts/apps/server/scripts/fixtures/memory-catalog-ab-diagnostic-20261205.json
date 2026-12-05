@@ -1,0 +1,2678 @@
+{
+  "meta": {
+    "createdAt": "2026-12-04T18:25:22.454Z",
+    "fixture": "D:\\Projects\\projects\\lifediary-harness\\ts\\apps\\server\\scripts\\fixtures\\memory-recall-ab-20261205.json",
+    "memoryDb": "D:\\Projects\\projects\\lifediary-harness\\ts\\apps\\server\\.data\\memory.db",
+    "dbReadOnly": true,
+    "query": "目标记忆完整正文",
+    "recall": {
+      "scopes": "['global', case.scope]",
+      "rankLimit": 200
+    },
+    "currentWeights": {
+      "importance": 0.45,
+      "recency": 0.3,
+      "keyword": 0.2,
+      "timesRecalled": 0.05
+    },
+    "counterfactualWeights": {
+      "importance": 0.3,
+      "recency": 0.15,
+      "keyword": 0.5,
+      "timesRecalled": 0.05
+    },
+    "note": "诊断模式不调用模型；每次召回使用从原库复制的临时快照"
+  },
+  "summary": {
+    "caseCount": 20,
+    "candidatePaths": {
+      "fts": 20,
+      "recency": 20,
+      "both": 20,
+      "neither": 0
+    },
+    "rank": {
+      "min": 15,
+      "median": 24,
+      "max": 25,
+      "zeroCount": 0
+    },
+    "top5ScopeCounts": {
+      "targetProject": 0,
+      "global": 100,
+      "session": 0,
+      "other": 0
+    },
+    "avgContributions": {
+      "top5": {
+        "importance": 0.46440000000000015,
+        "recency": 0.268623603220918,
+        "keyword": 0.024485897221058504,
+        "timesRecalled": 0.05159999999999994
+      },
+      "target": {
+        "importance": 0.2310353133473922,
+        "recency": 0.07315883596947542,
+        "keyword": 0.20000000000000004,
+        "timesRecalled": 0.003
+      }
+    },
+    "counterfactual": {
+      "weights": {
+        "importance": 0.3,
+        "recency": 0.15,
+        "keyword": 0.5,
+        "timesRecalled": 0.05
+      },
+      "hitAt5": 19,
+      "hitRate": 0.95,
+      "rank": {
+        "min": 1,
+        "median": 1,
+        "max": 6
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "case-01",
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "difficulty": "medium",
+      "recordId": "3276e290-67e2-40cc-96e2-7bb2e9d4307c",
+      "queryChars": 169,
+      "candidatePaths": {
+        "fts": true,
+        "recency": true,
+        "both": true
+      },
+      "candidateCount": 163,
+      "rank": 24,
+      "score": 0.5157220075479251,
+      "components": {
+        "importance": 0.5,
+        "recency": 0.3024066918264169,
+        "keyword": 1,
+        "timesRecalled": 0,
+        "kindBoost": 1
+      },
+      "contributions": {
+        "importance": 0.225,
+        "recency": 0.09072200754792506,
+        "keyword": 0.2,
+        "timesRecalled": 0
+      },
+      "top5": [
+        {
+          "id": "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8763874900176031,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715663272148241,
+            "keyword": 0.25,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.282387490017603,
+            "keyword": 0.054000000000000006,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8494147787424607,
+          "components": {
+            "importance": 1,
+            "recency": 0.871650551674261,
+            "keyword": 0.125,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.28241477874246057,
+            "keyword": 0.027000000000000003,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "842a442f-2753-4132-87f1-d8bd98be4728",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.8114951655022784,
+          "components": {
+            "importance": 1,
+            "recency": 0.871650551674261,
+            "keyword": 0.25,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614951655022783,
+            "keyword": 0.05,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "63e81137-adf0-4523-94cd-675f6fff3dbc",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.8114698981644473,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715663272148241,
+            "keyword": 0.25,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614698981644472,
+            "keyword": 0.05,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "791fff5e-1a73-47cf-8213-316d39c8df65",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.8114698981644473,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715663272148241,
+            "keyword": 0.25,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614698981644472,
+            "keyword": 0.05,
+            "timesRecalled": 0.05
+          }
+        }
+      ],
+      "counterfactual": {
+        "rank": 2,
+        "hitAt5": true,
+        "score": 0.6953610037739626
+      }
+    },
+    {
+      "id": "case-02",
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "difficulty": "easy",
+      "recordId": "9b9ce227-d9bc-4154-9e1c-44eae5b39882",
+      "queryChars": 79,
+      "candidatePaths": {
+        "fts": true,
+        "recency": true,
+        "both": true
+      },
+      "candidateCount": 163,
+      "rank": 24,
+      "score": 0.49356839526679236,
+      "components": {
+        "importance": 0.5,
+        "recency": 0.22856131755597447,
+        "keyword": 1,
+        "timesRecalled": 0,
+        "kindBoost": 1
+      },
+      "contributions": {
+        "importance": 0.225,
+        "recency": 0.06856839526679234,
+        "keyword": 0.2,
+        "timesRecalled": 0
+      },
+      "top5": [
+        {
+          "id": "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8494147526331631,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716504710900089,
+            "keyword": 0.125,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2824147526331629,
+            "keyword": 0.027000000000000003,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8223874639108283,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715662466383587,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.28238746391082825,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "4ef32558-0073-4551-a670-6ec0cf0ca483",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.811396639846112,
+          "components": {
+            "importance": 1,
+            "recency": 0.8713221328203731,
+            "keyword": 0.25,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2613966398461119,
+            "keyword": 0.05,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "842a442f-2753-4132-87f1-d8bd98be4728",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614951413270028,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716504710900089,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614951413270027,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "63e81137-adf0-4523-94cd-675f6fff3dbc",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614698739915077,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715662466383587,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614698739915076,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        }
+      ],
+      "counterfactual": {
+        "rank": 1,
+        "hitAt5": true,
+        "score": 0.6842841976333962
+      }
+    },
+    {
+      "id": "case-03",
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "difficulty": "hard",
+      "recordId": "52278cae-9dd0-4355-919b-39554840e6bc",
+      "queryChars": 161,
+      "candidatePaths": {
+        "fts": true,
+        "recency": true,
+        "both": true
+      },
+      "candidateCount": 163,
+      "rank": 24,
+      "score": 0.4935371452449848,
+      "components": {
+        "importance": 0.5,
+        "recency": 0.22845715081661602,
+        "keyword": 1,
+        "timesRecalled": 0,
+        "kindBoost": 1
+      },
+      "contributions": {
+        "importance": 0.225,
+        "recency": 0.0685371452449848,
+        "keyword": 0.2,
+        "timesRecalled": 0
+      },
+      "top5": [
+        {
+          "id": "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8493874365095053,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715661620663739,
+            "keyword": 0.125,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.28238743650950515,
+            "keyword": 0.027000000000000003,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.822414725229192,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716503865098516,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.282414725229192,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "842a442f-2753-4132-87f1-d8bd98be4728",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614951159529555,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716503865098516,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614951159529555,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "63e81137-adf0-4523-94cd-675f6fff3dbc",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614698486199123,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715661620663739,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614698486199122,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "791fff5e-1a73-47cf-8213-316d39c8df65",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614698486199123,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715661620663739,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614698486199122,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        }
+      ],
+      "counterfactual": {
+        "rank": 1,
+        "hitAt5": true,
+        "score": 0.6842685726224924
+      }
+    },
+    {
+      "id": "case-04",
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "difficulty": "easy",
+      "recordId": "38f56bb3-757a-4993-94e1-16aa0ebd8382",
+      "queryChars": 118,
+      "candidatePaths": {
+        "fts": true,
+        "recency": true,
+        "both": true
+      },
+      "candidateCount": 163,
+      "rank": 24,
+      "score": 0.4926336787783163,
+      "components": {
+        "importance": 0.5,
+        "recency": 0.22544559592772107,
+        "keyword": 1,
+        "timesRecalled": 0,
+        "kindBoost": 1
+      },
+      "contributions": {
+        "importance": 0.225,
+        "recency": 0.06763367877831632,
+        "keyword": 0.2,
+        "timesRecalled": 0
+      },
+      "top5": [
+        {
+          "id": "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8493874104027355,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715660814899239,
+            "keyword": 0.125,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.28238741040273535,
+            "keyword": 0.027000000000000003,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8224146991198993,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716503059256149,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2824146991198992,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "842a442f-2753-4132-87f1-d8bd98be4728",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7864950917776845,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716503059256149,
+            "keyword": 0.125,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26149509177768443,
+            "keyword": 0.025,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "791fff5e-1a73-47cf-8213-316d39c8df65",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7864698244469772,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715660814899239,
+            "keyword": 0.125,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26146982444697714,
+            "keyword": 0.025,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "63e81137-adf0-4523-94cd-675f6fff3dbc",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614698244469772,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715660814899239,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26146982444697714,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        }
+      ],
+      "counterfactual": {
+        "rank": 1,
+        "hitAt5": true,
+        "score": 0.6838168393891582
+      }
+    },
+    {
+      "id": "case-05",
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "difficulty": "hard",
+      "recordId": "dfbc56a6-ebe3-4fe6-a7dd-3d9ed751c2fb",
+      "queryChars": 85,
+      "candidatePaths": {
+        "fts": true,
+        "recency": true,
+        "both": true
+      },
+      "candidateCount": 163,
+      "rank": 24,
+      "score": 0.4920697599054178,
+      "components": {
+        "importance": 0.5,
+        "recency": 0.2235658663513926,
+        "keyword": 1,
+        "timesRecalled": 0,
+        "kindBoost": 1
+      },
+      "contributions": {
+        "importance": 0.225,
+        "recency": 0.06706975990541778,
+        "keyword": 0.2,
+        "timesRecalled": 0
+      },
+      "top5": [
+        {
+          "id": "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8224146745210638,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716502300032829,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.28241467452106367,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8223873858062768,
+          "components": {
+            "importance": 1,
+            "recency": 0.871566005574928,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2823873858062767,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "842a442f-2753-4132-87f1-d8bd98be4728",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.761495069000985,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716502300032829,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26149506900098485,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "63e81137-adf0-4523-94cd-675f6fff3dbc",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614698016724785,
+          "components": {
+            "importance": 1,
+            "recency": 0.871566005574928,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614698016724784,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "791fff5e-1a73-47cf-8213-316d39c8df65",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614698016724785,
+          "components": {
+            "importance": 1,
+            "recency": 0.871566005574928,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614698016724784,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        }
+      ],
+      "counterfactual": {
+        "rank": 1,
+        "hitAt5": true,
+        "score": 0.6835348799527089
+      }
+    },
+    {
+      "id": "case-06",
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "difficulty": "medium",
+      "recordId": "4c02b635-f264-44d4-b630-78295fe32a02",
+      "queryChars": 133,
+      "candidatePaths": {
+        "fts": true,
+        "recency": true,
+        "both": true
+      },
+      "candidateCount": 160,
+      "rank": 17,
+      "score": 0.6208211161613845,
+      "components": {
+        "importance": 0.5712085097031578,
+        "recency": 0.49592428931654464,
+        "keyword": 1,
+        "timesRecalled": 0.3,
+        "kindBoost": 1
+      },
+      "contributions": {
+        "importance": 0.25704382936642106,
+        "recency": 0.14877728679496338,
+        "keyword": 0.2,
+        "timesRecalled": 0.015
+      },
+      "top5": [
+        {
+          "id": "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8764146499222304,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716501540809577,
+            "keyword": 0.25,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2824146499222303,
+            "keyword": 0.054000000000000006,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8763873612098203,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715659296599388,
+            "keyword": 0.25,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.28238736120982016,
+            "keyword": 0.054000000000000006,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "842a442f-2753-4132-87f1-d8bd98be4728",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.8364950462242873,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716501540809577,
+            "keyword": 0.375,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614950462242873,
+            "keyword": 0.07500000000000001,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "791fff5e-1a73-47cf-8213-316d39c8df65",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.8364697788979816,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715659296599388,
+            "keyword": 0.375,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614697788979816,
+            "keyword": 0.07500000000000001,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "63e81137-adf0-4523-94cd-675f6fff3dbc",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.8114697788979817,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715659296599388,
+            "keyword": 0.25,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614697788979816,
+            "keyword": 0.05,
+            "timesRecalled": 0.05
+          }
+        }
+      ],
+      "counterfactual": {
+        "rank": 2,
+        "hitAt5": true,
+        "score": 0.760751196308429
+      }
+    },
+    {
+      "id": "case-07",
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "difficulty": "easy",
+      "recordId": "a8765101-68ea-407c-8b97-94f67ec92b23",
+      "queryChars": 114,
+      "candidatePaths": {
+        "fts": true,
+        "recency": true,
+        "both": true
+      },
+      "candidateCount": 160,
+      "rank": 21,
+      "score": 0.569228810712951,
+      "components": {
+        "importance": 0.5,
+        "recency": 0.48076270237650315,
+        "keyword": 1,
+        "timesRecalled": 0,
+        "kindBoost": 1
+      },
+      "contributions": {
+        "importance": 0.225,
+        "recency": 0.14422881071295093,
+        "keyword": 0.2,
+        "timesRecalled": 0
+      },
+      "top5": [
+        {
+          "id": "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.9573873352109366,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715658494164705,
+            "keyword": 0.625,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2823873352109365,
+            "keyword": 0.135,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.9304146239208342,
+          "components": {
+            "importance": 1,
+            "recency": 0.871650073829735,
+            "keyword": 0.5,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.28241462392083416,
+            "keyword": 0.10800000000000001,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "63e81137-adf0-4523-94cd-675f6fff3dbc",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.8614697548249411,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715658494164705,
+            "keyword": 0.5,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26146975482494117,
+            "keyword": 0.1,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "99c82767-73d4-433a-9e73-cc9efcf252cf",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.8457310363397806,
+          "components": {
+            "importance": 1,
+            "recency": 0.735770121132602,
+            "keyword": 0.625,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.22073103633978058,
+            "keyword": 0.125,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "842a442f-2753-4132-87f1-d8bd98be4728",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.8364950221489205,
+          "components": {
+            "importance": 1,
+            "recency": 0.871650073829735,
+            "keyword": 0.375,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614950221489205,
+            "keyword": 0.07500000000000001,
+            "timesRecalled": 0.05
+          }
+        }
+      ],
+      "counterfactual": {
+        "rank": 6,
+        "hitAt5": false,
+        "score": 0.7221144053564754
+      }
+    },
+    {
+      "id": "case-08",
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "difficulty": "hard",
+      "recordId": "ab1ac425-8a9f-4551-9d7d-b21b01a33894",
+      "queryChars": 92,
+      "candidatePaths": {
+        "fts": true,
+        "recency": true,
+        "both": true
+      },
+      "candidateCount": 160,
+      "rank": 16,
+      "score": 0.614742785725933,
+      "components": {
+        "importance": 0.567402296838637,
+        "recency": 0.48137250716182134,
+        "keyword": 1,
+        "timesRecalled": 0.3,
+        "kindBoost": 1
+      },
+      "contributions": {
+        "importance": 0.2553310335773866,
+        "recency": 0.1444117521485464,
+        "keyword": 0.2,
+        "timesRecalled": 0.015
+      },
+      "top5": [
+        {
+          "id": "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8493873106144845,
+          "components": {
+            "importance": 1,
+            "recency": 0.871565773501495,
+            "keyword": 0.125,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2823873106144844,
+            "keyword": 0.027000000000000003,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8224145993220053,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716499979074233,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.28241459932200513,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "842a442f-2753-4132-87f1-d8bd98be4728",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7864949993722271,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716499979074233,
+            "keyword": 0.125,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.261494999372227,
+            "keyword": 0.025,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "63e81137-adf0-4523-94cd-675f6fff3dbc",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7864697320504486,
+          "components": {
+            "importance": 1,
+            "recency": 0.871565773501495,
+            "keyword": 0.125,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614697320504485,
+            "keyword": 0.025,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "791fff5e-1a73-47cf-8213-316d39c8df65",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7864697320504486,
+          "components": {
+            "importance": 1,
+            "recency": 0.871565773501495,
+            "keyword": 0.125,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614697320504485,
+            "keyword": 0.025,
+            "timesRecalled": 0.05
+          }
+        }
+      ],
+      "counterfactual": {
+        "rank": 1,
+        "hitAt5": true,
+        "score": 0.7574265651258643
+      }
+    },
+    {
+      "id": "case-09",
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "difficulty": "medium",
+      "recordId": "3831b6bd-9af6-4816-b75e-e71ae1e42e0f",
+      "queryChars": 149,
+      "candidatePaths": {
+        "fts": true,
+        "recency": true,
+        "both": true
+      },
+      "candidateCount": 160,
+      "rank": 15,
+      "score": 0.6062351015450868,
+      "components": {
+        "importance": 0.5619776979028074,
+        "recency": 0.4611504582960777,
+        "keyword": 1,
+        "timesRecalled": 0.3,
+        "kindBoost": 1
+      },
+      "contributions": {
+        "importance": 0.25288996405626335,
+        "recency": 0.1383451374888233,
+        "keyword": 0.2,
+        "timesRecalled": 0.015
+      },
+      "top5": [
+        {
+          "id": "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.822414573536393,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716499183222002,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2824145735363929,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8223872848313638,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715656939239618,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2823872848313636,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "842a442f-2753-4132-87f1-d8bd98be4728",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614949754966601,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716499183222002,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26149497549666006,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "63e81137-adf0-4523-94cd-675f6fff3dbc",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614697081771886,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715656939239618,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614697081771885,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "791fff5e-1a73-47cf-8213-316d39c8df65",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614697081771886,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715656939239618,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614697081771885,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        }
+      ],
+      "counterfactual": {
+        "rank": 1,
+        "hitAt5": true,
+        "score": 0.7527658781152539
+      }
+    },
+    {
+      "id": "case-10",
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "difficulty": "medium",
+      "recordId": "1f9e4494-ea58-48fd-a677-df6911be6d07",
+      "queryChars": 79,
+      "candidatePaths": {
+        "fts": true,
+        "recency": true,
+        "both": true
+      },
+      "candidateCount": 160,
+      "rank": 15,
+      "score": 0.6151318441498373,
+      "components": {
+        "importance": 0.5676476443283844,
+        "recency": 0.48230134734021435,
+        "keyword": 1,
+        "timesRecalled": 0.3,
+        "kindBoost": 1
+      },
+      "contributions": {
+        "importance": 0.255441439947773,
+        "recency": 0.1446904042020643,
+        "keyword": 0.2,
+        "timesRecalled": 0.015
+      },
+      "top5": [
+        {
+          "id": "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8224145493691266,
+          "components": {
+            "importance": 1,
+            "recency": 0.871649843731872,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2824145493691266,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8223872606664326,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715656193408411,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.28238726066643255,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "842a442f-2753-4132-87f1-d8bd98be4728",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.8091140007386093,
+          "components": {
+            "importance": 1,
+            "recency": 0.871649843731872,
+            "keyword": 0.23809523809523808,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614949531195616,
+            "keyword": 0.047619047619047616,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "63e81137-adf0-4523-94cd-675f6fff3dbc",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614696858022524,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715656193408411,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614696858022523,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "791fff5e-1a73-47cf-8213-316d39c8df65",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614696858022524,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715656193408411,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614696858022523,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        }
+      ],
+      "counterfactual": {
+        "rank": 1,
+        "hitAt5": true,
+        "score": 0.7576394953995474
+      }
+    },
+    {
+      "id": "case-11",
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "difficulty": "easy",
+      "recordId": "2bcb04f5-c856-48ec-8d3e-481041ee169d",
+      "queryChars": 300,
+      "candidatePaths": {
+        "fts": true,
+        "recency": true,
+        "both": true
+      },
+      "candidateCount": 117,
+      "rank": 24,
+      "score": 0.5044130345013489,
+      "components": {
+        "importance": 0.5,
+        "recency": 0.26471011500449626,
+        "keyword": 1,
+        "timesRecalled": 0,
+        "kindBoost": 1
+      },
+      "contributions": {
+        "importance": 0.225,
+        "recency": 0.07941303450134887,
+        "keyword": 0.2,
+        "timesRecalled": 0
+      },
+      "top5": [
+        {
+          "id": "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.9034145244466355,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716497668106029,
+            "keyword": 0.375,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.28241452444663534,
+            "keyword": 0.08100000000000002,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8763872357463497,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715655424270046,
+            "keyword": 0.25,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2823872357463495,
+            "keyword": 0.054000000000000006,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "842a442f-2753-4132-87f1-d8bd98be4728",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.836494930043181,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716497668106029,
+            "keyword": 0.375,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26149493004318086,
+            "keyword": 0.07500000000000001,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "791fff5e-1a73-47cf-8213-316d39c8df65",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.8364696627281014,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715655424270046,
+            "keyword": 0.375,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26146966272810135,
+            "keyword": 0.07500000000000001,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "99c82767-73d4-433a-9e73-cc9efcf252cf",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.8207309585922381,
+          "components": {
+            "importance": 1,
+            "recency": 0.7357698619741269,
+            "keyword": 0.5,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.22073095859223804,
+            "keyword": 0.1,
+            "timesRecalled": 0.05
+          }
+        }
+      ],
+      "counterfactual": {
+        "rank": 2,
+        "hitAt5": true,
+        "score": 0.6897065172506744
+      }
+    },
+    {
+      "id": "case-12",
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "difficulty": "medium",
+      "recordId": "b49597bc-f542-4903-a716-f5f72bae32c8",
+      "queryChars": 162,
+      "candidatePaths": {
+        "fts": true,
+        "recency": true,
+        "both": true
+      },
+      "candidateCount": 117,
+      "rank": 24,
+      "score": 0.4964728537947582,
+      "components": {
+        "importance": 0.5,
+        "recency": 0.2382428459825273,
+        "keyword": 1,
+        "timesRecalled": 0,
+        "kindBoost": 1
+      },
+      "contributions": {
+        "importance": 0.225,
+        "recency": 0.07147285379475818,
+        "keyword": 0.2,
+        "timesRecalled": 0
+      },
+      "top5": [
+        {
+          "id": "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.9033872157887088,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715654808293481,
+            "keyword": 0.375,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2823872157887088,
+            "keyword": 0.08100000000000002,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8764145044870663,
+          "components": {
+            "importance": 1,
+            "recency": 0.871649705206994,
+            "keyword": 0.25,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.28241450448706606,
+            "keyword": 0.054000000000000006,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "842a442f-2753-4132-87f1-d8bd98be4728",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.8114949115620983,
+          "components": {
+            "importance": 1,
+            "recency": 0.871649705206994,
+            "keyword": 0.25,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614949115620982,
+            "keyword": 0.05,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "791fff5e-1a73-47cf-8213-316d39c8df65",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.8114696442488045,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715654808293481,
+            "keyword": 0.25,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614696442488044,
+            "keyword": 0.05,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "63e81137-adf0-4523-94cd-675f6fff3dbc",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.8114696442488045,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715654808293481,
+            "keyword": 0.25,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614696442488044,
+            "keyword": 0.05,
+            "timesRecalled": 0.05
+          }
+        }
+      ],
+      "counterfactual": {
+        "rank": 2,
+        "hitAt5": true,
+        "score": 0.6857364268973791
+      }
+    },
+    {
+      "id": "case-13",
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "difficulty": "hard",
+      "recordId": "dc0a75c6-8ff0-4ced-9612-971183a87d75",
+      "queryChars": 86,
+      "candidatePaths": {
+        "fts": true,
+        "recency": true,
+        "both": true
+      },
+      "candidateCount": 117,
+      "rank": 24,
+      "score": 0.5037594660133035,
+      "components": {
+        "importance": 0.5,
+        "recency": 0.2625315533776782,
+        "keyword": 1,
+        "timesRecalled": 0,
+        "kindBoost": 1
+      },
+      "contributions": {
+        "importance": 0.225,
+        "recency": 0.07875946601330346,
+        "keyword": 0.2,
+        "timesRecalled": 0
+      },
+      "top5": [
+        {
+          "id": "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8224144835564923,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716496406064573,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2824144835564922,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8223871948601575,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715654162350537,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2823871948601574,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "99c82767-73d4-433a-9e73-cc9efcf252cf",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7852470556653732,
+          "components": {
+            "importance": 1,
+            "recency": 0.7357697554437173,
+            "keyword": 0.3225806451612903,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.22073092663311517,
+            "keyword": 0.06451612903225806,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "842a442f-2753-4132-87f1-d8bd98be4728",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614948921819372,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716496406064573,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26149489218193717,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "63e81137-adf0-4523-94cd-675f6fff3dbc",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614696248705162,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715654162350537,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614696248705161,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        }
+      ],
+      "counterfactual": {
+        "rank": 1,
+        "hitAt5": true,
+        "score": 0.6893797330066518
+      }
+    },
+    {
+      "id": "case-14",
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "difficulty": "hard",
+      "recordId": "e60c8598-3725-45bd-99a8-e9cb41da05d3",
+      "queryChars": 87,
+      "candidatePaths": {
+        "fts": true,
+        "recency": true,
+        "both": true
+      },
+      "candidateCount": 117,
+      "rank": 24,
+      "score": 0.4972034218135332,
+      "components": {
+        "importance": 0.5,
+        "recency": 0.24067807271177746,
+        "keyword": 1,
+        "timesRecalled": 0,
+        "kindBoost": 1
+      },
+      "contributions": {
+        "importance": 0.225,
+        "recency": 0.07220342181353323,
+        "keyword": 0.2,
+        "timesRecalled": 0
+      },
+      "top5": [
+        {
+          "id": "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8224144623022515,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716495750069484,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2824144623022513,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8223871736079704,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715653506418833,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2823871736079702,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "4ef32558-0073-4551-a670-6ec0cf0ca483",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7863963711224563,
+          "components": {
+            "importance": 1,
+            "recency": 0.8713212370748541,
+            "keyword": 0.125,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26139637112245623,
+            "keyword": 0.025,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "842a442f-2753-4132-87f1-d8bd98be4728",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614948725020846,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716495750069484,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26149487250208453,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "63e81137-adf0-4523-94cd-675f6fff3dbc",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614696051925651,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715653506418833,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.261469605192565,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        }
+      ],
+      "counterfactual": {
+        "rank": 1,
+        "hitAt5": true,
+        "score": 0.6861017109067666
+      }
+    },
+    {
+      "id": "case-15",
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "difficulty": "easy",
+      "recordId": "d9326a13-f198-4c0e-855d-5bef28f01118",
+      "queryChars": 116,
+      "candidatePaths": {
+        "fts": true,
+        "recency": true,
+        "both": true
+      },
+      "candidateCount": 117,
+      "rank": 24,
+      "score": 0.490562524579075,
+      "components": {
+        "importance": 0.5,
+        "recency": 0.21854174859691666,
+        "keyword": 1,
+        "timesRecalled": 0,
+        "kindBoost": 1
+      },
+      "contributions": {
+        "importance": 0.225,
+        "recency": 0.065562524579075,
+        "keyword": 0.2,
+        "timesRecalled": 0
+      },
+      "top5": [
+        {
+          "id": "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8224144411559016,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716495097404366,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2824144411559015,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8223871524636639,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715652853816781,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2823871524636637,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "791fff5e-1a73-47cf-8213-316d39c8df65",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7864695856145035,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715652853816781,
+            "keyword": 0.125,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614695856145034,
+            "keyword": 0.025,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "842a442f-2753-4132-87f1-d8bd98be4728",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.761494852922131,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716495097404366,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.261494852922131,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "63e81137-adf0-4523-94cd-675f6fff3dbc",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614695856145035,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715652853816781,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614695856145034,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        }
+      ],
+      "counterfactual": {
+        "rank": 1,
+        "hitAt5": true,
+        "score": 0.6827812622895375
+      }
+    },
+    {
+      "id": "case-16",
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "difficulty": "easy",
+      "recordId": "f648cf9d-bd9c-496e-8d07-b715d929dee3",
+      "queryChars": 136,
+      "candidatePaths": {
+        "fts": true,
+        "recency": true,
+        "both": true
+      },
+      "candidateCount": 50,
+      "rank": 24,
+      "score": 0.42755620830136754,
+      "components": {
+        "importance": 0.5,
+        "recency": 0.008520694337891668,
+        "keyword": 1,
+        "timesRecalled": 0,
+        "kindBoost": 1
+      },
+      "contributions": {
+        "importance": 0.225,
+        "recency": 0.0025562083013675003,
+        "keyword": 0.2,
+        "timesRecalled": 0
+      },
+      "top5": [
+        {
+          "id": "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8494144181754314,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716494388130596,
+            "keyword": 0.125,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2824144181754313,
+            "keyword": 0.027000000000000003,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8493871294854143,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715652144611545,
+            "keyword": 0.125,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.28238712948541406,
+            "keyword": 0.027000000000000003,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "842a442f-2753-4132-87f1-d8bd98be4728",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7864948316439179,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716494388130596,
+            "keyword": 0.125,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26149483164391785,
+            "keyword": 0.025,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "63e81137-adf0-4523-94cd-675f6fff3dbc",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7864695643383465,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715652144611545,
+            "keyword": 0.125,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26146956433834634,
+            "keyword": 0.025,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "791fff5e-1a73-47cf-8213-316d39c8df65",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7864695643383465,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715652144611545,
+            "keyword": 0.125,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26146956433834634,
+            "keyword": 0.025,
+            "timesRecalled": 0.05
+          }
+        }
+      ],
+      "counterfactual": {
+        "rank": 1,
+        "hitAt5": true,
+        "score": 0.6512781041506838
+      }
+    },
+    {
+      "id": "case-17",
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "difficulty": "hard",
+      "recordId": "dc505c01-99cb-4a50-a551-941773274ab8",
+      "queryChars": 106,
+      "candidatePaths": {
+        "fts": true,
+        "recency": true,
+        "both": true
+      },
+      "candidateCount": 50,
+      "rank": 24,
+      "score": 0.4275562082085965,
+      "components": {
+        "importance": 0.5,
+        "recency": 0.008520694028654983,
+        "keyword": 1,
+        "timesRecalled": 0,
+        "kindBoost": 1
+      },
+      "contributions": {
+        "importance": 0.225,
+        "recency": 0.002556208208596495,
+        "keyword": 0.2,
+        "timesRecalled": 0
+      },
+      "top5": [
+        {
+          "id": "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8494144079259266,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716494071787853,
+            "keyword": 0.125,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2824144079259264,
+            "keyword": 0.027000000000000003,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8223871192368997,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715651828299369,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2823871192368995,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "842a442f-2753-4132-87f1-d8bd98be4728",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614948221536356,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716494071787853,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26149482215363556,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "63e81137-adf0-4523-94cd-675f6fff3dbc",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614695548489812,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715651828299369,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26146955484898105,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "791fff5e-1a73-47cf-8213-316d39c8df65",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614695548489812,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715651828299369,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26146955484898105,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        }
+      ],
+      "counterfactual": {
+        "rank": 2,
+        "hitAt5": true,
+        "score": 0.6512781041042982
+      }
+    },
+    {
+      "id": "case-18",
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "difficulty": "medium",
+      "recordId": "b29aff62-247e-4826-98dd-64360198adef",
+      "queryChars": 112,
+      "candidatePaths": {
+        "fts": true,
+        "recency": true,
+        "both": true
+      },
+      "candidateCount": 50,
+      "rank": 24,
+      "score": 0.42755620811484896,
+      "components": {
+        "importance": 0.5,
+        "recency": 0.00852069371616319,
+        "keyword": 1,
+        "timesRecalled": 0,
+        "kindBoost": 1
+      },
+      "contributions": {
+        "importance": 0.225,
+        "recency": 0.002556208114848957,
+        "keyword": 0.2,
+        "timesRecalled": 0
+      },
+      "top5": [
+        {
+          "id": "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8224143975685325,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716493752115198,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2824143975685324,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8223871088805064,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715651508657603,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2823871088805063,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "842a442f-2753-4132-87f1-d8bd98be4728",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.761494812563456,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716493752115198,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614948125634559,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "63e81137-adf0-4523-94cd-675f6fff3dbc",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614695452597281,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715651508657603,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26146954525972804,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "791fff5e-1a73-47cf-8213-316d39c8df65",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614695452597281,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715651508657603,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26146954525972804,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        }
+      ],
+      "counterfactual": {
+        "rank": 1,
+        "hitAt5": true,
+        "score": 0.6512781040574245
+      }
+    },
+    {
+      "id": "case-19",
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "difficulty": "medium",
+      "recordId": "47d0a180-02b1-4ba4-a187-3fdd42c1c6c4",
+      "queryChars": 154,
+      "candidatePaths": {
+        "fts": true,
+        "recency": true,
+        "both": true
+      },
+      "candidateCount": 50,
+      "rank": 25,
+      "score": 0.42755620802989025,
+      "components": {
+        "importance": 0.5,
+        "recency": 0.008520693432967514,
+        "keyword": 1,
+        "timesRecalled": 0,
+        "kindBoost": 1
+      },
+      "contributions": {
+        "importance": 0.225,
+        "recency": 0.002556208029890254,
+        "keyword": 0.2,
+        "timesRecalled": 0
+      },
+      "top5": [
+        {
+          "id": "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8224143881821444,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716493462411864,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.28241438818214437,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8223870994950254,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715651218982262,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.28238709949502533,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "842a442f-2753-4132-87f1-d8bd98be4728",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.811494803872356,
+          "components": {
+            "importance": 1,
+            "recency": 0.8716493462411864,
+            "keyword": 0.25,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614948038723559,
+            "keyword": 0.05,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "63e81137-adf0-4523-94cd-675f6fff3dbc",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614695365694679,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715651218982262,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26146953656946786,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "791fff5e-1a73-47cf-8213-316d39c8df65",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614695365694679,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715651218982262,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.26146953656946786,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        }
+      ],
+      "counterfactual": {
+        "rank": 4,
+        "hitAt5": true,
+        "score": 0.6512781040149451
+      }
+    },
+    {
+      "id": "case-20",
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "difficulty": "medium",
+      "recordId": "f83942c3-d620-4e1f-a9f6-251c48f09433",
+      "queryChars": 167,
+      "candidatePaths": {
+        "fts": true,
+        "recency": true,
+        "both": true
+      },
+      "candidateCount": 50,
+      "rank": 24,
+      "score": 0.427556207942002,
+      "components": {
+        "importance": 0.5,
+        "recency": 0.008520693140006476,
+        "keyword": 1,
+        "timesRecalled": 0,
+        "kindBoost": 1
+      },
+      "contributions": {
+        "importance": 0.225,
+        "recency": 0.0025562079420019426,
+        "keyword": 0.2,
+        "timesRecalled": 0
+      },
+      "top5": [
+        {
+          "id": "773f66e7-0bc3-4ea6-b61d-1c99298c7148",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8224143784720882,
+          "components": {
+            "importance": 1,
+            "recency": 0.871649316271877,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2824143784720881,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "7d1198b1-2e24-455c-9a21-cd678c32c98a",
+          "scope": "global",
+          "kind": "experience",
+          "score": 0.8223870897859074,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715650919318126,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1.08
+          },
+          "contributions": {
+            "importance": 0.48600000000000004,
+            "recency": 0.2823870897859073,
+            "keyword": 0,
+            "timesRecalled": 0.054000000000000006
+          }
+        },
+        {
+          "id": "842a442f-2753-4132-87f1-d8bd98be4728",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.8069493403361085,
+          "components": {
+            "importance": 1,
+            "recency": 0.871649316271877,
+            "keyword": 0.22727272727272727,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614947948815631,
+            "keyword": 0.045454545454545456,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "63e81137-adf0-4523-94cd-675f6fff3dbc",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614695275795438,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715650919318126,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614695275795438,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        },
+        {
+          "id": "791fff5e-1a73-47cf-8213-316d39c8df65",
+          "scope": "global",
+          "kind": "preference",
+          "score": 0.7614695275795438,
+          "components": {
+            "importance": 1,
+            "recency": 0.8715650919318126,
+            "keyword": 0,
+            "timesRecalled": 1,
+            "kindBoost": 1
+          },
+          "contributions": {
+            "importance": 0.45,
+            "recency": 0.2614695275795438,
+            "keyword": 0,
+            "timesRecalled": 0.05
+          }
+        }
+      ],
+      "counterfactual": {
+        "rank": 1,
+        "hitAt5": true,
+        "score": 0.6512781039710009
+      }
+    }
+  ]
+}

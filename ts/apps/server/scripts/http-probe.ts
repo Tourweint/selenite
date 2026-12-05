@@ -16,7 +16,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { inflateRawSync } from "node:zlib";
-import type { Ticket } from "../../../packages/chancellor/src/types.ts";
+import type { Ticket } from "@lifediary/chancellor/types";
 
 const PORT = Number(process.env.PROBE_PORT ?? 8098);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -2453,7 +2453,8 @@ try {
 	process.env.PARTNERS_DB_PATH = resolve(".data/probe-http-partners.sqlite");
 	process.env.COMPANIONS_ENABLED = "false";
 	process.env.CHANCELLOR_ENABLED = "false";
-	const { externalChatIds, getHarness } = await import("../src/agent.ts");
+		const { externalChatIds } = await import("../src/agent/session.ts");
+	const { getHarness } = await import("../src/agent/lifecycle.ts");
 	const idMap = await externalChatIds();
 	const internalId = [...idMap.entries()].find(
 		([, external]) => external === sourceConversationId,
@@ -2462,7 +2463,7 @@ try {
 	// 探针只借一次映射；不关掉的话 Windows 上 finally 删不掉服务端库（句柄还在）。
 	await (await getHarness()).close(BACKGROUND_CONTEXT);
 
-	const { Store } = await import("../../../packages/chancellor/src/store.ts");
+	const { Store } = await import("@lifediary/chancellor/store");
 	const { DelegationReceipts } = await import("../src/delegation-receipts.ts");
 	const nowIso = new Date().toISOString();
 	const fixture = (id: string, extra: Record<string, unknown> = {}) =>
@@ -2521,7 +2522,7 @@ try {
 
 	// 领域单：chiefName 按 ticket.options.domain 反查 partners 表的执事名（L1 §2.2）。
 	// 2026-12-05 C2-2：分管已撤，旧领域目录按磁盘形状手搭（chancellor 只读历史扫描仍认）。
-	const { PartnersStore } = await import("../src/partners.ts");
+	const { PartnersStore } = await import("../src/partner-store.ts");
 	const domainDir = join(TICKETS_BASE, "managers", "probe-domain");
 	const domainRunsDir = join(domainDir, "runs");
 	mkdirSync(domainRunsDir, { recursive: true });

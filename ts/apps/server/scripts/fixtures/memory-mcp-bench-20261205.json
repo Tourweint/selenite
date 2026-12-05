@@ -1,0 +1,380 @@
+{
+  "meta": {
+    "createdAt": "2026-12-05T07:00:17.092Z",
+    "purpose": "当前 MCP 槽位路径延迟/失败率基线；不做 A/B——旧 ask/repair 路径已在工作区删除。",
+    "fixture": "D:\\Projects\\projects\\lifediary-harness\\ts\\apps\\server\\scripts\\fixtures\\memory-bank-fixture.mjs",
+    "config": "临时目录（跑完删除）",
+    "transport": "stdio",
+    "vector": false,
+    "n": {
+      "recall": 30,
+      "light": 10,
+      "write": 10,
+      "catalog": 3
+    },
+    "warmup": {
+      "ok": true,
+      "latencyMs": 48.86130000000003,
+      "hits": 1,
+      "matched": true
+    },
+    "notes": [
+      "recall = bankAsk，等价 MCP recall {scope:all, mode:keyword, limit:5}。",
+      "light = bankAskLight，等价 MCP recall {scope:all, mode:keyword, limit:2}；直接调模块，不走 60s 节流。",
+      "write = bankWrite，等价 MCP remember（fixture 只回提案，不写真实库）。",
+      "catalog 第 2/3 次命中 10 分钟缓存，延迟不能当 MCP 往返。",
+      "fixture 是本地零依赖进程，数字只代表进程边界开销；真 memory-lab 单次约 1.0s / 轻召回 0.55s（2026-12-05 变更记录，单次实测）。"
+    ]
+  },
+  "summary": {
+    "recall": {
+      "n": 30,
+      "ok": 30,
+      "failed": 0,
+      "failureRate": 0,
+      "p50Ms": 1.2952000000000226,
+      "p95Ms": 2.016399999999976,
+      "maxMs": 2.0611000000000104,
+      "matched": 30
+    },
+    "light": {
+      "n": 10,
+      "ok": 10,
+      "failed": 0,
+      "failureRate": 0,
+      "p50Ms": 1.1069000000001097,
+      "p95Ms": 1.2571000000000367,
+      "maxMs": 1.2571000000000367
+    },
+    "write": {
+      "n": 10,
+      "ok": 10,
+      "failed": 0,
+      "failureRate": 0,
+      "p50Ms": 0.9684999999999491,
+      "p95Ms": 1.560200000000009,
+      "maxMs": 1.560200000000009,
+      "withStatementId": 10
+    },
+    "catalog": {
+      "n": 3,
+      "ok": 3,
+      "failed": 0,
+      "failureRate": 0,
+      "p50Ms": 0.23630000000002838,
+      "p95Ms": 0.3711000000000695,
+      "maxMs": 0.3711000000000695
+    },
+    "mcpToolCalls": {
+      "total": 53,
+      "recall": 41,
+      "remember": 10,
+      "catalog": 2
+    }
+  },
+  "samples": {
+    "recall": [
+      {
+        "ok": true,
+        "latencyMs": 2.0611000000000104,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 2.016399999999976,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.8735000000000355,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.4026999999999816,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.3134999999999764,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.3152999999999793,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.3631000000000313,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.2731999999999744,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.3243999999999687,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.3040999999999485,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.2128000000000156,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.3180999999999585,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.2403000000000475,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.1763999999999442,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.1281999999999925,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.0498000000000047,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.08299999999997,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.070100000000025,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.15949999999998,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.324200000000019,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.4225999999999885,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.2714999999999463,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.1354000000000042,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.4350000000000591,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.2466000000000577,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.8222000000000662,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.3865999999999303,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.1955000000000382,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.1381999999999834,
+        "hits": 1,
+        "matched": true
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.2952000000000226,
+        "hits": 1,
+        "matched": true
+      }
+    ],
+    "light": [
+      {
+        "ok": true,
+        "latencyMs": 1.2571000000000367,
+        "hits": 1
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.2024999999999864,
+        "hits": 1
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.2341000000000122,
+        "hits": 1
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.1069000000001097,
+        "hits": 1
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.0507000000000062,
+        "hits": 1
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.0334000000000287,
+        "hits": 1
+      },
+      {
+        "ok": true,
+        "latencyMs": 0.9402000000000044,
+        "hits": 1
+      },
+      {
+        "ok": true,
+        "latencyMs": 0.9682000000000244,
+        "hits": 1
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.1418999999999642,
+        "hits": 1
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.2163000000000466,
+        "hits": 1
+      }
+    ],
+    "write": [
+      {
+        "ok": true,
+        "latencyMs": 1.560200000000009,
+        "statementId": "prop-fixture-1"
+      },
+      {
+        "ok": true,
+        "latencyMs": 0.9471999999999525,
+        "statementId": "prop-fixture-1"
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.2187999999999874,
+        "statementId": "prop-fixture-1"
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.0715999999999894,
+        "statementId": "prop-fixture-1"
+      },
+      {
+        "ok": true,
+        "latencyMs": 0.9684999999999491,
+        "statementId": "prop-fixture-1"
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.1616000000000213,
+        "statementId": "prop-fixture-1"
+      },
+      {
+        "ok": true,
+        "latencyMs": 1.0656999999999925,
+        "statementId": "prop-fixture-1"
+      },
+      {
+        "ok": true,
+        "latencyMs": 0.8783999999999423,
+        "statementId": "prop-fixture-1"
+      },
+      {
+        "ok": true,
+        "latencyMs": 0.9438999999999851,
+        "statementId": "prop-fixture-1"
+      },
+      {
+        "ok": true,
+        "latencyMs": 0.9683999999999742,
+        "statementId": "prop-fixture-1"
+      }
+    ],
+    "catalog": [
+      {
+        "ok": true,
+        "latencyMs": 0.3711000000000695,
+        "lines": 5
+      },
+      {
+        "ok": true,
+        "latencyMs": 0.23630000000002838,
+        "lines": 5
+      },
+      {
+        "ok": true,
+        "latencyMs": 0.19319999999993342,
+        "lines": 5
+      }
+    ]
+  }
+}

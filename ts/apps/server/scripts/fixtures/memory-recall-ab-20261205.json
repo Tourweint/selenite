@@ -1,0 +1,204 @@
+{
+  "createdAt": "2026-12-05",
+  "dbSnapshot": ".data/memory.db 只读快照，未修改",
+  "scopes": [
+    {
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "activeCount": 120
+    },
+    {
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "activeCount": 117
+    },
+    {
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "activeCount": 74
+    },
+    {
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "activeCount": 7
+    }
+  ],
+  "cases": [
+    {
+      "id": "case-01",
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "recordId": "3276e290-67e2-40cc-96e2-7bb2e9d4307c",
+      "kind": "preference",
+      "question": "我们这个 App 要不要在界面上放个让用户自己选是在闲聊还是写日记的开关？之前定过方向吧？还有写人格提示词的时候，范围该按什么来？",
+      "difficulty": "medium",
+      "contentPreview": "用户（需求方）对 lifediary 的交互取舍：反对在 UI 上给\"工作模式/聊天模式\"这类手动开关，认为会增加操作复"
+    },
+    {
+      "id": "case-02",
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "recordId": "9b9ce227-d9bc-4154-9e1c-44eae5b39882",
+      "kind": "fact",
+      "question": "安卓按钮默认那种两头圆的胶囊样子我不想要，想让圆角更连贯，跟设置页那些方框统一，当时是怎么弄的？",
+      "difficulty": "easy",
+      "contentPreview": "Android应用中的按钮形状需统一使用超椭圆（squircle）效果，通过贝塞尔曲线实现连续曲率，避免安卓默认的胶囊形"
+    },
+    {
+      "id": "case-03",
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "recordId": "52278cae-9dd0-4355-919b-39554840e6bc",
+      "kind": "fact",
+      "question": "侧滑菜单收起来时，只有点「新会话」和当前那条会话才用一种特别干脆的回弹，其他关闭方式还是老样子——这个特殊参数为什么、范围卡在哪？",
+      "difficulty": "hard",
+      "contentPreview": "侧边栏抽屉动画新增专用档位 `ldSpringDrawerItemClose`：刚度保持 1200，阻尼改为临界阻尼 ζ"
+    },
+    {
+      "id": "case-04",
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "recordId": "38f56bb3-757a-4993-94e1-16aa0ebd8382",
+      "kind": "fact",
+      "question": "登录那一屏顶上那条横幅，我想让背景透出来、里面的东西别往下缩，右边看密码的小眼睛照什么画的？月亮图形有什么讲究？",
+      "difficulty": "easy",
+      "contentPreview": "登录页采用沉浸式顶栏设计，顶栏背景透明且内容不被内缩，移除页面解释性文字（如同步说明），保留品牌署名与表单；密码输入框右"
+    },
+    {
+      "id": "case-05",
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "recordId": "dfbc56a6-ebe3-4fe6-a7dd-3d9ed751c2fb",
+      "kind": "episode",
+      "question": "手机锁用的那串四位数，服务器上存的是明文吗，能不能被逆推出来？连续输错很多次会触发什么？",
+      "difficulty": "hard",
+      "contentPreview": "1. **安全机制**：4 位数字 PIN 码，PBKDF2-HMAC-SHA256 哈希存储（120k 迭代），连错 "
+    },
+    {
+      "id": "case-06",
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "recordId": "4c02b635-f264-44d4-b630-78295fe32a02",
+      "kind": "preference",
+      "question": "以后跟我交代结果，别拿一堆术语和表格砸过来，用平常话讲清楚它在哪、我怎么上手；需要我做决定的地方直接给两个选项——这是我之前提过的吧？",
+      "difficulty": "medium",
+      "contentPreview": "汇报大白话；决策收口\"做/不做\"二选一； Why: : 用户不看代码、不认识 policy/探针/SSE 这类词；表格+"
+    },
+    {
+      "id": "case-07",
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "recordId": "a8765101-68ea-407c-8b97-94f67ec92b23",
+      "kind": "preference",
+      "question": "我不喜欢软件在后台悄悄替我干活。以后设计自动动作，先想想我能不能发现、心里有没有数，对吧？",
+      "difficulty": "easy",
+      "contentPreview": "用户反感无感知的自动化； Why: ：用户对「系统背着我做事」高度敏感；看不到的自动化一旦出错（如 ping 会话生成整"
+    },
+    {
+      "id": "case-08",
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "recordId": "ab1ac425-8a9f-4551-9d7d-b21b01a33894",
+      "kind": "fact",
+      "question": "一个工作区挂了好几个不同盘的项目，路径还能随时改、或者先摘掉再挂回来，这种情况下助手到底能碰哪些目录？开了最高权限是不是就哪儿都能碰？",
+      "difficulty": "hard",
+      "contentPreview": "2026-11-12 项目多根模型落地——工作区根与项目平级、项目可在任意位置、所有登记根共同构成 agent 读写边界"
+    },
+    {
+      "id": "case-09",
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "recordId": "3831b6bd-9af6-4816-b75e-e71ae1e42e0f",
+      "kind": "fact",
+      "question": "手机开着流量、无线关掉，直接开浏览器访问我们那个公网地址，是能通的吧？还是必须内网穿透或者跟电脑连同一个网？",
+      "difficulty": "medium",
+      "contentPreview": "**实测结论（2026-11-11，手机 vivo / 5G 流量 / WiFi 已关）**：手机浏览器打开 `http"
+    },
+    {
+      "id": "case-10",
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "recordId": "1f9e4494-ea58-48fd-a677-df6911be6d07",
+      "kind": "fact",
+      "question": "技能文件里除了开头那段的说明，其他附加信息到底读不读？模型平时看到的是整篇内容，还是只有名字加一句概述？",
+      "difficulty": "medium",
+      "contentPreview": "技能加载口径（2026-11-13 审计）：harness 只读 description + 正文，其余 frontma"
+    },
+    {
+      "id": "case-11",
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "recordId": "2bcb04f5-c856-48ec-8d3e-481041ee169d",
+      "kind": "preference",
+      "question": "这个小程序的页面，我说过别放太多解释性的字吧？卡片能一行就一行，颜色条、渐变也别加，答辩时看着要干净。",
+      "difficulty": "easy",
+      "contentPreview": "用户对小程序 UI 的明确偏好：删解释性文字（下沉 tip 图标）、一键化流程、布局紧凑（大框≤1/3 Why: 用户对"
+    },
+    {
+      "id": "case-12",
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "recordId": "b49597bc-f542-4903-a716-f5f72bae32c8",
+      "kind": "preference",
+      "question": "我提设计意见时爱按必改、建议、可选三档列清单，你收到这种清单一般怎么处理，会一条条回吗？",
+      "difficulty": "medium",
+      "contentPreview": "用户会扮演评审，用\"修订要点清单\"式文档（A 必改/B 建议/C 完善 分级 + 落点 + 速览表）对设计稿提意见； W"
+    },
+    {
+      "id": "case-13",
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "recordId": "dc0a75c6-8ff0-4ced-9612-971183a87d75",
+      "kind": "fact",
+      "question": "按学生汇总数据的时候，有些单子根本没写学生是谁，这种数据怎么会合法存在？代码里分组会不会直接崩？",
+      "difficulty": "hard",
+      "contentPreview": "教师自购任务 student_id 为空是合法存量数据——按学生分组/聚合的查询必须容 null（Collectors."
+    },
+    {
+      "id": "case-14",
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "recordId": "e60c8598-3725-45bd-99a8-e9cb41da05d3",
+      "kind": "fact",
+      "question": "补发或者退钱的时候，系统靠哪条记录找到原来那一盒？如果任务中途被挪到别的日子，得一起改什么，不然会出什么问题？",
+      "difficulty": "hard",
+      "contentPreview": "免费盒指针必须跟随盒子——delivery_compensation.target_task_id 是退款/摊平的读取依"
+    },
+    {
+      "id": "case-15",
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "recordId": "d9326a13-f198-4c0e-855d-5bef28f01118",
+      "kind": "fact",
+      "question": "家长和班主任都能进小程序吧？班主任要先绑孩子吗？管理员和配送站的人呢，他们从哪儿登？",
+      "difficulty": "easy",
+      "contentPreview": "小程序登录角色白名单在后端 AuthServiceImpl.requireMiniProgramRole：家长 + 班主"
+    },
+    {
+      "id": "case-16",
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "recordId": "f648cf9d-bd9c-496e-8d07-b715d929dee3",
+      "kind": "fact",
+      "question": "做视频不能一步到位直接出片吧？中间那个分镜得先给我看、我确认完才往下走？旁白和字幕用什么语言，画幅怎么定？",
+      "difficulty": "easy",
+      "contentPreview": "视频制作流程：先跑distill节点生成分镜JSON+预览HTML(PPT式幻灯片浏览器),用户逐页审核写反馈,确认后再"
+    },
+    {
+      "id": "case-17",
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "recordId": "dc505c01-99cb-4a50-a551-941773274ab8",
+      "kind": "fact",
+      "question": "模型吐出来的东西怎么保证不跑偏？是先查字段格式，再看类型够不够杂、有没有重复？没过的话会怎么处理？",
+      "difficulty": "hard",
+      "contentPreview": "LLM输出校验两层架构：L1结构(字段长度/数值范围/枚举)→L2多样性(类型分布/节奏/重复)。阈值集中Validat"
+    },
+    {
+      "id": "case-18",
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "recordId": "b29aff62-247e-4826-98dd-64360198adef",
+      "kind": "fact",
+      "question": "那个取大模型配置的函数，不传参数时默认走哪家？我记得不能在代码里把某一家写死，不然某些流程会悄悄用错服务商——这事定过吗？",
+      "difficulty": "medium",
+      "contentPreview": "get_llm_provider()无参时必须从os.getenv(\"LLM_PROVIDER\",\"deepseek\")"
+    },
+    {
+      "id": "case-19",
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "recordId": "47d0a180-02b1-4ba4-a187-3fdd42c1c6c4",
+      "kind": "fact",
+      "question": "网页预览那块，整页宽度按什么设？导出缩放时用哪种缩放方式居中才不歪？还有叠层怎么放才能盖对地方？",
+      "difficulty": "medium",
+      "contentPreview": "CSS陷阱：①.clip禁用visibility:hidden ②html/body用100%而非1920px固定宽 ③"
+    },
+    {
+      "id": "case-20",
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "recordId": "f83942c3-d620-4e1f-a9f6-251c48f09433",
+      "kind": "fact",
+      "question": "生成画面排版时，是不是有一批现成模板可以给模型参考？大概多少种版式？",
+      "difficulty": "medium",
+      "contentPreview": "report-video-agent uses template library: HTML+GSAP referenc"
+    }
+  ]
+}

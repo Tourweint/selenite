@@ -1,0 +1,4201 @@
+{
+  "meta": {
+    "createdAt": "2026-12-04T18:25:42.026Z",
+    "fixture": "D:\\Projects\\projects\\lifediary-harness\\ts\\apps\\server\\scripts\\fixtures\\memory-recall-ab-20261205.json",
+    "querySource": "D:\\Projects\\projects\\lifediary-harness\\ts\\apps\\server\\scripts\\fixtures\\memory-catalog-ab-result-20261205.json",
+    "memoryDb": "D:\\Projects\\projects\\lifediary-harness\\ts\\apps\\server\\.data\\memory.db",
+    "dbReadOnly": true,
+    "recall": {
+      "scopes": "['global', case.scope]",
+      "candidateLimit": 200
+    },
+    "weights": [
+      {
+        "key": "W0",
+        "description": "现状",
+        "base": {
+          "importance": 0.45,
+          "recency": 0.3,
+          "keyword": 0.2,
+          "timesRecalled": 0.05
+        },
+        "scopeBoost": null,
+        "logImportance": false
+      },
+      {
+        "key": "W1",
+        "description": "importance*0.30 + recency*0.15 + keyword*0.50 + timesRecalled*0.05",
+        "base": {
+          "importance": 0.3,
+          "recency": 0.15,
+          "keyword": 0.5,
+          "timesRecalled": 0.05
+        },
+        "scopeBoost": null,
+        "logImportance": false
+      },
+      {
+        "key": "W2",
+        "description": "温和：importance*0.40 + recency*0.20 + keyword*0.35 + timesRecalled*0.05",
+        "base": {
+          "importance": 0.4,
+          "recency": 0.2,
+          "keyword": 0.35,
+          "timesRecalled": 0.05
+        },
+        "scopeBoost": null,
+        "logImportance": false
+      },
+      {
+        "key": "W3",
+        "description": "W0 + 当前 case.scope 记录分数 ×1.2",
+        "base": {
+          "importance": 0.45,
+          "recency": 0.3,
+          "keyword": 0.2,
+          "timesRecalled": 0.05
+        },
+        "scopeBoost": 1.2,
+        "logImportance": false
+      },
+      {
+        "key": "W4",
+        "description": "W1 + 当前 case.scope 记录分数 ×1.2",
+        "base": {
+          "importance": 0.3,
+          "recency": 0.15,
+          "keyword": 0.5,
+          "timesRecalled": 0.05
+        },
+        "scopeBoost": 1.2,
+        "logImportance": false
+      },
+      {
+        "key": "W5",
+        "description": "W0 但 importance 先算 log(1+raw)/log(11) 再乘 0.45（raw 为截断到 1 之前的原始 importance）",
+        "base": {
+          "importance": 0.45,
+          "recency": 0.3,
+          "keyword": 0.2,
+          "timesRecalled": 0.05
+        },
+        "scopeBoost": null,
+        "logImportance": true
+      }
+    ],
+    "note": "同一 case/条件使用同一临时快照与同一候选集，只改分数计算；不调用模型"
+  },
+  "summary": {
+    "conditions": {
+      "A": {
+        "W0": {
+          "hitAt5": 0,
+          "hitRate": 0,
+          "mrrAt5": 0,
+          "top5ScopeCounts": {
+            "targetProject": 0,
+            "global": 100,
+            "session": 0,
+            "other": 0
+          }
+        },
+        "W1": {
+          "hitAt5": 16,
+          "hitRate": 0.8,
+          "mrrAt5": 0.5333333333333333,
+          "top5ScopeCounts": {
+            "targetProject": 30,
+            "global": 70,
+            "session": 0,
+            "other": 0
+          }
+        },
+        "W2": {
+          "hitAt5": 1,
+          "hitRate": 0.05,
+          "mrrAt5": 0.05,
+          "top5ScopeCounts": {
+            "targetProject": 1,
+            "global": 99,
+            "session": 0,
+            "other": 0
+          }
+        },
+        "W3": {
+          "hitAt5": 0,
+          "hitRate": 0,
+          "mrrAt5": 0,
+          "top5ScopeCounts": {
+            "targetProject": 0,
+            "global": 100,
+            "session": 0,
+            "other": 0
+          }
+        },
+        "W4": {
+          "hitAt5": 18,
+          "hitRate": 0.9,
+          "mrrAt5": 0.7,
+          "top5ScopeCounts": {
+            "targetProject": 41,
+            "global": 59,
+            "session": 0,
+            "other": 0
+          }
+        },
+        "W5": {
+          "hitAt5": 0,
+          "hitRate": 0,
+          "mrrAt5": 0,
+          "top5ScopeCounts": {
+            "targetProject": 0,
+            "global": 100,
+            "session": 0,
+            "other": 0
+          }
+        }
+      },
+      "B": {
+        "W0": {
+          "hitAt5": 0,
+          "hitRate": 0,
+          "mrrAt5": 0,
+          "top5ScopeCounts": {
+            "targetProject": 0,
+            "global": 100,
+            "session": 0,
+            "other": 0
+          }
+        },
+        "W1": {
+          "hitAt5": 15,
+          "hitRate": 0.75,
+          "mrrAt5": 0.5291666666666668,
+          "top5ScopeCounts": {
+            "targetProject": 24,
+            "global": 76,
+            "session": 0,
+            "other": 0
+          }
+        },
+        "W2": {
+          "hitAt5": 2,
+          "hitRate": 0.1,
+          "mrrAt5": 0.075,
+          "top5ScopeCounts": {
+            "targetProject": 2,
+            "global": 98,
+            "session": 0,
+            "other": 0
+          }
+        },
+        "W3": {
+          "hitAt5": 0,
+          "hitRate": 0,
+          "mrrAt5": 0,
+          "top5ScopeCounts": {
+            "targetProject": 0,
+            "global": 100,
+            "session": 0,
+            "other": 0
+          }
+        },
+        "W4": {
+          "hitAt5": 16,
+          "hitRate": 0.8,
+          "mrrAt5": 0.6791666666666667,
+          "top5ScopeCounts": {
+            "targetProject": 32,
+            "global": 68,
+            "session": 0,
+            "other": 0
+          }
+        },
+        "W5": {
+          "hitAt5": 0,
+          "hitRate": 0,
+          "mrrAt5": 0,
+          "top5ScopeCounts": {
+            "targetProject": 0,
+            "global": 100,
+            "session": 0,
+            "other": 0
+          }
+        }
+      }
+    },
+    "pairW4vsW0": {
+      "byCondition": {
+        "A": {
+          "w4Wins": 18,
+          "w0Wins": 0,
+          "ties": 2
+        },
+        "B": {
+          "w4Wins": 16,
+          "w0Wins": 0,
+          "ties": 4
+        }
+      },
+      "total": {
+        "w4Wins": 34,
+        "w0Wins": 0,
+        "ties": 6
+      }
+    },
+    "importanceDistribution": {
+      "globalActive": {
+        "n": 43,
+        "min": 0.33457974521335204,
+        "p10": 0.5,
+        "p25": 0.5,
+        "p50": 1.7100000000000006,
+        "p75": 9.622459314708205,
+        "p90": 9.752984148903266,
+        "max": 10,
+        "mean": 3.8134239811470647,
+        "ge1": 23,
+        "ge1_5": 23,
+        "ge2": 17,
+        "atCeiling": 3
+      },
+      "projectTargets": {
+        "n": 20,
+        "min": 0.5,
+        "p10": 0.5,
+        "p25": 0.5,
+        "p50": 0.5,
+        "p75": 0.5,
+        "p90": 0.5674268315876118,
+        "max": 0.5712085097031578,
+        "mean": 0.5134118074386494,
+        "ge1": 0,
+        "ge1_5": 0,
+        "ge2": 0,
+        "atCeiling": 0
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "case-01",
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "A": {
+        "query": "lifediary 闲聊 写日记 开关 人格提示词 范围 方向",
+        "candidateCount": 163,
+        "schemes": {
+          "W0": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5157215280193617,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 2,
+            "hitAt5": true,
+            "rrAt5": 0.5,
+            "targetScore": 0.6953607640096808,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "targetProject",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 10,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.6104810186795744,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 16,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.618865833623234,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.834432916811617,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "targetProject",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.36681296567240884,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      },
+      "B": {
+        "query": "lifediary 闲聊 写日记 开关 人格提示词 范围",
+        "candidateCount": 163,
+        "schemes": {
+          "W0": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5157215173447158,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.6953607586723579,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "targetProject",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 8,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.6104810115631438,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 15,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.6188658208136589,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.8344329104068294,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "targetProject",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 23,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.3668129549977631,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "case-02",
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "A": {
+        "query": "lifediary 安卓按钮 胶囊 圆角 设置页 方框 统一",
+        "candidateCount": 163,
+        "schemes": {
+          "W0": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.4935680222003296,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.6842840111001648,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "targetProject",
+              "targetProject"
+            ]
+          },
+          "W2": {
+            "rank": 9,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5957120148002197,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 17,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5922816266403955,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.8211408133201977,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "targetProject",
+              "targetProject",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.34465945985337687,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      },
+      "B": {
+        "query": "安卓按钮胶囊圆角改为与设置页方框统一的圆角",
+        "candidateCount": 163,
+        "schemes": {
+          "W0": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.4935680140799615,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 2,
+            "hitAt5": true,
+            "rrAt5": 0.5,
+            "targetScore": 0.6842840070399807,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "targetProject",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 9,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.595712009386641,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 17,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5922816168959537,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.8211408084479769,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "targetProject",
+              "targetProject",
+              "targetProject"
+            ]
+          },
+          "W5": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.34465945173300877,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "case-03",
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "A": {
+        "query": "侧滑菜单 收起 新会话 当前会话 回弹 特殊参数 范围",
+        "candidateCount": 163,
+        "schemes": {
+          "W0": {
+            "rank": 26,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.42687009657026675,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 7,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5176017149518001,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "targetProject",
+              "targetProject",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.47902450882462233,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 26,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5122441158843201,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 4,
+            "hitAt5": true,
+            "rrAt5": 0.25,
+            "targetScore": 0.62112205794216,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "targetProject",
+              "global",
+              "targetProject",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 26,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.27796153422331404,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      },
+      "B": {
+        "query": "侧滑菜单 收起 回弹 参数 新会话 当前会话 范围",
+        "candidateCount": 163,
+        "schemes": {
+          "W0": {
+            "rank": 26,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.426870089553278,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 7,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5176017114433056,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "targetProject",
+              "targetProject",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.4790245041466298,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 26,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5122441074639336,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 4,
+            "hitAt5": true,
+            "rrAt5": 0.25,
+            "targetScore": 0.6211220537319667,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "targetProject",
+              "global",
+              "targetProject",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 26,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.2779615272063253,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "case-04",
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "A": {
+        "query": "登录横幅 背景透明 内容不缩 密码可见性图标 月亮图形",
+        "candidateCount": 163,
+        "schemes": {
+          "W0": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.4926332937704411,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.6838166468852205,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 9,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5950888625136274,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 19,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5911599525245294,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.8205799762622645,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "targetProject",
+              "targetProject",
+              "targetProject",
+              "targetProject"
+            ]
+          },
+          "W5": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.34372473142348836,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      },
+      "B": {
+        "query": "登录横幅 背景透明 内容不缩放 密码可见性图标 月亮图形 设计规范",
+        "candidateCount": 163,
+        "schemes": {
+          "W0": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.4926332860966604,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.6838166430483301,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "targetProject",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 9,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5950888573977735,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 18,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5911599433159924,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.8205799716579961,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "targetProject",
+              "global",
+              "targetProject"
+            ]
+          },
+          "W5": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.34372472374970764,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "case-05",
+      "scope": "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+      "A": {
+        "query": "lifediary 手机锁 四位数 存储 明文 逆推 连续输错 触发",
+        "candidateCount": 163,
+        "schemes": {
+          "W0": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.49206936762819126,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.6835346838140957,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 9,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5947129117521275,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 17,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5904832411538294,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.8202416205769147,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.3431608052812385,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      },
+      "B": {
+        "query": "手机锁 四位数 存储 明文 逆推 连续输错 触发",
+        "candidateCount": 163,
+        "schemes": {
+          "W0": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.4920693595059502,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.6835346797529751,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 9,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5947129063373001,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 17,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5904832314071402,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.8202416157035701,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.3431607971589975,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "case-06",
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "A": {
+        "query": "用户偏好 交代结果 平常话 位置 上手 决策 两个选项",
+        "candidateCount": 160,
+        "schemes": {
+          "W0": {
+            "rank": 22,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5541535559103846,
+            "targetImportanceUsed": 0.5712085097031578,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 13,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5940840828495958,
+            "targetImportanceUsed": 0.5712085097031578,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 16,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5760009993550166,
+            "targetImportanceUsed": 0.5712085097031578,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 13,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.6649842670924615,
+            "targetImportanceUsed": 0.5712085097031578,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 4,
+            "hitAt5": true,
+            "rrAt5": 0.25,
+            "targetScore": 0.712900899419515,
+            "targetImportanceUsed": 0.5712085097031578,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "targetProject",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 23,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.38190504096079636,
+            "targetImportanceUsed": 0.18843403203740622,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      },
+      "B": {
+        "query": "用户偏好 交代结果 通俗表达 两个选项",
+        "candidateCount": 160,
+        "schemes": {
+          "W0": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.4874868721359669,
+            "targetImportanceUsed": 0.5712085097031578,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 16,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.4274174076290536,
+            "targetImportanceUsed": 0.5712085097031578,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.4593343212831826,
+            "targetImportanceUsed": 0.5712085097031578,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 20,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5849842465631603,
+            "targetImportanceUsed": 0.5712085097031578,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 16,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5129008891548643,
+            "targetImportanceUsed": 0.5712085097031578,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.31523835718637866,
+            "targetImportanceUsed": 0.18843403203740622,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "case-07",
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "A": {
+        "query": "自动动作 可发现性 用户知情 设计原则",
+        "candidateCount": 160,
+        "schemes": {
+          "W0": {
+            "rank": 21,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5692279239508817,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 4,
+            "hitAt5": true,
+            "rrAt5": 0.25,
+            "targetScore": 0.7221139619754409,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "targetProject",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 13,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.6461519493005878,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 13,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.6830735087410581,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 2,
+            "hitAt5": true,
+            "rrAt5": 0.5,
+            "targetScore": 0.866536754370529,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "targetProject",
+              "global",
+              "global",
+              "targetProject"
+            ]
+          },
+          "W5": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.4203193616039289,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      },
+      "B": {
+        "query": "自动动作 可发现性 用户知情 偏好",
+        "candidateCount": 160,
+        "schemes": {
+          "W0": {
+            "rank": 21,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5692279080824414,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 3,
+            "hitAt5": true,
+            "rrAt5": 0.3333333333333333,
+            "targetScore": 0.7221139540412207,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "targetProject",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 14,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.6461519387216277,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 14,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.6830734896989297,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.8665367448494649,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 23,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.42031934573548874,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "case-08",
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "A": {
+        "query": "工作区 多盘 项目 路径变更 摘除 重新挂载 助手 可访问目录 最高权限 范围",
+        "candidateCount": 160,
+        "schemes": {
+          "W0": {
+            "rank": 16,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.6147418791369165,
+            "targetImportanceUsed": 0.567402296838637,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.757426111831356,
+            "targetImportanceUsed": 0.567402296838637,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 6,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.6882348157751413,
+            "targetImportanceUsed": 0.567402296838637,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 8,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.7376902549642997,
+            "targetImportanceUsed": 0.567402296838637,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.9089113341976272,
+            "targetImportanceUsed": 0.567402296838637,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "targetProject",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 23,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.443750995753648,
+            "targetImportanceUsed": 0.18742255598692917,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      },
+      "B": {
+        "query": "工作区多盘项目路径变更摘挂后助手可访问目录范围与最高权限边界",
+        "candidateCount": 160,
+        "schemes": {
+          "W0": {
+            "rank": 16,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.6147418625863271,
+            "targetImportanceUsed": 0.567402296838637,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.7574261035560613,
+            "targetImportanceUsed": 0.567402296838637,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 2,
+            "hitAt5": true,
+            "rrAt5": 0.5,
+            "targetScore": 0.6882348047414152,
+            "targetImportanceUsed": 0.567402296838637,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "targetProject",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 8,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.7376902351035926,
+            "targetImportanceUsed": 0.567402296838637,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.9089113242672735,
+            "targetImportanceUsed": 0.567402296838637,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 23,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.44375097920305867,
+            "targetImportanceUsed": 0.18742255598692917,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "case-09",
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "A": {
+        "query": "lifediary-harness 公网访问 内网穿透 手机流量 无线关闭",
+        "candidateCount": 160,
+        "schemes": {
+          "W0": {
+            "rank": 15,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.6062342139618756,
+            "targetImportanceUsed": 0.5619776979028074,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.7527654343236484,
+            "targetImportanceUsed": 0.5619776979028074,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "targetProject",
+              "targetProject",
+              "targetProject",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.6820205790981978,
+            "targetImportanceUsed": 0.5619776979028074,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 8,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.7274810567542507,
+            "targetImportanceUsed": 0.5619776979028074,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.9033185211883781,
+            "targetImportanceUsed": 0.5619776979028074,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "targetProject",
+              "targetProject",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 23,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.43703378810541804,
+            "targetImportanceUsed": 0.18597675155512403,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      },
+      "B": {
+        "query": "公网地址 手机 流量 无线关闭 访问 内网穿透 同一网络",
+        "candidateCount": 160,
+        "schemes": {
+          "W0": {
+            "rank": 15,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.6062341974723521,
+            "targetImportanceUsed": 0.5619776979028074,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.7527654260788866,
+            "targetImportanceUsed": 0.5619776979028074,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.6820205681051822,
+            "targetImportanceUsed": 0.5619776979028074,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 8,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.7274810369668224,
+            "targetImportanceUsed": 0.5619776979028074,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.9033185112946639,
+            "targetImportanceUsed": 0.5619776979028074,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "targetProject",
+              "targetProject"
+            ]
+          },
+          "W5": {
+            "rank": 23,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.43703377161589463,
+            "targetImportanceUsed": 0.18597675155512403,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "case-10",
+      "scope": "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+      "A": {
+        "query": "技能文件 附加信息 读取 模型可见内容 名称 概述",
+        "candidateCount": 160,
+        "schemes": {
+          "W0": {
+            "rank": 22,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5484642275226967,
+            "targetImportanceUsed": 0.5676476443283844,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 3,
+            "hitAt5": true,
+            "rrAt5": 0.3333333333333333,
+            "targetScore": 0.5909723537526438,
+            "targetImportanceUsed": 0.5676476443283844,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "targetProject",
+              "targetProject",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 10,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5718520272257474,
+            "targetImportanceUsed": 0.5676476443283844,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 11,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.658157073027236,
+            "targetImportanceUsed": 0.5676476443283844,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 2,
+            "hitAt5": true,
+            "rrAt5": 0.5,
+            "targetScore": 0.7091668245031725,
+            "targetImportanceUsed": 0.5676476443283844,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "targetProject",
+              "targetProject",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 23,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.37739231084674635,
+            "targetImportanceUsed": 0.18748782949293916,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      },
+      "B": {
+        "query": "技能文件 附加信息 读取 模型可见内容 名字 概述",
+        "candidateCount": 160,
+        "schemes": {
+          "W0": {
+            "rank": 22,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5484642069603721,
+            "targetImportanceUsed": 0.5676476443283844,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 3,
+            "hitAt5": true,
+            "rrAt5": 0.3333333333333333,
+            "targetScore": 0.5909723434714815,
+            "targetImportanceUsed": 0.5676476443283844,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "targetProject",
+              "targetProject",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 10,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5718520135175309,
+            "targetImportanceUsed": 0.5676476443283844,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 11,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.6581570483524465,
+            "targetImportanceUsed": 0.5676476443283844,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 2,
+            "hitAt5": true,
+            "rrAt5": 0.5,
+            "targetScore": 0.7091668121657778,
+            "targetImportanceUsed": 0.5676476443283844,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "targetProject",
+              "targetProject",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 23,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.37739229028442167,
+            "targetImportanceUsed": 0.18748782949293916,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "case-11",
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "A": {
+        "query": "页面设计 解释性文字 卡片一行 颜色条 渐变 简洁",
+        "candidateCount": 117,
+        "schemes": {
+          "W0": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5044124979790061,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 2,
+            "hitAt5": true,
+            "rrAt5": 0.5,
+            "targetScore": 0.6897062489895031,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "targetProject",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 9,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.6029416653193373,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 17,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.6052949975748073,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.8276474987874036,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.35550393563205335,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      },
+      "B": {
+        "query": "页面 解释性文字 卡片一行 颜色条 渐变 简洁",
+        "candidateCount": 117,
+        "schemes": {
+          "W0": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.504412490728319,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.6897062453641595,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 9,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.602941660485546,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 16,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.6052949888739827,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.8276474944369914,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 23,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.35550392838136624,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "case-12",
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "A": {
+        "query": "设计意见 必改 建议 可选 处理方式",
+        "candidateCount": 117,
+        "schemes": {
+          "W0": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.49647236308073844,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 4,
+            "hitAt5": true,
+            "rrAt5": 0.25,
+            "targetScore": 0.6857361815403692,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "targetProject",
+              "targetProject"
+            ]
+          },
+          "W2": {
+            "rank": 11,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5976482420538256,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 19,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5957668356968862,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.822883417848443,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "targetProject",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.34756380073378573,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      },
+      "B": {
+        "query": "设计意见 必改 建议 可选 清单 处理方式",
+        "candidateCount": 117,
+        "schemes": {
+          "W0": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.496472356527714,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 4,
+            "hitAt5": true,
+            "rrAt5": 0.25,
+            "targetScore": 0.685736178263857,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "targetProject",
+              "targetProject"
+            ]
+          },
+          "W2": {
+            "rank": 11,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5976482376851426,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 19,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5957668278332567,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 2,
+            "hitAt5": true,
+            "rrAt5": 0.5,
+            "targetScore": 0.8228834139166284,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "targetProject",
+              "targetProject",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.3475637941807613,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "case-13",
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "A": {
+        "query": "student-milk-order 学生为空 分组 异常处理",
+        "candidateCount": 117,
+        "schemes": {
+          "W0": {
+            "rank": 25,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5037589165157149,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 2,
+            "hitAt5": true,
+            "rrAt5": 0.5,
+            "targetScore": 0.6893794582578574,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "targetProject",
+              "targetProject",
+              "targetProject",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 11,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.6025059443438099,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 18,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.6045106998188579,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 2,
+            "hitAt5": true,
+            "rrAt5": 0.5,
+            "targetScore": 0.8272553499094288,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "targetProject",
+              "targetProject",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.35485035416876215,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      },
+      "B": {
+        "query": "学生 空值 分组 汇总 订单",
+        "candidateCount": 117,
+        "schemes": {
+          "W0": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.4370922422668929,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.5227127878001131,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 21,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.48583927262237303,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5245106907202715,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.6272553453601357,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.2881836799199402,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "case-14",
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "A": {
+        "query": "补发退款 原订单记录 关联 改期 同步修改",
+        "candidateCount": 117,
+        "schemes": {
+          "W0": {
+            "rank": 27,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.3638695768071079,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 27,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.35276812173688726,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "targetProject",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 27,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.3648019400936275,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 27,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.4366434921685295,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 15,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.4233217460842647,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 27,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.21496101446015514,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      },
+      "B": {
+        "query": "补发 退钱 原订单记录 关联 任务 改期 同步修改",
+        "candidateCount": 117,
+        "schemes": {
+          "W0": {
+            "rank": 82,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.29720290396176946,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 82,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.18610145198088474,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 82,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.24813526930784632,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 82,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.35664348475412333,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 82,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.22332174237706168,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "targetProject",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 82,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.14829434161481672,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "case-15",
+      "scope": "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+      "A": {
+        "query": "student-milk-order 家长 班主任 管理员 配送站 登录入口 绑定孩子",
+        "candidateCount": 117,
+        "schemes": {
+          "W0": {
+            "rank": 25,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.49056205267853015,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 2,
+            "hitAt5": true,
+            "rrAt5": 0.5,
+            "targetScore": 0.6827810263392651,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "targetProject",
+              "targetProject",
+              "targetProject",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 11,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.59370803511902,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 19,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5886744632142361,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 2,
+            "hitAt5": true,
+            "rrAt5": 0.5,
+            "targetScore": 0.819337231607118,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "targetProject",
+              "targetProject",
+              "targetProject",
+              "targetProject"
+            ]
+          },
+          "W5": {
+            "rank": 25,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.34165349033157744,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      },
+      "B": {
+        "query": "小程序 家长 班主任 登录 绑定孩子 管理员 配送站 入口",
+        "candidateCount": 117,
+        "schemes": {
+          "W0": {
+            "rank": 25,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.4905620469429094,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 3,
+            "hitAt5": true,
+            "rrAt5": 0.3333333333333333,
+            "targetScore": 0.6827810234714546,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "targetProject",
+              "targetProject",
+              "targetProject",
+              "targetProject"
+            ]
+          },
+          "W2": {
+            "rank": 11,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5937080312952729,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 19,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5886744563314913,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 3,
+            "hitAt5": true,
+            "rrAt5": 0.3333333333333333,
+            "targetScore": 0.8193372281657455,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "targetProject",
+              "targetProject",
+              "targetProject",
+              "targetProject"
+            ]
+          },
+          "W5": {
+            "rank": 25,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.3416534845959566,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "case-16",
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "A": {
+        "query": "report-video-agent 分镜确认 旁白字幕语言 画幅",
+        "candidateCount": 50,
+        "schemes": {
+          "W0": {
+            "rank": 25,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.42755618966325193,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 2,
+            "hitAt5": true,
+            "rrAt5": 0.5,
+            "targetScore": 0.6512780948316259,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "targetProject",
+              "targetProject",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 16,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5517041264421679,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 25,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5130674275959023,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 2,
+            "hitAt5": true,
+            "rrAt5": 0.5,
+            "targetScore": 0.7815337137979511,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "targetProject",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 25,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.2786476273162992,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      },
+      "B": {
+        "query": "分镜确认 旁白字幕语言 画幅",
+        "candidateCount": 50,
+        "schemes": {
+          "W0": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.4275561895743877,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.6512780947871939,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 12,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5517041263829251,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5130674274892651,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.7815337137446327,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.27864762722743497,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "case-17",
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "A": {
+        "query": "report-video-agent 模型输出校验 字段格式 类型多样性 重复检测 失败处理",
+        "candidateCount": 50,
+        "schemes": {
+          "W0": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.42755618948552354,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.6512780947427618,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 16,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5517041263236824,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5130674273826282,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.7815337136913141,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "targetProject",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.2786476271385708,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      },
+      "B": {
+        "query": "模型输出校验 字段格式 类型多样性 重复检测 失败处理",
+        "candidateCount": 50,
+        "schemes": {
+          "W0": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.4275561893908001,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 2,
+            "hitAt5": true,
+            "rrAt5": 0.5,
+            "targetScore": 0.6512780946954,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "targetProject",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 13,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5517041262605333,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.51306742726896,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.78153371363448,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.2786476270438474,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "case-18",
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "A": {
+        "query": "取大模型配置 默认服务商 不写死 决策",
+        "candidateCount": 50,
+        "schemes": {
+          "W0": {
+            "rank": 27,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.294222855965673,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 27,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.3179447613161698,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 27,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.3183707928660042,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 25,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.35306742715880757,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 22,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.38153371357940374,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 27,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.14531429361872025,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      },
+      "B": {
+        "query": "取大模型配置函数 默认服务商 不写死",
+        "candidateCount": 50,
+        "schemes": {
+          "W0": {
+            "rank": 27,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.29422285587778535,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 27,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.317944761272226,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 27,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.31837079280741243,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 25,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.35306742705334243,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 22,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.38153371352667115,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 27,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.14531429353083258,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "case-19",
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "A": {
+        "query": "网页预览 整页宽度 导出缩放 居中 叠层 放置",
+        "candidateCount": 50,
+        "schemes": {
+          "W0": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.36088952245070516,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 3,
+            "hitAt5": true,
+            "rrAt5": 0.3333333333333333,
+            "targetScore": 0.4846114278920192,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "targetProject",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.43503745941158123,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.43306742694084616,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.581533713470423,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.2119809601037524,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      },
+      "B": {
+        "query": "网页预览 整页宽度 导出缩放 居中 叠层 放置",
+        "candidateCount": 50,
+        "schemes": {
+          "W0": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.3608895223598879,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 3,
+            "hitAt5": true,
+            "rrAt5": 0.3333333333333333,
+            "targetScore": 0.4846114278466106,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "targetProject",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.4350374593510363,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.4330674268318655,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.5815337134159327,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.21198096001293515,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "case-20",
+      "scope": "project:10676421-2e20-4c6f-b247-9766baa93e9d",
+      "A": {
+        "query": "report-video-agent 画面排版 模板 版式 数量",
+        "candidateCount": 50,
+        "schemes": {
+          "W0": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.42755618894062,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.65127809447031,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 15,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.5517041259604133,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.513067426728744,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 1,
+            "hitAt5": true,
+            "rrAt5": 1,
+            "targetScore": 0.781533713364372,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "targetProject",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 24,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.27864762659366726,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      },
+      "B": {
+        "query": "画面排版 模板 版式 数量",
+        "candidateCount": 50,
+        "schemes": {
+          "W0": {
+            "rank": 42,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.22755618884296702,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W1": {
+            "rank": 42,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.1512780944214835,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W2": {
+            "rank": 42,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.20170412589531136,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W3": {
+            "rank": 28,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.2730674266115604,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W4": {
+            "rank": 28,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.1815337133057802,
+            "targetImportanceUsed": 0.5,
+            "targetScopeBoosted": true,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          },
+          "W5": {
+            "rank": 43,
+            "hitAt5": false,
+            "rrAt5": 0,
+            "targetScore": 0.07864762649601428,
+            "targetImportanceUsed": 0.16909208367343836,
+            "targetScopeBoosted": false,
+            "top5Scopes": [
+              "global",
+              "global",
+              "global",
+              "global",
+              "global"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

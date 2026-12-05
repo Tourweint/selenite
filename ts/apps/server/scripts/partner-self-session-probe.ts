@@ -60,7 +60,7 @@ async function main(): Promise<void> {
 	// 探针进程先按隔离 env 起真装配：动态 import，避免模块顶层先读开发机路径。
 	Object.assign(process.env, isolatedEnv({}));
 	const { createTools } = await import("../src/tools.ts");
-	const { partnersStore } = await import("../src/partners.ts");
+	const { partnersStore } = await import("../src/partner-rows.ts");
 	const { openPartnerSelfSessionLine } = await import("../src/agent/lifecycle-harness.ts");
 	const lifecycle = await import("../src/agent/lifecycle.ts");
 

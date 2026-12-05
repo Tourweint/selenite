@@ -26,7 +26,8 @@ import {
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { rmSync } from "node:fs";
-import { readTranscript, type ResolvedChat } from "../src/agent.ts";
+import { readTranscript } from "../src/agent/session.ts";
+import type { ResolvedChat } from "../src/agent/shared.ts";
 
 const DB = ".data/probe-transcript-steps.sqlite";
 const CTX = BACKGROUND_CONTEXT;
