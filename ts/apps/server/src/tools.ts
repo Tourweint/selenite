@@ -10,7 +10,7 @@ import {
 	setMinisterDispatchAuthority,
 	stopMinisterPartner,
 	type MinisterContext,
-} from "./partner-manage.ts";
+} from "@lifediary/agent/partner-manage.ts";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { askUserEnabled, createAskUserTool } from "@lifediary/agent/ask-user.ts";
 import { createRespondEscalationTool, respondEscalationAvailable } from "./escalation.ts";
@@ -29,7 +29,7 @@ import {
 	resolvePartnerByName,
 	resolvePartnersByName,
 	type GroupContext,
-} from "./group-manage.ts";
+} from "@lifediary/agent/group-manage.ts";
 // 派活能力（chancellor）。相对路径是刻意的：chancellor 是独立仓库，
 // 跑的是 .ts 源码，装进 node_modules 后 node 不会给里面的 .ts 剥类型
 // （ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING），所以不能走 file: 依赖。

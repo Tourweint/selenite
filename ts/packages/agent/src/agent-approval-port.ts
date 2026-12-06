@@ -16,6 +16,7 @@ import type {
 
 export interface AgentApprovalStore {
 	load(options?: { expireLeftover?: boolean }): void;
+	pendingRecords(): ApprovalRecord[];
 	create(input: ApprovalCreateInput): PendingApproval;
 	expire(callId: string, status: ApprovalOutcome): boolean;
 	expireAll(conversationId: number, status: ApprovalOutcome): number;

@@ -33,9 +33,9 @@ import { applyLivingPatch, livingView } from "@lifediary/agent/partner-living.ts
 // 学习 / 主动性 / 人设库（2026-11-15 批3）
 import { voiceView } from "@lifediary/agent/partner-learning.ts";
 import { proactivityView } from "@lifediary/agent/partner-proactive.ts";
-import { applyProfile, profilesView, removeProfile, saveProfile } from "./partner-profiles.ts";
+import { applyProfile, profilesView, removeProfile, saveProfile } from "@lifediary/agent/partner-profiles.ts";
 // 建/停执事的唯一核心实现（批次D D3）：端点与 partner_manage 工具共用，端点只做形状映射。
-import { createMinisterPartner, stopMinisterPartner } from "./partner-manage.ts";
+import { createMinisterPartner, stopMinisterPartner } from "@lifediary/agent/partner-manage.ts";
 // 注入预览（2026-11-15 人设页打磨）：与真实轮次同一装配函数，不另抄拼装逻辑。
 import {
 	buildPartnerDisciplineDefault,
@@ -58,7 +58,7 @@ import {
 	exportPartnerBundle,
 	importPartnerBundle,
 	partnerBundleEnabled,
-} from "./partner-bundle.ts";
+} from "@lifediary/agent/partner-bundle.ts";
 // 人设页工具勾选（2026-11-16 工具裁剪 B）：目录 / 校验 / 视图都收在 partner-tools.ts。
 import { getHarness } from "@lifediary/agent/agent/lifecycle.ts";
 // 副会话选择器（2026-11-17 批1）：列/建会话只在这里做 HTTP 形状映射，

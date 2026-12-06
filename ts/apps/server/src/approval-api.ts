@@ -10,7 +10,7 @@ import {
 import { approvalStore } from "./approvals.ts";
 import { onAskAnswered } from "./escalation.ts";
 import { readLlmConfig } from "@lifediary/llm";
-import { questionOfArgs, recordVerifiedAnswer } from "./verified-answer.ts";
+import { questionOfArgs, recordVerifiedAnswer } from "@lifediary/agent/verified-answer.ts";
 import { snapshotPath } from "@lifediary/core";
 
 /**

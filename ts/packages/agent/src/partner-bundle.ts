@@ -6,11 +6,11 @@ import {
 	type MemoryEngine,
 	type MemoryKind,
 } from "@lifediary/memory";
-import { PARTNER_SLOT_LIMIT } from "@lifediary/agent/partner-contract.ts";
-import { partnersStore } from "@lifediary/agent/partner-rows.ts";
-import type { PartnerRow } from "@lifediary/agent/partner-types.ts";
-import type { PartnersStore } from "@lifediary/agent/partner-store.ts";
-import { getPartnerAgentPort } from "@lifediary/agent/partner-agent-port.ts";
+import { PARTNER_SLOT_LIMIT } from "./partner-contract.ts";
+import { partnersStore } from "./partner-rows.ts";
+import type { PartnerRow } from "./partner-types.ts";
+import type { PartnersStore } from "./partner-store.ts";
+import { getPartnerAgentPort } from "./partner-agent-port.ts";
 
 /**
  * 团队包（2026-11-10 批 25 §二）：把一位执事导出成单文件 JSON，再在另一台机器导入。

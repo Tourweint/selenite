@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createTools } from "./tools.ts";
 import { CHIEF_PARTNER_ID } from "@lifediary/agent/partner-contract.ts";
-import { delegationSoulSeed } from "./partner-api.ts";
+import { delegationSoulSeed } from "@lifediary/agent/partner-api.ts";
 import { PartnersStore } from "@lifediary/agent/partner-store.ts";
 
 /**

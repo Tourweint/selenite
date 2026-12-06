@@ -8,8 +8,8 @@ import {
 	type FinishReason,
 	type GroupSender,
 } from "@lifediary/shared";
-import { partnersStore } from "@lifediary/agent/partner-rows.ts";
-import type { GroupRow } from "@lifediary/agent/partner-types.ts";
+import { partnersStore } from "./partner-rows.ts";
+import type { GroupRow } from "./partner-types.ts";
 import { readLlmConfig } from "@lifediary/llm";
 import { GroupRouteError, resolveGroupSpeakers } from "./group-routing.ts";
 import { groupRoundRunning, groupRoundStatus, startGroupRound, stopGroupRound, type GroupStreamEvent } from "./group-runtime.ts";

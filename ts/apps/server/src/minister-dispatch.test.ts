@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { setMinisterDispatchAuthority } from "./partner-manage.ts";
+import { setMinisterDispatchAuthority } from "@lifediary/agent/partner-manage.ts";
 import { PartnersStore } from "@lifediary/agent/partner-store.ts";
 
 /**

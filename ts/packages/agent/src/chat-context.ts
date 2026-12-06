@@ -9,7 +9,7 @@
  * 不碰内核（不为这个加 seq）、不做界面、不做 fork。
  */
 
-import type { TranscriptMessage } from "@lifediary/agent/agent/session.ts";
+import type { TranscriptMessage } from "./agent/session.ts";
 import { flagEnabled } from "@lifediary/core";
 
 /** 默认半径（前后各 5 条） */

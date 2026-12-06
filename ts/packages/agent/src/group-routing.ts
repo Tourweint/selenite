@@ -11,7 +11,7 @@
  * 本模块不 import 任何运行时——agent/partner 一概不碰，防依赖成环。
  */
 
-import type { GroupResponderKind } from "@lifediary/agent/partner-types.ts";
+import type { GroupResponderKind } from "./partner-types.ts";
 
 /** 群成员参与路由所需的最小形状（真行在 partners.ts，这里解耦） */
 export interface GroupMemberLike {

@@ -1,6 +1,6 @@
 import type { MemoryEngine } from "@lifediary/memory";
-import { memoryEngine, scopeOf } from "@lifediary/agent/agent/assist.ts";
-import { partnersStore } from "@lifediary/agent/partner-rows.ts";
+import { memoryEngine, scopeOf } from "./agent/assist.ts";
+import { partnersStore } from "./partner-rows.ts";
 import { flagEnabled } from "@lifediary/core";
 
 /**

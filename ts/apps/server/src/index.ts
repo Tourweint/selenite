@@ -52,7 +52,7 @@ import {
   parseExportImages,
   parseExportParts,
 } from "./export-bundle.ts";
-import { ChatEventStore, sseSeqEnabled } from "./chat-events.ts";
+import { ChatEventStore, sseSeqEnabled } from "@lifediary/agent/chat-events.ts";
 // 压缩摘要归档（2026-12-04 P0）：独立库、独立生命周期；打不开就整块不启用，主对话照跑。
 import { CompactionArchiveStore } from "@lifediary/agent/compaction-archive.ts";
 import { closeCompactionArchiveStore, setCompactionArchiveStore } from "@lifediary/agent/agent/lifecycle.ts";
@@ -112,7 +112,7 @@ import { mountFiles } from "./files.ts";
 // 设置 → 上下文（2026-11-16）：只读重放当前装配 + 首轮注入实文，不重跑召回。
 import { chatContextInspectEnabled, contextInspectPayloadOf, lastRequestInjectionsOf } from "@lifediary/agent/context-inspect.ts";
 import { cacheStatsEnabled, requestContextOf, requestStatsOf } from "./request-stats.ts";
-import { contextDefaultPayload } from "./context-defaults.ts";
+import { contextDefaultPayload } from "@lifediary/agent/context-defaults.ts";
 // Worker（普通任务助手）人设：全局一份可编辑，GET/PUT /api/v1/agent/worker-persona；
 // 路由定义收在模块里（可挂载给 HTTP 测试），挂载点放在 context-defaults 附近。
 import { mountWorkerPersonaRoutes } from "./worker-persona.ts";
@@ -145,7 +145,7 @@ import { installInternalAsk } from "@lifediary/llm";
 import { installWorkerPersonaDispatch } from "./worker-persona.ts";
 import { installWorkerToolsDispatch, mountWorkerToolsRoutes, workerToolsPayload } from "./worker-tools.ts";
 import { mountCompanions } from "./companion-api.ts";
-import { mountGroups } from "./group-api.ts";
+import { mountGroups } from "@lifediary/agent/group-api.ts";
 // 搜索配置（2026-11-07，2026-11-12 多供应商）：设置页配搜索源 + 连接测试。
 import { mountSearch } from "./search-api.ts";
 import { COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
@@ -168,7 +168,7 @@ import { mountApprovalApi } from "./approval-api.ts";
 // 事件回放（2026-12-06 P3）：GET /api/v1/agent/events；EVENT_LOG=off 时回空列表。
 import { mountEventsApi } from "./events-api.ts";
 // 提问超时（2026-12-02）：到点结算 ask_user pending 并向会话续跑一轮；审批超时不在此列。
-import { installAskUserTimeoutHandler, startAskUserTimeoutWatcher } from "./ask-user-timeout.ts";
+import { installAskUserTimeoutHandler, startAskUserTimeoutWatcher } from "@lifediary/agent/ask-user-timeout.ts";
 import { continueConversation } from "@lifediary/agent/agent/session-transcript.ts";
 // bash 后台任务管理面（2026-11-10 批 21 §二）：列表 / 日志尾部 / kill。
 // 开关沿用 AGENT_BASH_BG_TIMEOUT，关着时整组 404（与 COMPANIONS 同口径）。
@@ -241,7 +241,7 @@ import {
   handoffFileName,
   parseHandoffLimit,
   type HandoffMemory,
-} from "./chat-handoff.ts";
+} from "@lifediary/agent/chat-handoff.ts";
 // 旧会话定点找回（2026-11-10 批 20 §四）：按消息下标取窗口，不改内核加 seq。
 import {
   chatContextLookupEnabled,
@@ -249,7 +249,7 @@ import {
   parseAroundIndex,
   parseContextRadius,
   sliceAroundIndex,
-} from "./chat-context.ts";
+} from "@lifediary/agent/chat-context.ts";
 // 旧会话「找旧事」只读搜索端点（2026-11-10 批 28 §二）：复用 recall_sessions 的检索核心。
 import {
   findAroundIndex,

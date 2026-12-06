@@ -37,13 +37,15 @@ process.env.AGENT_SKILLS_STATE_PATH = join(root, "skill-state.json");
 
 const { installRealPartnerAgentPort } = await import("./agent-port.test-support.ts");
 installRealPartnerAgentPort();
+const { installRealAgentDelegationPort } = await import("./agent-delegation-port.test-support.ts");
+installRealAgentDelegationPort();
 
 const { Hono } = await import("hono");
 const { mountCompanions } = await import("./companion-api.ts");
 const { PartnersStore } = await import("@lifediary/agent/partner-store.ts");
 const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
 const { exportPartnerBundle, importPartnerBundle, SAFE_ARRIVAL, partnerBundleEnabled } =
-	await import("./partner-bundle.ts");
+	await import("@lifediary/agent/partner-bundle.ts");
 
 const globalStore = partnersStore();
 

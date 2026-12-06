@@ -44,7 +44,7 @@ const {
   DEFAULT_SECTION_KEYS,
   completeDefaultSections,
   contextDefaultPayload,
-} = await import("./context-defaults.ts");
+} = await import("@lifediary/agent/context-defaults.ts");
 const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
 const { CHIEF_PARTNER_ID } = await import("@lifediary/agent/partner-contract.ts");
 

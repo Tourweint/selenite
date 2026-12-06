@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { createTools } from "./tools.ts";
 import { CHIEF_PARTNER_ID } from "@lifediary/agent/partner-contract.ts";
 import { PartnersStore } from "@lifediary/agent/partner-store.ts";
-import { createGroupChecked, resolvePartnersByName } from "./group-manage.ts";
+import { createGroupChecked, resolvePartnersByName } from "@lifediary/agent/group-manage.ts";
 
 /**
  * 群组管理 group_manage 工具单测（2026-11-07 群组入口统一）。

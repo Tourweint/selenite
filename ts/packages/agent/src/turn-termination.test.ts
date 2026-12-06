@@ -14,8 +14,12 @@ import { TERMINATION_CONDITIONS } from "./turn-termination.ts";
  */
 
 const SRC = dirname(fileURLToPath(import.meta.url));
-// 2026-12-06 拆包：部分 where 指向 packages/agent 或 packages/tools 的源文件。
-const PKG_ROOTS = [join(SRC, "../../../packages/agent/src"), join(SRC, "../../../packages/tools/src")];
+// 2026-12-06 拆包：where 可能指向 agent / tools / core 的源文件。
+const PKG_ROOTS = [
+	join(SRC, "../../tools/src"),
+	join(SRC, "../../core/src"),
+	join(SRC, "../../../apps/server/src"),
+];
 
 test("每条条件的 where 文件都存在", () => {
 	for (const condition of TERMINATION_CONDITIONS) {

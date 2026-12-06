@@ -1,5 +1,6 @@
-import { askUserTimeoutInstruction } from "@lifediary/agent/agent/turn-gate.ts";
-import { approvalStore, type ApprovalRecord } from "./approvals.ts";
+import { askUserTimeoutInstruction } from "./agent/turn-gate.ts";
+import { approvalStore } from "./agent-approval-port.ts";
+import type { ApprovalRecord } from "@lifediary/core";
 
 /**
  * 提问超时结算器（2026-12-02）。

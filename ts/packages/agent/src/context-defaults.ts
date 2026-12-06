@@ -15,30 +15,30 @@ import process from "node:process";
 import type { Message, SystemMessage, Tool } from "@earendil-works/pi-ai";
 import type { ContextView, ToolRegistration } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
-import { getHarness, lifediaryExt } from "@lifediary/agent/agent/lifecycle-harness.ts";
-import { collectInjections, guardProvider, type InjectionContext, type InjectionProvider } from "@lifediary/agent/agent/injection.ts";
+import { getHarness, lifediaryExt } from "./agent/lifecycle-harness.ts";
+import { collectInjections, guardProvider, type InjectionContext, type InjectionProvider } from "./agent/injection.ts";
 import {
   clarifyContractProvider,
   currentProjectProvider,
   personaProvider,
   userProfileProvider,
   verificationIronLawProvider,
-} from "@lifediary/agent/agent/lifecycle-injections.ts";
-import { buildPartnerTurnContext, splitContractSections } from "@lifediary/agent/agent/partner-context.ts";
-import { chancellorEnabled, PERSONA, memoryEngine, skillStore } from "@lifediary/agent/agent/assist.ts";
-import { getAgentDelegationPort } from "@lifediary/agent/agent-delegation-port.ts";
-import { type WorkerConfigRuntime } from "@lifediary/agent/delegation-vocab.ts";
-import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED, PARTNER_CONTRACT_SECTIONS } from "@lifediary/agent/partner-contract.ts";
-import { partnersStore, resolvePersona } from "@lifediary/agent/partner-rows.ts";
-import { renderPartnerIdentityParts } from "@lifediary/agent/partner-runtime-run-partner-turn.ts";
+} from "./agent/lifecycle-injections.ts";
+import { buildPartnerTurnContext, splitContractSections } from "./agent/partner-context.ts";
+import { chancellorEnabled, PERSONA, memoryEngine, skillStore } from "./agent/assist.ts";
+import { getAgentDelegationPort } from "./agent-delegation-port.ts";
+import { type WorkerConfigRuntime } from "./delegation-vocab.ts";
+import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED, PARTNER_CONTRACT_SECTIONS } from "./partner-contract.ts";
+import { partnersStore, resolvePersona } from "./partner-rows.ts";
+import { renderPartnerIdentityParts } from "./partner-runtime-run-partner-turn.ts";
 import {
   contextInspectPayloadOf,
   type ContextInspectPayload,
-} from "@lifediary/agent/context-inspect.ts";
-import { partnerToolsEnabled } from "@lifediary/agent/partner-tools.ts";
-import { buildTaskProfileSections } from "./pool/task-profile.ts";
-import { poolToolCatalog } from "./pool/pool-tools.ts";
-import { workerToolsPayload } from "./worker-tools.ts";
+} from "./context-inspect.ts";
+import { partnerToolsEnabled } from "./partner-tools.ts";
+import { buildTaskProfileSections } from "./agent-delegation-port.ts";
+import { poolToolCatalog } from "./agent-delegation-port.ts";
+import { workerToolsPayload } from "./agent-delegation-port.ts";
 
 export type ContextDefaultKind = "chief" | "partner" | "worker" | "dispatch";
 

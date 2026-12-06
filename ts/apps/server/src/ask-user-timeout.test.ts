@@ -8,7 +8,7 @@ import {
 	ASK_USER_TIMEOUT_TICK_MS,
 	installAskUserTimeoutHandler,
 	sweepAskUserTimeouts,
-} from "./ask-user-timeout.ts";
+} from "@lifediary/agent/ask-user-timeout.ts";
 import {
 	ASK_TIMEOUT_MARKER,
 	askUserTimeoutInstruction,
@@ -22,6 +22,9 @@ import {
  */
 const dir = mkdtempSync(join(tmpdir(), "ask-user-timeout-"));
 process.env.AGENT_APPROVALS_PATH = join(dir, "approvals.json");
+
+const { installRealAgentRuntimePorts } = await import("./agent-runtime-port.test-support.ts");
+installRealAgentRuntimePorts();
 
 const NOW = Date.now();
 
