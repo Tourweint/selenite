@@ -35,8 +35,8 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const DIST = join(ROOT, "dist");
 /** bundle 落点：必须与源码 src/ 同深度，`../<资源>` 才对得上 dist/<资源> */
 const BUNDLE = join(DIST, "src", "index.js");
-/** 按 import.meta.url 相对位复制的资源目录（源码里就这三处） */
-const RESOURCES = ["web", "skills", "prompts"];
+/** 按 import.meta.url 相对位复制的资源目录（migrations 供 db-migrate 的 `../migrations` 用） */
+const RESOURCES = ["web", "skills", "prompts", "migrations"];
 /** skills 包搬出后内置手册随源码走（2026-12-05）。 */
 const RESOURCE_SOURCES = { skills: join(ROOT, "..", "..", "packages", "skills", "skills") };
 

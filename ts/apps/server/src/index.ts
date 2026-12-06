@@ -301,12 +301,38 @@ import { setHostControl } from "./worker-control.ts";
 import { admissionSnapshot } from "@lifediary/chancellor/admission";
 import { laneCooldown, laneSnapshot } from "@lifediary/chancellor/lane";
 import { collectSchedulerStatus, schedulerEnabledFromEnv } from "./scheduler-status.ts";
+// 本地库 schema 版本与迁移（2026-12-06 P0）：只建版本表、跑占位迁移，不碰其它 store 的库。
+import { MigrationError, migrateLifediaryDb, openLifediaryDb } from "./db-migrate.ts";
 
 // Node 20.12+ 自带 .env 加载；文件不存在时静默跳过，不让本地启动被环境文件卡住。
 try {
   (process as unknown as { loadEnvFile?: (path?: string) => void }).loadEnvFile?.();
 } catch {
   /* no .env, that's fine */
+}
+
+// 本地库迁移（2026-12-06 P0）：紧挨 env 加载，在任何 store 初始化与 new Hono() 之前。
+// 失败即拒绝启动——宁可起不来，也不要让半新半旧的库继续对外服务。
+try {
+  const lifediaryDb = openLifediaryDb();
+  try {
+    const migrated = migrateLifediaryDb(lifediaryDb);
+    if (migrated.applied.length > 0) {
+      console.log(`[db] 迁移执行：${migrated.applied.join(", ")}`);
+    }
+  } finally {
+    lifediaryDb.close();
+  }
+} catch (error) {
+  const line =
+    error instanceof MigrationError
+      ? `迁移 ${error.file} 失败`
+      : error instanceof Error
+        ? error.message
+        : String(error);
+  console.error(`${line}，拒绝启动；原始错误见下方日志`);
+  console.error(error);
+  process.exit(1);
 }
 
 // 2026-11-05 密钥直填：启动时把 .data/provider-keys.json 注入进程 env。
