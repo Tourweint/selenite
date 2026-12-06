@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { emitEvent } from "./event-log.ts";
 import type { WorldFingerprint } from "./world-state.ts";
 
 /**
@@ -289,6 +290,14 @@ export class ApprovalStore {
 		}
 		this.resolve(record.callId, status);
 		this.persist();
+		// 事件表（P3）：批准/拒绝是人的结论；只记枚举与工具名，参数/指导语正文不落。
+		emitEvent({
+			scope: "approval",
+			scopeId: record.callId,
+			kind: "approval",
+			actor: "user",
+			data: { decision: status, tool: record.tool, ...(remember ? { remember: true } : {}) },
+		});
 		return record;
 	}
 

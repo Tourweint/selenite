@@ -3,6 +3,7 @@
  *
  * 设计口径见 `docs/设计方案/2026-12-06-本地存储改造（schema版本与迁移）.md` §5：
  * - `turn_timeline` 只留 30 天（`at < now - 30d`）；
+ * - `event_log`（P3）同样只留 30 天，删前归档 `event_log-<yyyy-mm>.jsonl`；
  * - `reminder_runs` 保持"全局 500 条"上限（写入侧 prune），这里不再按提醒/天数清理；
  * - `wake_pending` 完成即删（调用方行为），`tool_usage` 很小，都不在这里清理；
  * - 删除前先把要删的行追加导出到 `.data/archive/<表>-<yyyy-mm>.jsonl`（一行一条 JSON），
@@ -49,6 +50,10 @@ export interface RetentionResult {
 	archived: number;
 	deleted: number;
 	archiveFile: string | null;
+	/** 事件表（P3）：本次归档 / 删除条数与归档文件；无超期行时为 0 / null。 */
+	eventArchived?: number;
+	eventDeleted?: number;
+	eventArchiveFile?: string | null;
 	error?: string;
 }
 
@@ -66,6 +71,18 @@ interface TimelineRow {
 	kind: string;
 	at: number;
 	data: string | null;
+}
+
+/** event_log 行（P3）：归档要留全字段，删除按 id。 */
+interface EventLogRow {
+	id: number;
+	at: number;
+	scope: string;
+	scope_id: string;
+	kind: string;
+	actor: string | null;
+	data: string | null;
+	turn_id: string | null;
 }
 
 function errorLine(error: unknown): string {
@@ -90,22 +107,19 @@ function archiveFileName(now: Date, env: NodeJS.ProcessEnv): string {
 	return join(storageArchiveDir(env), `turn_timeline-${month}.jsonl`);
 }
 
+/** 事件表归档文件名（P3）：`event_log-<yyyy-mm>.jsonl`。 */
+function eventArchiveFileName(now: Date, env: NodeJS.ProcessEnv, archiveDir?: string): string {
+	const month = now.toISOString().slice(0, 7);
+	const dir = archiveDir ? resolve(archiveDir) : storageArchiveDir(env);
+	return join(dir, `event_log-${month}.jsonl`);
+}
+
 /**
  * 追加导出并核对文件确实长大。返回归档文件路径；任何一步失败抛错（调用方据此不删）。
  * 追加而非覆盖：同月多次运行各导各的批次；删后重跑不会重复导出（行已不在）。
  */
-function exportRows(rows: TimelineRow[], file: string): void {
-	const content = rows
-		.map((row) =>
-			JSON.stringify({
-				id: row.id,
-				turnId: row.turn_id,
-				kind: row.kind,
-				at: new Date(row.at).toISOString(),
-				data: parseData(row.data),
-			}),
-		)
-		.join("\n");
+function appendJsonl(records: unknown[], file: string): void {
+	const content = records.map((record) => JSON.stringify(record)).join("\n");
 	const payload = `${content}\n`;
 	mkdirSync(dirname(file), { recursive: true });
 	const before = existsSync(file) ? statSync(file).size : 0;
@@ -117,6 +131,35 @@ function exportRows(rows: TimelineRow[], file: string): void {
 	}
 }
 
+function exportRows(rows: TimelineRow[], file: string): void {
+	appendJsonl(
+		rows.map((row) => ({
+			id: row.id,
+			turnId: row.turn_id,
+			kind: row.kind,
+			at: new Date(row.at).toISOString(),
+			data: parseData(row.data),
+		})),
+		file,
+	);
+}
+
+function exportEventRows(rows: EventLogRow[], file: string): void {
+	appendJsonl(
+		rows.map((row) => ({
+			id: row.id,
+			at: new Date(row.at).toISOString(),
+			scope: row.scope,
+			scopeId: row.scope_id,
+			kind: row.kind,
+			actor: row.actor,
+			data: parseData(row.data),
+			turnId: row.turn_id,
+		})),
+		file,
+	);
+}
+
 function deleteByIds(db: DatabaseSync, rows: TimelineRow[]): number {
 	let deleted = 0;
 	db.exec("BEGIN IMMEDIATE");
@@ -126,6 +169,30 @@ function deleteByIds(db: DatabaseSync, rows: TimelineRow[]): number {
 			const placeholders = chunk.map(() => "?").join(", ");
 			const result = db
 				.prepare(`DELETE FROM turn_timeline WHERE id IN (${placeholders})`)
+				.run(...chunk);
+			deleted += Number(result.changes ?? 0);
+		}
+		db.exec("COMMIT");
+	} catch (error) {
+		try {
+			db.exec("ROLLBACK");
+		} catch {
+			/* 事务可能没开起来 */
+		}
+		throw error;
+	}
+	return deleted;
+}
+
+function deleteEventRowsByIds(db: DatabaseSync, rows: EventLogRow[]): number {
+	let deleted = 0;
+	db.exec("BEGIN IMMEDIATE");
+	try {
+		for (let start = 0; start < rows.length; start += DELETE_CHUNK) {
+			const chunk = rows.slice(start, start + DELETE_CHUNK).map((row) => row.id);
+			const placeholders = chunk.map(() => "?").join(", ");
+			const result = db
+				.prepare(`DELETE FROM event_log WHERE id IN (${placeholders})`)
 				.run(...chunk);
 			deleted += Number(result.changes ?? 0);
 		}
@@ -164,25 +231,71 @@ export function runStorageRetention(options: RetentionOptions = {}): RetentionRe
 
 	try {
 		const db = getStorageDb();
+		let archived = 0;
+		let deleted = 0;
+		let archiveFile: string | null = null;
+
 		const rows = db
 			.prepare(
 				"SELECT id, turn_id, kind, at, data FROM turn_timeline WHERE at < ? ORDER BY id ASC",
 			)
 			.all(cutoff) as unknown as TimelineRow[];
-		if (rows.length === 0) return { ...base, ran: true };
-
-		const file = options.archiveDir
-			? join(resolve(options.archiveDir), `turn_timeline-${now.toISOString().slice(0, 7)}.jsonl`)
-			: archiveFileName(now, env);
-		try {
-			exportRows(rows, file);
-		} catch (error) {
-			warn(`[storage] 归档失败，本次不删除：${file}: ${errorLine(error)}`);
-			return { ...base, ran: true, reason: "error", error: errorLine(error) };
+		if (rows.length > 0) {
+			const file = options.archiveDir
+				? join(resolve(options.archiveDir), `turn_timeline-${now.toISOString().slice(0, 7)}.jsonl`)
+				: archiveFileName(now, env);
+			try {
+				exportRows(rows, file);
+			} catch (error) {
+				warn(`[storage] 归档失败，本次不删除：${file}: ${errorLine(error)}`);
+				return { ...base, ran: true, reason: "error", error: errorLine(error) };
+			}
+			deleted = deleteByIds(db, rows);
+			archived = rows.length;
+			archiveFile = file;
 		}
 
-		const deleted = deleteByIds(db, rows);
-		return { ...base, ran: true, archived: rows.length, deleted, archiveFile: file };
+		// 事件表（P3）：同样留 30 天；删前归档到 event_log-<yyyy-mm>.jsonl。
+		// 归档失败只跳过本次事件删除，不回滚已成功的时间线清理。
+		const eventRows = db
+			.prepare(
+				"SELECT id, at, scope, scope_id, kind, actor, data, turn_id FROM event_log WHERE at < ? ORDER BY id ASC",
+			)
+			.all(cutoff) as unknown as EventLogRow[];
+		let eventArchived = 0;
+		let eventDeleted = 0;
+		let eventArchiveFile: string | null = null;
+		if (eventRows.length > 0) {
+			const eventFile = eventArchiveFileName(now, env, options.archiveDir);
+			try {
+				exportEventRows(eventRows, eventFile);
+			} catch (error) {
+				warn(`[storage] 事件归档失败，本次不删除：${eventFile}: ${errorLine(error)}`);
+				return {
+					...base,
+					ran: true,
+					reason: "error",
+					error: errorLine(error),
+					archived,
+					deleted,
+					archiveFile,
+				};
+			}
+			eventDeleted = deleteEventRowsByIds(db, eventRows);
+			eventArchived = eventRows.length;
+			eventArchiveFile = eventFile;
+		}
+
+		return {
+			...base,
+			ran: true,
+			archived,
+			deleted,
+			archiveFile,
+			eventArchived,
+			eventDeleted,
+			eventArchiveFile,
+		};
 	} catch (error) {
 		const message = errorLine(error);
 		warn(`[storage] 保留清理失败（下次再试）: ${message}`);
@@ -225,8 +338,11 @@ export function startStorageRetention(
 			const result = options.run
 				? options.run()
 				: runStorageRetention({ env, warn });
-			if (result.ran && result.deleted > 0) {
-				log(`[storage] 保留清理：导出 ${result.archived} 行，删除 ${result.deleted} 行 → ${result.archiveFile ?? "-"}`);
+			if (result.ran && (result.deleted > 0 || (result.eventDeleted ?? 0) > 0)) {
+				log(
+					`[storage] 保留清理：时间线导出 ${result.archived} 行 / 删除 ${result.deleted} 行 → ${result.archiveFile ?? "-"}；` +
+						`事件导出 ${result.eventArchived ?? 0} 行 / 删除 ${result.eventDeleted ?? 0} 行 → ${result.eventArchiveFile ?? "-"}`,
+				);
 			}
 		} catch (error) {
 			warn(`[storage] 保留清理失败（不影响服务）: ${errorLine(error)}`);

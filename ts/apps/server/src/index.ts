@@ -165,6 +165,8 @@ import { routineEngine } from "./routines.ts";
 import { installGoalMode, pauseGoalOnStop, settleGoalForChat } from "./goal-mode.ts";
 import { watchAllEvents } from "./agent/shared.ts";
 import { mountApprovalApi } from "./approval-api.ts";
+// 事件回放（2026-12-06 P3）：GET /api/v1/agent/events；EVENT_LOG=off 时回空列表。
+import { mountEventsApi } from "./events-api.ts";
 // 提问超时（2026-12-02）：到点结算 ask_user pending 并向会话续跑一轮；审批超时不在此列。
 import { installAskUserTimeoutHandler, startAskUserTimeoutWatcher } from "./ask-user-timeout.ts";
 import { continueConversation } from "./agent/session-transcript.ts";
@@ -305,6 +307,9 @@ import { collectSchedulerStatus, schedulerEnabledFromEnv } from "./scheduler-sta
 import { MigrationError, migrateLifediaryDb, openLifediaryDb } from "./db-migrate.ts";
 // 本地表保留策略与删前归档（2026-12-06 P2）：启动后延迟一次 + 每 24h，定时器 unref。
 import { startStorageRetention } from "./storage-retention.ts";
+// 事件表（2026-12-06 P3）：旧 gate-blocks 一次性迁入 + 回放接口。
+import { gateAuditPath } from "@lifediary/core";
+import { backfillGateBlocks } from "./event-log.ts";
 
 // Node 20.12+ 自带 .env 加载；文件不存在时静默跳过，不让本地启动被环境文件卡住。
 try {
@@ -335,6 +340,16 @@ try {
   console.error(`${line}，拒绝启动；原始错误见下方日志`);
   console.error(error);
   process.exit(1);
+}
+
+// 旧闸门审计迁入 event_log（2026-12-06 P3）：文件存在才动，成功后改名 `.migrated.bak`；
+// 条数核对失败只 warn + 保留旧文件——审计迁移不能挡住服务启动（与 schema 迁移 fail-closed 不同）。
+try {
+  const imported = backfillGateBlocks(gateAuditPath());
+  if (imported > 0) console.log(`[event-log] gate-blocks 回填 ${imported} 条`);
+} catch (error) {
+  const message = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").slice(0, 200);
+  console.warn(`[event-log] gate-blocks 回填失败（旧文件保留）: ${message}`);
 }
 
 // 2026-11-05 密钥直填：启动时把 .data/provider-keys.json 注入进程 env。
@@ -764,6 +779,8 @@ mountSearch(app);
 
 // 审批答复（2026-11-04 批次二）：待批列表 + 幂等答复。开关关着时列表恒为空。
 mountApprovalApi(app);
+// 事件回放（2026-12-06 P3）：挂在 /api/v1/* 鉴权之内；只读、无副作用。
+mountEventsApi(app);
 // bash 后台任务管理面（2026-11-10 批 21 §二）：转后台之后要能看见、能收尾。
 mountBgJobs(app);
 // 高级开关（2026-11-09）：界面读写运行时开关（.data/agent-flags.json）。AGENT_FLAGS_UI=false 整组不挂。

@@ -26,6 +26,7 @@ import type { DelegationKickoff, DelegationReport, DelegationRuntime } from "./d
 import { registerTicketAbort, unregisterTicketAbort } from "./worker-control.ts";
 import { flagEnabled } from "@lifediary/core";
 import { appendTaskWork } from "./task-work-log.ts";
+import { emitEvent } from "./event-log.ts";
 
 export function startDelegation(
 	kick: DelegationKickoff,
@@ -48,6 +49,8 @@ export function startDelegation(
 	let done = 0;
 	let current = "";
 	let settled = false;
+	/** 事件表（P3）：一张单只记一次 created（续跑的事件流也会带 ticket 帧）。 */
+	let createdEmitted = false;
 	// M0 取消语义（2026-11-22 合并方案 §5.3）：每次派单一个控制器，只由"取消这张单"触发，
 	// 不跟聊天轮次结束挂钩；signal 经 runtime.run 传到 supervisor / employee.run。
 	const ticketAbort = new AbortController();
@@ -92,10 +95,27 @@ export function startDelegation(
 		}
 		switch (event.type) {
 			case "ticket":
+				if (!createdEmitted && ticketId) {
+					createdEmitted = true;
+					emitEvent({
+						scope: "ticket",
+						scopeId: ticketId,
+						kind: "created",
+						actor: "system",
+						data: { domain: kick.domain || "", phase: "accepted" },
+					});
+				}
 				emitProgress("accepted", event.message ?? "已受理");
 				break;
 			case "planned":
 				total = event.total ?? total;
+				emitEvent({
+					scope: "ticket",
+					scopeId: ticketId,
+					kind: "state",
+					actor: "system",
+					data: { phase: "planned", total },
+				});
 				emitProgress("running", "拆好了，开始派");
 				break;
 			case "task-start":
@@ -103,6 +123,13 @@ export function startDelegation(
 				break;
 			case "task-done":
 				done += 1;
+				emitEvent({
+					scope: "ticket",
+					scopeId: ticketId,
+					kind: "state",
+					actor: "system",
+					data: { phase: "running", done, total },
+				});
 				emitProgress("running", event.slug ?? current);
 				break;
 			case "task-waiting":
@@ -174,6 +201,14 @@ export function startDelegation(
 		// 对同一单再落一条，违反"每单一条、终态写一次、中间态不写"。
 		// 写失败只 warn，不影响结算主流程（recordWork 自身也兜了一层）。
 		const canceled = runtime.isCanceled?.(ticketId) ?? false;
+		// 事件表（P3）：终态只记一次；status 是枚举，line/failure 正文不落。
+		emitEvent({
+			scope: "ticket",
+			scopeId: ticketId,
+			kind: "settled",
+			actor: "system",
+			data: { status: result.status, done, total, canceled },
+		});
 		const workStatus: WorkStatus | null = canceled
 			? "canceled"
 			: result.status === "done" || result.status === "failed" || result.status === "aborted"
@@ -306,6 +341,14 @@ export function startDelegation(
 		// （没有可归属的单）。作废单的失败照样结算，但终态按用户的取消记 canceled
 		// （与 settle 口径一致）。结果行固定，不把原始错误写进履历（日志纪律）。
 		const canceled = runtime.isCanceled?.(ticketId) ?? false;
+		// 事件表（P3）：派单失败也是终态；原始错误只在服务端日志，不进 data。
+		emitEvent({
+			scope: "ticket",
+			scopeId: ticketId,
+			kind: "settled",
+			actor: "system",
+			data: { status: canceled ? "canceled" : "failed", done, total, canceled },
+		});
 		if (runtime.recordWork && ticketId) {
 			try {
 				runtime.recordWork({

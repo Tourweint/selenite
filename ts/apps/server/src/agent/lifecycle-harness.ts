@@ -5,8 +5,9 @@
  */
 
 import type { ApprovalVerdict } from "../approval-policy.ts";
-import { approvalTimeoutSeconds, denialReason, externalRememberApproval, needsApproval } from "../approval-policy.ts";
+import { approvalTimeoutSeconds, denialReason, externalRememberApproval, needsApproval, WRITE_TOOLS } from "../approval-policy.ts";
 import { approvalStore } from "../approvals.ts";
+import { emitEvent } from "../event-log.ts";
 import { ASK_USER_TOOL_NAME, ASK_USER_WAITING_MESSAGE, askUserEnabled, createAskUserPending } from "../ask-user.ts";
 
 import { isAutonomyTurn } from "../autonomy-state.ts";
@@ -200,6 +201,13 @@ interface EditInvalidation {
 const editInvalidationQueue: EditInvalidation[] = [];
 
 let editInvalidationFlushHandle: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * 写工具调用起点（2026-12-06 P3）：afterTool 只有结果没有开始时间，耗时要靠
+ * beforeTool 在真正执行前记一笔。只登记 `WRITE_TOOLS`；有上限，防无界增长。
+ */
+const writeToolStartedAt = new Map<string, number>();
+const WRITE_TOOL_STARTS_MAX = 512;
 
 /**
  * 注入归档库；传 null = 本次运行不归档（测试 / 探针 / 坏库路径都走这条）。
@@ -1340,6 +1348,14 @@ async function openHarness(): Promise<Harness> {
 						});
 						// 首次动工具时按 D3 切一次思考档（短会话才切，切了就保持）
 						await switchThinkingOnTool(api, context);
+						// 事件表（P3）：记写工具起点；afterTool 用它算耗时（不记参数）。
+						if (WRITE_TOOLS.has(call.name)) {
+							writeToolStartedAt.set(call.id, Date.now());
+							if (writeToolStartedAt.size > WRITE_TOOL_STARTS_MAX) {
+								const oldest = writeToolStartedAt.keys().next().value;
+								if (oldest !== undefined) writeToolStartedAt.delete(oldest);
+							}
+						}
 						// 唯一出口：批准后也走这里，保住上面算好的 bash 超时注入
 						return injected ? { arguments: injected } : undefined;
 					},
@@ -1471,6 +1487,33 @@ async function openHarness(): Promise<Harness> {
 								name: call.name,
 								ok: finalResult.isError !== true,
 							});
+							// 事件表（P3）：只记写工具；名 / 耗时 / 成败 / 结果字节数，不记参数与输出。
+							if (WRITE_TOOLS.has(call.name)) {
+								const startedAt = writeToolStartedAt.get(call.id);
+								writeToolStartedAt.delete(call.id);
+								const output = finalResult.output;
+								let bytes = 0;
+								try {
+									bytes =
+										typeof output === "string"
+											? Buffer.byteLength(output, "utf8")
+											: Buffer.byteLength(JSON.stringify(output ?? ""), "utf8");
+								} catch {
+									bytes = 0;
+								}
+								emitEvent({
+									scope: "tool",
+									scopeId: call.name,
+									kind: "tool_call",
+									actor: "agent",
+									data: {
+										tool: call.name,
+										ok: finalResult.isError !== true,
+										bytes,
+										...(startedAt !== undefined ? { ms: Math.max(0, Date.now() - startedAt) } : {}),
+									},
+								});
+							}
 						}
 						return backgrounded ?? canceled ?? hinted;
 					},
