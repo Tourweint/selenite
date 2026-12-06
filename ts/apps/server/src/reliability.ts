@@ -16,6 +16,11 @@ import { compactionSettings, readCompactionConfig } from "./compaction-settings.
  *   restartLimit 5
  * 这些本次不传，吃内核默认；只把两个旋钮显式化（调研方案 §四 A4 的处置表）。
  *
+ * 2026-12-06（路径 1.2 错误自愈）：`retry` **恒定显式关闭**——模型调用重试改由
+ * `chat-retry.ts` 统一做（抖动 / 单项开关 / event_log 留痕，内核那份都没有；
+ * 两层叠加会变成 3+3 次）。判定口径仍复用内核同一份 `isRetryableAssistantError()`。
+ * context overflow 的内置"压缩一次再重发"不受影响（压缩不是模型调用重试）。
+ *
  * 2026-11-14：compaction 也进这一层 —— 但它不是又一个 env 直读，而是
  * `compaction-settings.ts` 的换算结果（百分比 / 绝对 K 要按各模型窗口落地成
  * `modelOverrides`），这里只负责和 stream / afterFailedRun 拼成一个 HarnessSettings。
@@ -91,6 +96,9 @@ export function buildHarnessSettings(
 		...(failed === undefined ? {} : { afterFailedRun: failed }),
 		steeringMode: steeringMode(env),
 		compaction: compactionSettings(readCompactionConfig(env), windows),
+		// 2026-12-06：内核 generation / compaction 重试关掉，统一走 chat-retry.ts。
+		// 不是"少一层"——chat-retry 复用了同一份可重试判定，只是补上抖动 / 开关 / 留痕。
+		retry: { enabled: false },
 	};
 }
 

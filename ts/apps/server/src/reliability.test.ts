@@ -3,12 +3,18 @@ import { test } from "node:test";
 import { bashTimeoutSeconds, buildHarnessSettings, steeringMode } from "./reliability.ts";
 
 /** 只看 stream / afterFailedRun 两个旋钮：压缩自 2026-11-14 起总是带着（默认 70%），
- *  steeringMode 自 2026-11-19 插话统一起也总是带着（缺省 "all"）。
- *  这几条测试只关心"不设就不传"，所以把这两个总是存在的键剥掉再比。 */
+ *  steeringMode 自 2026-11-19 插话统一起也总是带着（缺省 "all"），
+ *  retry 自 2026-12-06 错误自愈起恒定关闭（模型调用重试走 chat-retry.ts）。
+ *  这几条测试只关心"不设就不传"，所以把这几个总是存在的键剥掉再比。 */
 function knobsOnly(env: Record<string, string | undefined>) {
-	const { compaction, steeringMode: _steeringMode, ...rest } = buildHarnessSettings(env);
+	const { compaction, steeringMode: _steeringMode, retry: _retry, ...rest } = buildHarnessSettings(env);
 	return rest;
 }
+
+test("retry：内核 generation / compaction 重试恒关（统一走 chat-retry.ts）", () => {
+	assert.equal(buildHarnessSettings({}).retry?.enabled, false);
+	assert.equal(buildHarnessSettings({ CHAT_RETRY: "off" }).retry?.enabled, false);
+});
 
 test("steeringMode：缺省 all（多条插话全生效）；one-at-a-time 回单条（回滚）", () => {
 	assert.equal(steeringMode({}), "all");

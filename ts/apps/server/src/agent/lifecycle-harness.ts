@@ -95,11 +95,12 @@ import { setProjectionDeps, wrapShellTool } from "../tool-projection.ts";
 import type { AgentState, EntryRecord, Extension, PromptSection, ToolExecutionResult, ToolHookCall } from "@earendil-works/pi-durable";
 import type { CompactionArchiveStore } from "../compaction-archive.ts";
 import { flagEnabled } from "@lifediary/core";
-import { AgentDoc, GenerationTask, Harness, LiveDoc, ToolTask, createRegistry, defineExtension, hook } from "@earendil-works/pi-durable";
+import { AgentDoc, GenerationTask, Harness, LiveDoc, ProviderDoc, ToolTask, createRegistry, defineExtension, hook } from "@earendil-works/pi-durable";
 import { mkdirSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { applyReadFileState } from "../read-file-state.ts";
 import { spillToolResult } from "../tool-result-spill.ts";
+import { noteModelRequestTurn, noteWriteToolExecuted, retryingModels } from "../chat-retry.ts";
 import { reportDelegationResult, sayInChat, sayInConversation, switchThinkingOnTool } from "./lifecycle-thinking.ts";
 
 registerApprovalLevelSource(() => policy.approvalLevel);
@@ -1357,6 +1358,9 @@ async function openHarness(): Promise<Harness> {
 								const oldest = writeToolStartedAt.keys().next().value;
 								if (oldest !== undefined) writeToolStartedAt.delete(oldest);
 							}
+							// 错误自愈幂等边界（2026-12-06 路径 1.2）：这一轮从此不许自动重试。
+							// 记在"真正执行前"而不是 afterTool：执行到一半失败也可能留下副作用，宁可保守。
+							noteWriteToolExecuted(api.conversationId);
 						}
 						// 唯一出口：批准后也走这里，保住上面算好的 bash 超时注入
 						return injected ? { arguments: injected } : undefined;
@@ -1553,6 +1557,13 @@ async function openHarness(): Promise<Harness> {
 						// run 身份口径（inputs[0] 优先；taskId 每轮都变的坑）统一在 run-key.ts。
 						const live = await api.snapshot(LiveDoc, api.conversationId, ctx);
 						const key = runIdentityKey(api.conversationId, live);
+						// 错误自愈（2026-12-06 路径 1.2）：把 provider sessionId ↔ 本 run 记下来。
+						// chat-retry 在模型调用层拿不到 conversationId，只能靠 sessionId 回查
+						// "这轮有没有执行过写工具"（幂等边界的事实源）。
+						const provider = await api
+							.snapshot(ProviderDoc, api.conversationId, ctx)
+							.catch(() => undefined);
+						noteModelRequestTurn(api.conversationId, key, provider?.sessionId);
 						const used = (runTurns.get(key) ?? 0) + 1;
 						runTurns.set(key, used);
 						// 时间线：一个模型请求 = 一个工具回合，只记回合序号（不记 userText）。
@@ -1709,7 +1720,9 @@ async function openHarness(): Promise<Harness> {
 		{
 			// 传访问器而不是快照：配置换了（CRUD / 外部改文件）下一个使用点就拿到新目录，
 			// 不用重开 Harness，也不会每请求重建（审查 S2）
-			models: currentModels,
+			// 2026-12-06 路径 1.2：外面再包一层 chat-retry 的模型调用重试（抖动 / 开关 / 留痕）。
+			// Proxy 每次现包，底层仍是 currentModels() 的单例，provider 整体换装照样生效。
+			models: () => retryingModels(currentModels()),
 			registry,
 			// 每个会话的执行环境：cwd 跟着会话走；当前项目非空时用项目根（每轮现读）。
 			// 会话显式配了 cwd 仍以它优先，保持"会话自己的设置不被全局状态覆盖"。
