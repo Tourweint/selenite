@@ -9,7 +9,10 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "selftest": "tsx scripts/selftest.ts"
+    "selftest": "tsx tests/selftest.ts"
+  },
+  "dependencies": {
+    "@lifediary/core": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

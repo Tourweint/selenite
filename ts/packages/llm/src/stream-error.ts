@@ -1,4 +1,4 @@
-import { redactSecrets } from "@lifediary/memory";
+import { redactSecrets } from "@lifediary/core";
 import type { StreamErrorCode } from "@lifediary/shared";
 
 /**

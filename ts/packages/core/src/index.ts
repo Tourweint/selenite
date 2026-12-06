@@ -12,6 +12,7 @@ export * from "./gate-audit.ts";
 export * from "./pairing.ts";
 export * from "./path-guard.ts";
 export * from "./read-allowlist.ts";
+export * from "./redact.ts";
 export * from "./token-estimate.ts";
 export * from "./watchdog.ts";
 export * from "./zip.ts";

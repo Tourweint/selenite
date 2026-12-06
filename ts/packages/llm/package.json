@@ -14,7 +14,6 @@
 		"@earendil-works/pi-ai": "1.4.0",
 		"@lifediary/chancellor": "workspace:*",
 		"@lifediary/core": "workspace:*",
-		"@lifediary/memory": "workspace:*",
 		"@lifediary/shared": "workspace:*",
 		"socks-proxy-agent": "^10.1.0",
 		"zod": "^3.25.0"

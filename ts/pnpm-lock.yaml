@@ -166,9 +166,6 @@ importers:
       '@lifediary/core':
         specifier: workspace:*
         version: link:../core
-      '@lifediary/memory':
-        specifier: workspace:*
-        version: link:../memory
       '@lifediary/shared':
         specifier: workspace:*
         version: link:../shared
@@ -187,6 +184,10 @@ importers:
         version: 5.9.3
 
   packages/memory:
+    dependencies:
+      '@lifediary/core':
+        specifier: workspace:*
+        version: link:../core
     devDependencies:
       '@types/node':
         specifier: ^22.10.0
