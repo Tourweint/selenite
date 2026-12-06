@@ -39,9 +39,9 @@ installRealAgentDelegationPort();
 
 const { BACKGROUND_CONTEXT: CTX } = await import("@earendil-works/chord/context");
 const { LiveDoc } = await import("@earendil-works/pi-durable");
-const session = await import("./session.ts");
-const lifecycle = await import("./lifecycle.ts");
-const autoArchive = await import("./auto-archive.ts");
+const session = await import("@lifediary/agent/agent/session.ts");
+const lifecycle = await import("@lifediary/agent/agent/lifecycle.ts");
+const autoArchive = await import("@lifediary/agent/agent/auto-archive.ts");
 
 after(async () => {
   // 收尾把 Harness / 惰性单例的句柄都交出来（Windows 下不关干净 rmSync 会 EPERM）
@@ -51,7 +51,7 @@ after(async () => {
     /* 已关 */
   }
   try {
-    const { partnersStore } = await import("../partner-rows.ts");
+    const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
     partnersStore().close();
   } catch {
     /* 没开过 */

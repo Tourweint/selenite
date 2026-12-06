@@ -34,6 +34,7 @@ const SERVER: McpServerConfig = {
 	connectTimeoutMs: 15000,
 	callTimeoutMs: 120000,
 	includeTools: [],
+	appendTools: [],
 };
 
 function remote(
@@ -233,8 +234,7 @@ test("plan：单 schema > 16KB 跳过（oversized），不占名额", () => {
 	assert.deepEqual(plan.display.map((tool) => tool.name), ["mcp__filesystem__ok"]);
 });
 
-test("plan：capabilities 按 access 登记（read 只读 / write destructive+critical）", () => {
-	const readPlan = planMcpServerTools({
+test("plan：capabilities 按 access 登记（read 只读 / write destructive+critical）", () => {	const readPlan = planMcpServerTools({
 		server: { ...SERVER, access: "read" },
 		tools: [remote("read_file")],
 		remainingGlobal: 200,
@@ -266,6 +266,110 @@ test("plan：capabilities 按 access 登记（read 只读 / write destructive+cr
 		},
 		{ readOnly: false, destructive: true, needsApproval: "critical", risk: "high", scope: "external" },
 	);
+});
+
+test("plan：appendTools 命中按只追加登记（非只读/非破坏/免审批），同 server 读工具仍是只读", () => {
+	const plan = planMcpServerTools({
+		server: {
+			...SERVER,
+			access: "read",
+			includeTools: ["note", "recall"],
+			appendTools: ["note"],
+		},
+		tools: [remote("note"), remote("recall")],
+		remainingGlobal: 200,
+		execute: async () => ok("ok"),
+	});
+	assert.deepEqual(
+		plan.capabilities.map((capability) => ({
+			name: capability.name,
+			readOnly: capability.readOnly,
+			destructive: capability.destructive,
+			needsApproval: capability.needsApproval,
+			risk: capability.riskLevel,
+			scope: capability.sideEffectScope,
+		})),
+		[
+			{
+				name: "mcp__filesystem__note",
+				readOnly: false,
+				destructive: false,
+				needsApproval: "never",
+				risk: "low",
+				scope: "external",
+			},
+			{
+				name: "mcp__filesystem__recall",
+				readOnly: true,
+				destructive: false,
+				needsApproval: "never",
+				risk: "low",
+				scope: "external",
+			},
+		],
+	);
+});
+
+test("plan：criticalTools 命中后覆盖 appendTools / access（destructive + critical）", () => {
+	const plan = planMcpServerTools({
+		server: {
+			...SERVER,
+			access: "read",
+			includeTools: ["apply_proposal", "recall", "note"],
+			appendTools: ["apply_proposal", "note"],
+			criticalTools: ["apply_proposal"],
+		},
+		tools: [remote("apply_proposal"), remote("recall"), remote("note")],
+		remainingGlobal: 200,
+		execute: async () => ok("ok"),
+	});
+	assert.deepEqual(
+		plan.capabilities.map((capability) => ({
+			name: capability.name,
+			readOnly: capability.readOnly,
+			destructive: capability.destructive,
+			needsApproval: capability.needsApproval,
+			risk: capability.riskLevel,
+			scope: capability.sideEffectScope,
+		})),
+		[
+			{
+				name: "mcp__filesystem__apply_proposal",
+				readOnly: false,
+				destructive: true,
+				needsApproval: "critical",
+				risk: "critical",
+				scope: "external",
+			},
+			{
+				name: "mcp__filesystem__recall",
+				readOnly: true,
+				destructive: false,
+				needsApproval: "never",
+				risk: "low",
+				scope: "external",
+			},
+			{
+				name: "mcp__filesystem__note",
+				readOnly: false,
+				destructive: false,
+				needsApproval: "never",
+				risk: "low",
+				scope: "external",
+			},
+		],
+	);
+
+	// 不在 appendTools 里也照样生效（与 includeTools 不绑定，与 appendTools 也不绑定）。
+	const standalone = planMcpServerTools({
+		server: { ...SERVER, access: "read", criticalTools: ["danger"] },
+		tools: [remote("danger")],
+		remainingGlobal: 200,
+		execute: async () => ok("ok"),
+	});
+	assert.equal(standalone.capabilities[0]?.needsApproval, "critical");
+	assert.equal(standalone.capabilities[0]?.destructive, true);
+	assert.equal(standalone.capabilities[0]?.readOnly, false);
 });
 
 test("plan：execute 调 manager 的原始工具名并把结果映射成 ToolExecutionResult", async () => {

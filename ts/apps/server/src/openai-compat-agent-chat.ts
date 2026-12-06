@@ -5,8 +5,8 @@
  * 内含：agentChat
  */
 
-import { TASK_CONVERSATION_PREFIX } from "./agent/shared.ts";
-import { applyChatMode, chatStream, configureTaskChat, conversationThinkingLevel, openChat, openOrCreateChat } from "./agent/session.ts";
+import { TASK_CONVERSATION_PREFIX } from "@lifediary/agent/agent/shared.ts";
+import { applyChatMode, chatStream, configureTaskChat, conversationThinkingLevel, openChat, openOrCreateChat } from "@lifediary/agent/agent/session.ts";
 import { chatModelRef, readLlmConfig, taskModelRef } from "@lifediary/llm";
 import { stallWatchdog } from "@lifediary/core";
 import { streamSSE } from "hono/streaming";

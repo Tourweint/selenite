@@ -14,13 +14,13 @@
 
 import { ChancellorEvent, ChancellorRequest, TicketResult } from "@lifediary/chancellor";
 import type { EmployeeProfile } from "@lifediary/chancellor/types";
-import { TAKEOVER_HINT } from "./agent/turn-gate.ts";
+import { TAKEOVER_HINT } from "@lifediary/agent/agent/turn-gate.ts";
 import type { DelegationSenderKind } from "./delegation-messages.ts";
 import type { CustomExecutorDef, ExecutorKind } from "./executor-config.ts";
-import { CHIEF_PARTNER_ID } from "./partner-contract.ts";
-import { ProjectRef } from "./projects.ts";
+import { CHIEF_PARTNER_ID } from "@lifediary/agent/partner-contract.ts";
+import { ProjectRef } from "@lifediary/agent/projects.ts";
 import { taskConversationExternalId } from "./task-conversation.ts";
-import { WorkSettlementInput } from "./work-record.ts";
+import { WorkSettlementInput } from "@lifediary/agent/work-record.ts";
 import { DelegationPhase } from "@lifediary/shared";
 import path from "node:path";
 // 事件 / 汇报 / 镜像类型与派活纪律提示词已下沉 delegation-vocab.ts（B7）：
@@ -29,7 +29,7 @@ import type {
 	DelegationEvent,
 	DelegationMirrorEntry,
 	DelegationReport,
-} from "./delegation-vocab.ts";
+} from "@lifediary/agent/delegation-vocab.ts";
 export type { DelegationEvent, DelegationMirrorEntry, DelegationReport };
 export {
 	ATTENTION_ONE_QUESTION,
@@ -37,7 +37,7 @@ export {
 	GROUNDING_DISCIPLINE,
 	WORK_REVIEW_HINT,
 	WORK_SILENCE_DISCIPLINE,
-} from "./delegation-vocab.ts";
+} from "@lifediary/agent/delegation-vocab.ts";
 
 /**
  * 按单隔离（2026-11-23）：auto = 跟随全局 `CHANCELLOR_TASK_ISOLATION`（且只在

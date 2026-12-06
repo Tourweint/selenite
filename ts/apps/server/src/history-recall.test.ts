@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ArchiveSearchHit } from "./compaction-archive.ts";
+import type { ArchiveSearchHit } from "@lifediary/agent/compaction-archive.ts";
 import {
 	HISTORY_RECALL_ITEM_MAX_CHARS,
 	HISTORY_RECALL_TOTAL_MAX_CHARS,

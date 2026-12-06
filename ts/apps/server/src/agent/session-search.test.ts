@@ -15,7 +15,7 @@ import {
 	sessionSearchApiEnabled,
 	type SessionReader,
 	type TranscriptSource,
-} from "./session-search.ts";
+} from "@lifediary/agent/agent/session-search.ts";
 
 /**
  * 会话考古（2026-11-09 T4 §4）单测。

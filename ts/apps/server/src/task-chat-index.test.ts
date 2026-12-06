@@ -32,11 +32,11 @@ process.env.LLM_PROVIDER = "faux";
 const { installRealAgentDelegationPort } = await import("./agent-delegation-port.test-support.ts");
 installRealAgentDelegationPort();
 
-const { CTX } = await import("./agent/shared.ts");
-const { openOrCreateChat } = await import("./agent/session.ts");
-const { archiveChat } = await import("./agent/session-meta.ts");
-const lifecycle = await import("./agent/lifecycle.ts");
-const { partnersStore } = await import("./partner-rows.ts");
+const { CTX } = await import("@lifediary/agent/agent/shared.ts");
+const { openOrCreateChat } = await import("@lifediary/agent/agent/session.ts");
+const { archiveChat } = await import("@lifediary/agent/agent/session-meta.ts");
+const lifecycle = await import("@lifediary/agent/agent/lifecycle.ts");
+const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
 const { listTaskChats } = await import("./task-chat-index.ts");
 
 after(async () => {

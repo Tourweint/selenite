@@ -24,9 +24,9 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { contentText } from "@earendil-works/pi-ai";
 import type { EntryDraft } from "@earendil-works/pi-durable";
-import type { ResolvedChat } from "./agent/shared.ts";
+import type { ResolvedChat } from "@lifediary/agent/agent/shared.ts";
 import type { DelegationMirrorEntry } from "./delegation-delegation-kickoff.ts";
-import { TASK_CONVERSATION_PREFIX } from "./agent/shared.ts";
+import { TASK_CONVERSATION_PREFIX } from "@lifediary/agent/agent/shared.ts";
 
 const CTX = BACKGROUND_CONTEXT;
 
@@ -227,7 +227,7 @@ export async function ensureTaskConversation(ticketId: string): Promise<Resolved
 				warnOnce(ticketId, "llm_not_configured");
 				return null;
 			}
-			const agent = await import("./agent/session.ts");
+			const agent = await import("@lifediary/agent/agent/session.ts");
 			const chat = await agent.openOrCreateChat(taskConversationExternalId(ticketId));
 			// 与研究回合同一套"跳过"：摘掉 lifediaryExt = 不注入记忆 / 不挂工具 / 不带人格。
 			await agent.configureTaskChat(chat, renderTaskConversationPrompt(ticketId));

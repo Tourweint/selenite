@@ -62,6 +62,9 @@ export interface McpApiServer {
 	connectTimeoutMs: number;
 	callTimeoutMs: number;
 	includeTools: string[];
+	appendTools: string[];
+	/** 按 critical 能力覆盖的原工具名（缺省 `[]`）。 */
+	criticalTools: string[];
 }
 
 export interface McpApiPayload {
@@ -92,7 +95,7 @@ export function connectableServerIds(config: McpConfigRead): string[] {
 /**
  * 配置与当前进程实际装配的配置不同 = 已保存、待重启。
  *
- * 优先比配置指纹（只改 access / includeTools / 超时 / 密钥也会翻 true）。
+ * 优先比配置指纹（只改 access / includeTools / appendTools / criticalTools / 超时 / 密钥也会翻 true）。
  * `appliedSignature === null` 且 `applied` 为空 = Harness 还没装配过：这不是"待重启"，
  * 是 `not-loaded`（发第一条消息时才装配），所以返回 false；装配过但指纹缺失
  * （极端失败）才回落 id 集合比较。
@@ -171,6 +174,8 @@ export function mcpPayload(deps: McpApiDeps = {}): McpApiPayload {
 			connectTimeoutMs: server.connectTimeoutMs,
 			callTimeoutMs: server.callTimeoutMs,
 			includeTools: server.includeTools,
+			appendTools: server.appendTools,
+			criticalTools: server.criticalTools ?? [],
 		};
 	});
 
@@ -196,6 +201,8 @@ export function mcpPayload(deps: McpApiDeps = {}): McpApiPayload {
 			connectTimeoutMs: 15000,
 			callTimeoutMs: 120000,
 			includeTools: [],
+			appendTools: [],
+			criticalTools: [],
 		});
 	}
 

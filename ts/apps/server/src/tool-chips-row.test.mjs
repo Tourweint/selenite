@@ -166,21 +166,22 @@ test("载体：TOOL_CHIP_PAGING=false 兜底——R 被藏又没有 +N → 回�
 });
 
 /**
- * 流光层的判型（2026-12-01）。
+ * 流光层的判型（2026-12-01；2026-12-06 全页单活跃）。
  *
- * 和 planCarrier 的区别：载体"有效可见"由调用方量好（rect / visibility / opacity），
- * 有 run 块但一个载体都不可见时返回 `hold`——流光钉在最后的位置上不跳不灭，
- * 这是修连续展开 / 收起 / 点「+N」动画空窗的核心。
+ * 和 planCarrier 的区别：载体"有没有布局可依附"由调用方量好——只看
+ * rect / display / visibility，**不看 opacity，也不看是否在视口里**：
+ * 发牌中的透明块、刚创建还透明的「+N」克隆、滚出视口的折叠条都仍是真实载体。
+ * 只有连布局都没有时才 `hold`；管理器对 hold 的处理是隐藏，不再钉旧矩形。
  */
 test("resolveCarrierView：整轮没有 run 块 → none（不论其它状态）", () => {
   assert.equal(
     resolveCarrierView({
       hasRun: false,
       collapsed: false,
-      chipVisible: true,
+      chipUsable: true,
       pagerMore: true,
-      pagerVisible: true,
-      foldVisible: true,
+      pagerUsable: true,
+      foldUsable: true,
     }),
     "none",
   );
@@ -188,10 +189,10 @@ test("resolveCarrierView：整轮没有 run 块 → none（不论其它状态）
     resolveCarrierView({
       hasRun: false,
       collapsed: true,
-      chipVisible: false,
+      chipUsable: false,
       pagerMore: false,
-      pagerVisible: false,
-      foldVisible: false,
+      pagerUsable: false,
+      foldUsable: false,
     }),
     "none",
   );
@@ -202,24 +203,56 @@ test("resolveCarrierView：收起且折叠条露着 → fold（R 就算还可见
     resolveCarrierView({
       hasRun: true,
       collapsed: true,
-      chipVisible: true,
+      chipUsable: true,
       pagerMore: true,
-      pagerVisible: true,
-      foldVisible: true,
+      pagerUsable: true,
+      foldUsable: true,
     }),
     "fold",
   );
 });
 
-test("resolveCarrierView：收起但折叠条不可见（滚出视口 / 还在收牌）→ hold", () => {
+test("resolveCarrierView：收起时折叠条滚出屏幕、R 还在屏上 → 先跟 R（不空窗）", () => {
   assert.equal(
     resolveCarrierView({
       hasRun: true,
       collapsed: true,
-      chipVisible: false,
+      chipUsable: true,
+      chipOnScreen: true,
       pagerMore: true,
-      pagerVisible: true,
-      foldVisible: false,
+      pagerUsable: false,
+      foldUsable: true,
+      foldOnScreen: false,
+    }),
+    "chip",
+  );
+});
+
+test("resolveCarrierView：收起时折叠条和 R 都滚出屏幕 → 跟折叠条（不钉旧位置）", () => {
+  assert.equal(
+    resolveCarrierView({
+      hasRun: true,
+      collapsed: true,
+      chipUsable: true,
+      chipOnScreen: false,
+      pagerMore: true,
+      pagerUsable: false,
+      foldUsable: true,
+      foldOnScreen: false,
+    }),
+    "fold",
+  );
+});
+
+test("resolveCarrierView：收起且折叠条没有布局（display:none / 还在收牌）→ hold", () => {
+  assert.equal(
+    resolveCarrierView({
+      hasRun: true,
+      collapsed: true,
+      chipUsable: false,
+      pagerMore: true,
+      pagerUsable: true,
+      foldUsable: false,
     }),
     "hold",
   );
@@ -230,52 +263,52 @@ test("resolveCarrierView：chip 优先于 pager 与 fold", () => {
     resolveCarrierView({
       hasRun: true,
       collapsed: false,
-      chipVisible: true,
+      chipUsable: true,
       pagerMore: true,
-      pagerVisible: true,
-      foldVisible: true,
+      pagerUsable: true,
+      foldUsable: true,
     }),
     "chip",
   );
 });
 
-test("resolveCarrierView：R 被藏、「+N」露着且可见 → pager", () => {
+test("resolveCarrierView：R 被藏、「+N」有布局（就算 opacity 0 的克隆）→ pager", () => {
   assert.equal(
     resolveCarrierView({
       hasRun: true,
       collapsed: false,
-      chipVisible: false,
+      chipUsable: false,
       pagerMore: true,
-      pagerVisible: true,
-      foldVisible: true,
+      pagerUsable: true,
+      foldUsable: true,
     }),
     "pager",
   );
 });
 
-test("resolveCarrierView：R 被藏、「+N」在模式里但不可见（克隆冻结 / 真身 hidden）→ hold", () => {
+test("resolveCarrierView：R 被藏、「+N」连布局都没有（克隆移除 / 真身 hidden）→ hold", () => {
   assert.equal(
     resolveCarrierView({
       hasRun: true,
       collapsed: false,
-      chipVisible: false,
+      chipUsable: false,
       pagerMore: true,
-      pagerVisible: false,
-      foldVisible: true,
+      pagerUsable: false,
+      foldUsable: true,
     }),
     "hold",
   );
 });
 
-test("resolveCarrierView：没有 +N 时回退折叠条；折叠条也不可见 → hold", () => {
+test("resolveCarrierView：没有 +N 时回退折叠条；折叠条也没有布局 → hold", () => {
   assert.equal(
     resolveCarrierView({
       hasRun: true,
       collapsed: false,
-      chipVisible: false,
+      chipUsable: false,
       pagerMore: false,
-      pagerVisible: false,
-      foldVisible: true,
+      pagerUsable: false,
+      foldUsable: true,
     }),
     "fold",
   );
@@ -283,10 +316,10 @@ test("resolveCarrierView：没有 +N 时回退折叠条；折叠条也不可见 
     resolveCarrierView({
       hasRun: true,
       collapsed: false,
-      chipVisible: false,
+      chipUsable: false,
       pagerMore: false,
-      pagerVisible: false,
-      foldVisible: false,
+      pagerUsable: false,
+      foldUsable: false,
     }),
     "hold",
   );

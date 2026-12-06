@@ -5,7 +5,7 @@
  * 内含：PlainMessage / OpenAiMessage / OpenAiChatRequest / UPSTREAM_ERROR_TEXT …
  */
 
-import { stickyThinkingLevel } from "./agent/lifecycle.ts";
+import { stickyThinkingLevel } from "@lifediary/agent/agent/lifecycle.ts";
 import { readLlmConfig } from "@lifediary/llm";
 import { TaskRenderError, renderTask, resolveTask, taskLabel, taskNames } from "./tasks.ts";
 import { classifyTurn, jevMode } from "@lifediary/llm";

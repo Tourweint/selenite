@@ -40,8 +40,8 @@ installRealPartnerAgentPort();
 
 const { Hono } = await import("hono");
 const { mountCompanions } = await import("./companion-api.ts");
-const { PartnersStore } = await import("./partner-store.ts");
-const { partnersStore } = await import("./partner-rows.ts");
+const { PartnersStore } = await import("@lifediary/agent/partner-store.ts");
+const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
 const { exportPartnerBundle, importPartnerBundle, SAFE_ARRIVAL, partnerBundleEnabled } =
 	await import("./partner-bundle.ts");
 

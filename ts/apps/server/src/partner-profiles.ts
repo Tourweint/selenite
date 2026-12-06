@@ -19,9 +19,9 @@ import {
 	type PartnerPersonaProfileSnapshot,
 	type PartnerPersonaModule,
 } from "@lifediary/shared";
-import { partnersStore } from "./partner-rows.ts";
-import type { PartnerRow } from "./partner-types.ts";
-import type { PartnersStore } from "./partner-store.ts";
+import { partnersStore } from "@lifediary/agent/partner-rows.ts";
+import type { PartnerRow } from "@lifediary/agent/partner-types.ts";
+import type { PartnersStore } from "@lifediary/agent/partner-store.ts";
 import {
 	derivePresetFromModules,
 	effectivePersonaModules,
@@ -29,7 +29,7 @@ import {
 	readPersonaContents,
 	replacePersonaContents,
 	type PersonaStoreLike,
-} from "./partner-persona.ts";
+} from "@lifediary/agent/partner-persona.ts";
 
 interface ProfilesFile {
 	version: 1;

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import {
 	FAILURE_STREAK_THRESHOLD,
 	FailureStreak,
@@ -109,7 +110,7 @@ test("进程内单例可读：failureStreak() 返回同一份状态", () => {
  * 本体只剩纯桶；这三处接线都在 harness 那份（openHarness 里装配的 afterTool），断言改读它。
  */
 test("接线：lifecycle 里 tool-error / timeout / rejected 都真的在记账", () => {
-  const source = readFileSync(new URL("./agent/lifecycle-harness.ts", import.meta.url), "utf8");
+  const source = readFileSync(fileURLToPath(import.meta.resolve("@lifediary/agent/agent/lifecycle-harness.ts")), "utf8");
   assert.ok(source.includes("tool-error"), "afterTool 应记录 tool-error");
   assert.ok(source.includes("isTimeout ? \"timeout\" : \"tool-error\""), "afterTool 应按 isError 分流");
   assert.ok(source.includes("status === \"rejected\" ? \"rejected\" : \"timeout\""), "审批拒绝应记 rejected");

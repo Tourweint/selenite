@@ -20,7 +20,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, rmSync, rmdirSync, 
 import { dirname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { getStorageDb, storageTablesEnabled } from "./storage-tables.ts";
-import { toolResultsBaseDir } from "./tool-result-spill.ts";
+import { toolResultsBaseDir } from "@lifediary/agent/tool-result-spill.ts";
 
 export const RETENTION_DAYS = 30;
 /** 工具结果落盘（阶段 1.1）是模型可再生成的数据，删前不归档，留 7 天。 */

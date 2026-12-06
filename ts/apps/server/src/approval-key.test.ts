@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { approvalArgsHash, stableStringify } from "./agent/approval-key.ts";
+import { approvalArgsHash, stableStringify } from "@lifediary/agent/agent/approval-key.ts";
 
 /**
  * 审批参数指纹（2026-11-08 扫尾批 8c）：稳定序列化 + sha256。

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { ProjectsStore } from "./projects.ts";
+import { ProjectsStore } from "@lifediary/agent/projects.ts";
 
 function tempDir(prefix: string): string {
 	return mkdtempSync(join(tmpdir(), `lifediary-${prefix}-`));

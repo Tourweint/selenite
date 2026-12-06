@@ -24,7 +24,9 @@ const metaPath = join(root, "chat-meta.json");
 process.env.AGENT_CHAT_META_PATH = metaPath;
 // 本文件不测连带归档的真 durable 路径；默认关掉，避免端点测试意外拉起 harness。
 process.env.PROJECT_ARCHIVE_CHATS = "false";
-const session = await import("./agent/session.ts");
+const { installRealAgentDelegationPort } = await import("./agent-delegation-port.test-support.ts");
+installRealAgentDelegationPort();
+const session = await import("@lifediary/agent/agent/session.ts");
 
 after(() => {
 	rmSync(root, { recursive: true, force: true });
@@ -145,7 +147,7 @@ test("项目连带归档的纯过滤：只认 projectId，跳过 task- / partner
 });
 
 test("回滚开关 PROJECT_ARCHIVE_CHATS：缺省开，只有 false 关", async () => {
-	const { projectArchiveChatsEnabled } = await import("./projects.ts");
+	const { projectArchiveChatsEnabled } = await import("@lifediary/agent/projects.ts");
 	const saved = process.env.PROJECT_ARCHIVE_CHATS;
 	try {
 		delete process.env.PROJECT_ARCHIVE_CHATS;
@@ -165,7 +167,7 @@ test("回滚开关 PROJECT_ARCHIVE_CHATS：缺省开，只有 false 关", async 
 });
 
 test("项目归档端点：/archive 主入口与 /remove 别名带 archivedChats，restore 不动会话", async () => {
-	const projects = await import("./projects.ts");
+	const projects = await import("@lifediary/agent/projects.ts");
 	const { Hono } = await import("hono");
 	const savedDb = process.env.PROJECTS_DB_PATH;
 	const savedFlag = process.env.PROJECT_ARCHIVE_CHATS;
@@ -228,8 +230,8 @@ test("项目归档端点：/archive 主入口与 /remove 别名带 archivedChats
 });
 
 test("项目删除端点：只删登记 + 连带解除执事挂载（2026-11-15 界面恢复入口）", async () => {
-	const projects = await import("./projects.ts");
-	const { partnersStore } = await import("./partner-rows.ts");
+	const projects = await import("@lifediary/agent/projects.ts");
+	const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
 	const { Hono } = await import("hono");
 	const savedDb = process.env.PROJECTS_DB_PATH;
 	const savedPartners = process.env.PARTNERS_DB_PATH;

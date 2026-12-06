@@ -11,9 +11,9 @@ import {
 	denialReason,
 	needsApproval,
 	type ApprovalLevel,
-} from "./approval-policy.ts";
-import { approvalRejectedInstruction } from "./agent/turn-gate.ts";
-import { accessBlockReason } from "./agent/policy.ts";
+} from "@lifediary/tools";
+import { approvalRejectedInstruction } from "@lifediary/agent/agent/turn-gate.ts";
+import { accessBlockReason } from "@lifediary/agent/agent/policy.ts";
 
 /**
  * 审批判定的三档矩阵（2026-11-08 扫尾批 10-C）。

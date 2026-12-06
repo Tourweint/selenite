@@ -23,8 +23,8 @@ process.env.PARTNER_DISCIPLINE_EDIT = "true";
 process.env.USER_PROFILE_ENABLED = "true";
 
 const { createPersonaTools } = await import("./persona-tools.ts");
-const { partnersStore } = await import("./partner-rows.ts");
-const { readUserProfile } = await import("./user-profile.ts");
+const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
+const { readUserProfile } = await import("@lifediary/agent/user-profile.ts");
 
 const store = partnersStore();
 const partner = store.create("小记", { domain: "diary" });

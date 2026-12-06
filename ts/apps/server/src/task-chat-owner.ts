@@ -13,7 +13,7 @@
 
 // 对外 id 解析收在纯函数模块（2026-11-17 一人多会话）：canonical / side / group 三种
 // partner- 前缀都归到真正的 partnerId；顺手修掉群会话被当成 `<id>-group-<gid>` 的旧 bug。
-import { parsePartnerExternalId } from "./partner-session-role.ts";
+import { parsePartnerExternalId } from "@lifediary/agent/partner-session-role.ts";
 
 export function dispatchOwnerOf(hostExternalId: string | null): {
 	dispatchedBy: string;

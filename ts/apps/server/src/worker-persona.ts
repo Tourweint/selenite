@@ -29,7 +29,7 @@ import {
   WORKER_PERSONA_CHAT_TOOLS,
   workerPersonaDefault,
   type WorkerConfigRuntime,
-} from "./delegation-vocab.ts";
+} from "@lifediary/agent/delegation-vocab.ts";
 
 // 默认正文 / 会话工具提示 / WorkerConfigRuntime 已下沉 delegation-vocab.ts（B7）：
 // agent 与 delegation 都要用，放任一侧都会造成反向依赖；这里只做再导出保持旧引用。

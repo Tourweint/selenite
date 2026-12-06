@@ -11,7 +11,7 @@ import {
 	toolResultSpillCharLimit,
 	toolResultSpillEnabled,
 	toolResultsBaseDir,
-} from "./tool-result-spill.ts";
+} from "@lifediary/agent/tool-result-spill.ts";
 
 /**
  * 大结果落盘（阶段 1.1 A）：超限落盘 + 短桩、失败不落盘、写失败保留原结果、

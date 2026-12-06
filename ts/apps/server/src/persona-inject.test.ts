@@ -9,10 +9,13 @@ import {
 	personaInjectGatesClosed,
 	personaLightRecall,
 	resetPersonaLightRecallForTests,
-} from "./persona-inject.ts";
+} from "@lifediary/agent/persona-inject.ts";
 import { resetMemoryBankCacheForTests } from "./memory-bank.ts";
-import { memoryLightTimeoutMs, resetToolPolicyCacheForTests } from "./tool-policy.ts";
-import type { PersonaAskResult, PersonaHit } from "./bank-types.ts";
+import { memoryLightTimeoutMs, resetToolPolicyCacheForTests } from "@lifediary/agent/tool-policy.ts";
+import type { PersonaAskResult, PersonaHit } from "@lifediary/core";
+
+const { installRealAgentRuntimePorts } = await import("./agent-runtime-port.test-support.ts");
+installRealAgentRuntimePorts();
 
 /**
  * 一生记忆库外挂注入（2026-12-05 轻召回改注入 retrieve 回调）单测。

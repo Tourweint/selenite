@@ -21,15 +21,15 @@
  */
 
 import type { Ticket } from "@lifediary/chancellor/types";
-import { externalChatIds } from "./agent/session.ts";
-import { getHarness } from "./agent/lifecycle.ts";
-import { readChatMeta } from "./agent/session-meta.ts";
-import { PARTNER_CONVERSATION_PREFIX, readConversationActivity } from "./agent/session-index.ts";
-import { Chats, CTX, TASK_CONVERSATION_PREFIX } from "./agent/shared.ts";
+import { externalChatIds } from "@lifediary/agent/agent/session.ts";
+import { getHarness } from "@lifediary/agent/agent/lifecycle.ts";
+import { readChatMeta } from "@lifediary/agent/agent/session-meta.ts";
+import { PARTNER_CONVERSATION_PREFIX, readConversationActivity } from "@lifediary/agent/agent/session-index.ts";
+import { Chats, CTX, TASK_CONVERSATION_PREFIX } from "@lifediary/agent/agent/shared.ts";
 import { findTicket } from "./delegation-mount.ts";
 import { applyCancelProjection, deadLetterStore } from "./delegation-jobs.ts";
 import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
-import { partnersStore } from "./partner-rows.ts";
+import { partnersStore } from "@lifediary/agent/partner-rows.ts";
 import { dispatchOwnerOf, taskChatTitle } from "./task-chat-owner.ts";
 import { ticketWorkerView, type TaskWorkerView } from "./ticket-worker.ts";
 import { readLlmConfig } from "@lifediary/llm";

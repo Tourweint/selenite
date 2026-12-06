@@ -1,0 +1,31 @@
+{
+	"name": "@lifediary/agent",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"main": "./src/index.ts",
+	"exports": {
+		".": "./src/index.ts",
+		"./*": "./src/*"
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"@earendil-works/chord": "1.4.0",
+		"@earendil-works/pi-ai": "1.4.0",
+		"@earendil-works/pi-durable": "1.4.0",
+		"@lifediary/chancellor": "workspace:*",
+		"@lifediary/core": "workspace:*",
+		"@lifediary/llm": "workspace:*",
+		"@lifediary/memory": "workspace:*",
+		"@lifediary/shared": "workspace:*",
+		"@lifediary/skills": "workspace:*",
+		"@lifediary/tools": "workspace:*",
+		"hono": "^4.7.0"
+	},
+	"devDependencies": {
+		"@types/node": "^22.10.0",
+		"typescript": "^5.6.0"
+	}
+}

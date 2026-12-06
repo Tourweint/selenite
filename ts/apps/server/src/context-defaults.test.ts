@@ -36,13 +36,17 @@ process.env.WORKER_TOOLS_HOST_PATH = join(root, "worker-tools-host.json");
 // 2026-11-26 按需池默认 9 件：把池配置也挪到临时目录，断言默认名单时不受 .data/tool-pool.json 影响。
 process.env.AGENT_TOOL_POOL_PATH = join(root, "tool-pool.json");
 
+// B7：agent → delegation 端口（测试不是发布代码，装真实实现；auto-archive.test.ts 同款）。
+const { installRealAgentDelegationPort } = await import("./agent-delegation-port.test-support.ts");
+installRealAgentDelegationPort();
+
 const {
   DEFAULT_SECTION_KEYS,
   completeDefaultSections,
   contextDefaultPayload,
 } = await import("./context-defaults.ts");
-const { partnersStore } = await import("./partner-rows.ts");
-const { CHIEF_PARTNER_ID } = await import("./partner-contract.ts");
+const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
+const { CHIEF_PARTNER_ID } = await import("@lifediary/agent/partner-contract.ts");
 
 after(() => {
   partnersStore().close();

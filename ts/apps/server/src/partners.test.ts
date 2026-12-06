@@ -9,9 +9,9 @@ import {
 	partnerAvatarProblem,
 	PARTNER_AVATAR_MAX_BYTES,
 } from "@lifediary/shared";
-import { PARTNER_SLOT_LIMIT } from "./partner-contract.ts";
-import { PartnersStore } from "./partner-store.ts";
-import { toDisabledTools } from "./partner-rows.ts";
+import { PARTNER_SLOT_LIMIT } from "@lifediary/agent/partner-contract.ts";
+import { PartnersStore } from "@lifediary/agent/partner-store.ts";
+import { toDisabledTools } from "@lifediary/agent/partner-rows.ts";
 // 人格挂载的纯解析（2026-11-15 跟人走立项、同日多挂载方案扩化）：纯函数收 store，单测直接喂临时库。
 import {
 	composeProjectRecallScopes,
@@ -22,8 +22,8 @@ import {
 	resolveProjectWriteTarget,
 	setProjectStateResolver,
 	type ProjectState,
-} from "./agent/project-scope.ts";
-import { CHIEF_PARTNER_ID } from "./partner-contract.ts";
+} from "@lifediary/agent/agent/project-scope.ts";
+import { CHIEF_PARTNER_ID } from "@lifediary/agent/partner-contract.ts";
 
 /** 一张真实的 1×1 PNG（透明像素）：校验会走签名 / IHDR / 尺寸 / IEND 全链 */
 const VALID_PNG =

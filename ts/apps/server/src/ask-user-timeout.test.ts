@@ -14,7 +14,7 @@ import {
 	askUserTimeoutInstruction,
 	askUserTimeoutSecondsOfInstruction,
 	stripAskUserTimeoutInstruction,
-} from "./agent/turn-gate.ts";
+} from "@lifediary/agent/agent/turn-gate.ts";
 
 /**
  * 提问超时结算器（2026-12-02）：到期才结算、只续跑一次、0 = 不限制、抛错不外抛。

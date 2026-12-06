@@ -40,19 +40,19 @@ const { installRealAgentDelegationPort } = await import("./agent-delegation-port
 installRealAgentDelegationPort();
 
 const { Hono } = await import("hono");
-const { partnersStore } = await import("./partner-rows.ts");
-const { CHIEF_PARTNER_ID } = await import("./partner-contract.ts");
+const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
+const { CHIEF_PARTNER_ID } = await import("@lifediary/agent/partner-contract.ts");
 const { createTools } = await import("./tools.ts");
-const { createPartnerSideSession } = await import("./partner-runtime.ts");
-const { partnerSelfSessionEnabled } = await import("./partner-session-role.ts");
-const { accessBlockReason } = await import("./agent/policy.ts");
+const { createPartnerSideSession } = await import("@lifediary/agent/partner-runtime.ts");
+const { partnerSelfSessionEnabled } = await import("@lifediary/agent/partner-session-role.ts");
+const { accessBlockReason } = await import("@lifediary/agent/agent/policy.ts");
 const { mountCompanions } = await import("./companion-api.ts");
-const session = await import("./agent/session.ts");
-const { chatIndexEntriesOf } = await import("./agent/session-index.ts");
-const { readChatMeta, renameChat } = await import("./agent/session-meta.ts");
-const { CTX } = await import("./agent/shared.ts");
-const lifecycle = await import("./agent/lifecycle.ts");
-const { openPartnerSelfSessionLine } = await import("./agent/lifecycle-harness.ts");
+const session = await import("@lifediary/agent/agent/session.ts");
+const { chatIndexEntriesOf } = await import("@lifediary/agent/agent/session-index.ts");
+const { readChatMeta, renameChat } = await import("@lifediary/agent/agent/session-meta.ts");
+const { CTX } = await import("@lifediary/agent/agent/shared.ts");
+const lifecycle = await import("@lifediary/agent/agent/lifecycle.ts");
+const { openPartnerSelfSessionLine } = await import("@lifediary/agent/agent/lifecycle-harness.ts");
 
 const SCOPE: MemoryScope = { type: "global" };
 

@@ -22,7 +22,7 @@
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { scopeKey, type MemoryEngine, type MemoryScope } from "@lifediary/memory";
-import { encodeToolResult, err, ok, type ToolResult } from "./tool-result.ts";
+import { encodeToolResult, err, ok, type ToolResult } from "@lifediary/tools";
 
 /** 工具输出统一一行 JSON；与 tools.ts / query-tools.ts 的同名局部 helper 同形（3 行，不值得反向 import 造环）。 */
 function textToolResult<T>(value: ToolResult<T>) {
@@ -55,9 +55,9 @@ export function createMaintenanceTools(deps: MaintenanceToolDeps): ToolRegistrat
 	const memoryDelete = defineTool({
 		name: "memory_delete",
 		description:
-			"删除一条长期记忆（硬删，不可恢复）。确认某条记忆记错了、不该继续留下时用；" +
+			"删除一条长期记忆（硬删，不可恢复），只作用于本机内置记忆库。确认某条记忆记错了、不该继续留下时用；" +
 			"只是过时、有新内容替代时用 memory_supersede，不要删。只能删当前会话可见范围" +
-			"（全局 + 当前执事/会话）内的条目。",
+			"（全局 + 当前执事/会话）内的条目。外部接入库当前没有暴露删改工具。",
 		parameters: Type.Object({
 			id: Type.String({ description: "memory_list / memory_get 返回的记忆 id" }),
 		}),
@@ -95,9 +95,9 @@ export function createMaintenanceTools(deps: MaintenanceToolDeps): ToolRegistrat
 	const memorySupersede = defineTool({
 		name: "memory_supersede",
 		description:
-			"把一条记忆标记为过时（不删除，只是退出默认召回，历史链仍可查）。被新事实取代时用；" +
+			"把一条记忆标记为过时（不删除，只是退出默认召回，历史链仍可查），只作用于本机内置记忆库。被新事实取代时用；" +
 			"有替代条目就传 byId，只是单纯下线就省略。只能操作当前会话可见范围" +
-			"（全局 + 当前执事/会话）内的条目，byId 也必须在该范围内。",
+			"（全局 + 当前执事/会话）内的条目，byId 也必须在该范围内。外部接入库当前没有暴露删改工具。",
 		parameters: Type.Object({
 			id: Type.String({ description: "要标为过时的记忆 id" }),
 			byId: Type.Optional(
@@ -172,8 +172,8 @@ export function createMaintenanceTools(deps: MaintenanceToolDeps): ToolRegistrat
 				);
 			}
 			const [{ getHarness }, { CTX }] = await Promise.all([
-				import("./agent/lifecycle.ts"),
-				import("./agent/shared.ts"),
+				import("@lifediary/agent/agent/lifecycle.ts"),
+				import("@lifediary/agent/agent/shared.ts"),
 			]);
 			const conversation = await (await getHarness()).conversation(
 				Number(api.conversationId) as never,

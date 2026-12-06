@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Conversation } from "@earendil-works/pi-durable";
 import type { DelegationReport } from "./delegation-delegation-kickoff.ts";
 import type { BgJobWakePayload } from "./bash-background.ts";
-import type { PartnerTurnOptions, PartnerTurnResult } from "./partner-runtime.ts";
+import type { PartnerTurnOptions, PartnerTurnResult } from "@lifediary/agent/partner-runtime.ts";
 
 /**
  * 派活完成即唤醒（2026-11-10 批 29）单测。

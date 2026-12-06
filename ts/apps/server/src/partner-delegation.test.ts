@@ -12,7 +12,7 @@ import type {
 } from "@lifediary/chancellor";
 import { startDelegation } from "./delegation-start-delegation.ts";
 import { delegationSoulSeed } from "./partner-api.ts";
-import { PartnersStore } from "./partner-store.ts";
+import { PartnersStore } from "@lifediary/agent/partner-store.ts";
 
 function tempRoot(): { db: string; homes: string; cleanup: () => void } {
 	const root = mkdtempSync(join(tmpdir(), "lifediary-d2-"));

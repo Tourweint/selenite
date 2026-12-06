@@ -28,14 +28,12 @@ export interface ReminderAdviceSnapshot {
 	adopted: string[];
 }
 
-export function reminderAdvicePath(env: NodeJS.ProcessEnv = process.env): string {
-	return resolve(env.AGENT_REMINDER_ADVICE_PATH?.trim() || ".data/reminder-advice.json");
-}
+import { reminderAdviceEnabled, reminderAdvicePath } from "@lifediary/core";
+
+export { reminderAdvicePath } from "@lifediary/core";
 
 /** 回滚开关：与收集端点 / 入口同一个 `REMINDER_DISTILL_ENABLED`，一行退回改动前。 */
-export function reminderAdviceEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-	return flagEnabled("REMINDER_DISTILL_ENABLED", env);
-}
+export { reminderAdviceEnabled } from "@lifediary/core";
 
 /** 一次最多落多少条：多合并少罗列，30 条已是清单不是建议。 */
 export const REMINDER_ADVICE_MAX_ITEMS = 30;

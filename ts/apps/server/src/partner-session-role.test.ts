@@ -10,7 +10,7 @@ import {
 	partnerContinuePlan,
 	sessionArchivable,
 	sideSessionsEnabled,
-} from "./partner-session-role.ts";
+} from "@lifediary/agent/partner-session-role.ts";
 import { dispatchOwnerOf } from "./task-chat-owner.ts";
 
 test("parsePartnerExternalId：canonical / side / group / partnerId 含连字符 / 非 partner 前缀", () => {

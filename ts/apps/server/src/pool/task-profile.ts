@@ -1,5 +1,5 @@
-import { INJECTION_GUARD } from "../agent/injection-guard.ts";
-import { VERIFICATION_IRON_LAW } from "../agent/turn-gate.ts";
+import { INJECTION_GUARD } from "@lifediary/agent/agent/injection-guard.ts";
+import { VERIFICATION_IRON_LAW } from "@lifediary/agent/agent/turn-gate.ts";
 import {
 	POOL_TOOL_NAMES,
 	renderPersonaInner,

@@ -11,7 +11,7 @@ import {
 	type MemoryKind,
 	type MemoryRecord,
 } from "@lifediary/memory";
-import { MEMORY_SCORE_DEFAULT, memoryScoreProfile } from "./memory-score.ts";
+import { MEMORY_SCORE_DEFAULT, memoryScoreProfile } from "@lifediary/agent/memory-score.ts";
 
 /**
  * 召回打分权重 W4 定向回归（2026-12-05，方案 `docs/设计方案/2026-12-05-记忆召回打分权重.md`）。
@@ -69,6 +69,8 @@ function scoreOf(profile: "v2" | "legacy"): number {
 	return hits[0]!.score;
 }
 
+const { installRealAgentRuntimePorts } = await import("./agent-runtime-port.test-support.ts");
+installRealAgentRuntimePorts();
 test("打分档：v2 = 0.30/0.15/0.50/0.05，legacy 回滚到 0.45/0.30/0.20/0.05", () => {
 	// v2 = 0.8*0.30 + 1*0.15 + 1*0.50 = 0.89
 	// legacy = 0.8*0.45 + 1*0.30 + 1*0.20 = 0.86
@@ -179,7 +181,7 @@ test("MEMORY_SCORE_PROFILE 经装配层生效：legacy 改变排序，非法值�
 	const load = async (tag: string, profile: string): Promise<MemoryEngine> => {
 		process.env.MEMORY_DB_PATH = join(dir, `${tag}.db`);
 		process.env.MEMORY_SCORE_PROFILE = profile;
-		const module = (await import(`./agent/assist.ts?score-profile=${tag}`)) as {
+		const module = (await import(`@lifediary/agent/agent/assist.ts?score-profile=${tag}`)) as {
 			memoryEngine: MemoryEngine | null;
 		};
 		assert.ok(module.memoryEngine, `${tag} 应建出记忆引擎`);

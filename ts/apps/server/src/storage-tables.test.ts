@@ -23,7 +23,7 @@ import {
 	storageTablesEnabled,
 } from "./storage-tables.ts";
 import { readToolUsage, recordToolUse } from "./tool-usage.ts";
-import { readTurnTimeline, recordTimelineEvent } from "./turn-timeline.ts";
+import { readTurnTimeline, recordTimelineEvent } from "@lifediary/agent/turn-timeline.ts";
 import { listReminderRuns as listModuleReminderRuns, recordReminderRun } from "./reminder-runs.ts";
 
 /**

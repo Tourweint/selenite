@@ -29,7 +29,7 @@ import {
 	type ToolPolicyCategory,
 	type ToolPolicyGroup,
 	type ToolPolicyLegacyOverrides,
-} from "./tool-policy.ts";
+} from "@lifediary/agent/tool-policy.ts";
 
 export interface ToolPolicyToolRow {
 	name: string;

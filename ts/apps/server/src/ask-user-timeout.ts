@@ -1,4 +1,4 @@
-import { askUserTimeoutInstruction } from "./agent/turn-gate.ts";
+import { askUserTimeoutInstruction } from "@lifediary/agent/agent/turn-gate.ts";
 import { approvalStore, type ApprovalRecord } from "./approvals.ts";
 
 /**

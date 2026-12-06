@@ -45,7 +45,7 @@ function configOf(servers: Record<string, unknown>, missingEnv: McpConfigRead["m
 	};
 }
 
-test("restartPending：指纹相同为 false；改 access / env / args / includeTools 都为 true", () => {
+test("restartPending：指纹相同为 false；改 access / env / args / includeTools / appendTools 都为 true", () => {
 	const base = configOf({ one: BASE });
 	const signature = mcpConfigSignature(connectableMcpServers(base));
 	assert.equal(mcpRestartPending(base, ["one"], signature), false);
@@ -55,6 +55,7 @@ test("restartPending：指纹相同为 false；改 access / env / args / include
 		{ ...BASE, env: { TOKEN: "x" } },
 		{ ...BASE, args: ["other.js"] },
 		{ ...BASE, includeTools: ["echo"] },
+		{ ...BASE, appendTools: ["note"] },
 		{ ...BASE, callTimeoutMs: 30000 },
 	]) {
 		const next = configOf({ one: changed });

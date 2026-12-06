@@ -16,8 +16,8 @@ process.env.PARTNERS_DB_PATH = join(root, "partners.sqlite");
 process.env.PARTNER_HOMES_ROOT = join(root, "homes");
 delete process.env.PARTNER_PERSONA_MODULES;
 
-const { PartnersStore } = await import("./partner-store.ts");
-const { defaultPersonaModules, readPersonaContents, writePersonaContents } = await import("./partner-persona.ts");
+const { PartnersStore } = await import("@lifediary/agent/partner-store.ts");
+const { defaultPersonaModules, readPersonaContents, writePersonaContents } = await import("@lifediary/agent/partner-persona.ts");
 const {
 	applyProfile,
 	profilesModuleOn,

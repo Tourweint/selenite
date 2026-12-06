@@ -7,7 +7,7 @@ import {
 	renderTaskConversationPrompt,
 	taskConversationExternalId,
 } from "./task-conversation.ts";
-import { TASK_CONVERSATION_PREFIX } from "./agent/shared.ts";
+import { TASK_CONVERSATION_PREFIX } from "@lifediary/agent/agent/shared.ts";
 import { dispatchOwnerOf, taskChatTitle } from "./task-chat-owner.ts";
 
 /**

@@ -5,7 +5,7 @@
  * 内含：EXPORT_PART_IDS / ExportPartId / EXPORT_PART_LABELS / EXPORT_MESSAGE_LIMIT …
  */
 
-import type { ChatIndexEntry, TranscriptMessage } from "./agent/session.ts";
+import type { ChatIndexEntry, TranscriptMessage } from "@lifediary/agent/agent/session.ts";
 import type { ZipEntry } from "@lifediary/core";
 import { buildZip } from "@lifediary/core";
 import { flagEnabled } from "@lifediary/core";

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MemoryScope } from "@lifediary/memory";
-import { encodeToolResult, err, ok } from "./tool-result.ts";
+import { encodeToolResult, err, ok } from "@lifediary/tools";
 
 /**
  * 工具返回统一契约（2026-11-10 批 16 §1.4）：形状正确、`hint` 可选。
@@ -230,7 +230,7 @@ test("propose_project：成功保留结构化字段，needs_project 是业务分
 });
 
 test("partner_skill_write：成功是 ok + data.message；越权/非法 slug 走 err", async () => {
-	const { partnersStore } = await import("./partner-rows.ts");
+	const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
 	const store = partnersStore();
 	// 工具按会话反查执事：把会话 7 挂到一位临时执事上（库在 tmp，不碰 .env）。
 	const partner = store.create("写技能的执事");

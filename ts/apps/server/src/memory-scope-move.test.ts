@@ -30,10 +30,12 @@ process.env.MEMORY_EXTRACT = "rule";
 process.env.CHANCELLOR_ENABLED = "false";
 process.env.COMPANIONS_ENABLED = "false";
 
+const { installRealAgentRuntimePorts } = await import("./agent-runtime-port.test-support.ts");
+installRealAgentRuntimePorts();
 const { Hono } = await import("hono");
 const { mountMemoryApi } = await import("./memory-api.ts");
-const { memoryEngine } = await import("./agent/assist.ts");
-const { projectsStore } = await import("./projects.ts");
+const { memoryEngine } = await import("@lifediary/agent/agent/assist.ts");
+const { projectsStore } = await import("@lifediary/agent/projects.ts");
 
 function newApp() {
 	const app = new Hono();

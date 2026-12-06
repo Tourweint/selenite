@@ -15,9 +15,9 @@ import { DelegationReceipts, TERMINAL_TICKET_STATUS, requestFingerprint } from "
 import type { DelegationRuntime } from "./delegation-delegation-kickoff.ts";
 import { chancellorWorkRoot, emitDelegation } from "./delegation-delegation-kickoff.ts";
 import { startDelegation } from "./delegation-start-delegation.ts";
-import { ProjectRef } from "./projects.ts";
+import { ProjectRef } from "@lifediary/agent/projects.ts";
 import { appendTaskEvent, ensureTaskConversation, submitTaskReply, taskConversationMirror, taskTicketIdOfConversation } from "./task-conversation.ts";
-import { recordWorkSettlement } from "./work-record.ts";
+import { recordWorkSettlement } from "@lifediary/agent/work-record.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { CANCEL_TERMINAL_STATUSES, RETRYABLE_STATUSES } from "./delegation-checks.ts";
@@ -89,7 +89,7 @@ function defaultRetryRuntime(store: DelegationReceipts): DelegationRuntime {
 						});
 						return;
 					}
-					return import("./agent/lifecycle.ts")
+					return import("@lifediary/agent/agent/lifecycle.ts")
 						.then((module) => module.reportDelegationResult(conversationId, report))
 						.then(() =>
 							import("./delegation-wake.ts").then((wake) =>

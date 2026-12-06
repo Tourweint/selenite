@@ -34,7 +34,7 @@ import {
 	clearRuntimeToolCapabilities,
 	registerRuntimeToolCapabilities,
 	type ToolCapability,
-} from "./tool-capability.ts";
+} from "@lifediary/tools";
 import { estimateTokens } from "@lifediary/core";
 
 export const MCP_TOOL_NAME_MAX = 64;
@@ -388,7 +388,9 @@ export function planMcpServerTools(input: McpToolPlanInput): McpToolPlan {
 
 		const name = buildMcpToolName(server.id, remote.name, usedNames);
 		const description = describeMcpTool(server.id, remote.description);
-		const capability = capabilityForMcpTool(server, name);
+		// appendTools / criticalTools / includeTools 里写的是 server 的原工具名；注册名带 `mcp__` 前缀，
+		// 所以能力判定必须拿 `remote.name` 去匹配。
+		const capability = capabilityForMcpTool(server, name, remote.name);
 		const compact = JSON.stringify({ name, description, parameters: cleaned.schema });
 		display.push({ name, description, tokens: estimateTokens(compact) });
 		capabilities.push(capability);
@@ -441,7 +443,39 @@ export function planMcpServerTools(input: McpToolPlanInput): McpToolPlan {
 	};
 }
 
-function capabilityForMcpTool(server: McpServerConfig, name: string): ToolCapability {
+function capabilityForMcpTool(
+	server: McpServerConfig,
+	name: string,
+	remoteName: string,
+): ToolCapability {
+	// criticalTools（2026-12-06）：在 appendTools / access 的映射之上再覆盖一次。
+	// 命中名单的工具真要写外部库（memory-lab 的 apply_proposal），按内置 critical 写工具
+	// （persona_edit / user_profile_write / mcp_add）同档对待：destructive + needsApproval:"critical"，
+	// 于是 ask-critical / ask-all 都会问，只读档与 no-shell 档都会拦。
+	if ((server.criticalTools ?? []).includes(remoteName)) {
+		return {
+			name,
+			readOnly: false,
+			destructive: true,
+			sideEffectScope: "external",
+			riskLevel: "critical",
+			needsApproval: "critical",
+			concurrentSafe: true,
+			notes: `MCP 高危工具「${server.id}」；命中 criticalTools，会写外部库且必须审批。`,
+		};
+	}
+	if (server.appendTools.includes(remoteName)) {
+		return {
+			name,
+			readOnly: false,
+			destructive: false,
+			sideEffectScope: "external",
+			riskLevel: "low",
+			needsApproval: "never",
+			concurrentSafe: true,
+			notes: `MCP 只追加工具「${server.id}」；写入外部库但不可撤销性低。`,
+		};
+	}
 	if (server.access === "read") {
 		return {
 			name,
@@ -480,7 +514,7 @@ export function appliedMcpServers(): string[] {
 
 /**
  * 当前进程实际装配的配置指纹；`null` = Harness 还没装配过。
- * `restartPending` 用它比较——只改 access / includeTools / 超时 / 密钥也要提示重启。
+ * `restartPending` 用它比较——只改 access / includeTools / appendTools / criticalTools / 超时 / 密钥也要提示重启。
  */
 export function appliedMcpSignature(): string | null {
 	return appliedSignature;

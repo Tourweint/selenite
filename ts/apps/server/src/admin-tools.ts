@@ -18,11 +18,11 @@ import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { bashJobsDir, killBgJob } from "./bash-background.ts";
 import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
 import { chancellorRuntimeEnabled, flagEnabled } from "@lifediary/core";
-import { ProjectError, projectsStore } from "./projects.ts";
-import type { Project } from "./projects.ts";
+import { ProjectError, projectsStore } from "@lifediary/agent/projects.ts";
+import type { Project } from "@lifediary/agent/projects.ts";
 import type { ReminderRepeat, ReminderVisibility } from "./reminder.ts";
 import { recordReminderRun } from "./reminder-runs.ts";
-import { encodeToolResult, err, ok, type ToolResult } from "./tool-result.ts";
+import { encodeToolResult, err, ok, type ToolResult } from "@lifediary/tools";
 
 const REPEATS: readonly ReminderRepeat[] = ["none", "daily", "weekly", "monthly"];
 const SESSION_ACTIONS = ["rename", "archive", "unarchive"] as const;
@@ -119,7 +119,7 @@ export function createAdminTools(): ToolRegistration[] {
 				return textToolResult(err("bad_request", "rename 需要 1–80 字的 title。"));
 			}
 
-			const meta = await import("./agent/session-meta.ts");
+			const meta = await import("@lifediary/agent/agent/session-meta.ts");
 			if (action === "rename") {
 				const renamed = meta.renameChat(conversationId, title);
 				return textToolResult(
@@ -282,7 +282,7 @@ export function createAdminTools(): ToolRegistration[] {
 			}
 
 			const { reminderTaskById, rescheduleReminder } = await import(
-				"./agent/session-transcript.ts"
+				"@lifediary/agent/agent/session-transcript.ts"
 			);
 			const origin = await reminderTaskById(taskId);
 			if (!origin || !origin.live) {
@@ -395,7 +395,7 @@ export function createAdminTools(): ToolRegistration[] {
 			if (taskId === null) {
 				return textToolResult(err("bad_request", "taskId 必须是正整数。"));
 			}
-			const { cancelReminder } = await import("./agent/session-transcript.ts");
+			const { cancelReminder } = await import("@lifediary/agent/agent/session-transcript.ts");
 			const canceled = await cancelReminder(taskId);
 			if (!canceled) {
 				return textToolResult(
@@ -425,7 +425,7 @@ export function createAdminTools(): ToolRegistration[] {
 				);
 			}
 			const [{ reminderTaskById }, { invokeScheduledRun }] = await Promise.all([
-				import("./agent/session-transcript.ts"),
+				import("@lifediary/agent/agent/session-transcript.ts"),
 				import("./scheduled-run-deliverer.ts"),
 			]);
 			const task = await reminderTaskById(taskId);
@@ -492,7 +492,7 @@ export function createAdminTools(): ToolRegistration[] {
 		name: "project_update",
 		description:
 			"维护已登记的项目：改名、归档 / 恢复、加 / 删 / 主推文件夹。只改登记表，不动磁盘；" +
-			"add_root 要求目录已经存在（不会替你建），主文件夹不能直接移除。新建项目仍走 propose_project（要人确认）。",
+			"add_root 要求目录已经存在（不会替你建），主文件夹不能直接移除。新建项目用 propose_project（它在按需工具里，先调 tool_search 加载）。",
 		parameters: Type.Object({
 			projectId: Type.String({ description: "project_list 返回的项目 id" }),
 			action: Type.Union(

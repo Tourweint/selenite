@@ -17,7 +17,7 @@ import {
 	contextInspectViewOf,
 	contextSectionLabel,
 	type ContextInspectView,
-} from "./context-inspect.ts";
+} from "@lifediary/agent/context-inspect.ts";
 import { flagEnabled } from "@lifediary/core";
 import { estimateTokens } from "@lifediary/core";
 

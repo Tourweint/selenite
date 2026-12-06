@@ -43,6 +43,8 @@ const CONFIG = process.env.MEMORY_BANK_PATH;
 const LOG = join(root, "fixture.log");
 let seq = 0;
 
+const { installRealAgentRuntimePorts } = await import("./agent-runtime-port.test-support.ts");
+installRealAgentRuntimePorts();
 const { Hono } = await import("hono");
 const { serve } = await import("@hono/node-server");
 const { mountMemoryApi } = await import("./memory-api.ts");

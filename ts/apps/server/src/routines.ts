@@ -2,14 +2,15 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { defineTask } from "@earendil-works/pi-durable";
-import type { GlobalAgentEvent } from "./agent/shared.ts";
+import { ROUTINE_TASK_NAME } from "@lifediary/core";
+import type { GlobalAgentEvent } from "@lifediary/agent/agent/shared.ts";
 import { watchAllDelegationEvents } from "./delegation-delegation-kickoff.ts";
 import type { DelegationEvent } from "./delegation-delegation-kickoff.ts";
-import { COMPANIONS_ENABLED } from "./partner-contract.ts";
-import { partnersStore } from "./partner-rows.ts";
-import type { RoutineDef, RoutineTrigger } from "./partner-types.ts";
+import { COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
+import { partnersStore } from "@lifediary/agent/partner-rows.ts";
+import type { RoutineDef, RoutineTrigger } from "@lifediary/agent/partner-types.ts";
 import { flagEnabled } from "@lifediary/core";
-import { ensurePartnerSession, runPartnerTurn } from "./partner-runtime.ts";
+import { ensurePartnerSession, runPartnerTurn } from "@lifediary/agent/partner-runtime.ts";
 import {
 	buildRoutinePrompt,
 	effectiveMaxRuns,
@@ -28,15 +29,15 @@ import {
 	type TriggerGateState,
 } from "./routine-conditions.ts";
 import { evaluateRoutineCondition } from "./routine-gate.ts";
-import { routineQuietEnabled } from "./routine-quiet.ts";
+import { routineQuietEnabled } from "@lifediary/core";
 import {
 	PERSONA_DIGEST_INSTRUCTION,
 	applyRoutineDigest,
 	isReviewRoutine,
 	livingModuleOn,
-} from "./partner-living.ts";
-import { reflectVoiceWeekly } from "./partner-learning.ts";
-import { maybeScheduleNudge } from "./partner-proactive.ts";
+} from "@lifediary/agent/partner-living.ts";
+import { reflectVoiceWeekly } from "@lifediary/agent/partner-learning.ts";
+import { maybeScheduleNudge } from "@lifediary/agent/partner-proactive.ts";
 import { runSourceEnabled, type RunSource } from "./run-source.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 
@@ -163,7 +164,7 @@ export interface RoutineTaskInput {
  * 长跑放任务图里会把会话的任务队列堵死（一次模型执行几分钟），这是刻意的。
  */
 export const RoutineTask = defineTask<RoutineTaskInput, { phase: "wait" } | { phase: "deliver" }, string>({
-	name: "lifediary.routine",
+	name: ROUTINE_TASK_NAME,
 	version: 1,
 	initial: () => ({ phase: "wait" }),
 	phases: {

@@ -1,7 +1,7 @@
 import { Type } from "@earendil-works/pi-ai";
 import { join } from "node:path";
-import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "./partner-contract.ts";
-import { effectivePartnerIdOfSession, partnersStore } from "./partner-rows.ts";
+import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
+import { effectivePartnerIdOfSession, partnersStore } from "@lifediary/agent/partner-rows.ts";
 // 执事的建/停/列核心（批次D D3）：与 companion-api 端点共用，工具只做校验与文案包装。
 import {
 	createMinisterPartner,
@@ -12,7 +12,7 @@ import {
 	type MinisterContext,
 } from "./partner-manage.ts";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
-import { askUserEnabled, createAskUserTool } from "./ask-user.ts";
+import { askUserEnabled, createAskUserTool } from "@lifediary/agent/ask-user.ts";
 import { createRespondEscalationTool, respondEscalationAvailable } from "./escalation.ts";
 import {
 	executorConfigEnabled,
@@ -56,7 +56,7 @@ import {
 	type RoutineManageAction,
 	type RoutineManageResult,
 } from "./routine-manage.ts";
-import type { RoutineTrigger } from "./partner-types.ts";
+import type { RoutineTrigger } from "@lifediary/agent/partner-types.ts";
 import {
 	autoRequestId,
 	DelegationReceipts,
@@ -64,11 +64,11 @@ import {
 } from "./delegation-receipts.ts";
 import { delegationRunSource, priorityOfRunSource, runSourceEnabled } from "./run-source.ts";
 import { currentApprovalLevel, currentAuthority } from "./delegation-authority.ts";
-import { isRoutineTurn } from "./unattended.ts";
-import { pruneSessionMemory } from "./memory-prune.ts";
+import { isRoutineTurn } from "@lifediary/agent/unattended.ts";
+import { pruneSessionMemory } from "@lifediary/agent/memory-prune.ts";
 // 注入 / 召回去重（2026-11-26）：自动注入记下本轮正文，recall 剔除已注入的条目。
 // 零依赖小模块，不从这里 carry assist（同 project-scope 的注解）。
-import { dropInjectedHits, injectedMemoryTextOf } from "./memory-injected.ts";
+import { dropInjectedHits, injectedMemoryTextOf } from "@lifediary/agent/memory-injected.ts";
 // 会话归属项目（2026-11-15 项目记忆方案）：remember/recall 的 project scope 解析。
 // 零依赖小模块：不能从这里 carry assist（partner-work 等测试动态 import 本文件时
 // 刻意不起全局记忆引擎，assist 一加载就握住它们的临时目录）。
@@ -79,17 +79,20 @@ import {
 	projectMemoryStateOf,
 	recallableProjectIds,
 	resolveProjectWriteTarget,
-} from "./agent/project-scope.ts";
+} from "@lifediary/agent/agent/project-scope.ts";
+// 运行期权限档（2026-12-06）：文件检索工具按它决定是否做根目录边界判定。
+// 这里只取当前值，装配函数里包成访问器，档位在设置里切换后下一次调用即生效。
+import { policy } from "@lifediary/agent/agent/policy.ts";
 // 工作履历：派单终态结算落一条 work 记录（2026-11-08 刀二 E2）。
-import { recordWorkSettlement } from "./work-record.ts";
+import { recordWorkSettlement } from "@lifediary/agent/work-record.ts";
 // 技能用量账（2026-11-10 批 17 §四）：skill 工具每取一次手册 +1（旁路审计，失败不挡工具）。
 import { recordSkillUse } from "@lifediary/skills";
 // 执事间递话（2026-11-08 扫尾批 8d）：通道与工具定义在 partner-relay.ts，
 // 送达函数由装配层注入（本文件不持有 harness）。
-import { createSendToAgentTool, type PartnerRelayDeps } from "./partner-relay.ts";
+import { createSendToAgentTool, type PartnerRelayDeps } from "@lifediary/agent/partner-relay.ts";
 // 派活按单指定工作目录 / 权限档的回滚开关（2026-11-17）
 // agent 中途播报（2026-11-10 批 13 §三）：工具定义在 progress-report.ts，送达走 delegation 通道。
-import { createReportProgressTool } from "./progress-report.ts";
+import { createReportProgressTool } from "@lifediary/agent/progress-report.ts";
 import {
 	ProjectError,
 	projectsStore,
@@ -98,7 +101,7 @@ import {
 	type Project,
 	type ProjectRef,
 	type ProjectsStore,
-} from "./projects.ts";
+} from "@lifediary/agent/projects.ts";
 import {
 	memoryRecallSkipInjectedEnabled,
 	recallKeywordGateEnabled,
@@ -122,15 +125,15 @@ import { SAVE_REMINDER_ADVICE_DESCRIPTION, type ReminderAdviceSaveResult } from 
 import type { SearchHit, SearchModule } from "@lifediary/llm";
 // 会话考古（2026-11-09 T4 §4）：检索实现留在 agent/session-search.ts（只依赖 shared），
 // 这里只收注入函数，避免 tools.ts 反向 import session.ts 绕成环。
-import type { SessionSearchHit } from "./agent/session-search.ts";
+import type { SessionSearchHit } from "@lifediary/agent/agent/session-search.ts";
 // 工具返回统一契约（2026-11-10 批 16 §一；批 18 §五迁入只读四件）：
 // 已迁 = recall_sessions / ask_user / report_progress / recall / web_search / skill。
-import { encodeToolResult, err, ok, type ToolResult } from "./tool-result.ts";
+import { encodeToolResult, err, ok, type ToolResult } from "@lifediary/tools";
 // 只取类型：`history_recall` 的检索口；运行期 store 由装配层注入（测试 / 探针不注入就整块不上架）。
-import type { CompactionArchiveStore } from "./compaction-archive.ts";
-import { hasDeferredToolNames } from "./tool-index.ts";
+import type { CompactionArchiveStore } from "@lifediary/agent/compaction-archive.ts";
+import { hasDeferredToolNames } from "@lifediary/agent/tool-index.ts";
 import { recordToolLoad } from "./tool-usage.ts";
-import { disabledToolsOfConversation } from "./tool-visibility.ts";
+import { disabledToolsOfConversation } from "@lifediary/agent/tool-visibility.ts";
 // 查询类直注册工具（2026-12-01）：会话 / 项目 / 任务单 / 提醒 / 记忆条目。
 // 放独立模块，避免 tools.ts 继续膨胀，也避开 tools → agent → lifecycle → tools 的环。
 import { createQueryTools } from "./query-tools.ts";
@@ -2622,8 +2625,9 @@ export function createTools(deps: ToolDeps) {
 	// 提醒 / 记忆条目。放在 tool_search 之前，保证 tool_search 仍是末位加载器。
 	// 这些是自有能力，直注册，不走 MCP（见 docs/调研/2026-12-01-MCP与直注册工具的边界与学习清单.md）。
 	tools.push(...createQueryTools({ memory, scopeOf, compactionArchive: deps.compactionArchive ?? null }));
-	// 文件检索（2026-12-01）：只读、限工作区根；替代 bash 里的 ls/grep/glob 常用操作。
-	tools.push(...createFileTools());
+	// 文件检索（2026-12-01）：只读、默认限工作区根；2026-12-06 起跟随运行期 access，
+	// 完全访问档不限根（与 path-guard 的 read 类同口径）。
+	tools.push(...createFileTools({ access: () => policy.access }));
 	// 控制（2026-12-01）：会话 / 任务 / 提醒 / 后台任务 / 项目登记。
 	tools.push(...createAdminTools());
 	// 维护（2026-12-01）：记忆删改 / 标过时、当前会话压缩。

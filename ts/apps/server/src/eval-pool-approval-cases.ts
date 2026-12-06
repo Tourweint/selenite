@@ -20,10 +20,10 @@
  * `readOnlyBlockReason`（读模块级可变 `policy`，import 时读盘 / env）。
  */
 
-import type { ApprovalLevel, ApprovalVerdict } from "./approval-policy.ts";
-import { needsApproval } from "./approval-policy.ts";
-import type { UnattendedVerdict } from "./unattended.ts";
-import { resolveUnattendedVerdict } from "./unattended.ts";
+import type { ApprovalLevel, ApprovalVerdict } from "@lifediary/tools";
+import { needsApproval } from "@lifediary/tools";
+import type { UnattendedVerdict } from "@lifediary/agent/unattended.ts";
+import { resolveUnattendedVerdict } from "@lifediary/agent/unattended.ts";
 
 export type EvalPoolName = "tune" | "holdout";
 

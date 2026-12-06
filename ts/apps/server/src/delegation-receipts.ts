@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { TERMINAL_TICKET_STATUS } from "./delegation-vocab.ts";
+import { TERMINAL_TICKET_STATUS } from "@lifediary/agent/delegation-vocab.ts";
 import { runSourceEnabled, type RunSource } from "./run-source.ts";
 
 /**

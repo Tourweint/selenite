@@ -336,10 +336,14 @@ test("mcp_list：回状态字段，不回 env / headers 真实值", async () => 
 	assert.ok(!serialized.includes("TOKEN"), "不应包含 env 内容");
 });
 
-test("mcp_add：upsert、*** 保留旧值、非法定义错误", async () => {
+test("mcp_add：upsert、*** 保留旧值、criticalTools 透传 / 校验、非法定义错误", async () => {
 	resetConfigs();
 	resetEnvironment();
 	const add = toolByName("mcp_add");
+	assert.ok(
+		(add.parameters as { properties?: Record<string, unknown> }).properties?.criticalTools,
+		"mcp_add 的 schema 应声明 criticalTools",
+	);
 	writeMcpConfig(
 		{
 			servers: {
@@ -362,16 +366,25 @@ test("mcp_add：upsert、*** 保留旧值、非法定义错误", async () => {
 		env: { TOKEN: "***" },
 		enabled: true,
 		access: "read",
+		criticalTools: ["apply_proposal", "apply_proposal"],
 	});
 	assert.equal(upsert.ok, true, JSON.stringify(upsert));
 	assert.equal(upsert.data?.restartPending, true);
 
 	const raw = JSON.parse(readFileSync(MCP_PATH, "utf8")) as {
-		servers: Record<string, { args: string[]; env: Record<string, string>; access: string }>;
+		servers: Record<
+			string,
+			{ args: string[]; env: Record<string, string>; access: string; criticalTools?: string[] }
+		>;
 	};
 	assert.deepEqual(raw.servers.one?.args, ["new.js"]);
 	assert.equal(raw.servers.one?.env.TOKEN, "old-secret", "*** 应保留旧值");
 	assert.equal(raw.servers.one?.access, "read");
+	assert.deepEqual(
+		raw.servers.one?.criticalTools,
+		["apply_proposal"],
+		"criticalTools 应透传并按 mcp-config 口径去重",
+	);
 
 	const http = await run(add, {
 		id: "remote",
@@ -390,6 +403,22 @@ test("mcp_add：upsert、*** 保留旧值、非法定义错误", async () => {
 	assert.equal(badId.error?.code, "bad_request");
 	const missingCommand = await run(add, { id: "two", transport: "stdio" });
 	assert.equal(missingCommand.error?.code, "bad_request");
+	const emptyCritical = await run(add, {
+		id: "emptycritical",
+		transport: "stdio",
+		command: "node",
+		criticalTools: [""],
+	});
+	assert.equal(emptyCritical.error?.code, "bad_request");
+	assert.match(emptyCritical.error?.message ?? "", /criticalTools/);
+	const tooManyCritical = await run(add, {
+		id: "toomanycritical",
+		transport: "stdio",
+		command: "node",
+		criticalTools: Array.from({ length: 65 }, (_, index) => `t${index}`),
+	});
+	assert.equal(tooManyCritical.error?.code, "bad_request");
+	assert.match(tooManyCritical.error?.message ?? "", /criticalTools/);
 
 	process.env.MCP_ENABLED = "false";
 	const disabled = await run(add, { id: "three", transport: "stdio", command: "node" });

@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { dirname, basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { MemoryScope } from "@lifediary/memory";
-import { WRITE_TOOLS } from "./approval-policy.ts";
+import { WRITE_TOOLS } from "@lifediary/tools";
 import type { SkillStore } from "@lifediary/skills";
 // 只取类型：`import type` 会被擦除，不会在设 env 之前触发模块图加载。
-import type { CompactionArchiveStore } from "./compaction-archive.ts";
+import type { CompactionArchiveStore } from "@lifediary/agent/compaction-archive.ts";
 // 只取类型：`import type` 会被擦除，不会在设 env 之前触发 tools.ts 的模块图加载。
 import type { ToolDeps } from "./tools.ts";
 
@@ -211,7 +211,7 @@ test.after(() => rmSync(poolRoot, { recursive: true, force: true }));
 // 静态 import 会在上面设 env 之前就把 policy 读成 full（2026-11-20 变更记录已登记）。
 // 这里改成设完 env 再动态加载，只读闸门断言才真的验的是 read-only。
 const { createTools } = await import("./tools.ts");
-const agentModule = import("./agent/policy.ts");
+const agentModule = import("@lifediary/agent/agent/policy.ts");
 
 // ===== 1.1 闸门完整性 =====
 
@@ -349,6 +349,19 @@ test("边界：packages/* 不许反向依赖 apps/", () => {
 
 /** 各包允许依赖的工作区包（每搬出一个包加一行；后续批次只加白名单，不改断言）。 */
 const WORKSPACE_DEP_ALLOWLIST: Record<string, readonly string[]> = {
+	agent: [
+		"@lifediary/chancellor",
+		"@lifediary/chancellor/manager/registry",
+		"@lifediary/chancellor/store",
+		"@lifediary/chancellor/types",
+		"@lifediary/core",
+		"@lifediary/llm",
+		"@lifediary/memory",
+		"@lifediary/shared",
+		"@lifediary/skills",
+		"@lifediary/tools",
+	],
+	tools: ["@lifediary/core", "@lifediary/shared"],
 	llm: [
 		"@lifediary/chancellor",
 		"@lifediary/chancellor/dispatch",
@@ -419,8 +432,14 @@ test("边界：agent 域不得直接 import delegation 域实现（B7）", () =>
 	const DELEGATION_MODULE =
 		/^(?:delegation-(?!vocab\.).+|worker-persona|task-conversation|run-key|executor-config)\.ts$/;
 
-	const files = sourceFiles(join(SERVER_ROOT, "src", "agent")).filter(
+	const files = sourceFiles(join(TS_ROOT, "packages", "agent", "src")).filter(
 		(file) => !file.endsWith(".test.ts"),
+	);
+	// 第 1 步之后 server 侧仍留少量 agent 域文件（第 2 步再搬）；一并扫。
+	files.push(
+		...sourceFiles(join(SERVER_ROOT, "src", "agent")).filter(
+			(file) => !file.endsWith(".test.ts"),
+		),
 	);
 	for (const name of AGENT_DOMAIN_ROOT) {
 		const file = join(SERVER_ROOT, "src", `${name}.ts`);

@@ -41,7 +41,7 @@ test("坏 DB：记忆引擎初始化失败不崩，召回与注入降级为空",
 	// 非字面量 query：同一测试进程里拿一份新的 assist 模块实例（其余依赖仍复用）。
 	const tag = "corrupt-memory-db";
 	const { memoryEngine, memoryRecallProvider, recallContext } = await import(
-		`./agent/assist.ts?${tag}`
+		`@lifediary/agent/agent/assist.ts?${tag}`
 	);
 	assert.equal(memoryEngine, null, "初始化失败应按无记忆运行，而不是把模块导入打崩");
 	assert.equal(recallContext(1, "深夜 写代码"), "", "召回失败降级为空串");

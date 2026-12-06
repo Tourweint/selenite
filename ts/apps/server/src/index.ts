@@ -19,21 +19,21 @@ import {
   type TurnUsage,
 } from "@lifediary/shared";
 import { scopeKey } from "@lifediary/memory";
-import { addReminder, applyChatMode, archiveChatGuarded, cancelReminder, chatKindOf, chatMetaSummary, chatWorkdirOf, pruneChatMetaOrphans, chatStream, chatTitles, configureTaskChat, contextUsageOf, externalChatIds, truncateForEdit, listArchivedChats, listChats, listReminders, missingChats, openChat, openOrCreateChat, pinChat, readTranscript, reminderTaskById, renameChat, rescheduleReminder, restoreArchivedChats, sessionModelInfo, startChatCompaction, unarchiveChat, waitChatCompaction, searchTranscripts, stopChat, usageSummary } from "./agent/session.ts";
-import { getHarness, lifediaryExt, rememberLevel, sayInChat, sayInConversation } from "./agent/lifecycle.ts";
-import { getPolicy, setPolicy } from "./agent/policy.ts";
-import { memoryEngine, preferenceScopeOf, refreshSkillStore, seedChiefPartner, workerChatEnabled } from "./agent/assist.ts";
-import { turnSettledHandler } from "./agent/settled.ts";
-import { setPartnerAgentPort } from "./partner-agent-port.ts";
+import { addReminder, applyChatMode, archiveChatGuarded, cancelReminder, chatKindOf, chatMetaSummary, chatWorkdirOf, pruneChatMetaOrphans, chatStream, chatTitles, configureTaskChat, contextUsageOf, externalChatIds, truncateForEdit, listArchivedChats, listChats, listReminders, missingChats, openChat, openOrCreateChat, pinChat, readTranscript, reminderTaskById, renameChat, rescheduleReminder, restoreArchivedChats, sessionModelInfo, startChatCompaction, unarchiveChat, waitChatCompaction, searchTranscripts, stopChat, usageSummary } from "@lifediary/agent/agent/session.ts";
+import { getHarness, lifediaryExt, rememberLevel, sayInChat, sayInConversation } from "@lifediary/agent/agent/lifecycle.ts";
+import { getPolicy, setPolicy } from "@lifediary/agent/agent/policy.ts";
+import { memoryEngine, preferenceScopeOf, refreshSkillStore, seedChiefPartner, workerChatEnabled } from "@lifediary/agent/agent/assist.ts";
+import { turnSettledHandler } from "@lifediary/agent/agent/settled.ts";
+import { setPartnerAgentPort } from "@lifediary/agent/partner-agent-port.ts";
 // 对话历史倒序游标分页（2026-11-13）：/messages 的可选 page/before 走这条。
-import { HISTORY_PAGE_DEFAULT, HISTORY_PAGE_MAX, decodeHistoryCursor, readTranscriptPage } from "./agent/transcript-page.ts";
+import { HISTORY_PAGE_DEFAULT, HISTORY_PAGE_MAX, decodeHistoryCursor, readTranscriptPage } from "@lifediary/agent/agent/transcript-page.ts";
 // 会话画板（2026-11-17 画板批）：只读投影 + 单条消息详情；开关 CHAT_MAP_ENABLED。
 import {
   buildChatMap,
   chatMapEnabled,
   loadChatMapTurns,
   readSingleTranscriptMessage,
-} from "./agent/chat-map.ts";
+} from "@lifediary/agent/agent/chat-map.ts";
 import {
   assembleUserContent,
   attachmentsEnabled,
@@ -54,8 +54,8 @@ import {
 } from "./export-bundle.ts";
 import { ChatEventStore, sseSeqEnabled } from "./chat-events.ts";
 // 压缩摘要归档（2026-12-04 P0）：独立库、独立生命周期；打不开就整块不启用，主对话照跑。
-import { CompactionArchiveStore } from "./compaction-archive.ts";
-import { closeCompactionArchiveStore, setCompactionArchiveStore } from "./agent/lifecycle.ts";
+import { CompactionArchiveStore } from "@lifediary/agent/compaction-archive.ts";
+import { closeCompactionArchiveStore, setCompactionArchiveStore } from "@lifediary/agent/agent/lifecycle.ts";
 // stream_stalled 看门狗（2026-11-09 任务书 T3 §4）：只记账，不改行为、不中断。
 import { stallWatchdog } from "@lifediary/core";
 import { mountOpenAiCompat } from "./openai-compat.ts";
@@ -77,7 +77,7 @@ import {
 } from "@lifediary/core";
 import { pairPage } from "./pair-page.ts";
 import { mountPhoneWorker } from "./phone-worker.ts";
-import { mountProjects, projectsStore, resolveChatDir, seedDefaultWorkspace, type ChatDirPick } from "./projects.ts";
+import { mountProjects, projectsStore, resolveChatDir, seedDefaultWorkspace, type ChatDirPick } from "@lifediary/agent/projects.ts";
 import {
   chatProjectLabelEnabled,
   flagCascadeEnabled,
@@ -88,8 +88,8 @@ import {
 } from "@lifediary/core";
 import { toolUsageEnabled, toolUsageRows } from "./tool-usage.ts";
 // 全局工具池（2026-11-17 设置→工具页）：目录与摘要复用 partner-tools，避免另抄一份。
-import { modelToolCatalog, toolSummaryOf } from "./partner-tools.ts";
-import { mountToolPoolRoutes } from "./tool-pool.ts";
+import { modelToolCatalog, toolSummaryOf } from "@lifediary/agent/partner-tools.ts";
+import { mountToolPoolRoutes } from "@lifediary/tools";
 // 本地 MCP（2026-11-30 方案 §7）：GET/PUT/POST /api/v1/agent/mcp。
 // MCP_ENABLED=false 时 GET 回空形状；测试连接端点也拒绝起进程（整族回滚）。
 import { mountMcpRoutes } from "./mcp-api.ts";
@@ -102,22 +102,22 @@ import {
 	readTurnTimeline,
 	recordTimelineEvent,
 	turnTimelineEnabled,
-} from "./turn-timeline.ts";
+} from "@lifediary/agent/turn-timeline.ts";
 // 自动归档调度器（2026-11-13 归档管理对齐 ZCode 批A）：启动 sync 一次，
 // ARCHIVE_AUTO_ENABLED=false/0/off 时才零行为（2026-11-15 起默认开）；flags 端点改开关后由 onChange 动态开停。
-import { autoArchiveScheduler } from "./agent/auto-archive.ts";
+import { autoArchiveScheduler } from "@lifediary/agent/agent/auto-archive.ts";
 // 永久删除端点（同批）：mountDurableDelete 挂 deletion-preview / delete 两组路由。
-import { mountDurableDelete } from "./agent/durable-delete.ts";
+import { mountDurableDelete } from "@lifediary/agent/agent/durable-delete.ts";
 import { mountFiles } from "./files.ts";
 // 设置 → 上下文（2026-11-16）：只读重放当前装配 + 首轮注入实文，不重跑召回。
-import { chatContextInspectEnabled, contextInspectPayloadOf, lastRequestInjectionsOf } from "./context-inspect.ts";
+import { chatContextInspectEnabled, contextInspectPayloadOf, lastRequestInjectionsOf } from "@lifediary/agent/context-inspect.ts";
 import { cacheStatsEnabled, requestContextOf, requestStatsOf } from "./request-stats.ts";
 import { contextDefaultPayload } from "./context-defaults.ts";
 // Worker（普通任务助手）人设：全局一份可编辑，GET/PUT /api/v1/agent/worker-persona；
 // 路由定义收在模块里（可挂载给 HTTP 测试），挂载点放在 context-defaults 附近。
 import { mountWorkerPersonaRoutes } from "./worker-persona.ts";
 // 关于我（2026-11-19）：全局一份 + 每 Agent 读取开关，GET/PUT /api/v1/agent/user-profile。
-import { mountUserProfileRoutes } from "./user-profile.ts";
+import { mountUserProfileRoutes } from "@lifediary/agent/user-profile.ts";
 import {
   ChatOrigins,
   ChatProjects,
@@ -126,12 +126,12 @@ import {
   CTX,
   noteSessionFiles,
   sessionCwd,
-} from "./agent/shared.ts";
+} from "@lifediary/agent/agent/shared.ts";
 // 从回答分支（2026-11-17 批3a）：复制计划是纯函数，真正的 append 在 init / commit 事务里做。
-import { chatBranchEnabled, planBranchCopy, type BranchPlan } from "./agent/branch-copy.ts";
-import { conversationIsBusy } from "./agent/session-stream.ts";
-import { messageIdOf } from "./agent/session-transcript.ts";
-import { createPartnerSideSession } from "./partner-runtime-run-partner-turn.ts";
+import { chatBranchEnabled, planBranchCopy, type BranchPlan } from "@lifediary/agent/agent/branch-copy.ts";
+import { conversationIsBusy } from "@lifediary/agent/agent/session-stream.ts";
+import { messageIdOf } from "@lifediary/agent/agent/session-transcript.ts";
+import { createPartnerSideSession } from "@lifediary/agent/partner-runtime-run-partner-turn.ts";
 import type { Tx } from "@earendil-works/pi-durable";
 // 壁纸（2026-11-14 外观页扩展）：.data/appearance 存一张图 + GET/POST/DELETE 三个端点。
 // AGENT_APPEARANCE_WALLPAPER=0 时整组不挂（界面那块也自己藏掉）。
@@ -143,33 +143,33 @@ import { mountExecutorApi } from "./executor-mount.ts";
 // 内部质检（2026-11-16）：拆单/验收/目标核对用核心模型，不再借 Qoder CLI。
 import { installInternalAsk } from "@lifediary/llm";
 import { installWorkerPersonaDispatch } from "./worker-persona.ts";
-import { installWorkerToolsDispatch, mountWorkerToolsRoutes } from "./worker-tools.ts";
+import { installWorkerToolsDispatch, mountWorkerToolsRoutes, workerToolsPayload } from "./worker-tools.ts";
 import { mountCompanions } from "./companion-api.ts";
 import { mountGroups } from "./group-api.ts";
 // 搜索配置（2026-11-07，2026-11-12 多供应商）：设置页配搜索源 + 连接测试。
 import { mountSearch } from "./search-api.ts";
-import { COMPANIONS_ENABLED } from "./partner-contract.ts";
-import { partnersStore } from "./partner-rows.ts";
-import { ensurePartnerSession } from "./partner-runtime.ts";
+import { COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
+import { partnersStore } from "@lifediary/agent/partner-rows.ts";
+import { ensurePartnerSession } from "@lifediary/agent/partner-runtime.ts";
 // 定时任务重做（2026-11-17）：暂停/可见性归一 + 执行历史存储 + 立即跑回调。
 import { reminderEnabledOf, reminderVisibilityOf, type ReminderRepeat, type ReminderVisibility } from "./reminder.ts";
 import { listReminderRuns, recordReminderRun } from "./reminder-runs.ts";
 import { invokeScheduledRun } from "./scheduled-run-deliverer.ts";
 // 一人多会话批1（2026-11-17）：续话按链接角色分流，side 不再折回 canonical。
-import { partnerContinuePlan, sideSessionsEnabled } from "./partner-session-role.ts";
-import { alignPartnerSideSession } from "./partner-runtime-run-partner-turn.ts";
+import { partnerContinuePlan, sideSessionsEnabled } from "@lifediary/agent/partner-session-role.ts";
+import { alignPartnerSideSession } from "@lifediary/agent/partner-runtime-run-partner-turn.ts";
 import { nextReminderAt, setReminderDeliverer } from "./reminder.ts";
 import { installScheduledRunHandler } from "./scheduled-run-handler.ts";
 import { routineEngine } from "./routines.ts";
 // 目标模式（2026-11-25，默认关 GOAL_MODE）：装配 sink、首页主对话轮末结算、Stop 即暂停。
-import { installGoalMode, pauseGoalOnStop, settleGoalForChat } from "./goal-mode.ts";
-import { watchAllEvents } from "./agent/shared.ts";
+import { installGoalMode, pauseGoalOnStop, settleGoalForChat } from "@lifediary/agent/goal-mode.ts";
+import { watchAllEvents } from "@lifediary/agent/agent/shared.ts";
 import { mountApprovalApi } from "./approval-api.ts";
 // 事件回放（2026-12-06 P3）：GET /api/v1/agent/events；EVENT_LOG=off 时回空列表。
 import { mountEventsApi } from "./events-api.ts";
 // 提问超时（2026-12-02）：到点结算 ask_user pending 并向会话续跑一轮；审批超时不在此列。
 import { installAskUserTimeoutHandler, startAskUserTimeoutWatcher } from "./ask-user-timeout.ts";
-import { continueConversation } from "./agent/session-transcript.ts";
+import { continueConversation } from "@lifediary/agent/agent/session-transcript.ts";
 // bash 后台任务管理面（2026-11-10 批 21 §二）：列表 / 日志尾部 / kill。
 // 开关沿用 AGENT_BASH_BG_TIMEOUT，关着时整组 404（与 COMPANIONS 同口径）。
 import { mountBgJobs } from "./bg-jobs-api.ts";
@@ -256,7 +256,7 @@ import {
   parseSessionSearchQuery,
   searchSessionsPage,
   sessionSearchApiEnabled,
-} from "./agent/session-search.ts";
+} from "@lifediary/agent/agent/session-search.ts";
 import { chancellorWorkRoot, clarifyContractEnabled, clarifyContractFor, emitDelegation, watchDelegation } from "./delegation-delegation-kickoff.ts";
 import { DelegationReceipts } from "./delegation-receipts.ts";
 import { delegationMessages } from "./delegation-messages.ts";
@@ -265,10 +265,27 @@ import { restoreDelegationWakeQueue, wakeOnBgJobFinish, wakeOnDelegationReport }
 import { setApprovalLevelSource } from "./delegation-authority.ts";
 import { workerSteerEnabled } from "./delegation-gates.ts";
 import { executorLine } from "./executor-config.ts";
-import { forwardWorkerMessageAction } from "./delegation-actions.ts";
+import { forwardWorkerMessageAction, projectHasInFlightTickets } from "./delegation-actions.ts";
+import { buildTaskProfileSections } from "./pool/task-profile.ts";
+import { poolToolCatalog } from "./pool/pool-tools.ts";
 import { mirrorTaskNotice, taskConversationMirror } from "./task-conversation.ts";
 import { readWorkerPersona } from "./worker-persona.ts";
-import { setAgentDelegationPort } from "./agent-delegation-port.ts";
+import { setAgentApprovalPort } from "@lifediary/agent/agent-approval-port.ts";
+import { setAgentMemoryBankPort } from "@lifediary/agent/agent-memory-bank-port.ts";
+import { setAgentSchedulerPort } from "@lifediary/agent/agent-scheduler-port.ts";
+import { setAgentToolsPort } from "@lifediary/agent/agent-tools-port.ts";
+import { activeBank, bankAsk, bankAskLight, bankCatalogCachedText, bankReadable, bankWritable, bankWrite, closeMemoryBankMcp, isExternalBankActive, startBankCatalogRefresh } from "./memory-bank.ts";
+import { validTargetScope } from "./memory-consolidate.ts";
+import { createTools } from "./tools.ts";
+import { loadMcpTools } from "./mcp-tools.ts";
+import { bgJobWakePayload, canceledResult, moveToBackground, replacedResult, timeoutSecondsFromResult } from "./bash-background.ts";
+import { recordToolUse } from "./tool-usage.ts";
+import { emitEvent } from "./event-log.ts";
+import { appendTimelineRow, backfillTimeline, listTimelineByTurn } from "./storage-tables.ts";
+import { ReminderTask } from "./reminder.ts";
+import { makeReminderAdviceSaver } from "./reminder-advice.ts";
+import { RoutineTask, routineSelfServiceEnabled } from "./routines.ts";
+import { setAgentDelegationPort } from "@lifediary/agent/agent-delegation-port.ts";
 import { listTaskChats } from "./task-chat-index.ts";
 import {
 	collectDeadLetters,
@@ -280,10 +297,10 @@ import {
 } from "./recovery-report.ts";
 import { recoverDelegations, type RecoveredTicket } from "@lifediary/chancellor";
 // 恢复注记（2026-11-09 任务书 T3 §5）：只有进程内记账，无存储依赖。
-import { markRecoverResume, recoverNoteEnabled } from "./agent/recover-note.ts";
+import { markRecoverResume, recoverNoteEnabled } from "@lifediary/agent/agent/recover-note.ts";
 // 注入审计（2026-11-10 批 26b §二）：只回元数据、不回正文的框架注入清单。
-import { auditInjections, injectionAuditEnabled } from "./agent/injection.ts";
-import { INJECTION_REGISTRY } from "./agent/injection-registry.ts";
+import { auditInjections, injectionAuditEnabled } from "@lifediary/agent/agent/injection.ts";
+import { INJECTION_REGISTRY } from "@lifediary/agent/agent/injection-registry.ts";
 // 错误分类（2026-11-10 批 32）：上游/模型错误 → 脱敏短句 + 稳定 code，给前端错误卡。
 import { describeStreamError } from "@lifediary/llm";
 import { Store } from "@lifediary/chancellor/store";
@@ -437,6 +454,50 @@ setAgentDelegationPort({
 	taskConversationMirror,
 	mirrorTaskNotice,
 	forwardWorkerMessageAction,
+	projectHasInFlightTickets,
+	buildTaskProfileSections,
+	poolToolCatalog,
+	workerToolsPayload,
+});
+
+
+// 其余三个 agent 端口（2026-12-06 拆包）：审批 / 记忆库 / 工具 / 调度实现都在 server，
+// 启动早期统一注入。纯工具底座已搬 @lifediary/tools，不在这里。
+setAgentApprovalPort({ approvalStore });
+setAgentMemoryBankPort({
+	isExternalBankActive,
+	activeBank,
+	bankAsk,
+	bankAskLight,
+	bankWritable,
+	bankWrite,
+	closeMemoryBankMcp,
+	startBankCatalogRefresh,
+	bankCatalogCachedText,
+	bankReadable,
+	validTargetScope,
+});
+setAgentToolsPort({
+	createTools,
+	loadMcpTools,
+	bgJobWakePayload,
+	canceledResult,
+	moveToBackground,
+	replacedResult,
+	timeoutSecondsFromResult,
+	recordToolUse,
+	emitEvent,
+	appendTimelineRow,
+	listTimelineByTurn,
+	backfillTimeline,
+});
+setAgentSchedulerPort({
+	schedulerTasks: () => [ReminderTask, RoutineTask],
+	reminderTask: () => ReminderTask,
+	routineTask: () => RoutineTask,
+	routineEngine,
+	routineSelfServiceEnabled,
+	makeReminderAdviceSaver,
 });
 
 const app = new Hono();

@@ -5,7 +5,7 @@ import {
 	readTranscriptSources,
 	type SessionReader,
 	type TranscriptLine,
-} from "./agent/session-search.ts";
+} from "@lifediary/agent/agent/session-search.ts";
 
 /**
  * 提醒沉淀 · 收集端（2026-11-19 批4，方案 `docs/设计方案/2026-11-19-提醒沉淀（重复提醒蒸馏成教诲）.md`）。

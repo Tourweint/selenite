@@ -8,7 +8,7 @@ import {
 	pruneBgIndex,
 	readBgJobLog,
 } from "./bash-background.ts";
-import { anyBackgroundToolPolicy } from "./tool-policy.ts";
+import { anyBackgroundToolPolicy } from "@lifediary/agent/tool-policy.ts";
 
 /**
  * bash 后台任务的管理面（2026-11-10 批 21 §二）。

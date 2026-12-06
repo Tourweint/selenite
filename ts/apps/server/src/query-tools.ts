@@ -15,14 +15,14 @@ import { redactSecrets, scopeKey, type MemoryEngine, type MemoryKind, type Memor
 import { listManagers } from "@lifediary/chancellor/manager/registry";
 import { Store } from "@lifediary/chancellor/store";
 import { listBgJobs, readBgJobLog } from "./bash-background.ts";
-import type { ArchiveSearchHit, CompactionArchiveStore } from "./compaction-archive.ts";
+import type { ArchiveSearchHit, CompactionArchiveStore } from "@lifediary/agent/compaction-archive.ts";
 import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
 import { findTicket } from "./delegation-mount.ts";
 import { TERMINAL_TICKET_STATUS } from "./delegation-receipts.ts";
 import { readTicketJson } from "./delegation-summary.ts";
 import { flagEnabled } from "@lifediary/core";
-import { projectsStore } from "./projects.ts";
-import { encodeToolResult, err, ok, type ToolResult } from "./tool-result.ts";
+import { projectsStore } from "@lifediary/agent/projects.ts";
+import { encodeToolResult, err, ok, type ToolResult } from "@lifediary/tools";
 
 /** 工具输出统一一行 JSON；与 tools.ts 的同名局部 helper 同形（3 行，不值得反向 import 造环）。 */
 function textToolResult<T>(value: ToolResult<T>) {
@@ -150,7 +150,7 @@ export function createQueryTools(deps: QueryToolDeps): ToolRegistration[] {
 		}),
 		execute: async (args) => {
 			const limit = clampInt(args.limit, 1, 50, 20);
-			const { listChats } = await import("./agent/session-index.ts");
+			const { listChats } = await import("@lifediary/agent/agent/session-index.ts");
 			const chats = await listChats(limit);
 			return textToolResult(
 				ok({
@@ -189,8 +189,8 @@ export function createQueryTools(deps: QueryToolDeps): ToolRegistration[] {
 			}
 			const limit = clampInt(args.limit, 1, 100, 20);
 			const [{ openChat }, { readTranscript }] = await Promise.all([
-				import("./agent/session-open.ts"),
-				import("./agent/session-transcript.ts"),
+				import("@lifediary/agent/agent/session-open.ts"),
+				import("@lifediary/agent/agent/session-transcript.ts"),
 			]);
 			const chat = await openChat(id);
 			if (!chat) {
@@ -383,7 +383,7 @@ export function createQueryTools(deps: QueryToolDeps): ToolRegistration[] {
 			),
 		}),
 		execute: async (args) => {
-			const { listReminders } = await import("./agent/session-transcript.ts");
+			const { listReminders } = await import("@lifediary/agent/agent/session-transcript.ts");
 			const reminders = await listReminders();
 			const visible =
 				args.includePaused === true ? reminders : reminders.filter((item) => item.enabled);
@@ -411,8 +411,9 @@ export function createQueryTools(deps: QueryToolDeps): ToolRegistration[] {
 	const memoryList = defineTool({
 		name: "memory_list",
 		description:
-			"列出当前会话记忆范围（全局 + 当前执事/会话）里的记忆条目，可按关键词或类型筛。" +
-			"要盘点已经记住什么时用；按语义找相关记忆用 recall。",
+			"列出本机内置记忆库里的条目，范围是当前会话（全局 + 当前执事/会话），可按关键词或类型筛。" +
+			"要盘点已经记住什么时用；按语义找相关记忆用 recall。" +
+			"外部接入库用 memory_lab 的 recall / entities 查看。",
 		parameters: Type.Object({
 			query: Type.Optional(Type.String({ description: "关键词，空 = 不筛" })),
 			kind: Type.Optional(
@@ -460,8 +461,9 @@ export function createQueryTools(deps: QueryToolDeps): ToolRegistration[] {
 	const memoryGet = defineTool({
 		name: "memory_get",
 		description:
-			"按 id 读一条记忆的完整正文（memory_list 只给摘要）。需要核对原文、引用原话时用；" +
-			"只能读当前会话可见的范围（全局 + 当前执事/会话）。",
+			"按 id 读本机内置记忆库一条记忆的完整正文（memory_list 只给摘要）。需要核对原文、引用原话时用；" +
+			"只能读当前会话可见的范围（全局 + 当前执事/会话）。" +
+			"id 只认 memory_list 返回的内置 id，外部接入库的证据 id 不能用它读。",
 		parameters: Type.Object({
 			id: Type.String({ description: "memory_list 返回的 id" }),
 		}),
@@ -508,9 +510,9 @@ export function createQueryTools(deps: QueryToolDeps): ToolRegistration[] {
 		parameters: Type.Object({}),
 		execute: async (_args, api) => {
 			const [{ getHarness }, { CTX }, { contextUsageOf }] = await Promise.all([
-				import("./agent/lifecycle.ts"),
-				import("./agent/shared.ts"),
-				import("./agent/session-transcript.ts"),
+				import("@lifediary/agent/agent/lifecycle.ts"),
+				import("@lifediary/agent/agent/shared.ts"),
+				import("@lifediary/agent/agent/session-transcript.ts"),
 			]);
 			const harness = await getHarness();
 			const conversation = await harness.conversation(Number(api.conversationId) as never, CTX);
@@ -527,8 +529,8 @@ export function createQueryTools(deps: QueryToolDeps): ToolRegistration[] {
 		parameters: Type.Object({}),
 		execute: async () => {
 			const [{ getHarness }, { CTX }] = await Promise.all([
-				import("./agent/lifecycle.ts"),
-				import("./agent/shared.ts"),
+				import("@lifediary/agent/agent/lifecycle.ts"),
+				import("@lifediary/agent/agent/shared.ts"),
 			]);
 			const state = await (await getHarness()).usage(CTX);
 			return textToolResult(
@@ -649,7 +651,7 @@ export function createQueryTools(deps: QueryToolDeps): ToolRegistration[] {
 						// 检索前先 best-effort 回填：补上进程停机 / 实时订阅漏掉的压缩条目。
 						// 回填失败只影响召回完整度，不挡已有归档的检索。
 						try {
-							const { getHarness } = await import("./agent/lifecycle.ts");
+							const { getHarness } = await import("@lifediary/agent/agent/lifecycle.ts");
 							const harness = await getHarness();
 							const conversation = await harness.conversation(conversationId as never, context);
 							if (conversation) {

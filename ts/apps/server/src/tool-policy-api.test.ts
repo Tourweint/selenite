@@ -11,7 +11,7 @@ import {
 	resetToolPolicyCacheForTests,
 	writeToolPolicyConfig,
 	type ToolPolicyConfig,
-} from "./tool-policy.ts";
+} from "@lifediary/agent/tool-policy.ts";
 
 /**
  * 工具超时策略端点（2026-11-24 M0）：

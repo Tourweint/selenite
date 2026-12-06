@@ -25,8 +25,8 @@ import { cancelTicketAction, continueTaskReplyAction, defaultRetryRuntime, forwa
 import { createDirectTask } from "./direct-task.ts";
 import { chancellorRuntimeEnabled } from "@lifediary/core";
 import { readTaskWork } from "./task-work-log.ts";
-import { readChatMeta } from "./agent/session-meta.ts";
-import { TASK_CONVERSATION_PREFIX } from "./agent/shared.ts";
+import { readChatMeta } from "@lifediary/agent/agent/session-meta.ts";
+import { TASK_CONVERSATION_PREFIX } from "@lifediary/agent/agent/shared.ts";
 
 export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): void {
 	const workRootOf = (): string => path.resolve(opts.workRoot ?? chancellorWorkRoot());

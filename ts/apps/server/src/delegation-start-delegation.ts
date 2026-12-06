@@ -7,7 +7,7 @@
 
 import { ChancellorEvent, ChancellorRequest, TicketResult } from "@lifediary/chancellor";
 import type { EmployeeProfile } from "@lifediary/chancellor/types";
-import { TAKEOVER_HINT } from "./agent/turn-gate.ts";
+import { TAKEOVER_HINT } from "@lifediary/agent/agent/turn-gate.ts";
 import { authorityRecheckEnabled, recheckAuthority } from "./delegation-authority.ts";
 import {
 	executorForDelegation,
@@ -18,8 +18,8 @@ import {
 import type { DelegationSenderKind } from "./delegation-messages.ts";
 import { delegationMessages } from "./delegation-messages.ts";
 import { failureStreak, takeoverHintEnabled } from "@lifediary/core";
-import { noteWorkSettlementForConversation } from "./partner-living.ts";
-import { WorkStatus } from "./work-record.ts";
+import { noteWorkSettlementForConversation } from "@lifediary/agent/partner-living.ts";
+import { WorkStatus } from "@lifediary/agent/work-record.ts";
 import { DelegationPhase } from "@lifediary/shared";
 import { formatMessageLine, formatProgressLine, formatReport, truncate } from "./delegation-delegation-kickoff.ts";
 import type { DelegationKickoff, DelegationReport, DelegationRuntime } from "./delegation-delegation-kickoff.ts";

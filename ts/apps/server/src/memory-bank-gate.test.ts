@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { externalRememberApproval, needsApproval } from "./approval-policy.ts";
+import { externalRememberApproval, needsApproval } from "@lifediary/tools";
 import {
 	EXTERNAL_REMEMBER_CAPABILITY,
 	accessBlockReason,
 	externalRememberBlockReason,
-} from "./agent/policy.ts";
-import { capabilityOf } from "./tool-capability.ts";
-import { resolveUnattendedVerdict } from "./unattended.ts";
+} from "@lifediary/agent/agent/policy.ts";
+import { capabilityOf } from "@lifediary/tools";
+import { resolveUnattendedVerdict } from "@lifediary/agent/unattended.ts";
 
 /**
  * 外部记忆库槽位的闸门（2026-11-23；2026-11-24 旧形态退役后）。

@@ -15,7 +15,7 @@
  * 本模块只做纯文本拼装，不读磁盘、不碰会话。消息与记忆由调用方传入，便于单测。
  */
 
-import type { TranscriptMessage } from "./agent/session.ts";
+import type { TranscriptMessage } from "@lifediary/agent/agent/session.ts";
 import { flagEnabled } from "@lifediary/core";
 
 /** 默认包含的轮数（一轮 = 一条 user 消息 + 其后到下一问之前的回答） */

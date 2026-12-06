@@ -51,7 +51,7 @@ import {
 	type McpServerConfig,
 	type McpValidationError,
 } from "./mcp-config.ts";
-import { encodeToolResult, err, ok, type ToolResult } from "./tool-result.ts";
+import { encodeToolResult, err, ok, type ToolResult } from "@lifediary/tools";
 
 /** 与 tools.ts / admin-tools.ts 的同名局部 helper 同形（3 行，不值得反向 import 造环）。 */
 function textToolResult<T>(value: ToolResult<T>) {
@@ -87,6 +87,8 @@ const MCP_FIELDS = [
 	"connectTimeoutMs",
 	"callTimeoutMs",
 	"includeTools",
+	"appendTools",
+	"criticalTools",
 ] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -461,7 +463,8 @@ export function createSettingsTools(deps: SettingsToolDeps = {}): ToolRegistrati
 					"transport=stdio 要 command（可带 args / cwd / env），transport=http 要 url（可带 headers）。" +
 					"敏感值优先写 ${ENV_VAR} 占位符（连接时从服务端环境变量展开），不要把明文密钥写进工具参数；" +
 					"必须给明文时，它和设置页一样会落在 .data/mcp.json。access=read 表示只读工具，" +
-					"write 表示写类工具（会进审批）。已有同 id 会被整体替换；env / headers 的值给 *** 表示保留旧值。" +
+					"write 表示写类工具（会进审批）。appendTools 里的工具按「只追加」对待：非只读、非破坏、免审批。" +
+					"已有同 id 会被整体替换；env / headers 的值给 *** 表示保留旧值。" +
 					"这是特权操作（新增外部连接 / 本机子进程），确认用户确实要加再调用。",
 				parameters: Type.Object({
 					id: Type.String({
@@ -498,6 +501,18 @@ export function createSettingsTools(deps: SettingsToolDeps = {}): ToolRegistrati
 					),
 					includeTools: Type.Optional(
 						Type.Array(Type.String(), { description: "只挂列出的原工具名；空 = 全部" }),
+					),
+					appendTools: Type.Optional(
+						Type.Array(Type.String(), {
+							description:
+								"按「只追加」对待的原工具名：非只读、非破坏、免审批（写外部库但不可撤销性低）；不参与过滤",
+						}),
+					),
+					criticalTools: Type.Optional(
+						Type.Array(Type.String(), {
+							description:
+								"按「高危」对待的原工具名：命中后标为破坏性 + critical，审批档为 ask-critical / ask-all 时会询问；不参与过滤",
+						}),
 					),
 				}),
 				execute: async (args) => {

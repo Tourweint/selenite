@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { PartnersStore } from "./partner-store.ts";
+import { PartnersStore } from "@lifediary/agent/partner-store.ts";
 
 const root = mkdtempSync(join(tmpdir(), "lifediary-side-sessions-"));
 after(() => {
@@ -70,9 +70,9 @@ test("ChatIndexEntry 增量字段：有链接带 partnerId / sessionRole / isCan
 	// env 必须在动态 import 之前设好：partnersStore 是懒单例，读了才会指向临时库
 	process.env.PARTNERS_DB_PATH = join(root, "index.sqlite");
 	process.env.PARTNER_HOMES_ROOT = join(root, "index-homes");
-	const { partnersStore } = await import("./partner-rows.ts");
-	const { chatEntryOf } = await import("./agent/session-index.ts");
-	const { readChatMeta } = await import("./agent/session-meta.ts");
+	const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
+	const { chatEntryOf } = await import("@lifediary/agent/agent/session-index.ts");
+	const { readChatMeta } = await import("@lifediary/agent/agent/session-meta.ts");
 	try {
 		const meta = readChatMeta();
 		const stats = { firstText: "今天怎么样", turns: 3, createdAt: 100, lastAt: 200 };

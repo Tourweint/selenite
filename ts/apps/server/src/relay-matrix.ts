@@ -9,7 +9,7 @@ import type { Ticket } from "@lifediary/chancellor/types";
 import { runChancellor } from "@lifediary/chancellor";
 // agent.ts 经 tools.ts → 本文件被静态可达（arch-guard 等测试要先设 env 再加载 agent），
 // 因此这里只做函数内懒加载，不建立模块级依赖（依赖方向纪律）。
-import type { ResolvedChat } from "./agent/shared.ts";
+import type { ResolvedChat } from "@lifediary/agent/agent/shared.ts";
 // 证据裁判（2026-11-10 批 14）：本机受理的远程单同样带裁判。
 import {
 	autoRequestId,
@@ -22,7 +22,7 @@ import type { DelegationEvent } from "./delegation-delegation-kickoff.ts";
 import { currentAuthority } from "./delegation-authority.ts";
 // 任务专线双写（2026-11-08 扫尾批 8g）：远程单在本机受理/运行，任务详情同样有一条专线。
 import { taskConversationMirror } from "./task-conversation.ts";
-import { projectsStore, resolveDelegationProject, type ProjectRef } from "./projects.ts";
+import { projectsStore, resolveDelegationProject, type ProjectRef } from "@lifediary/agent/projects.ts";
 import { RelayInvokeError, type RelayClient } from "./relay-client.ts";
 import { chancellorRuntimeEnabled } from "@lifediary/core";
 import { autoCandidates, queryBusyMaps, selectAutoDevice } from "./relay-auto.ts";
@@ -297,7 +297,7 @@ export async function dispatchRemoteDelegation(
 		} catch (error) {
 			// 受理失败 = 没有单、没有回执：把原因直接告诉会话，不排队不重试。
 			const message = error instanceof Error ? error.message.slice(0, 200) : "受理失败";
-			await (await import("./agent/lifecycle.ts")).sayInConversation(input.originInternalId, `远端派活没有受理（设备「${target.name}」）：${message}。目标在线后再派。`).catch(
+			await (await import("@lifediary/agent/agent/lifecycle.ts")).sayInConversation(input.originInternalId, `远端派活没有受理（设备「${target.name}」）：${message}。目标在线后再派。`).catch(
 				() => {},
 			);
 		}
@@ -352,7 +352,7 @@ async function pollOnce(client: RelayClient, requestId: string, round: number, r
 			row.finishedAt = Date.now();
 			store.put(row);
 			const line = `远端单 ${row.targetTicketId || requestId.slice(0, 8)}（设备「${row.targetDeviceName}」）${phaseLabel(row.phase)}${row.report ? `：${row.report}` : ""}`;
-			await (await import("./agent/lifecycle.ts")).sayInConversation(row.originInternalId, line).catch(() => {});
+			await (await import("@lifediary/agent/agent/lifecycle.ts")).sayInConversation(row.originInternalId, line).catch(() => {});
 			return;
 		}
 	}
@@ -442,8 +442,8 @@ export function createMatrixChannels(): MatrixChannels {
 				throw new RelayInvokeError("remote_disabled", "本机未启用派活（WORKER_RUNTIME=off 或 CHANCELLOR_ENABLED=false）");
 			}
 			// 锚点会话：远端单在本机也要有一个家——恢复/看板/汇报机制才能原样工作。
-			const session = await import("./agent/session.ts");
-			const lifecycle = await import("./agent/lifecycle.ts");
+			const session = await import("@lifediary/agent/agent/session.ts");
+			const lifecycle = await import("@lifediary/agent/agent/lifecycle.ts");
 			const chat = await session.openChat(undefined);
 			if (!chat) throw new RelayInvokeError("internal", "本机没有可用的模型配置，不能受理远端单");
 			void session.renameChat(chat.externalId, `远端单 ${input.requestId.slice(0, 8)}`);

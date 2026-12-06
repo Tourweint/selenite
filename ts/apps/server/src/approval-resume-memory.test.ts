@@ -45,8 +45,8 @@ installRealAgentDelegationPort();
 const { Hono } = await import("hono");
 const { mountApprovalApi } = await import("./approval-api.ts");
 const { approvalStore } = await import("./approvals.ts");
-const { memoryEngine } = await import("./agent/assist.ts");
-const { openChat } = await import("./agent/session.ts");
+const { memoryEngine } = await import("@lifediary/agent/agent/assist.ts");
+const { openChat } = await import("@lifediary/agent/agent/session.ts");
 
 test.after(() => {
 	// durable / 记忆库在本进程里还开着句柄，Windows 上直接删会 EPERM；删不掉就留给系统临时目录

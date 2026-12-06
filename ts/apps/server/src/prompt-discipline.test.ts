@@ -16,16 +16,16 @@ import {
 	VERIFICATION_IRON_LAW,
 	lifecycleOwnsVerification,
 	verificationIronLawFor,
-} from "./agent/turn-gate.ts";
+} from "@lifediary/agent/agent/turn-gate.ts";
 import {
 	ARTIFACT_HANDOFF,
 	OWNER_DATA_DISCIPLINE,
 	buildPartnerDisciplineSection,
 	buildPartnerTurnContext,
 	ownerDataDisciplineEnabled,
-} from "./agent/partner-context.ts";
-import { PARTNER_CONTRACT_SECTIONS, partnerContractTemplate } from "./partner-contract.ts";
-import { PartnersStore } from "./partner-store.ts";
+} from "@lifediary/agent/agent/partner-context.ts";
+import { PARTNER_CONTRACT_SECTIONS, partnerContractTemplate } from "@lifediary/agent/partner-contract.ts";
+import { PartnersStore } from "@lifediary/agent/partner-store.ts";
 import { failureStreak } from "@lifediary/core";
 
 /**

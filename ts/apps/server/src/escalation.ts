@@ -35,13 +35,13 @@ import { Type } from "@earendil-works/pi-ai";
 import { watchAllDelegationEvents } from "./delegation-delegation-kickoff.ts";
 import type { DelegationEvent } from "./delegation-delegation-kickoff.ts";
 import { delegationMessages } from "./delegation-messages.ts";
-import { COMPANIONS_ENABLED } from "./partner-contract.ts";
-import { partnersStore } from "./partner-rows.ts";
+import { COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
+import { partnersStore } from "@lifediary/agent/partner-rows.ts";
 import { approvalStore } from "./approvals.ts";
-import { approvalTimeoutSeconds } from "./approval-policy.ts";
-import { askUserArgsSummary, validateAskUserArgs } from "./ask-user.ts";
+import { approvalTimeoutSeconds } from "@lifediary/tools";
+import { askUserArgsSummary, validateAskUserArgs } from "@lifediary/agent/ask-user.ts";
 import { chancellorRuntimeEnabled } from "@lifediary/core";
-import { encodeToolResult, err, ok, type ToolResult } from "./tool-result.ts";
+import { encodeToolResult, err, ok, type ToolResult } from "@lifediary/tools";
 
 /** 统一契约形态的工具输出（与 tools.ts 的 textToolResult 同构；tools.ts 那份不导出）。 */
 function textToolResult<T>(result: ToolResult<T>) {
@@ -162,7 +162,7 @@ export const defaultEscalationDeps: EscalationRoutingDeps = {
 	},
 	continueTurn: (conversationId, text) => {
 		// continueConversation 在 agent/session-transcript.ts（agent.ts 不再转出口）。
-		void import("./agent/session-transcript.ts").then(({ continueConversation }) =>
+		void import("@lifediary/agent/agent/session-transcript.ts").then(({ continueConversation }) =>
 			continueConversation(conversationId, text),
 		);
 	},

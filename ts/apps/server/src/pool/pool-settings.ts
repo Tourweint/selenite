@@ -1,6 +1,6 @@
 import type { HarnessSettings } from "@earendil-works/pi-durable";
-import { compactionSettings, readCompactionConfig } from "../compaction-settings.ts";
-import { bashTimeoutSeconds as hostBashTimeoutSeconds } from "../reliability.ts";
+import { compactionSettings, readCompactionConfig } from "@lifediary/agent/compaction-settings.ts";
+import { bashTimeoutSeconds as hostBashTimeoutSeconds } from "@lifediary/agent/reliability.ts";
 
 /**
  * 池进程的上下文管理档位（设计文档 §5.9「上下文管理补齐」，P2 骨架）。

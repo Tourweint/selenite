@@ -10,6 +10,7 @@ import {
 	taskNoteSender,
 	taskWorkerLine,
 } from "../web/task-thread-parse.js";
+import { taskChipState, taskIsExecuting } from "../web/task-work-state.js";
 
 /**
  * 工人专线镜像消息判型 + 普通对话渲染用的纯函数（2026-12-01 口径）：
@@ -91,3 +92,31 @@ test("派给谁：优先用服务端算好的一行，拿不到就按 label / mo
 	assert.equal(taskWorkerLine(null), "");
 });
 
+
+test("工人执行中：活跃票状态 / 最近 15 秒事件 / 现场新轮才算在跑", () => {
+	const now = Date.parse("2026-12-06T12:00:00.000Z");
+	for (const status of ["received", "planning", "dispatching", "running"]) {
+		assert.equal(taskIsExecuting({ status, now }), true, status);
+	}
+	// 终态但要等 15 秒才收：续跑时侧栏状态会滞后
+	assert.equal(
+		taskIsExecuting({ status: "done", lastEventAt: now - 5_000, now }),
+		true,
+		"done + 最近事件仍算在跑",
+	);
+	assert.equal(
+		taskIsExecuting({ status: "done", lastEventAt: now - 16_000, now }),
+		false,
+		"done + 旧事件 = 已落定",
+	);
+	assert.equal(taskIsExecuting({ status: "", live: true, now }), true, "现场新轮");
+	assert.equal(taskIsExecuting({ status: "", live: false, now }), false, "历史回读不冒充");
+	assert.equal(taskIsExecuting({ status: "running", running: false, now }), false, "视图已收尾");
+});
+
+test("工人最新一步：执行中 run、已落定 ok、失败 err", () => {
+	assert.equal(taskChipState({ executing: true }), "run");
+	assert.equal(taskChipState({ executing: false }), "ok");
+	assert.equal(taskChipState({ executing: true, failed: true }), "err");
+	assert.equal(taskChipState({ executing: false, failed: true }), "err");
+});

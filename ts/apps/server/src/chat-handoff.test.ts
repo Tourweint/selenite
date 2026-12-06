@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { TranscriptMessage } from "./agent/session.ts";
+import type { TranscriptMessage } from "@lifediary/agent/agent/session.ts";
 import {
 	HANDOFF_DEFAULT_TURNS,
 	HANDOFF_MEMORY_LIMIT,

@@ -12,7 +12,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { ConsolidateDiff } from "@lifediary/memory";
-import { memoryEngine } from "./agent/assist.ts";
+import { memoryEngine } from "@lifediary/agent/agent/assist.ts";
 
 /** 未用淘汰排序开关（默认开）：false = 只看创建时间、不给未用淘汰建议（一行回滚）。 */
 export function memoryUsageRankingEnabled(env: NodeJS.ProcessEnv = process.env): boolean {

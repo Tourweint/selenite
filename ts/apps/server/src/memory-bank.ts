@@ -16,7 +16,7 @@ import {
 	type PersonaHit,
 	type PersonaWriteInput,
 	type PersonaWriteResult,
-} from "./bank-types.ts";
+} from "@lifediary/core";
 import {
 	MCP_LIMITS,
 	missingEnvVarsOf,
@@ -30,8 +30,8 @@ import {
 	clearPersonaLightRecall,
 	personaCatalogTrim,
 	personaInjectGatesClosed,
-} from "./persona-inject.ts";
-import { resolveToolPolicy } from "./tool-policy.ts";
+} from "@lifediary/agent/persona-inject.ts";
+import { resolveToolPolicy } from "@lifediary/agent/tool-policy.ts";
 
 /**
  * 记忆库槽位（2026-12-05 改走 MCP，方案见
@@ -296,6 +296,7 @@ function recordToServer(record: ExternalBankRecord, timeouts: MemoryBankTimeouts
 			Math.max(MCP_LIMITS.minCallTimeoutMs, timeouts.askMs),
 		),
 		includeTools: [],
+		appendTools: [],
 	};
 }
 
@@ -331,7 +332,7 @@ function unmaskServerInput(raw: unknown, existing: ExternalBankRecord | undefine
 /**
  * 校验并归一一条内嵌 server 定义。复用 `mcp-config.ts` 的 `validateMcpServerEntry`
  * （id 白名单、command / url / cwd / args / env / headers 的上限与安全 key 规则），
- * 只保留记忆库需要的字段（enabled / access / 超时 / includeTools 不落盘）。
+ * 只保留记忆库需要的字段（enabled / access / 超时 / includeTools / appendTools 不落盘）。
  */
 function normalizeExternal(raw: unknown, fallbackId: string, existing?: ExternalBankRecord): NormalizedExternal {
 	const source = unmaskServerInput(raw, existing);
@@ -355,6 +356,7 @@ function normalizeExternal(raw: unknown, fallbackId: string, existing?: External
 		connectTimeoutMs: 15_000,
 		callTimeoutMs: 120_000,
 		includeTools: [],
+		appendTools: [],
 	};
 	const validated = validateMcpServerEntry(id, candidate);
 	if (validated.errors.length > 0 || !validated.server) {

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setMinisterDispatchAuthority } from "./partner-manage.ts";
-import { PartnersStore } from "./partner-store.ts";
+import { PartnersStore } from "@lifediary/agent/partner-store.ts";
 
 /**
  * 执事派发权开关单测（2026-11-06，方案：设计方案/2026-11-06-执事派发权开关*.md）。

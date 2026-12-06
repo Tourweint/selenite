@@ -28,7 +28,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import type { Context, Hono } from "hono";
 import { flagEnabled } from "@lifediary/core";
 import type { FileEntry } from "@lifediary/shared";
-import { projectsStore, workspaceRootReal, type ProjectsStore } from "./projects.ts";
+import { projectsStore, workspaceRootReal, type ProjectsStore } from "@lifediary/agent/projects.ts";
 
 /** 正文上限：512KB（方案定稿） */
 const MAX_CONTENT_BYTES = 512 * 1024;

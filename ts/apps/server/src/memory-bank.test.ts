@@ -18,7 +18,7 @@ import {
 	setExternalBank,
 	setMemoryBankTimeouts,
 } from "./memory-bank.ts";
-import { resetToolPolicyCacheForTests } from "./tool-policy.ts";
+import { resetToolPolicyCacheForTests } from "@lifediary/agent/tool-policy.ts";
 
 /**
  * 记忆库槽位（2026-12-05 改走 MCP）单测。
@@ -144,6 +144,8 @@ function toolCalls(path: string, name: string): LogRow[] {
 	return readLog(path).filter((row) => row.type === "tool" && row.name === name);
 }
 
+const { installRealAgentRuntimePorts } = await import("./agent-runtime-port.test-support.ts");
+installRealAgentRuntimePorts();
 test("配置 v2：读 / 超时 clamp / env 与 headers 掩码 / 写入保留扩展字段", () => {
 	const p = paths("v2");
 	const server = fixtureServer({ log: p.log, env: { FIXTURE_TOKEN: "super-secret" } });

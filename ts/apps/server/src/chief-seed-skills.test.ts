@@ -28,10 +28,10 @@ process.env.PROVIDERS_PATH = join(root, "providers.json");
 process.env.DELEGATIONS_DB_PATH = join(root, "delegations.sqlite");
 process.env.AGENT_POLICY_PATH = join(root, "policy.json");
 
-const { seedChiefPartner } = await import("./agent/assist.ts");
+const { seedChiefPartner } = await import("@lifediary/agent/agent/assist.ts");
 const { getSkillState } = await import("@lifediary/skills");
-const { CHIEF_PARTNER_ID } = await import("./partner-contract.ts");
-const { partnersStore } = await import("./partner-rows.ts");
+const { CHIEF_PARTNER_ID } = await import("@lifediary/agent/partner-contract.ts");
+const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
 
 after(() => {
 	partnersStore().close();

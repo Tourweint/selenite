@@ -13,8 +13,8 @@ import {
 	toolDependencyError,
 	toolGroupOf,
 	toolSummaryOf,
-} from "./partner-tools.ts";
-import type { PartnerRow } from "./partner-types.ts";
+} from "@lifediary/agent/partner-tools.ts";
+import type { PartnerRow } from "@lifediary/agent/partner-types.ts";
 
 // 本文件只测开关读法（显式 env），apply 用真实 process.env —— 钉成开，避免外部 .env 干扰。
 process.env.PARTNER_TOOLS_ENABLED = "true";

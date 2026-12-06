@@ -13,16 +13,16 @@
  */
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
-import { CHIEF_PARTNER_ID, PARTNER_SLOT_LIMIT, partnerContractEnabled, partnerDisciplineEditEnabled } from "./partner-contract.ts";
-import { partnersStore } from "./partner-rows.ts";
-import type { PartnerRow } from "./partner-types.ts";
-import { encodeToolResult, err, ok, type ToolResult } from "./tool-result.ts";
+import { CHIEF_PARTNER_ID, PARTNER_SLOT_LIMIT, partnerContractEnabled, partnerDisciplineEditEnabled } from "@lifediary/agent/partner-contract.ts";
+import { partnersStore } from "@lifediary/agent/partner-rows.ts";
+import type { PartnerRow } from "@lifediary/agent/partner-types.ts";
+import { encodeToolResult, err, ok, type ToolResult } from "@lifediary/tools";
 import {
 	USER_PROFILE_LIMIT,
 	readUserProfile,
 	userProfileEnabled,
 	writeUserProfile,
-} from "./user-profile.ts";
+} from "@lifediary/agent/user-profile.ts";
 
 /** 与 tools.ts / query-tools.ts 的同名局部 helper 同形（3 行，不值得反向 import 造环）。 */
 function textToolResult<T>(value: ToolResult<T>) {

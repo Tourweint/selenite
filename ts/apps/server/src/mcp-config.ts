@@ -43,6 +43,18 @@ export interface McpServerConfig {
 	callTimeoutMs: number;
 	/** 空 = 全部；非空 = 只挂列出的原工具名。 */
 	includeTools: string[];
+	/**
+	 * 按「只追加」对待的原工具名（2026-12-06 记忆库写入）：非只读、非破坏、免审批。
+	 * 与 includeTools 同形，但只影响能力映射，不参与工具过滤；可以和 includeTools 不一致。
+	 */
+	appendTools: string[];
+	/**
+	 * 按「高危」对待的原工具名（2026-12-06）：在 appendTools / access 的能力映射之上再覆盖一次——
+	 * 命中后登记为 destructive + riskLevel:"critical" + needsApproval:"critical"。
+	 * 与 appendTools 同形（原工具名数组，缺省 `[]`），只影响能力映射、不参与工具过滤，
+	 * 同样不要求出现在 includeTools 里。
+	 */
+	criticalTools?: string[];
 }
 
 export interface McpConfigInvalidEntry {
@@ -81,6 +93,8 @@ export interface McpConfigViewServer {
 	connectTimeoutMs: number;
 	callTimeoutMs: number;
 	includeTools: string[];
+	appendTools: string[];
+	criticalTools: string[];
 }
 
 export interface McpConfigView {
@@ -117,6 +131,8 @@ export const MCP_LIMITS = {
 	maxUrlChars: 2048,
 	maxIncludeTools: 256,
 	maxIncludeToolChars: 256,
+	/** criticalTools 的条数上限（比 includeTools 窄：高危名单不该长到需要翻页）。 */
+	maxCriticalTools: 64,
 	minConnectTimeoutMs: 3000,
 	maxConnectTimeoutMs: 60000,
 	minCallTimeoutMs: 1000,
@@ -348,6 +364,27 @@ export function validateMcpServerEntry(
 		fail,
 		true,
 	);
+	// appendTools 不与 includeTools 强绑定：includeTools 为空表示「全部工具」，
+	// 此时 appendTools 里的名字依然有意义，绑定会把合法配置误判成非法。
+	const appendTools = validateStringArray(
+		raw.appendTools,
+		"appendTools",
+		MCP_LIMITS.maxIncludeTools,
+		MCP_LIMITS.maxIncludeToolChars,
+		fail,
+		true,
+		true,
+	);
+	// criticalTools 与 appendTools 同口径：不要求出现在 includeTools 里，理由同上。
+	const criticalTools = validateStringArray(
+		raw.criticalTools,
+		"criticalTools",
+		MCP_LIMITS.maxCriticalTools,
+		MCP_LIMITS.maxIncludeToolChars,
+		fail,
+		true,
+		true,
+	);
 	const env = validateKeyValueMap(raw.env, "env", MCP_LIMITS.maxEnvKeys, MCP_LIMITS.maxEnvValueChars, fail, {
 		keyPattern: null,
 		allowLineBreaks: false,
@@ -429,6 +466,8 @@ export function validateMcpServerEntry(
 			connectTimeoutMs: connectTimeoutMs as number,
 			callTimeoutMs: callTimeoutMs as number,
 			includeTools,
+			appendTools,
+			criticalTools,
 		},
 		errors: [],
 	};
@@ -441,6 +480,7 @@ function validateStringArray(
 	maxChars: number,
 	fail: (field: string, message: string) => void,
 	dedupe: boolean,
+	rejectEmpty = false,
 ): string[] {
 	if (input === undefined) return [];
 	if (!Array.isArray(input)) {
@@ -455,6 +495,10 @@ function validateStringArray(
 	for (const item of input) {
 		if (typeof item !== "string") {
 			fail(field, "元素必须是字符串");
+			return [];
+		}
+		if (rejectEmpty && item === "") {
+			fail(field, "元素不能为空字符串");
 			return [];
 		}
 		if (item.length > maxChars) {
@@ -613,8 +657,8 @@ export function connectableMcpServers(
 /**
  * 装配指纹：当前会装进进程的 server 配置的稳定哈希。
  *
- * `restartPending` 不能只比 server id 集合——只改 `access` / `includeTools` / 超时 /
- * 密钥 / 参数，同样要重启才生效。这里把归一化配置（含 env / headers 的真实值）排序后
+ * `restartPending` 不能只比 server id 集合——只改 `access` / `includeTools` / `appendTools` /
+ * `criticalTools` / 超时 / 密钥 / 参数，同样要重启才生效。这里把归一化配置（含 env / headers 的真实值）排序后
  * 取 sha256；只存哈希，不把密钥写进任何响应或日志。
  */
 export function mcpConfigSignature(servers: readonly McpServerConfig[]): string {
@@ -636,6 +680,8 @@ export function mcpConfigSignature(servers: readonly McpServerConfig[]): string 
 			connectTimeoutMs: server.connectTimeoutMs,
 			callTimeoutMs: server.callTimeoutMs,
 			includeTools: [...server.includeTools].sort(),
+			appendTools: [...server.appendTools].sort(),
+			criticalTools: [...(server.criticalTools ?? [])].sort(),
 		}));
 	return createHash("sha256").update(JSON.stringify(stable)).digest("hex");
 }
@@ -730,6 +776,8 @@ function serverToRaw(server: McpServerConfig): Record<string, unknown> {
 		connectTimeoutMs: server.connectTimeoutMs,
 		callTimeoutMs: server.callTimeoutMs,
 		includeTools: [...server.includeTools],
+		appendTools: [...server.appendTools],
+		criticalTools: [...(server.criticalTools ?? [])],
 	};
 }
 
@@ -757,6 +805,8 @@ export function maskedConfigView(env: NodeJS.ProcessEnv = process.env): McpConfi
 			connectTimeoutMs: server.connectTimeoutMs,
 			callTimeoutMs: server.callTimeoutMs,
 			includeTools: [...server.includeTools],
+			appendTools: [...server.appendTools],
+			criticalTools: [...(server.criticalTools ?? [])],
 		})),
 		invalid: config.invalid,
 		missingEnv: config.missingEnv,
@@ -793,5 +843,7 @@ function cloneServer(server: McpServerConfig): McpServerConfig {
 		env: { ...server.env },
 		headers: { ...server.headers },
 		includeTools: [...server.includeTools],
+		appendTools: [...server.appendTools],
+		criticalTools: [...(server.criticalTools ?? [])],
 	};
 }

@@ -5,9 +5,9 @@
  * 内含：reviewScope / ApplyResult / applyProposal / MAX_IMPORT_ITEMS …
  */
 
-import { memoryEngine } from "./agent/assist.ts";
-import { supersedeMemory } from "./agent/session.ts";
-import { projectsStore } from "./projects.ts";
+import { memoryEngine } from "@lifediary/agent/agent/assist.ts";
+import { supersedeMemory } from "@lifediary/agent/agent/session.ts";
+import { projectsStore } from "@lifediary/agent/projects.ts";
 import { CONSOLIDATE_PROMPT, MAX_REVIEW_RECORDS, generateReview, parseProposalJson, proposalsPath, readPending, renderReviewInput, reviewModelAvailable, scopeOf, sideOf, validTargetScope, writePending } from "./memory-consolidate-parse-proposal-json.ts";
 import type { ConsolidateProposal, PendingEntry, ReviewGenerator, ReviewResult } from "./memory-consolidate-parse-proposal-json.ts";
 

@@ -14,12 +14,17 @@ import { TERMINATION_CONDITIONS } from "./turn-termination.ts";
  */
 
 const SRC = dirname(fileURLToPath(import.meta.url));
+// 2026-12-06 拆包：部分 where 指向 packages/agent 或 packages/tools 的源文件。
+const PKG_ROOTS = [join(SRC, "../../../packages/agent/src"), join(SRC, "../../../packages/tools/src")];
 
 test("每条条件的 where 文件都存在", () => {
 	for (const condition of TERMINATION_CONDITIONS) {
-		const file = join(SRC, condition.where);
+		const candidates = [
+			join(SRC, condition.where),
+			...PKG_ROOTS.map((root) => join(root, condition.where)),
+		];
 		assert.ok(
-			existsSync(file),
+			candidates.some((file) => existsSync(file)),
 			`${condition.key} 的 where 指向不存在的文件：${condition.where}（改过名就同步这张表）`,
 		);
 	}

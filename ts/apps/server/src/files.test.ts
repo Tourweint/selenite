@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import { test } from "node:test";
 import { FileBrowseError, mountFiles, resolveInsideWorkspace } from "./files.ts";
-import { ProjectsStore } from "./projects.ts";
+import { ProjectsStore } from "@lifediary/agent/projects.ts";
 
 interface Fixture {
 	app: Hono;

@@ -39,9 +39,11 @@ process.env.COMPANIONS_ENABLED = "false";
 // 开关覆盖文件同样隔离：别读开发机真实 .data/agent-flags.json（2026-11-25）
 process.env.AGENT_FLAGS_PATH = join(root, "agent-flags.json");
 
+const { installRealAgentRuntimePorts } = await import("./agent-runtime-port.test-support.ts");
+installRealAgentRuntimePorts();
 const { Hono } = await import("hono");
 const { mountMemoryApi } = await import("./memory-api.ts");
-const { memoryEngine } = await import("./agent/assist.ts");
+const { memoryEngine } = await import("@lifediary/agent/agent/assist.ts");
 const { pendingProposalCount } = await import("./memory-consolidate.ts");
 
 type Generator = (input: { system: string; user: string }) => Promise<string | null>;

@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import type { MemoryKind } from "@lifediary/memory";
-import { forgetMemory, memoryOverview, supersedeMemory } from "./agent/session.ts";
-import { memoryEngine } from "./agent/assist.ts";
+import { forgetMemory, memoryOverview, supersedeMemory } from "@lifediary/agent/agent/session.ts";
+import { memoryEngine } from "@lifediary/agent/agent/assist.ts";
 import {
 	applyProposal,
 	consolidateLlmEnabled,
@@ -18,10 +18,10 @@ import { listMemoryImportSources, memoryImportSourcesEnabled, runMemoryImportSou
 import { deleteMemoryNightlyTask, memoryNightlyAt, memoryNightlyEnabled, memoryNightlyScopes, nextNightlyAt, restartMemoryNightlyScheduler, setMemoryNightlyAt, setMemoryNightlyTaskEnabled } from "./memory-nightly.ts";
 import { applySplitPlan, buildSplitPlan, memorySplitEnabled } from "./memory-split.ts";
 import { applySmartSplit, MAX_SMART_SPLIT_RECORDS, resolveSplitModel, runSmartSplit, type SmartSplitRecord } from "./memory-split-smart.ts";
-import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "./partner-contract.ts";
-import { partnersStore } from "./partner-rows.ts";
-import { projectsStore } from "./projects.ts";
-import { PERSONA_GROUP_ORDER, type PersonaGroup } from "./bank-types.ts";
+import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
+import { partnersStore } from "@lifediary/agent/partner-rows.ts";
+import { projectsStore } from "@lifediary/agent/projects.ts";
+import { PERSONA_GROUP_ORDER, type PersonaGroup } from "@lifediary/core";
 import {
 	activeBank,
 	bankAsk,
@@ -34,7 +34,7 @@ import {
 	setMemoryBankTimeouts,
 } from "./memory-bank.ts";
 import { flagEnabled } from "@lifediary/core";
-import { memoryScopeMoveEnabled, moveScopeChecked } from "./memory-scope-move.ts";
+import { memoryScopeMoveEnabled, moveScopeChecked } from "@lifediary/agent/memory-scope-move.ts";
 
 /** 记忆管理端点接受的 kind 全集（2026-11-13：列表过滤与排除都只认这些）。 */
 const ALL_MEMORY_KINDS: MemoryKind[] = [

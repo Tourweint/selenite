@@ -9,7 +9,7 @@ import { Store, TicketRow } from "@lifediary/chancellor/store";
 import { Ticket } from "@lifediary/chancellor/types";
 import { DelegationReceipts, TERMINAL_TICKET_STATUS } from "./delegation-receipts.ts";
 import type { DelegationRuntime } from "./delegation-delegation-kickoff.ts";
-import { partnersStore } from "./partner-rows.ts";
+import { partnersStore } from "@lifediary/agent/partner-rows.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { fanoutGroupEnabled } from "./delegation-gates.ts";
@@ -20,7 +20,7 @@ import { ticketWorkerView } from "./ticket-worker.ts";
 function externalChatIdsLoader(): () => Promise<Map<number, string>> {
 	let pending: Promise<Map<number, string>> | null = null;
 	return () => {
-		pending ??= import("./agent/session.ts")
+		pending ??= import("@lifediary/agent/agent/session.ts")
 			.then((module) => module.externalChatIds())
 			.catch(() => new Map<number, string>());
 		return pending;
@@ -59,13 +59,13 @@ function conversationTitlesLoader(
 	let pendingNamed: Promise<Record<string, string>> | null = null;
 	let pendingFirstText: Promise<Map<string, string>> | null = null;
 	const namedOf = (): Promise<Record<string, string>> => {
-		pendingNamed ??= import("./agent/session.ts")
+		pendingNamed ??= import("@lifediary/agent/agent/session.ts")
 			.then((module) => module.chatTitles())
 			.catch(() => ({}));
 		return pendingNamed;
 	};
 	const firstTextOf = (): Promise<Map<string, string>> => {
-		pendingFirstText ??= import("./agent/session.ts")
+		pendingFirstText ??= import("@lifediary/agent/agent/session.ts")
 			.then(async (module) => {
 				const map = new Map<string, string>();
 				for (const entry of await module.listChats(maxChats)) {

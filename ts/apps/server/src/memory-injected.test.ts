@@ -20,12 +20,14 @@ process.env.MEMORY_ENABLED = "true";
 delete process.env.MEMORY_RECALL_SKIP_INJECTED;
 delete process.env.MEMORY_RECALL_KEYWORD_GATE;
 
+const { installRealAgentRuntimePorts } = await import("./agent-runtime-port.test-support.ts");
+installRealAgentRuntimePorts();
 test("快照：记正文 / 空串清掉 / 按会话隔离", async () => {
 	const {
 		clearInjectedMemoryText,
 		injectedMemoryTextOf,
 		noteInjectedMemoryText,
-	} = await import("./memory-injected.ts");
+	} = await import("@lifediary/agent/memory-injected.ts");
 	clearInjectedMemoryText(1);
 	clearInjectedMemoryText(2);
 	assert.equal(injectedMemoryTextOf(1), "");
@@ -37,7 +39,7 @@ test("快照：记正文 / 空串清掉 / 按会话隔离", async () => {
 });
 
 test("剔除：整条正文出现在注入文本里才剔；空注入不剔", async () => {
-	const { dropInjectedHits } = await import("./memory-injected.ts");
+	const { dropInjectedHits } = await import("@lifediary/agent/memory-injected.ts");
 	const hits = [
 		{ record: { content: "用户偏好：深夜写代码" } },
 		{ record: { content: "用户在修 教师职业道德 SPOC" } },
@@ -57,7 +59,7 @@ test("剔除：整条正文出现在注入文本里才剔；空注入不剔", as
 });
 
 test("接线：注入过的条目 recall 不再返回；清掉后恢复；开关关 = 旧行为", async () => {
-	const { memoryEngine, memoryRecallProvider } = await import("./agent/assist.ts");
+	const { memoryEngine, memoryRecallProvider } = await import("@lifediary/agent/agent/assist.ts");
 	assert.ok(memoryEngine, "记忆总闸开着应建出引擎");
 	const content = "用户偏好：深夜写代码，白天不要排会";
 	memoryEngine.remember({ kind: "preference", scope: { type: "global" }, content });
@@ -103,15 +105,15 @@ test("接线：注入过的条目 recall 不再返回；清掉后恢复；开关
 	}
 
 	// 4) 自动注入被清掉（下一轮为空）：快照清空，不再误剔。
-	const { clearInjectedMemoryText } = await import("./memory-injected.ts");
+	const { clearInjectedMemoryText } = await import("@lifediary/agent/memory-injected.ts");
 	clearInjectedMemoryText(1);
 	const again = await run("深夜 写代码");
 	assert.equal(again.count, 1);
 });
 
 test("群聊：内置记忆整段不召回、不注入；普通会话照旧", async () => {
-	const { memoryRecallProvider, recallContext } = await import("./agent/assist.ts");
-	const { partnersStore } = await import("./partner-rows.ts");
+	const { memoryRecallProvider, recallContext } = await import("@lifediary/agent/agent/assist.ts");
+	const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
 	const store = partnersStore();
 	const member = store.create("群成员");
 	const groupSession = 4242;

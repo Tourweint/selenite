@@ -1,6 +1,6 @@
-import { partnersStore } from "./partner-rows.ts";
-import type { PartnersStore } from "./partner-store.ts";
-import type { RoutineTrigger } from "./partner-types.ts";
+import { partnersStore } from "@lifediary/agent/partner-rows.ts";
+import type { PartnersStore } from "@lifediary/agent/partner-store.ts";
+import type { RoutineTrigger } from "@lifediary/agent/partner-types.ts";
 
 /**
  * 执事自建巡逻的核心实现（2026-11-08 员工人格化刀二 E4）。

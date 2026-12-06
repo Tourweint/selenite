@@ -14,11 +14,11 @@ import {
 	type PartnerPersonaModule,
 	type PartnerPersonaView,
 } from "@lifediary/shared";
-import { COMPANIONS_ENABLED, PARTNER_SLOT_LIMIT, partnerContractEnabled, partnerDisciplineEditEnabled } from "./partner-contract.ts";
-import { partnersStore } from "./partner-rows.ts";
-import type { PartnerRow, PartnerStatus, RoutineTrigger } from "./partner-types.ts";
+import { COMPANIONS_ENABLED, PARTNER_SLOT_LIMIT, partnerContractEnabled, partnerDisciplineEditEnabled } from "@lifediary/agent/partner-contract.ts";
+import { partnersStore } from "@lifediary/agent/partner-rows.ts";
+import type { PartnerRow, PartnerStatus, RoutineTrigger } from "@lifediary/agent/partner-types.ts";
 // 项目记忆归属（2026-11-15 跟人走方案）：PATCH 校验 uuid 要命中已登记的项目。
-import { projectsStore } from "./project-api.ts";
+import { projectsStore } from "@lifediary/agent/project-api.ts";
 // 人格模块（2026-11-14 批1）：开关算法 / 静态内容读写都在这一层，端点只做形状映射。
 import {
 	defaultPersonaModules,
@@ -27,12 +27,12 @@ import {
 	personaModulesEnabled,
 	readPersonaContents,
 	writePersonaContents,
-} from "./partner-persona.ts";
+} from "@lifediary/agent/partner-persona.ts";
 // 活模块（2026-11-15 批2）：印象 / 心情 / 日记的读写与手改都在 partner-living.ts。
-import { applyLivingPatch, livingView } from "./partner-living.ts";
+import { applyLivingPatch, livingView } from "@lifediary/agent/partner-living.ts";
 // 学习 / 主动性 / 人设库（2026-11-15 批3）
-import { voiceView } from "./partner-learning.ts";
-import { proactivityView } from "./partner-proactive.ts";
+import { voiceView } from "@lifediary/agent/partner-learning.ts";
+import { proactivityView } from "@lifediary/agent/partner-proactive.ts";
 import { applyProfile, profilesView, removeProfile, saveProfile } from "./partner-profiles.ts";
 // 建/停执事的唯一核心实现（批次D D3）：端点与 partner_manage 工具共用，端点只做形状映射。
 import { createMinisterPartner, stopMinisterPartner } from "./partner-manage.ts";
@@ -43,14 +43,14 @@ import {
 	buildPartnerDisciplineSection,
 	buildPartnerStatusSection,
 	validateDisciplineSource,
-} from "./agent/partner-context.ts";
-import { workSummaryFor } from "./work-record.ts";
+} from "@lifediary/agent/agent/partner-context.ts";
+import { workSummaryFor } from "@lifediary/agent/work-record.ts";
 import { findSkillInDir, resolveSkillsDir } from "@lifediary/skills";
 import { getSkillState, skillStateEnabled } from "@lifediary/skills";
-import { runPartnerTurn, openPartnerConversation, partnerGreetingEnabled } from "./partner-runtime.ts";
+import { runPartnerTurn, openPartnerConversation, partnerGreetingEnabled } from "@lifediary/agent/partner-runtime.ts";
 import { routineEngine } from "./routines.ts";
 // 目标模式（2026-11-25，默认关 GOAL_MODE）：状态行与用户动作的业务都在 goal-mode.ts，端点只做形状映射。
-import { applyGoalAction, goalModeEnabled, goalView, onGoalTextChanged } from "./goal-mode.ts";
+import { applyGoalAction, goalModeEnabled, goalView, onGoalTextChanged } from "@lifediary/agent/goal-mode.ts";
 // triggers 校验上移到 routine-manage.ts：HTTP 端点与 routine_manage 工具共用一份。
 import { validateTriggers } from "./routine-manage.ts";
 import { validateModelChain, type ModelChainItem } from "@lifediary/llm";
@@ -60,18 +60,18 @@ import {
 	partnerBundleEnabled,
 } from "./partner-bundle.ts";
 // 人设页工具勾选（2026-11-16 工具裁剪 B）：目录 / 校验 / 视图都收在 partner-tools.ts。
-import { getHarness } from "./agent/lifecycle.ts";
+import { getHarness } from "@lifediary/agent/agent/lifecycle.ts";
 // 副会话选择器（2026-11-17 批1）：列/建会话只在这里做 HTTP 形状映射，
 // 真正的身份对齐与链接登记在 partner-runtime 一侧。
-import { externalChatIds, listChats, openChat } from "./agent/session.ts";
-import type { ResolvedChat } from "./agent/shared.ts";
-import { chatIndexEntriesOf } from "./agent/session-index.ts";
-import { renameChat, readChatMeta } from "./agent/session-meta.ts";
-import { sessionArchivable, sideSessionsEnabled } from "./partner-session-role.ts";
-import { deletePartnerSession } from "./agent/partner-session-delete.ts";
-import { CTX, ChatOrigins, Chats } from "./agent/shared.ts";
-import { chatContextInspectEnabled } from "./context-inspect.ts";
-import { createPartnerSideSession } from "./partner-runtime-run-partner-turn.ts";
+import { externalChatIds, listChats, openChat } from "@lifediary/agent/agent/session.ts";
+import type { ResolvedChat } from "@lifediary/agent/agent/shared.ts";
+import { chatIndexEntriesOf } from "@lifediary/agent/agent/session-index.ts";
+import { renameChat, readChatMeta } from "@lifediary/agent/agent/session-meta.ts";
+import { sessionArchivable, sideSessionsEnabled } from "@lifediary/agent/partner-session-role.ts";
+import { deletePartnerSession } from "@lifediary/agent/agent/partner-session-delete.ts";
+import { CTX, ChatOrigins, Chats } from "@lifediary/agent/agent/shared.ts";
+import { chatContextInspectEnabled } from "@lifediary/agent/context-inspect.ts";
+import { createPartnerSideSession } from "@lifediary/agent/partner-runtime-run-partner-turn.ts";
 import {
 	modelToolCatalog,
 	partnerToolsEnabled,
@@ -80,7 +80,7 @@ import {
 	sanitizeDisabledTools,
 	sanitizePromotedTools,
 	toolDependencyError,
-} from "./partner-tools.ts";
+} from "@lifediary/agent/partner-tools.ts";
 
 /**
  * 执事管理接口（2026-11-05 批次B B2）。

@@ -5,7 +5,7 @@ import {
 	guardRelayDelivery,
 	injectionGuardEnabled,
 	wrapUntrustedObjective,
-} from "./agent/injection-guard.ts";
+} from "@lifediary/agent/agent/injection-guard.ts";
 
 /** 注入防线（2026-11-09 T2 §3）：固定字节、三条纪律、开关与不可信目标包裹。 */
 

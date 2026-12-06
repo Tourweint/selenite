@@ -37,11 +37,11 @@ installRealAgentDelegationPort();
 
 const { BACKGROUND_CONTEXT: CTX } = await import("@earendil-works/chord/context");
 const { LiveDoc } = await import("@earendil-works/pi-durable");
-const session = await import("./session.ts");
-const lifecycle = await import("./lifecycle.ts");
-const { deletePartnerSession } = await import("./partner-session-delete.ts");
-const { Chats, ChatKinds, ChatOrigins } = await import("./shared.ts");
-const { partnersStore } = await import("../partner-rows.ts");
+const session = await import("@lifediary/agent/agent/session.ts");
+const lifecycle = await import("@lifediary/agent/agent/lifecycle.ts");
+const { deletePartnerSession } = await import("@lifediary/agent/agent/partner-session-delete.ts");
+const { Chats, ChatKinds, ChatOrigins } = await import("@lifediary/agent/agent/shared.ts");
+const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
 
 after(async () => {
   try {

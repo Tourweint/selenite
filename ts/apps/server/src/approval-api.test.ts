@@ -33,7 +33,7 @@ installRealAgentDelegationPort();
 const { Hono } = await import("hono");
 const { mountApprovalApi } = await import("./approval-api.ts");
 const { approvalStore } = await import("./approvals.ts");
-const { openChat } = await import("./agent/session.ts");
+const { openChat } = await import("@lifediary/agent/agent/session.ts");
 
 test("审批投影：全局待办与按会话都透出 origin；普通轮不带键", async () => {
 	const chat = await openChat(undefined);

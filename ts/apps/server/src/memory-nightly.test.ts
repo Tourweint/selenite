@@ -22,10 +22,12 @@ process.env.MEMORY_CONSOLIDATE_DIFF_PATH = join(root, "memory-consolidate-diff.j
 // 开关覆盖文件隔离：别读开发机真实 .data/agent-flags.json（2026-11-25）
 process.env.AGENT_FLAGS_PATH = join(root, "agent-flags.json");
 
+const { installRealAgentRuntimePorts } = await import("./agent-runtime-port.test-support.ts");
+installRealAgentRuntimePorts();
 const { memoryNightlyEnabled, memoryNightlyAt, memoryNightlySplitEnabled, nextNightlyAt, runMemoryNightlyReview } = await import(
 	"./memory-nightly.ts"
 );
-const { memoryEngine } = await import("./agent/assist.ts");
+const { memoryEngine } = await import("@lifediary/agent/agent/assist.ts");
 
 function local(date: Date): string {
 	const pad = (n: number) => String(n).padStart(2, "0");

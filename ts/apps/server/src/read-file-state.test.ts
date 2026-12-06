@@ -12,7 +12,7 @@ import {
 	readFileStateSizeForTest,
 	resetReadFileStateForTest,
 	unchangedStubText,
-} from "./read-file-state.ts";
+} from "@lifediary/agent/read-file-state.ts";
 
 /**
  * 读文件状态（阶段 1.1 B）：同会话同 hash 命中、不同会话不命中、

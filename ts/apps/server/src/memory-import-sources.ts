@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { MemoryKind } from "@lifediary/memory";
 import { importMemory } from "./memory-consolidate.ts";
 import { stripFrontmatter } from "./memory-frontmatter.ts";
-import { projectsStore, type Project } from "./projects.ts";
+import { projectsStore, type Project } from "@lifediary/agent/projects.ts";
 
 /**
  * 记忆导入的**本机来源**（2026-11-15 第一轮；同日第二轮扩成全量来源清单）。

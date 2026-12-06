@@ -26,7 +26,7 @@ import {
 	newRetryPolicyState,
 	resetChatRetryStateForTest,
 	retryingModels,
-} from "./chat-retry.ts";
+} from "@lifediary/agent/chat-retry.ts";
 import { queryEvents } from "./event-log.ts";
 import { resetStorageDbForTest } from "./storage-tables.ts";
 

@@ -8,6 +8,8 @@
  * 路径边界与 path-guard.ts 同口径：目标先按「绝对路径 / 首个根」解析，再用 realTargetOf()
  * 取真实落点（不存在的路径用最近的已存在祖先接回尾段），最后必须落在 roots 任一根内
  * （根自身也算）。roots 缺省取 workspaceRootsReal()，为空时回落 cwd。
+ * access=full 时不做这层根目录边界判定（path-guard 对 read 类同样不限根），
+ * 路径归一与存在性校验照旧。
  *
  * 依赖方向：只 import 工具契约、路径工具与项目根解析，不直接 import agent/
  * （避免 tools → file-tools → agent → lifecycle → tools 的环）。
@@ -18,9 +20,9 @@ import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { realTargetOf } from "@lifediary/core";
-import { isInside, samePath } from "./project-types.ts";
-import { workspaceRootsReal } from "./projects.ts";
-import { encodeToolResult, err, ok, type ToolErr, type ToolResult } from "./tool-result.ts";
+import { isInside, samePath } from "@lifediary/agent/project-types.ts";
+import { workspaceRootsReal } from "@lifediary/agent/projects.ts";
+import { encodeToolResult, err, ok, type ToolErr, type ToolResult } from "@lifediary/tools";
 
 /** ls 一次最多列多少项（超出只截断展示，不报错）。 */
 const LS_MAX_ENTRIES = 500;
@@ -163,6 +165,12 @@ export interface FileToolDeps {
 	roots?: () => readonly string[];
 	/** 相对路径的基准、以及根为空时的回落目录；缺省 process.cwd()。 */
 	cwd?: () => string;
+	/**
+	 * 运行期权限档（2026-12-06）。`full` 时不做根目录边界判定，只保留路径归一与
+	 * 存在性校验——与 path-guard 同口径（full 下 read 类不限根）。
+	 * 传函数而不是值：档位可以在设置里随时切换，装配时快照会读到旧档。
+	 */
+	access?: () => "full" | "read-only" | "no-shell";
 }
 
 export function createFileTools(deps: FileToolDeps = {}): ToolRegistration[] {
@@ -203,13 +211,16 @@ export function createFileTools(deps: FileToolDeps = {}): ToolRegistration[] {
 		const requested = typeof raw === "string" ? raw.trim() : "";
 		const candidate = requested ? (isAbsolute(requested) ? requested : resolve(base, requested)) : base;
 		const target = realTargetOf(candidate);
-		if (!roots.some((root) => samePath(root, target) || isInside(root, target))) {
+		// 完全访问档与 path-guard 同口径：read 类工具不限根（2026-12-06）。
+		// 回滚开关 AGENT_FULL_ACCESS_PATH_GUARD 只管 write/edit，read 类在 full 下始终放行。
+		if (deps.access?.() !== "full" && !roots.some((root) => samePath(root, target) || isInside(root, target))) {
 			return {
 				ok: false,
 				error: err(
 					"path_outside_workspace",
 					`路径不在可读的工作区 / 项目目录内：${requested || candidate}`,
-					"省略 path 用默认根目录；要读其他目录请先到 设置 → 项目 里添加。",
+					"省略 path 用默认根目录；要临时读工作区外，请主人切「完全访问」档；" +
+						"要登记目录，先 tool_search 加载 propose_project（工作区内新建项目）或 project_update 的 add_root（已有项目加根）。",
 				),
 			};
 		}

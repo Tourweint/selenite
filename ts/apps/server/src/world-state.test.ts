@@ -9,7 +9,7 @@ import {
 	snapshotPath,
 	verifyWorldState,
 	worldStateTarget,
-} from "./world-state.ts";
+} from "@lifediary/core";
 
 /**
  * 批 19 §七：批准后的世界状态重验。纯函数 + 临时文件 + 临时审批库，不碰真实 `.data/`。

@@ -9,7 +9,7 @@ import type {
 	ChancellorRequest,
 	TicketResult,
 } from "@lifediary/chancellor";
-import type { WorkSettlementInput } from "./work-record.ts";
+import type { WorkSettlementInput } from "@lifediary/agent/work-record.ts";
 
 /**
  * 员工人格化刀二（E2 履历 / E4 自建巡逻）单测。
@@ -27,8 +27,8 @@ process.env.COMPANIONS_ENABLED = "true";
 process.env.PARTNER_WORK_RECORD = "true";
 // 不设 MEMORY_ENABLED（本文件进程内缺省 = 开）；也不 import assist.ts，避免起全局记忆引擎。
 
-const { partnersStore } = await import("./partner-rows.ts");
-const { PartnersStore } = await import("./partner-store.ts");
+const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
+const { PartnersStore } = await import("@lifediary/agent/partner-store.ts");
 const { startDelegation } = await import("./delegation-start-delegation.ts");
 const {
 	closeWorkStore,
@@ -38,14 +38,14 @@ const {
 	recordWorkSettlement,
 	workRecordEnabled,
 	workSummaryFor,
-} = await import("./work-record.ts");
+} = await import("@lifediary/agent/work-record.ts");
 const { createTools } = await import("./tools.ts");
 const {
 	ROUTINE_SELF_SERVICE_LIMIT,
 	performRoutineAction,
 	validateTriggers,
 } = await import("./routine-manage.ts");
-const { WRITE_TOOLS, DEFAULT_CRITICAL_TOOLS } = await import("./approval-policy.ts");
+const { WRITE_TOOLS, DEFAULT_CRITICAL_TOOLS } = await import("@lifediary/tools");
 
 const singleton = partnersStore();
 const partnerA = singleton.create("甲执事");

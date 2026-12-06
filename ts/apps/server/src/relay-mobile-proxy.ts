@@ -18,9 +18,9 @@ import {
 	relayHttpBase,
 	relayMobileProxyEnabled,
 } from "./relay-config.ts";
-import { externalChatIds } from "./agent/session.ts";
-import { sayInConversation } from "./agent/lifecycle.ts";
-import type { ChatIndexEntry } from "./agent/session.ts";
+import { externalChatIds } from "@lifediary/agent/agent/session.ts";
+import { sayInConversation } from "@lifediary/agent/agent/lifecycle.ts";
+import type { ChatIndexEntry } from "@lifediary/agent/agent/session.ts";
 import { issueRelayJoinCode, relayLinkHttpBase, relayOwnerToken, RelayLinkError } from "./relay-link.ts";
 
 /**

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_USER_INPUT_WHEN_BUSY, defaultUserInputWhenBusy, userInputSubmission } from "./agent/user-input.ts";
+import { DEFAULT_USER_INPUT_WHEN_BUSY, defaultUserInputWhenBusy, userInputSubmission } from "@lifediary/agent/agent/user-input.ts";
 
 /**
  * 产品承诺（2026-11-09 T2 §5 立此；2026-11-19 插话统一 批1 改口径）：人的消息永远插得上话。

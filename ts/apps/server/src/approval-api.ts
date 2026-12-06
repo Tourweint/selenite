@@ -1,17 +1,17 @@
 import type { Hono } from "hono";
-import { chatTitles, externalChatIds, openChat } from "./agent/session.ts";
-import { approvalMode } from "./agent/policy.ts";
-import { continueConversation } from "./agent/session.ts";
+import { chatTitles, externalChatIds, openChat } from "@lifediary/agent/agent/session.ts";
+import { approvalMode } from "@lifediary/agent/agent/policy.ts";
+import { continueConversation } from "@lifediary/agent/agent/session.ts";
 import {
 	approvalApprovedInstruction,
 	approvalRejectedInstruction,
 	askUserAnsweredInstruction,
-} from "./agent/turn-gate.ts";
+} from "@lifediary/agent/agent/turn-gate.ts";
 import { approvalStore } from "./approvals.ts";
 import { onAskAnswered } from "./escalation.ts";
 import { readLlmConfig } from "@lifediary/llm";
 import { questionOfArgs, recordVerifiedAnswer } from "./verified-answer.ts";
-import { snapshotPath } from "./world-state.ts";
+import { snapshotPath } from "@lifediary/core";
 
 /**
  * 审批接口（2026-11-04 批次二，A1；批次六加全局待办）。

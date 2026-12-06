@@ -27,7 +27,7 @@ import {
 	readExecutorConfig,
 } from "./executor-config.ts";
 import { workerRuntime } from "@lifediary/core";
-import { projectsStore, resolveDelegationProject } from "./projects.ts";
+import { projectsStore, resolveDelegationProject } from "@lifediary/agent/projects.ts";
 import {
 	appendTaskEvent,
 	appendTaskUserMessage,
@@ -35,7 +35,7 @@ import {
 	taskConversationExternalId,
 	taskConversationMirror,
 } from "./task-conversation.ts";
-import { recordWorkSettlement } from "./work-record.ts";
+import { recordWorkSettlement } from "@lifediary/agent/work-record.ts";
 
 export interface DirectTaskInput {
 	requirement: string;

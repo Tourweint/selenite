@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import type { InjectionContext, InjectionProvider } from "./injection.ts";
+import type { InjectionContext, InjectionProvider } from "@lifediary/agent/agent/injection.ts";
 
 const root = mkdtempSync(join(tmpdir(), "lifediary-injection-"));
 process.env.PARTNERS_DB_PATH = join(root, "partners.sqlite");
@@ -48,15 +48,15 @@ writeFileSync(
 const { installRealAgentDelegationPort } = await import("../agent-delegation-port.test-support.ts");
 installRealAgentDelegationPort();
 
-const { INJECTION_GUARD } = await import("./injection-guard.ts");
+const { INJECTION_GUARD } = await import("@lifediary/agent/agent/injection-guard.ts");
 const {
 	INJECTION_ORDER,
 	auditInjections,
 	collectInjections,
 	guardProvider,
 	injectionAuditEnabled,
-} = await import("./injection.ts");
-const { INJECTION_REGISTRY } = await import("./injection-registry.ts");
+} = await import("@lifediary/agent/agent/injection.ts");
+const { INJECTION_REGISTRY } = await import("@lifediary/agent/agent/injection-registry.ts");
 const {
 	LIFECYCLE_MESSAGE_PROVIDERS,
 	LIFECYCLE_SECTION_PROVIDERS,
@@ -71,16 +71,16 @@ const {
 	turnLimitApproachingProvider,
 	turnLimitProvider,
 	verificationIronLawProvider,
-} = await import("./lifecycle-injections.ts");
-const { LIFECYCLE_SECTIONS } = await import("./lifecycle.ts");
-const { PERSONA, skillStore } = await import("./assist.ts");
+} = await import("@lifediary/agent/agent/lifecycle-injections.ts");
+const { LIFECYCLE_SECTIONS } = await import("@lifediary/agent/agent/lifecycle.ts");
+const { PERSONA, skillStore } = await import("@lifediary/agent/agent/assist.ts");
 const { readWorkerPersona, WORKER_PERSONA_CHAT_TOOLS } = await import("../worker-persona.ts");
-const { buildPartnerTurnContext } = await import("./partner-context.ts");
-const { PartnersStore } = await import("../partner-store.ts");
-const { partnersStore } = await import("../partner-rows.ts");
-const { MAX_TURNS, TURN_LIMIT_INSTRUCTION, VERIFICATION_IRON_LAW } = await import("./turn-gate.ts");
+const { buildPartnerTurnContext } = await import("@lifediary/agent/agent/partner-context.ts");
+const { PartnersStore } = await import("@lifediary/agent/partner-store.ts");
+const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
+const { MAX_TURNS, TURN_LIMIT_INSTRUCTION, VERIFICATION_IRON_LAW } = await import("@lifediary/agent/agent/turn-gate.ts");
 const { CLARIFY_CONTRACT } = await import("../delegation-delegation-kickoff.ts");
-const { markRecoverResume } = await import("./recover-note.ts");
+const { markRecoverResume } = await import("@lifediary/agent/agent/recover-note.ts");
 
 after(() => {
 	// 单例 PartnersStore 还握着句柄：Windows 上删不掉是正常的，忽略即可
@@ -466,7 +466,7 @@ function restoreEnv(saved: Record<string, string | undefined>): void {
 }
 
 test("persona_catalog：槽位 external + 成功拉过才注；群聊 / 非 chief 执事 / 未拉过不注", async () => {
-	const { externalBankCatalogProvider } = await import("./lifecycle-injections.ts");
+	const { externalBankCatalogProvider } = await import("@lifediary/agent/agent/lifecycle-injections.ts");
 	const { bankCatalogCachedText, refreshBankCatalogInjection, resetMemoryBankCacheForTests } = await import("../memory-bank.ts");
 	const fixture = externalBankFixture();
 	writeFileSync(fixture.env.AGENT_FLAGS_PATH!, "{}\n", "utf8");
@@ -516,9 +516,9 @@ test("persona_catalog：槽位 external + 成功拉过才注；群聊 / 非 chie
 });
 
 test("总闸 PERSONA_MEMORY_INJECT=false：catalog 段与轻召回两处净增消失", async () => {
-	const { externalBankCatalogProvider } = await import("./lifecycle-injections.ts");
+	const { externalBankCatalogProvider } = await import("@lifediary/agent/agent/lifecycle-injections.ts");
 	const { bankCatalogCachedText, refreshBankCatalogInjection, resetMemoryBankCacheForTests } = await import("../memory-bank.ts");
-	const { personaInjectGatesClosed } = await import("../persona-inject.ts");
+	const { personaInjectGatesClosed } = await import("@lifediary/agent/persona-inject.ts");
 	const fixture = externalBankFixture();
 	writeFileSync(fixture.env.AGENT_FLAGS_PATH!, "{}\n", "utf8");
 	const saved = saveEnv();

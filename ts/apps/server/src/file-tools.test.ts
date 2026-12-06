@@ -14,6 +14,8 @@ import { after, test } from "node:test";
 import { createFileTools } from "./file-tools.ts";
 
 const root = mkdtempSync(join(tmpdir(), "lifediary-file-tools-"));
+// 工作区外的独立目录（2026-12-06 access 用例）：不属于任何根。
+const outsideRoot = mkdtempSync(join(tmpdir(), "lifediary-file-tools-outside-"));
 const aText = "Hello World\nsecond line\n";
 
 mkdirSync(join(root, "sub"), { recursive: true });
@@ -21,11 +23,13 @@ mkdirSync(join(root, "node_modules"), { recursive: true });
 writeFileSync(join(root, "a.txt"), aText);
 writeFileSync(join(root, "sub", "b.md"), "# Title\nneedle here\n");
 writeFileSync(join(root, "node_modules", "x.js"), "module.exports = 'needle';\n");
+writeFileSync(join(outsideRoot, "outside.txt"), "outside needle\n");
 
 const tools = createFileTools({ roots: () => [root], cwd: () => root });
 
 after(() => {
 	rmSync(root, { recursive: true, force: true });
+	rmSync(outsideRoot, { recursive: true, force: true });
 });
 
 interface Envelope<T> {
@@ -59,18 +63,22 @@ interface GrepData {
 	hits: Array<{ path: string; line: number; text: string }>;
 }
 
-function toolOf(name: string) {
-	const found = tools.find((item) => item.name === name);
+async function runWith<T>(
+	instance: ReturnType<typeof createFileTools>,
+	name: string,
+	args: Record<string, unknown>,
+): Promise<Envelope<T>> {
+	const found = instance.find((item) => item.name === name);
 	assert.ok(found, `缺少工具 ${name}`);
-	return found;
-}
-
-async function run<T>(name: string, args: Record<string, unknown>): Promise<Envelope<T>> {
-	const result = await toolOf(name).execute(args as never, {} as never, {} as never);
+	const result = await found.execute(args as never, {} as never, {} as never);
 	const text = (result.output ?? [])
 		.map((item) => (item.type === "text" ? item.text : ""))
 		.join("");
 	return JSON.parse(text) as Envelope<T>;
+}
+
+async function run<T>(name: string, args: Record<string, unknown>): Promise<Envelope<T>> {
+	return runWith<T>(tools, name, args);
 }
 
 test("ls 默认列首个根，区分 file / dir 并给出文件大小", async () => {
@@ -172,6 +180,75 @@ test("越界路径一律回 path_outside_workspace", async () => {
 		assert.equal(result.ok, false, `${name} 应拒绝越界路径`);
 		assert.equal(result.error?.code, "path_outside_workspace");
 	}
+});
+
+test("access=full：工作区外的 ls / glob / grep 放行，存在性校验照旧", async () => {
+	const full = createFileTools({
+		roots: () => [root],
+		cwd: () => root,
+		access: () => "full",
+	});
+
+	const listed = await runWith<LsData>(full, "ls", { path: outsideRoot });
+	assert.equal(listed.ok, true);
+	assert.deepEqual(
+		(listed.data as LsData).entries.map((entry) => entry.name),
+		["outside.txt"],
+	);
+
+	const globbed = await runWith<GlobData>(full, "glob", { pattern: "*.txt", path: outsideRoot });
+	assert.equal(globbed.ok, true);
+	assert.deepEqual((globbed.data as GlobData).paths, ["outside.txt"]);
+
+	const grepped = await runWith<GrepData>(full, "grep", { pattern: "needle", path: outsideRoot });
+	assert.equal(grepped.ok, true);
+	assert.deepEqual((grepped.data as GrepData).hits, [
+		{ path: "outside.txt", line: 1, text: "outside needle" },
+	]);
+
+	// full 只跳过根目录边界，不跳过路径归一 / 存在性校验。
+	const missing = await runWith<LsData>(full, "ls", { path: join(outsideRoot, "missing") });
+	assert.equal(missing.ok, false);
+	assert.equal(missing.error?.code, "path_not_found");
+});
+
+test("access=read-only / 未提供 access：工作区外仍回 path_outside_workspace", async () => {
+	const readOnly = createFileTools({
+		roots: () => [root],
+		cwd: () => root,
+		access: () => "read-only",
+	});
+	for (const name of ["ls", "glob", "grep"] as const) {
+		const args =
+			name === "ls" ? { path: outsideRoot } : { pattern: "needle", path: outsideRoot };
+		const result = await runWith(readOnly, name, args);
+		assert.equal(result.ok, false, `${name} 在只读档应拒绝工作区外路径`);
+		assert.equal(result.error?.code, "path_outside_workspace");
+	}
+	// 未提供 access 的旧装配保持原来的限根行为。
+	const legacy = await run("ls", { path: outsideRoot });
+	assert.equal(legacy.ok, false);
+	assert.equal(legacy.error?.code, "path_outside_workspace");
+});
+
+test("access 读取函数运行期生效：切档后同一个工具实例立即换行为", async () => {
+	let access: "full" | "read-only" = "read-only";
+	const dynamic = createFileTools({
+		roots: () => [root],
+		cwd: () => root,
+		access: () => access,
+	});
+	const denied = await runWith<LsData>(dynamic, "ls", { path: outsideRoot });
+	assert.equal(denied.ok, false);
+	assert.equal(denied.error?.code, "path_outside_workspace");
+
+	access = "full";
+	const allowed = await runWith<LsData>(dynamic, "ls", { path: outsideRoot });
+	assert.equal(allowed.ok, true);
+	assert.deepEqual(
+		(allowed.data as LsData).entries.map((entry) => entry.name),
+		["outside.txt"],
+	);
 });
 
 test("根为空时回落 cwd", async () => {

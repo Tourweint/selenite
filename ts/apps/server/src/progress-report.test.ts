@@ -13,8 +13,8 @@ import {
 	progressRunKey,
 	resetProgressState,
 	takeProgressSlot,
-} from "./progress-report.ts";
-import { markTaskSession, resetUnattendedState } from "./unattended.ts";
+} from "@lifediary/agent/progress-report.ts";
+import { markTaskSession, resetUnattendedState } from "@lifediary/agent/unattended.ts";
 
 /**
  * 中途播报单测（2026-11-10 批 13 §三）。

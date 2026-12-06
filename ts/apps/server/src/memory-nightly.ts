@@ -19,13 +19,13 @@
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { memoryEngine } from "./agent/assist.ts";
+import { memoryEngine } from "@lifediary/agent/agent/assist.ts";
 import { flagEnabled } from "@lifediary/core";
 import { consolidateLlmEnabled, reviewModelAvailable, startReview } from "./memory-consolidate.ts";
 import { runConsolidatePass } from "./memory-consolidate-pass.ts";
 import { applySplitPlan, buildSplitPlan, memorySplitEnabled } from "./memory-split.ts";
-import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "./partner-contract.ts";
-import { partnersStore } from "./partner-rows.ts";
+import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
+import { partnersStore } from "@lifediary/agent/partner-rows.ts";
 
 const DEFAULT_AT = "03:30";
 /** 启动补跑延迟：让服务先完成恢复（恢复扫描/会话自愈）再打模型。 */

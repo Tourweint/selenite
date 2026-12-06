@@ -7,9 +7,9 @@
  */
 
 import { PROACTIVE_HIDDEN_MARKER } from "@lifediary/shared";
-import { CHIEF_PARTNER_ID } from "./partner-contract.ts";
-import { partnersStore } from "./partner-rows.ts";
-import { runPartnerTurn } from "./partner-runtime.ts";
+import { CHIEF_PARTNER_ID } from "@lifediary/agent/partner-contract.ts";
+import { partnersStore } from "@lifediary/agent/partner-rows.ts";
+import { runPartnerTurn } from "@lifediary/agent/partner-runtime.ts";
 import { setScheduledRunHandler, type ScheduledRunInput } from "./scheduled-run-deliverer.ts";
 
 /** 目标执事：显式指定 → 建任务的会话所属执事 → 兜底总管。 */

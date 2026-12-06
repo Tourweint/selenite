@@ -39,7 +39,7 @@ process.env.PROVIDERS_PATH = providersPath;
 process.env.MODEL_RUNTIME_PATH = join(dir, "runtime.json");
 process.env.MODEL_VARIANT_PRESEEDED = "true";
 
-const { ensureConversationModel } = await import("./agent/session-open.ts");
+const { ensureConversationModel } = await import("@lifediary/agent/agent/session-open.ts");
 
 interface FakeConversation {
 	agent: () => Promise<{ model: { provider: string; modelId: string } | null }>;

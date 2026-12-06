@@ -11,7 +11,7 @@ import {
 	askUserTimeoutSeconds,
 	createAskUserPending,
 	validateAskUserArgs,
-} from "./ask-user.ts";
+} from "@lifediary/agent/ask-user.ts";
 import { approvalStore } from "./approvals.ts";
 
 /**

@@ -63,7 +63,7 @@ function readChatMetaFile(): {
 }
 
 after(async () => {
-	const { resetProjectsStoreForTest } = await import("./projects.ts");
+	const { resetProjectsStoreForTest } = await import("@lifediary/agent/projects.ts");
 	resetProjectsStoreForTest();
 	rmSync(root, { recursive: true, force: true });
 });
@@ -130,7 +130,7 @@ test("session_update：空 title / 超长 title / 未知 action 都是 bad_reque
 });
 
 test("project_update：rename / archive / unarchive / add_root 走登记表", async () => {
-	const { projectsStore } = await import("./projects.ts");
+	const { projectsStore } = await import("@lifediary/agent/projects.ts");
 	const store = projectsStore();
 	const workspaceDir = join(root, "workspace");
 	const projectDir = join(workspaceDir, "demo");
@@ -198,7 +198,7 @@ test("project_update：rename / archive / unarchive / add_root 走登记表", as
 });
 
 test("project_update：不存在的目录 / 未知 action 返回 err，不登记", async () => {
-	const { projectsStore } = await import("./projects.ts");
+	const { projectsStore } = await import("@lifediary/agent/projects.ts");
 	const store = projectsStore();
 	const project = store.listProjects(true)[0];
 	assert.ok(project, "前置用例应已建出项目");

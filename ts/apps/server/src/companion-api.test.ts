@@ -46,8 +46,8 @@ installRealAgentDelegationPort();
 const { Hono } = await import("hono");
 const { mountCompanions } = await import("./companion-api.ts");
 const { mountSkills } = await import("@lifediary/skills");
-const { PARTNER_SLOT_LIMIT } = await import("./partner-contract.ts");
-const { partnersStore } = await import("./partner-rows.ts");
+const { PARTNER_SLOT_LIMIT } = await import("@lifediary/agent/partner-contract.ts");
+const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
 const { getSkillState } = await import("@lifediary/skills");
 const {
   mountWorkerPersonaRoutes,
@@ -67,14 +67,14 @@ const workerApp = new Hono();
 mountWorkerPersonaRoutes(workerApp);
 
 // 项目记忆归属（2026-11-15 跟人走方案）：PATCH 校验用。PROJECTS_DB_PATH 已指到临时库。
-const { projectsStore } = await import("./project-api.ts");
+const { projectsStore } = await import("@lifediary/agent/project-api.ts");
 
 after(async () => {
 	store.close();
 	// 项目记忆归属（2026-11-15）动过项目库：sqlite 句柄不关，Windows 上 rmSync 会 EPERM。
 	projectsStore().close();
 	// 工具勾选端点会 getHarness()（真开 durable SQLite）：先交出句柄再删临时目录。
-	const { closeHarnessForMaintenance } = await import("./agent/lifecycle.ts");
+	const { closeHarnessForMaintenance } = await import("@lifediary/agent/agent/lifecycle.ts");
 	await closeHarnessForMaintenance().catch(() => undefined);
 	try {
 		rmSync(root, { recursive: true, force: true });
@@ -482,7 +482,7 @@ test("currentGoal：老库（partners 无 current_goal 列）打开不炸、旧�
 			.run("legacy-goal", "老执事", now, now);
 		legacy.close();
 
-		const { PartnersStore } = await import("./partner-store.ts");
+		const { PartnersStore } = await import("@lifediary/agent/partner-store.ts");
 		const migrated = new PartnersStore(dbPath, join(dir, "homes"));
 		try {
 			assert.equal(migrated.get("legacy-goal")?.currentGoal, null, "缺列 = null，不补数据");
@@ -633,7 +633,7 @@ test("tagline：老库（partners 无 tagline 列）打开不炸、旧行读出 
 			.run("legacy-tagline", "老执事", now, now);
 		legacy.close();
 
-		const { PartnersStore } = await import("./partner-store.ts");
+		const { PartnersStore } = await import("@lifediary/agent/partner-store.ts");
 		const migrated = new PartnersStore(dbPath, join(dir, "homes"));
 		try {
 			assert.equal(migrated.get("legacy-tagline")?.tagline, null, "缺列 = null，不补数据");
@@ -1172,8 +1172,8 @@ test("GET /partners/:id/greeting：定位开场问候的隐藏生成会话（取
 	assert.equal(none.conversationId, null);
 
 	// 建 canonical + 两条问候生成会话（attempt 1 / 2）→ 端点取最大 attempt
-	const { openOrCreateChat } = await import("./agent/session.ts");
-	const { partnerCanonicalExternalId } = await import("./partner-runtime.ts");
+	const { openOrCreateChat } = await import("@lifediary/agent/agent/session.ts");
+	const { partnerCanonicalExternalId } = await import("@lifediary/agent/partner-runtime.ts");
 	const canonical = await openOrCreateChat(partnerCanonicalExternalId(partner.id));
 	store.linkSession({
 		partnerId: partner.id,
@@ -1185,8 +1185,8 @@ test("GET /partners/:id/greeting：定位开场问候的隐藏生成会话（取
 	const latest = await openOrCreateChat(`task-greeting-${canonical.internalId}-2`);
 
 	// 陈旧映射（映射还在、会话行早没了）不能被当成最新一次
-	const { getHarness } = await import("./agent/lifecycle.ts");
-	const { Chats, CTX } = await import("./agent/shared.ts");
+	const { getHarness } = await import("@lifediary/agent/agent/lifecycle.ts");
+	const { Chats, CTX } = await import("@lifediary/agent/agent/shared.ts");
 	const harness = await getHarness();
 	await harness.commit(async (tx) => {
 		const chats = await tx.doc(Chats);

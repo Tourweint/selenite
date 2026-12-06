@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
-import { externalChatIds, openChat, renameChat } from "./agent/session.ts";
-import { sayInConversation } from "./agent/lifecycle.ts";
+import { externalChatIds, openChat, renameChat } from "@lifediary/agent/agent/session.ts";
+import { sayInConversation } from "@lifediary/agent/agent/lifecycle.ts";
 import { RelayInvokeError, type RelayClient } from "./relay-client.ts";
 import { companionHomeEnabled } from "./relay-config.ts";
 

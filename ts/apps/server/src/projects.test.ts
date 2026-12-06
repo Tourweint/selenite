@@ -20,7 +20,7 @@ import {
 	resolveProjectPath,
 	seedDefaultWorkspace,
 	validateWorkspaceRoot,
-} from "./projects.ts";
+} from "@lifediary/agent/projects.ts";
 
 function tempDir(prefix: string): string {
 	return mkdtempSync(join(tmpdir(), `lifediary-${prefix}-`));

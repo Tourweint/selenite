@@ -7,7 +7,7 @@ import type { MemoryScope } from "@lifediary/memory";
 import type { SkillStore } from "@lifediary/skills";
 import type { SearchModule } from "@lifediary/llm";
 // 只取类型（擦除）：压缩摘要检索的 store 依赖，桩不会被执行。
-import type { CompactionArchiveStore } from "./compaction-archive.ts";
+import type { CompactionArchiveStore } from "@lifediary/agent/compaction-archive.ts";
 
 /**
  * 工具 schema 缓存守卫（2026-11-10 批 16 §二；全景调研七 #9）。

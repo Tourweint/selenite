@@ -75,6 +75,8 @@ test("校验：合法 stdio / http 通过，缺省值补齐", () => {
 	assert.equal(fs?.connectTimeoutMs, 15000);
 	assert.equal(fs?.callTimeoutMs, 120000);
 	assert.deepEqual(fs?.includeTools, []);
+	assert.deepEqual(fs?.appendTools, []);
+	assert.deepEqual(fs?.criticalTools, []);
 	assert.equal(remote?.transport, "http");
 	assert.deepEqual(remote?.args, []);
 	assert.deepEqual(remote?.env, {});
@@ -89,13 +91,30 @@ test("校验：非法条目只报错、不抛出，合法条目照常保留", ()
 		badauth: { transport: "http", url: "http://user:pass@example.com/mcp" },
 		badtimeout: stdio({ connectTimeoutMs: 999 }),
 		badargs: stdio({ args: "nope" }),
+		badappend: stdio({ appendTools: [""] }),
+		badappendtype: stdio({ appendTools: "note" }),
+		badcritical: stdio({ criticalTools: [""] }),
+		badcriticaltype: stdio({ criticalTools: "apply_proposal" }),
 		badenv: stdio({ env: { TOKEN: 1 } }),
 		badheader: { transport: "http", url: "http://x/mcp", headers: { "bad header": "x" } },
 	});
 	assert.equal(result.servers.length, 1);
 	assert.equal(result.servers[0]?.id, "good");
 	const servers = new Set(result.errors.map((error) => error.server));
-	for (const id of ["Bad Id", "nocommand", "badurl", "badauth", "badtimeout", "badargs", "badenv", "badheader"]) {
+	for (const id of [
+		"Bad Id",
+		"nocommand",
+		"badurl",
+		"badauth",
+		"badtimeout",
+		"badargs",
+		"badappend",
+		"badappendtype",
+		"badcritical",
+		"badcriticaltype",
+		"badenv",
+		"badheader",
+	]) {
 		assert.ok(servers.has(id), `应报错：${id}`);
 	}
 });
@@ -112,7 +131,7 @@ test("校验：不安全 id（__proto__ / constructor / prototype）显式拒绝
 	assert.match(bad.errors[0]?.message ?? "", /小写|32 字符/);
 });
 
-test("校验：上限（args / includeTools / env / headers / url）", () => {
+test("校验：上限（args / includeTools / appendTools / env / headers / url）", () => {
 	const tooManyArgs = validateMcpServers({
 		a: stdio({ args: new Array(65).fill("x") }),
 	});
@@ -140,6 +159,92 @@ test("校验：上限（args / includeTools / env / headers / url）", () => {
 		a: stdio({ includeTools: Array.from({ length: 257 }, (_, i) => `t${i}`) }),
 	});
 	assert.match(tooManyInclude.errors[0]?.message ?? "", /最多 256 项/);
+
+	const tooManyAppend = validateMcpServers({
+		a: stdio({ appendTools: Array.from({ length: 257 }, (_, i) => `t${i}`) }),
+	});
+	assert.match(tooManyAppend.errors[0]?.message ?? "", /最多 256 项/);
+
+	// criticalTools 的条数上限是 64（比 appendTools 窄）。
+	const tooManyCritical = validateMcpServers({
+		a: stdio({ criticalTools: Array.from({ length: 65 }, (_, i) => `t${i}`) }),
+	});
+	assert.equal(tooManyCritical.servers.length, 0);
+	assert.match(tooManyCritical.errors[0]?.message ?? "", /最多 64 项/);
+
+	const maxCritical = validateMcpServers({
+		a: stdio({ criticalTools: Array.from({ length: 64 }, (_, i) => `t${i}`) }),
+	});
+	assert.deepEqual(maxCritical.errors, [], "64 项应当通过");
+});
+
+test("appendTools：缺省 []、去重、不要求出现在 includeTools、拒绝空串；视图与写回保留", () => {
+	const result = validateMcpServers({
+		memory_lab: stdio({
+			includeTools: ["catalog", "note"],
+			appendTools: ["note", "note", "propose_edit"],
+		}),
+	});
+	assert.deepEqual(result.errors, []);
+	assert.deepEqual(result.servers[0]?.includeTools, ["catalog", "note"]);
+	assert.deepEqual(result.servers[0]?.appendTools, ["note", "propose_edit"], "去重且不要求与 includeTools 一致");
+
+	const empty = validateMcpServers({ a: stdio({ appendTools: [""] }) });
+	assert.equal(empty.servers.length, 0);
+	assert.match(empty.errors[0]?.message ?? "", /空字符串/);
+
+	assert.equal(
+		writeMcpConfig(
+			{ servers: { memory_lab: stdio({ includeTools: ["catalog", "note"], appendTools: ["note"] }) } },
+			env,
+		).ok,
+		true,
+	);
+	const view = maskedConfigView(env).servers[0]!;
+	assert.deepEqual(view.appendTools, ["note"], "GET 视图带 appendTools");
+	// 设置页原样 PUT 回视图：appendTools 不丢
+	assert.equal(writeMcpConfig({ servers: { memory_lab: view } }, env).ok, true);
+	assert.deepEqual(readMcpConfig(env).servers[0]?.appendTools, ["note"]);
+});
+
+test("criticalTools：缺省 []、去重、拒绝空串、不要求出现在 includeTools 里；视图与写回保留", () => {
+	const result = validateMcpServers({
+		memory_lab: stdio({
+			includeTools: ["catalog", "apply_proposal"],
+			criticalTools: ["apply_proposal", "apply_proposal"],
+		}),
+	});
+	assert.deepEqual(result.errors, []);
+	assert.deepEqual(
+		result.servers[0]?.criticalTools,
+		["apply_proposal"],
+		"去重且不要求与 includeTools 一致",
+	);
+
+	const empty = validateMcpServers({ a: stdio({ criticalTools: [""] }) });
+	assert.equal(empty.servers.length, 0);
+	assert.match(empty.errors[0]?.message ?? "", /空字符串/);
+
+	assert.equal(
+		writeMcpConfig(
+			{
+				servers: {
+					memory_lab: stdio({
+						includeTools: ["catalog", "apply_proposal"],
+						appendTools: ["apply_proposal"],
+						criticalTools: ["apply_proposal"],
+					}),
+				},
+			},
+			env,
+		).ok,
+		true,
+	);
+	const view = maskedConfigView(env).servers[0]!;
+	assert.deepEqual(view.criticalTools, ["apply_proposal"], "GET 视图带 criticalTools");
+	// 设置页原样 PUT 回视图：criticalTools 不丢
+	assert.equal(writeMcpConfig({ servers: { memory_lab: view } }, env).ok, true);
+	assert.deepEqual(readMcpConfig(env).servers[0]?.criticalTools, ["apply_proposal"]);
 });
 
 test("${VAR}：展开 process.env；展开不到 → missingEnv；不碰 command", () => {
