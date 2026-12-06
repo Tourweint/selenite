@@ -303,6 +303,8 @@ import { laneCooldown, laneSnapshot } from "@lifediary/chancellor/lane";
 import { collectSchedulerStatus, schedulerEnabledFromEnv } from "./scheduler-status.ts";
 // 本地库 schema 版本与迁移（2026-12-06 P0）：只建版本表、跑占位迁移，不碰其它 store 的库。
 import { MigrationError, migrateLifediaryDb, openLifediaryDb } from "./db-migrate.ts";
+// 本地表保留策略与删前归档（2026-12-06 P2）：启动后延迟一次 + 每 24h，定时器 unref。
+import { startStorageRetention } from "./storage-retention.ts";
 
 // Node 20.12+ 自带 .env 加载；文件不存在时静默跳过，不让本地启动被环境文件卡住。
 try {
@@ -4015,6 +4017,9 @@ serve({ fetch: app.fetch, port }, (info) => {
   }
   // 自动归档调度器（2026-11-13 批A）：ARCHIVE_AUTO_ENABLED=false/0/off 时不开定时器，零开销（2026-11-15 起默认开）
   autoArchiveScheduler().sync();
+  // 本地表保留（2026-12-06 P2）：turn_timeline 留 30 天，删前先导出 `.data/archive/*.jsonl`。
+  // 延迟一次 + 每 24h；STORAGE_RETENTION=off 关闭；失败只 warn，不挡服务。
+  startStorageRetention();
   // 每晚记忆整理（2026-11-14）：每天 03:30 对我 + 各在职执事各跑一次"整理建议"。
   // 只出建议、不应用；MEMORY_NIGHTLY_REVIEW=false 时不挂定时器。
   startMemoryNightlyScheduler();
