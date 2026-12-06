@@ -354,9 +354,9 @@ const WORKSPACE_DEP_ALLOWLIST: Record<string, readonly string[]> = {
 		"@lifediary/chancellor/dispatch",
 		"@lifediary/chancellor/types",
 		"@lifediary/core",
-		"@lifediary/memory",
 		"@lifediary/shared",
 	],
+	memory: ["@lifediary/core"],
 	skills: ["@lifediary/core", "@lifediary/memory", "@lifediary/shared"],
 };
 
