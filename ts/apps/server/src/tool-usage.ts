@@ -18,6 +18,13 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { flagEnabled } from "@lifediary/core";
+import {
+	backfillToolUsage,
+	bumpToolUsage,
+	listToolUsage,
+	noteToolLoad,
+	storageTablesEnabled,
+} from "./storage-tables.ts";
 
 export interface ToolUsageEntry {
 	/** 真实执行次数（成败都算）。 */
@@ -39,8 +46,8 @@ export function toolUsagePath(env: NodeJS.ProcessEnv = process.env): string {
 	return resolve(env.AGENT_TOOL_USAGE_PATH?.trim() || ".data/tool-usage.json");
 }
 
-/** 读整份用量账；文件不存在 / 坏 JSON → 空账（用量是旁路，坏了不能挡列表）。 */
-export function readToolUsage(env: NodeJS.ProcessEnv = process.env): Record<string, ToolUsageEntry> {
+/** 旧 JSON 读法：文件不存在 / 坏 JSON → 空账（用量是旁路，坏了不能挡列表）。 */
+function readLegacyToolUsage(env: NodeJS.ProcessEnv = process.env): Record<string, ToolUsageEntry> {
 	try {
 		const parsed = JSON.parse(readFileSync(toolUsagePath(env), "utf8")) as unknown;
 		const usage = (parsed as { usage?: unknown })?.usage;
@@ -64,6 +71,42 @@ export function readToolUsage(env: NodeJS.ProcessEnv = process.env): Record<stri
 	}
 }
 
+/** 回填失败只提醒一次（路径级别）；失败后本次读返回空、写放弃，旧文件保持原样。 */
+const toolUsageBackfillWarned = new Set<string>();
+
+function ensureToolUsageBackfill(env: NodeJS.ProcessEnv): boolean {
+	const path = toolUsagePath(env);
+	try {
+		backfillToolUsage(path);
+		return true;
+	} catch (error) {
+		if (!toolUsageBackfillWarned.has(path)) {
+			toolUsageBackfillWarned.add(path);
+			console.warn(
+				`[tools] 旧用量账回填失败（旧文件保持原样）: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+		return false;
+	}
+}
+
+/**
+ * 读整份用量账：默认走 `tool_usage` 表；`STORAGE_SQLITE_TABLES=off` 回到旧 JSON。
+ * 表路径失败（库坏 / 回填失败）→ warn + 空账，不抛给端点。
+ */
+export function readToolUsage(env: NodeJS.ProcessEnv = process.env): Record<string, ToolUsageEntry> {
+	if (!storageTablesEnabled(env)) return readLegacyToolUsage(env);
+	if (!ensureToolUsageBackfill(env)) return {};
+	try {
+		return listToolUsage();
+	} catch (error) {
+		console.warn(
+			`[tools] 用量账读取失败（按空账处理）: ${error instanceof Error ? error.message : String(error)}`,
+		);
+		return {};
+	}
+}
+
 /** 端点投影：按执行次数降序（次数并列按名字稳定排序），平面对象变数组省得前端再排。 */
 export function toolUsageRows(env: NodeJS.ProcessEnv = process.env): Array<ToolUsageEntry & { name: string }> {
 	return Object.entries(readToolUsage(env))
@@ -83,7 +126,12 @@ export function recordToolUse(
 ): void {
 	if (!toolUsageEnabled(env)) return;
 	try {
-		const usage = readToolUsage(env);
+		if (storageTablesEnabled(env)) {
+			if (!ensureToolUsageBackfill(env)) return;
+			bumpToolUsage(name, { ok }, now);
+			return;
+		}
+		const usage = readLegacyToolUsage(env);
 		const previous = usage[name];
 		usage[name] = {
 			count: (previous?.count ?? 0) + 1,
@@ -106,7 +154,12 @@ export function recordToolLoad(
 ): void {
 	if (!toolUsageEnabled(env)) return;
 	try {
-		const usage = readToolUsage(env);
+		if (storageTablesEnabled(env)) {
+			if (!ensureToolUsageBackfill(env)) return;
+			noteToolLoad(name);
+			return;
+		}
+		const usage = readLegacyToolUsage(env);
 		const previous = usage[name];
 		usage[name] = {
 			count: previous?.count ?? 0,

@@ -19,11 +19,15 @@ import {
  */
 const root = mkdtempSync(join(tmpdir(), "lifediary-turn-timeline-"));
 const path = join(root, "turn-timeline.jsonl");
-const env = { AGENT_TURN_TIMELINE_PATH: path } as NodeJS.ProcessEnv;
+// 本文件钉的是旧 JSONL 语义（坏行容忍 / 落盘行形状），显式走 P1 回滚路径。
+const env = { AGENT_TURN_TIMELINE_PATH: path, STORAGE_SQLITE_TABLES: "off" } as NodeJS.ProcessEnv;
 let seq = 0;
 /** 每个用例一份独立文件，避免互相看到对方的行。 */
 const freshEnv = () =>
-	({ AGENT_TURN_TIMELINE_PATH: join(root, `case-${++seq}.jsonl`) }) as NodeJS.ProcessEnv;
+	({
+		AGENT_TURN_TIMELINE_PATH: join(root, `case-${++seq}.jsonl`),
+		STORAGE_SQLITE_TABLES: "off",
+	}) as NodeJS.ProcessEnv;
 
 test.after(() => {
 	resetTurnTimelineForTest();
@@ -93,7 +97,10 @@ test("开关旁路：TURN_TIMELINE=false → 不写也不登记", () => {
 test("坏行容忍 + 路径缺省 + 登记同一 id 覆盖旧单号", () => {
 	const bad = join(root, "bad.jsonl");
 	writeFileSync(bad, `not json\n{"n":1,"turnId":"turn-x","kind":"start"}\n`, "utf8");
-	const rows = readTurnTimeline("turn-x", { AGENT_TURN_TIMELINE_PATH: bad } as NodeJS.ProcessEnv);
+	const rows = readTurnTimeline("turn-x", {
+		AGENT_TURN_TIMELINE_PATH: bad,
+		STORAGE_SQLITE_TABLES: "off",
+	} as NodeJS.ProcessEnv);
 	assert.equal(rows.length, 1, "坏行跳过，好行照读");
 	assert.equal(turnTimelinePath({} as NodeJS.ProcessEnv).endsWith("turn-timeline.jsonl"), true);
 

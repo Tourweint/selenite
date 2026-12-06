@@ -20,6 +20,13 @@
  */
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import {
+	appendTimelineRow,
+	backfillTimeline,
+	listTimelineByTurn,
+	storageTablesEnabled,
+	type StoredTimelineRow,
+} from "./storage-tables.ts";
 
 export type TimelineKind = "start" | "round" | "tool" | "gate" | "usage" | "done" | "error";
 
@@ -90,6 +97,37 @@ function nextN(): number {
 	return lastN;
 }
 
+/** 回填失败只提醒一次（路径级别）；失败后本次读返回空、写放弃，旧文件保持原样。 */
+const timelineBackfillWarned = new Set<string>();
+
+function ensureTimelineBackfill(env: NodeJS.ProcessEnv): boolean {
+	const path = turnTimelinePath(env);
+	try {
+		backfillTimeline(path);
+		return true;
+	} catch (error) {
+		if (!timelineBackfillWarned.has(path)) {
+			timelineBackfillWarned.add(path);
+			console.warn(
+				`[turn-timeline] 旧时间线回填失败（旧文件保持原样）: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+		return false;
+	}
+}
+
+function toView(row: Omit<StoredTimelineRow, "turnId" | "conversationId" | "n">): TimelineEventView {
+	return {
+		at: row.at,
+		kind: row.kind as TimelineKind,
+		...(row.name !== undefined ? { name: row.name } : {}),
+		...(row.ok !== undefined ? { ok: row.ok } : {}),
+		...(row.count !== undefined ? { count: row.count } : {}),
+		...(row.ms !== undefined ? { ms: row.ms } : {}),
+		...(row.chars !== undefined ? { chars: row.chars } : {}),
+	};
+}
+
 /**
  * 记一条时间线事件。`turnId` 显式给出优先；否则按 internalId 从关联表反查。
  * 反查不到（ autonomo / 派活等不经 /chat 的轮）就跳过——覆盖主聊天入口是本期范围。
@@ -123,6 +161,18 @@ export function recordTimelineEvent(
 		...(input.ms !== undefined ? { ms: Math.floor(input.ms) } : {}),
 		...(input.chars !== undefined ? { chars: Math.floor(input.chars) } : {}),
 	};
+	// P1：默认写 turn_timeline 表；STORAGE_SQLITE_TABLES=off 回到旧 JSONL。
+	if (storageTablesEnabled(env)) {
+		if (!ensureTimelineBackfill(env)) return;
+		try {
+			appendTimelineRow(entry);
+		} catch (error) {
+			console.warn(
+				`[turn-timeline] 写表失败: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+		return;
+	}
 	const path = turnTimelinePath(env);
 	try {
 		mkdirSync(dirname(path), { recursive: true });
@@ -136,6 +186,17 @@ export function recordTimelineEvent(
 
 /** 按单号聚合时间线：读出该轮所有行，按序号升序。坏行跳过（旁路账，坏了不挡查询）。 */
 export function readTurnTimeline(turnId: string, env: NodeJS.ProcessEnv = process.env): TimelineEventView[] {
+	if (storageTablesEnabled(env)) {
+		if (!ensureTimelineBackfill(env)) return [];
+		try {
+			return listTimelineByTurn(turnId).map((row) => toView(row));
+		} catch (error) {
+			console.warn(
+				`[turn-timeline] 读取失败（按空时间线处理）: ${error instanceof Error ? error.message : String(error)}`,
+			);
+			return [];
+		}
+	}
 	let text: string;
 	try {
 		text = readFileSync(turnTimelinePath(env), "utf8");
@@ -153,13 +214,5 @@ export function readTurnTimeline(turnId: string, env: NodeJS.ProcessEnv = proces
 		}
 	}
 	rows.sort((a, b) => a.n - b.n);
-	return rows.map((row) => ({
-		at: row.at,
-		kind: row.kind,
-		...(row.name !== undefined ? { name: row.name } : {}),
-		...(row.ok !== undefined ? { ok: row.ok } : {}),
-		...(row.count !== undefined ? { count: row.count } : {}),
-		...(row.ms !== undefined ? { ms: row.ms } : {}),
-		...(row.chars !== undefined ? { chars: row.chars } : {}),
-	}));
+	return rows.map((row) => toView(row));
 }

@@ -20,7 +20,8 @@ import {
  */
 const root = mkdtempSync(join(tmpdir(), "lifediary-tool-usage-"));
 const path = join(root, "tool-usage.json");
-const env = { AGENT_TOOL_USAGE_PATH: path } as NodeJS.ProcessEnv;
+// 本文件钉的是旧 JSON 账语义（坏账容忍 / 文件落点），显式走 P1 回滚路径。
+const env = { AGENT_TOOL_USAGE_PATH: path, STORAGE_SQLITE_TABLES: "off" } as NodeJS.ProcessEnv;
 
 test.after(() => {
 	rmSync(root, { recursive: true, force: true });
@@ -78,7 +79,7 @@ test("坏账容忍：缺 err/loads 的旧条目补 0；坏 JSON / 非法条目�
 		JSON.stringify({ usage: { bash: { count: 5, lastUsedAt: "2026-11-01T00:00:00.000Z" }, broken: { count: "x" } } }),
 		"utf8",
 	);
-	const legacyEnv = { AGENT_TOOL_USAGE_PATH: legacy } as NodeJS.ProcessEnv;
+	const legacyEnv = { AGENT_TOOL_USAGE_PATH: legacy, STORAGE_SQLITE_TABLES: "off" } as NodeJS.ProcessEnv;
 	const usage = readToolUsage(legacyEnv);
 	assert.equal(usage["bash"]?.count, 5);
 	assert.equal(usage["bash"]?.err, 0, "旧形态缺 err 补 0");
@@ -87,7 +88,7 @@ test("坏账容忍：缺 err/loads 的旧条目补 0；坏 JSON / 非法条目�
 
 	const bad = join(root, "bad.json");
 	writeFileSync(bad, "not json", "utf8");
-	assert.deepEqual(readToolUsage({ AGENT_TOOL_USAGE_PATH: bad } as NodeJS.ProcessEnv), {});
+	assert.deepEqual(readToolUsage({ AGENT_TOOL_USAGE_PATH: bad, STORAGE_SQLITE_TABLES: "off" } as NodeJS.ProcessEnv), {});
 
 	assert.equal(toolUsagePath({} as NodeJS.ProcessEnv).endsWith("tool-usage.json"), true, "缺省路径");
 });

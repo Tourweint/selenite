@@ -13,6 +13,12 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
+import {
+	appendReminderRun as appendStoredReminderRun,
+	backfillReminderRuns,
+	listReminderRuns as listStoredReminderRuns,
+	storageTablesEnabled,
+} from "./storage-tables.ts";
 
 export type ReminderRunTrigger = "scheduled" | "manual";
 export type ReminderRunStatus = "success" | "failed";
@@ -85,7 +91,28 @@ function clampSummary(text: string | undefined): string | undefined {
 	return flat.slice(0, SUMMARY_LIMIT);
 }
 
-/** 记一笔执行结果。写入失败静默（定时任务本身比记账重要）。 */
+/** 回填失败只提醒一次（之后每次仍会重试，但不刷日志）。 */
+let reminderBackfillWarned = false;
+
+function ensureReminderBackfill(): boolean {
+	try {
+		backfillReminderRuns(statePath());
+		return true;
+	} catch (error) {
+		if (!reminderBackfillWarned) {
+			reminderBackfillWarned = true;
+			console.warn(
+				`[reminder] 旧执行历史回填失败（旧文件保持原样）: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+		return false;
+	}
+}
+
+/**
+ * 记一笔执行结果。默认写 `reminder_runs` 表（全局 ≤500 条）；`STORAGE_SQLITE_TABLES=off`
+ * 回到旧 JSON。写入失败静默（定时任务本身比记账重要）。
+ */
 export function recordReminderRun(input: {
 	reminderId: string;
 	partnerId?: string | null;
@@ -96,8 +123,8 @@ export function recordReminderRun(input: {
 }): void {
 	if (!input.reminderId) return;
 	try {
-		const state = load();
-		state.runs.push({
+		const summary = clampSummary(input.summary);
+		const record: ReminderRunRecord = {
 			id: randomUUID(),
 			reminderId: input.reminderId,
 			partnerId: input.partnerId ?? null,
@@ -105,8 +132,15 @@ export function recordReminderRun(input: {
 			status: input.status,
 			at: input.at,
 			endedAt: new Date().toISOString(),
-			...(clampSummary(input.summary) ? { summary: clampSummary(input.summary) } : {}),
-		});
+			...(summary ? { summary } : {}),
+		};
+		if (storageTablesEnabled()) {
+			if (!ensureReminderBackfill()) return;
+			appendStoredReminderRun(record);
+			return;
+		}
+		const state = load();
+		state.runs.push(record);
 		if (state.runs.length > MAX_RUNS) {
 			state.runs.splice(0, state.runs.length - MAX_RUNS);
 		}
@@ -119,6 +153,17 @@ export function recordReminderRun(input: {
 /** 某条提醒的最近执行记录（新的在前，≤limit 条）。 */
 export function listReminderRuns(reminderId: string, limit = 20): ReminderRunRecord[] {
 	if (!reminderId) return [];
+	if (storageTablesEnabled()) {
+		if (!ensureReminderBackfill()) return [];
+		try {
+			return listStoredReminderRuns(reminderId, limit);
+		} catch (error) {
+			console.warn(
+				`[reminder] 执行历史读取失败（按无历史处理）: ${error instanceof Error ? error.message : String(error)}`,
+			);
+			return [];
+		}
+	}
 	const runs = load().runs.filter((run) => run.reminderId === reminderId);
 	return runs.slice(-Math.max(1, Math.min(limit, 100))).reverse();
 }

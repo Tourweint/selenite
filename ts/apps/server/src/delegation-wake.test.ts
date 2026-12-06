@@ -18,6 +18,8 @@ import type { PartnerTurnOptions, PartnerTurnResult } from "./partner-runtime.ts
  */
 process.env.MEMORY_ENABLED = "false";
 process.env.LLM_PROVIDER = "faux";
+// 本文件钉的是旧 wake-pending.json 的落盘/恢复语义，显式走 P1 回滚路径。
+process.env.STORAGE_SQLITE_TABLES = "off";
 // 队列落盘钉到临时目录（懒读 env）：别把单测的入队写进真实服务的 .data/wake-pending.json
 const WAKE_QUEUE_FILE = join(tmpdir(), `wake-pending-test-${process.pid}.json`);
 process.env.AGENT_WAKE_PENDING_PATH = WAKE_QUEUE_FILE;

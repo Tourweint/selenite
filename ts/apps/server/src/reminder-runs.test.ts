@@ -7,6 +7,8 @@ import { join } from "node:path";
 const root = mkdtempSync(join(tmpdir(), "lifediary-reminder-runs-"));
 const statePath = join(root, "runs.json");
 process.env.REMINDER_RUNS_STATE_PATH = statePath;
+// 本文件钉的是旧 JSON 文件语义（含文件行数上限），显式走 P1 回滚路径。
+process.env.STORAGE_SQLITE_TABLES = "off";
 
 const { listReminderRuns, recordReminderRun } = await import("./reminder-runs.ts");
 

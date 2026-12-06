@@ -59,6 +59,12 @@ import type { DelegationReport } from "./delegation-delegation-kickoff.ts";
 import type { BgJobWakePayload } from "./bash-background.ts";
 import { continueConversation, conversationExists, conversationIsBusy } from "./agent/session.ts";
 import { maybeScheduleNudge } from "./partner-proactive.ts";
+import {
+	backfillWakePending,
+	listWakePending,
+	saveWakePending,
+	storageTablesEnabled,
+} from "./storage-tables.ts";
 
 /** 防抖：同一时刻结算的多张单合成一轮 */
 const DEBOUNCE_MS = 2_000;
@@ -190,13 +196,54 @@ function wakeQueuePath(): string {
 	return process.env.AGENT_WAKE_PENDING_PATH?.trim() || ".data/wake-pending.json";
 }
 
+/** 回填失败只提醒一次（之后每次仍会重试，但不再刷日志）。 */
+let wakeBackfillWarned = false;
+
 /**
- * 队列落盘（原子写，照 chat-meta 的临时文件 + rename）。落盘失败只 warn——
- * 它是兜底不是主链路，不能拖累唤醒；失败的最坏结果退回"重启丢唤醒"的旧行为。
+ * P1：首次访问本地表前，把旧 `wake-pending.json` 导入一次（表空才导）。
+ * 失败向上抛：宁可这次不落盘，也不要让写库把还没导入的旧队列冲掉。
+ */
+function ensureWakeBackfill(): number {
+	try {
+		return backfillWakePending(wakeQueuePath());
+	} catch (error) {
+		if (!wakeBackfillWarned) {
+			wakeBackfillWarned = true;
+			console.warn(
+				`[wake] 旧唤醒队列回填失败（旧文件保持原样）: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+		throw error;
+	}
+}
+
+/**
+ * 队列落盘：`STORAGE_SQLITE_TABLES` 开（默认）走 `wake_pending` 整表替换；
+ * 关（0/false/off）逐字节回到旧 JSON 原子写。落盘失败只 warn——它是兜底不是主链路，
+ * 不能拖累唤醒；失败的最坏结果退回"重启丢唤醒"的旧行为。
  * 日志纪律：只记条数，不落汇报正文（信封载荷同待遇，只落盘不进日志）。
  */
 function persistWakeQueue(): void {
 	try {
+		if (storageTablesEnabled()) {
+			const imported = ensureWakeBackfill();
+			if (imported > 0) {
+				// 回填发生在首次写入前：把刚导入的旧队列并回内存，避免整表替换把它们冲掉。
+				for (const entry of listWakePending()) {
+					if (pending.has(entry.conversationId)) continue;
+					const envelopes = entry.envelopes
+						.map(asStoredWakeEnvelope)
+						.filter((envelope): envelope is WakeEnvelope => envelope !== null);
+					if (envelopes.length > 0) pending.set(entry.conversationId, envelopes);
+				}
+			}
+			const entries = [...pending.entries()].map(([conversationId, envelopes]) => ({
+				conversationId,
+				envelopes,
+			}));
+			saveWakePending(entries);
+			return;
+		}
 		const entries = [...pending.entries()].map(([conversationId, envelopes]) => ({
 			conversationId,
 			envelopes,
@@ -258,6 +305,26 @@ function isEnvelopeLike(value: unknown): value is WakeEnvelope {
 }
 
 /**
+ * 表读回的单条信封：普通信封走 `isEnvelopeLike`；批3 前 delegation 旧汇报
+ * 读回是"空 targetPartnerId、不带 targetConversationId"的形状（`isEnvelopeLike`
+ * 会拒绝），这里按汇报载荷单独放行，让 flush 仍按 canonical 复查 / 会话回落的老规则路由。
+ */
+function asStoredWakeEnvelope(value: unknown): WakeEnvelope | null {
+	if (isEnvelopeLike(value)) return value;
+	if (!value || typeof value !== "object") return null;
+	const legacy = value as { source?: unknown; targetPartnerId?: unknown; targetConversationId?: unknown; payload?: unknown };
+	if (
+		legacy.source === "delegation" &&
+		legacy.targetPartnerId === "" &&
+		legacy.targetConversationId === undefined &&
+		isReportLike(legacy.payload)
+	) {
+		return { source: "delegation", targetPartnerId: "", payload: legacy.payload };
+	}
+	return null;
+}
+
+/**
  * 启动恢复（2026-11-15 送达兜底 §C）：读回上一次进程没送完的唤醒队列并重排防抖。
  * 文件不存在 / 坏了 / 条目脏 → 当空队列，不抛。由 index.ts 启动段调用。
  *
@@ -266,6 +333,25 @@ function isEnvelopeLike(value: unknown): value is WakeEnvelope {
  */
 export function restoreDelegationWakeQueue(deps: DelegationWakeDeps = defaultDeps): number {
 	try {
+		if (storageTablesEnabled()) {
+			ensureWakeBackfill();
+			let restored = 0;
+			for (const entry of listWakePending()) {
+				const conversationId = entry.conversationId;
+				if (!Number.isFinite(conversationId)) continue;
+				const envelopes = entry.envelopes
+					.map(asStoredWakeEnvelope)
+					.filter((envelope): envelope is WakeEnvelope => envelope !== null);
+				if (envelopes.length === 0) continue;
+				pending.set(conversationId, envelopes);
+				restored += envelopes.length;
+				if (!timers.has(conversationId) && !running.has(conversationId)) {
+					scheduleFlush(conversationId, deps);
+				}
+			}
+			if (restored > 0) console.log(`[wake] 重启恢复唤醒队列 ${restored} 条`);
+			return restored;
+		}
 		const parsed = JSON.parse(readFileSync(wakeQueuePath(), "utf8")) as {
 			entries?: Array<{ conversationId?: unknown; reports?: unknown; envelopes?: unknown }>;
 		};
@@ -303,7 +389,13 @@ export function restoreDelegationWakeQueue(deps: DelegationWakeDeps = defaultDep
 		}
 		if (restored > 0) console.log(`[wake] 重启恢复唤醒队列 ${restored} 条`);
 		return restored;
-	} catch {
+	} catch (error) {
+		// 旧路径的坏 JSON 仍然静默当空；P1 表路径按"读失败当空"补一行 warn。
+		if (storageTablesEnabled()) {
+			console.warn(
+				`[wake] 唤醒队列读取失败（按空队列处理）: ${oneLine(error instanceof Error ? error.message : String(error))}`,
+			);
+		}
 		return 0;
 	}
 }
