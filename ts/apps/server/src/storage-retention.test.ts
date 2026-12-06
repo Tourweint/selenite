@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -10,7 +10,9 @@ import {
 } from "./storage-tables.ts";
 import {
 	RETENTION_DAYS,
+	TOOL_RESULTS_RETENTION_DAYS,
 	runStorageRetention,
+	runToolResultsCleanup,
 	startStorageRetention,
 	storageArchiveDir,
 	storageRetentionEnabled,
@@ -187,3 +189,27 @@ test("调度器：off 时不启动；启动后延迟执行并可 stop", async ()
 	assert.equal(runs, 1);
 	assert.equal(RETENTION_DAYS, 30);
 });
+
+test("工具结果：只删 7 天前的文件，未超期保留，空目录移除", () => {
+	assert.equal(TOOL_RESULTS_RETENTION_DAYS, 7);
+	const dir = join(root, "tool-results-clean");
+	const oldDay = join(dir, "2026-11-01");
+	const freshDay = join(dir, "2026-12-06");
+	mkdirSync(oldDay, { recursive: true });
+	mkdirSync(freshDay, { recursive: true });
+	const oldFile = join(oldDay, "old.txt");
+	const freshFile = join(freshDay, "new.txt");
+	writeFileSync(oldFile, "old", "utf8");
+	writeFileSync(freshFile, "new", "utf8");
+	const oldTime = new Date("2026-11-01T00:00:00.000Z");
+	utimesSync(oldFile, oldTime, oldTime);
+
+	const result = runToolResultsCleanup({ now: new Date("2026-12-06T12:00:00.000Z"), dir, env: {}, warn: () => {} });
+	assert.equal(result.deleted, 1);
+	assert.equal(result.freedBytes, 3);
+	assert.equal(existsSync(oldFile), false, "超期文件要删");
+	assert.equal(existsSync(freshFile), true, "未超期文件保留");
+	assert.equal(existsSync(oldDay), false, "空日期目录要移除");
+	assert.equal(existsSync(freshDay), true);
+});
+

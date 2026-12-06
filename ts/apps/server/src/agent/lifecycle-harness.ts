@@ -98,6 +98,8 @@ import { flagEnabled } from "@lifediary/core";
 import { AgentDoc, GenerationTask, Harness, LiveDoc, ToolTask, createRegistry, defineExtension, hook } from "@earendil-works/pi-durable";
 import { mkdirSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
+import { applyReadFileState } from "../read-file-state.ts";
+import { spillToolResult } from "../tool-result-spill.ts";
 import { reportDelegationResult, sayInChat, sayInConversation, switchThinkingOnTool } from "./lifecycle-thinking.ts";
 
 registerApprovalLevelSource(() => policy.approvalLevel);
@@ -1360,7 +1362,7 @@ async function openHarness(): Promise<Harness> {
 						return injected ? { arguments: injected } : undefined;
 					},
 					// 工具跑完、把结果交回模型 → 又回到"在思考"
-					afterTool: (call: ToolHookCall, result, api) => {
+					afterTool: async (call: ToolHookCall, result, api) => {
 						// 恢复注记（2026-11-09 任务书 T3 §5）：`delegate resume:true` = 一次续跑，
 						// 记一笔；下一次模型请求前由 beforeRequest 注入一次「先查再动」。
 						// 放在这里而不是 tools.ts：工具侧不必知道 agent/ 的存在。
@@ -1466,32 +1468,47 @@ async function openHarness(): Promise<Harness> {
 								? pathFailureHint(call, result, api.conversationId)
 								: undefined;
 						const finalResult = backgrounded ?? canceled ?? hinted ?? result;
+						// 阶段 1.1（2026-12-06）：先判「读文件未变」（同会话同 hash 换短桩），
+						// 再对剩下的结果判大小落盘。只替换模型可见的 output，结构化字段原样保留。
+						// 嵌套调用（工具内部 executeTool）不处理：它的 output 是给程序读的，
+						// 换成短桩等于改程序语义；顶层调用才是模型上下文。
+						let settledResult = finalResult;
+						if (call.parent === undefined) {
+							const stateOutcome = await applyReadFileState(finalResult, {
+								conversationId: api.conversationId,
+								toolName: call.name,
+								arguments: call.arguments,
+								cwd: sessionCwd(api.conversationId),
+							});
+							const spillOutcome = await spillToolResult(stateOutcome.result, { toolName: call.name });
+							settledResult = spillOutcome.result;
+						}
 						emitPhase(api.conversationId, "thinking");
 						emitTool(api.conversationId, {
 							name: call.name,
 							status: "end",
-							ok: finalResult.isError !== true,
-							...toolOutput(finalResult),
+							ok: settledResult.isError !== true,
+							...toolOutput(settledResult),
 							// 编辑类工具带 diff（批 33）：现场工具行与文件汇总和历史 steps 同一份事实
-							...toolDiff(finalResult),
+							...toolDiff(settledResult),
 						});
 						// 工具用量账（2026-11-17）：只计模型真实发起并执行完的调用
 						//（被闸门拦下 / 校验失败不经 afterTool，见内核 tool.js call phase 提前 settle）；
 						// 成败分桶给"按频率动态调整上下文"当数据底座，写失败只 warn 不挡主流程。
 						if (call.parent === undefined) {
-							recordToolUse(call.name, finalResult.isError !== true);
+							recordToolUse(call.name, settledResult.isError !== true);
 							// 时间线：只记工具名 + 成败，不记 output / diff / 参数。
 							recordTimelineEvent({
 								conversationId: api.conversationId,
 								kind: "tool",
 								name: call.name,
-								ok: finalResult.isError !== true,
+								ok: settledResult.isError !== true,
 							});
 							// 事件表（P3）：只记写工具；名 / 耗时 / 成败 / 结果字节数，不记参数与输出。
 							if (WRITE_TOOLS.has(call.name)) {
 								const startedAt = writeToolStartedAt.get(call.id);
 								writeToolStartedAt.delete(call.id);
-								const output = finalResult.output;
+								const output = settledResult.output;
 								let bytes = 0;
 								try {
 									bytes =
@@ -1508,14 +1525,15 @@ async function openHarness(): Promise<Harness> {
 									actor: "agent",
 									data: {
 										tool: call.name,
-										ok: finalResult.isError !== true,
+										ok: settledResult.isError !== true,
 										bytes,
 										...(startedAt !== undefined ? { ms: Math.max(0, Date.now() - startedAt) } : {}),
 									},
 								});
 							}
 						}
-						return backgrounded ?? canceled ?? hinted;
+						// 原样返回 undefined = 内核保留原结果；只有真替换过才回传新结果。
+						return settledResult === result ? (backgrounded ?? canceled ?? hinted) : settledResult;
 					},
 				}),
 				// 每次请求前：注入记忆 + 数这是本轮的第几个工具回合

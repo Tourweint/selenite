@@ -16,12 +16,15 @@
  * 日志纪律：只记表名 / 条数 / 文件路径，不落行内容。
  */
 
-import { appendFileSync, existsSync, mkdirSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, rmSync, rmdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { getStorageDb, storageTablesEnabled } from "./storage-tables.ts";
+import { toolResultsBaseDir } from "./tool-result-spill.ts";
 
 export const RETENTION_DAYS = 30;
+/** 工具结果落盘（阶段 1.1）是模型可再生成的数据，删前不归档，留 7 天。 */
+export const TOOL_RESULTS_RETENTION_DAYS = 7;
 export const RETENTION_INTERVAL_MS = 24 * 60 * 60 * 1_000;
 /** 启动后先等服务把恢复 / 播种跑完，再清一次。 */
 export const RETENTION_START_DELAY_MS = 60_000;
@@ -54,6 +57,10 @@ export interface RetentionResult {
 	eventArchived?: number;
 	eventDeleted?: number;
 	eventArchiveFile?: string | null;
+	/** 工具结果落盘（阶段 1.1）：删除文件数 / 释放字节 / 根目录。 */
+	toolResultsDeleted?: number;
+	toolResultsFreedBytes?: number;
+	toolResultsDir?: string;
 	error?: string;
 }
 
@@ -61,6 +68,9 @@ export interface RetentionOptions {
 	now?: Date;
 	retentionDays?: number;
 	archiveDir?: string;
+	/** 工具结果落盘目录；默认 `toolResultsBaseDir(env)`（可被 `TOOL_RESULT_SPILL_DIR` 覆盖）。 */
+	toolResultsDir?: string;
+	toolResultsRetentionDays?: number;
 	env?: NodeJS.ProcessEnv;
 	warn?: (line: string) => void;
 }
@@ -98,6 +108,78 @@ function parseData(raw: string | null): unknown {
 	} catch {
 		// 坏 data 行也要能归档：原样保留字符串，不因旁路账丢掉证据。
 		return raw;
+	}
+}
+
+export interface ToolResultsCleanupResult {
+	ran: boolean;
+	deleted: number;
+	freedBytes: number;
+	dir: string;
+	error?: string;
+}
+
+/**
+ * 删 7 天前的 `tool-results` 文件（阶段 1.1 A 保留项）。
+ *
+ * - 模型可按需重新生成，删前不归档；
+ * - 只删普通文件（不跟目录树之外的东西），删完顺手移除空的日期目录；
+ * - 任何失败只记 `error`，不抛——清理不该拖垮服务，也不该影响数据库保留。
+ */
+export function runToolResultsCleanup(
+	options: {
+		now?: Date;
+		retentionDays?: number;
+		dir?: string;
+		env?: NodeJS.ProcessEnv;
+		warn?: (line: string) => void;
+	} = {},
+): ToolResultsCleanupResult {
+	const env = options.env ?? process.env;
+	const now = options.now ?? new Date();
+	const retentionDays = options.retentionDays ?? TOOL_RESULTS_RETENTION_DAYS;
+	const dir = options.dir ? resolve(options.dir) : toolResultsBaseDir(env);
+	const warn = options.warn ?? ((line: string) => console.warn(line));
+	const cutoff = now.getTime() - retentionDays * DAY_MS;
+	const result: ToolResultsCleanupResult = { ran: false, deleted: 0, freedBytes: 0, dir };
+	if (!existsSync(dir)) return { ...result, ran: true };
+
+	try {
+		const dayDirs: string[] = [];
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			if (entry.isDirectory()) dayDirs.push(join(dir, entry.name));
+		}
+		for (const dayDir of dayDirs) {
+			let files: string[];
+			try {
+				files = readdirSync(dayDir);
+			} catch {
+				continue;
+			}
+			for (const name of files) {
+				const full = join(dayDir, name);
+				try {
+					const stat = statSync(full);
+					if (!stat.isFile() || stat.mtimeMs >= cutoff) continue;
+					rmSync(full, { force: true });
+					result.deleted += 1;
+					result.freedBytes += stat.size;
+				} catch (error) {
+					warn(`[storage] 工具结果删除失败：${name}: ${errorLine(error)}`);
+				}
+			}
+			// 日期目录空了就移除；非空说明还有未超期文件，保留。
+			try {
+				rmdirSync(dayDir);
+			} catch {
+				/* ENOTEMPTY / 权限问题都忽略 */
+			}
+		}
+		return { ...result, ran: true };
+	} catch (error) {
+		const message = errorLine(error);
+		warn(`[storage] 工具结果清理失败（下次再试）：${message}`);
+		return { ...result, ran: true, error: message };
 	}
 }
 
@@ -227,6 +309,19 @@ export function runStorageRetention(options: RetentionOptions = {}): RetentionRe
 	};
 
 	if (!storageRetentionEnabled(env)) return { ...base, reason: "disabled" };
+
+	// 工具结果落盘不依赖四表开关：先删它，失败也不影响下面的数据库保留。
+	const toolCleanup = runToolResultsCleanup({
+		now,
+		retentionDays: options.toolResultsRetentionDays,
+		dir: options.toolResultsDir,
+		env,
+		warn,
+	});
+	base.toolResultsDeleted = toolCleanup.deleted;
+	base.toolResultsFreedBytes = toolCleanup.freedBytes;
+	base.toolResultsDir = toolCleanup.dir;
+
 	if (!storageTablesEnabled(env)) return { ...base, reason: "tables-off" };
 
 	try {
@@ -338,10 +433,14 @@ export function startStorageRetention(
 			const result = options.run
 				? options.run()
 				: runStorageRetention({ env, warn });
-			if (result.ran && (result.deleted > 0 || (result.eventDeleted ?? 0) > 0)) {
+			if (
+				result.ran &&
+				(result.deleted > 0 || (result.eventDeleted ?? 0) > 0 || (result.toolResultsDeleted ?? 0) > 0)
+			) {
 				log(
 					`[storage] 保留清理：时间线导出 ${result.archived} 行 / 删除 ${result.deleted} 行 → ${result.archiveFile ?? "-"}；` +
-						`事件导出 ${result.eventArchived ?? 0} 行 / 删除 ${result.eventDeleted ?? 0} 行 → ${result.eventArchiveFile ?? "-"}`,
+						`事件导出 ${result.eventArchived ?? 0} 行 / 删除 ${result.eventDeleted ?? 0} 行 → ${result.eventArchiveFile ?? "-"}；` +
+						`工具结果删除 ${result.toolResultsDeleted ?? 0} 个 / 释放 ${result.toolResultsFreedBytes ?? 0} 字节`,
 				);
 			}
 		} catch (error) {

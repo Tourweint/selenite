@@ -399,6 +399,12 @@ function main(): number {
 	console.log(
 		`  WAL 合计：${humanSize(walBytes)} / ${walFiles.length} 个文件；异常退出会留下大 WAL，建议服务正常关闭或定期 checkpoint。`,
 	);
+	// 阶段 1.1 A：大结果落盘目录（模型可再生成，保留 7 天）。
+	const toolResultFiles = files.filter((file) => pathSegments(file.rel)[0]?.toLowerCase() === "tool-results");
+	const toolResultBytes = toolResultFiles.reduce((sum, file) => sum + file.size, 0);
+	console.log(
+		`  工具结果落盘（tool-results）：${toolResultFiles.length} 个文件 / ${humanSize(toolResultBytes)}（保留 7 天，storage-retention 清理）`,
+	);
 	console.log("");
 
 	const backups = files.filter((file) => file.rel.endsWith(BACKUP_SUFFIX));
