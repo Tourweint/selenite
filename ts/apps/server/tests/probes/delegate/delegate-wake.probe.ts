@@ -20,7 +20,7 @@ import { join } from "node:path";
 
 const PORT = 8194;
 const BASE = `http://127.0.0.1:${PORT}`;
-const DIR = join(import.meta.dirname, "..");
+const DIR = join(import.meta.dirname, "../../..");
 /** 总管主会话的对外 id 约定（partnerCanonicalExternalId("chief")），读出唤醒轮用它 */
 const CHIEF_SESSION = "partner-chief";
 const TOKEN = "delegate-wake-probe-token";

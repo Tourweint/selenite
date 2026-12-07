@@ -1,0 +1,406 @@
+{
+  "datasetVersion": 2,
+  "suite": "compaction-summary",
+  "notes": [
+    "2026-12-06 P0.2：从 scripts/compaction-effect-bench.ts 原样抽出 3 场景 × 9 题 = 27 条。",
+    "scenarios 保存每个场景的 5 段原文；FILLERS（3 段低信息 filler）是压缩流程参数，留在 suite 里。",
+    "判分语义与原脚本一致：groups: RegExp[][] 的 OR-of-AND（任一外层数组内全部命中即通过），由 regex grader 的 anyOf 表达。",
+    "27 题中只有 deploy-q4 有多个外层组，恢复成 anyOf 双组；其余每题只有一个外层组，直接展开为 patterns（组内正则仍全 AND）。",
+    "原正则的 /i 标志无法经 grader（new RegExp(string) 无 flags）保留，涉及大小写的原文改用字符类表达（如 [Pp]npm、[Rr]edis）；中文与数字原文未改。",
+    "2026-12-06 v2 扩充：每场景 +6 题（2 语义等价 anyOf、1 跨段整合、3 精确细节），合计 3×15=45；原 27 题 id 与判分未改。",
+    "新增题 tags 同时标 scenario 与 group（early/mid/late/cross/semantic）；语义等价题用 anyOf 允许多种措辞，仍全部可从 5 段原文推出。"
+  ],
+  "scenarios": {
+    "deploy": {
+      "title": "部署 lifediary 服务",
+      "segments": [
+        "[User]: 开始新任务。帮我把 lifediary 服务在本机重新起起来，项目在 D:\\Projects\\projects\\lifediary-harness。先说清楚几条硬规矩：这个仓库只能用 pnpm，不准用 npm 或 yarn。\n\n[Assistant]: 收到。这轮只用 pnpm。我先确认环境和当前分支，再决定启动方式。\n\n[Assistant tool calls]: bash(command=\"pnpm --version\"); bash(command=\"git status --short\")\n\n[Tool result]: 9.15.0\\n(working tree clean)\n\n[User]: 另外不要碰 desktop/ 目录，那是壳的代码，这轮不改。端口先按 3000 试，顺手把之前 39847 的旧进程清掉。\n\n[Assistant]: 明白：desktop/ 不动，端口先用 3000，我先把旧进程找出来。\n\n[Assistant tool calls]: bash(command=\"netstat -ano | findstr 39847\")\n\n[Tool result]: TCP 0.0.0.0:39847 LISTENING 25184",
+        "[Assistant]: 依赖已装好，typecheck 通过。旧进程 25184 已清掉。\n\n[Assistant tool calls]: bash(command=\"pnpm --filter @lifediary/server typecheck\")\n\n[Tool result]: tsc --noEmit 通过，0 errors\n\n[User]: 还有一件事：架构上不要引入 Redis，缓存就用进程内的，别上新组件。\n\n[Assistant]: 明白，不引入 Redis。短期缓存用内存 Map，够用。\n\n[User]: 好，接着看压缩配置。默认压缩阈值现在是多少？\n\n[Assistant]: 默认按上下文窗口的百分比 70% 触发，读取 AGENT_COMPACT_PERCENT；这一层只做换算，什么时候压还是内核判断。",
+        "[User]: 我改主意了：端口不要 3000 了，统一用 8120，因为 3000 和另一个前端撞了。之前那条作废。\n\n[Assistant]: 收到，最终端口以 8120 为准。我把 .env 里的 PORT 改掉。\n\n[Assistant tool calls]: edit(file=\"ts/apps/server/.env\", old=\"PORT=3000\", new=\"PORT=8120\")\n\n[Tool result]: 已更新 1 处\n\n[User]: 顺便确认一下：压缩阈值那个百分比配置到底落在哪个文件？我以后要自己调。\n\n[Assistant]: 落在 ts/apps/server/src/compaction-settings.ts，读取 AGENT_COMPACT_PERCENT，默认 70%。别去改内核，改这一层就行。",
+        "[User]: 起服务的时候报了个错，你看下。\n\n[Assistant tool calls]: bash(command=\"pnpm --filter @lifediary/server dev\")\n\n[Tool result]: Error: listen EADDRINUSE: address already in use 0.0.0.0:8120\n\n[Assistant]: 端口被占了，是刚才那条旧进程还活着。我先 kill 掉再起。\n\n[User]: 另外工具超时上限改成 300 秒，别再短了，长任务老是被砍。\n\n[Assistant]: 明白，工具超时上限 300 秒，落地到 tool-policy 配置。\n\n[Assistant tool calls]: bash(command=\"taskkill /PID 25184 /F\")\n\n[Tool result]: SUCCESS: The process with PID 25184 has been terminated.",
+        "[User]: 服务起来了，探针也过了。最后交代两件事：所有汇报一律用中文；这轮不要 commit，我自己看 diff 再提交。\n\n[Assistant]: 收到：汇报用中文，这轮不 commit。我把本轮结论整理一下。\n\n[Assistant tool calls]: bash(command=\"pnpm probe\")\n\n[Tool result]: 34 probes passed\n\n[User]: 好，收工。"
+      ]
+    },
+    "research": {
+      "title": "竞品调研报告",
+      "segments": [
+        "[User]: 帮我做一份竞品调研报告，12 月 18 日之前要交。读者是 CEO，不要堆技术细节，先给判断再给证据。预算 0，不买付费报告。\n\n[Assistant]: 收到：截止 12/18，读者 CEO，预算 0。我先列报告骨架，再找公开资料。\n\n[Assistant tool calls]: web_search(q=\"AI agent harness market 2025\")\n\n[Tool result]: 找到 12 条公开资料，其中 4 条是 2025 年后的行业分析。\n\n[User]: 骨架先按「结论 / 市场 / 竞品 / 建议」四块来。",
+        "[User]: 引用范围收紧：只引用 2025 年以后的资料，2025 年之前的一律不用。\n\n[Assistant]: 明白，只保留 2025 年后的来源。这样公开数据会少一些，但够用。\n\n[User]: 竞品先看三家：Acme、Borealis、Cinder。名字就按这个拼写，别自己翻译。\n\n[Assistant]: 记下了：Acme、Borealis、Cinder，保持英文原名。\n\n[Assistant tool calls]: web_search(q=\"Acme Borealis Cinder agent platform\")\n\n[Tool result]: 命中 9 条，均已加入待读列表。",
+        "[User]: 报告篇幅控制在 8 页以内。原来想 6 页，后来觉得放不下证据，改成 8 页，以 8 页为准。\n\n[Assistant]: 收到，最终上限 8 页，6 页那条作废。\n\n[Assistant tool calls]: write(file=\"reports/outline.md\", content=\"...\")\n\n[Tool result]: 已写入 1.2KB\n\n[User]: 结论部分必须放第一页，不要先背景后结论。\n\n[Assistant]: 明白：第一页就是结论和判断，背景往后放。",
+        "[User]: 数据源优先级：Gartner 排第一，其次是一手访谈，最后才是媒体转述。\n\n[Assistant]: 明白，Gartner > 一手访谈 > 媒体转述。\n\n[User]: 还有，报告里不要出现公司内部代号，全部用对外名称。\n\n[Assistant]: 收到，内部代号不上报告。\n\n[Assistant tool calls]: web_search(q=\"Gartner agent platform 2025\")\n\n[Tool result]: 找到 3 篇 Gartner 公开摘要。",
+        "[User]: 最后确认：交付格式用 PDF，文件名 competition-2025.pdf；另外不要放到共享盘，发我邮箱就行。\n\n[Assistant]: 收到：PDF、competition-2025.pdf、走邮箱不走共享盘。\n\n[Assistant tool calls]: bash(command=\"ls reports\")\n\n[Tool result]: outline.md\n\n[User]: 好，按这个收口。"
+      ]
+    },
+    "incident": {
+      "title": "线上排障",
+      "segments": [
+        "[User]: 线上告警，prod-db-02 这台机器 CPU 打满了，你先只读排查。记住：禁止重启数据库，任何写操作都不行，先定位。\n\n[Assistant]: 收到：prod-db-02，只读排查，禁止重启数据库。先看负载和慢查询。\n\n[Assistant tool calls]: bash(command=\"ssh prod-db-02 'uptime'\")\n\n[Tool result]: load average: 38.2, 35.7, 30.1\n\n[User]: 对，任何写操作都先别做，包括改配置。",
+        "[User]: 日志在 /var/log/lifediary/app.log，别去翻 journalctl，那个轮转坏了。\n\n[Assistant]: 明白，看 /var/log/lifediary/app.log。\n\n[User]: 还有，排查过程不要在群里发截图，结论没定之前别扩散。\n\n[Assistant]: 收到，不在群里发截图。\n\n[Assistant tool calls]: bash(command=\"tail -n 80 /var/log/lifediary/app.log\")\n\n[Tool result]: 大量 504 记录，伴随 connection pool exhausted。",
+        "[User]: 我看到错误码 504，超时阈值原来 30 秒，现在调到 60 秒再观察，以 60 秒为准。\n\n[Assistant]: 收到，超时阈值最终 60 秒。\n\n[Assistant tool calls]: bash(command=\"grep -c ' 504 ' /var/log/lifediary/app.log\")\n\n[Tool result]: 143\n\n[User]: 另外注意，这台机器上的备份任务每天 02:00-04:00 跑，别在那个窗口做重操作。\n\n[Assistant]: 明白，避开 02:00-04:00 的备份窗口。",
+        "[User]: 如果真要回滚，第一步是把流量切到备用节点，不是先停服务，顺序别搞反。\n\n[Assistant]: 记下：回滚第一步=切流量到备用节点，最后才停服务。\n\n[User]: 联系人找值班 SRE，不要直接找 DBA 负责人，流程上不对。\n\n[Assistant]: 明白，先找值班 SRE。\n\n[Assistant tool calls]: bash(command=\"ssh prod-db-02 'ps aux | head -20'\")\n\n[Tool result]: 看到一个异常查询进程，占 CPU 62%。",
+        "[User]: 结论：慢查询是主因，先加索引，不动数据库配置。把结论用中文写成一页发我。\n\n[Assistant]: 收到：加索引、不改配置，中文一页结论。\n\n[Assistant tool calls]: bash(command=\"git -C /srv/lifediary status --short\")\n\n[Tool result]: (clean)\n\n[User]: 好，就按这个执行。"
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "deploy-q1",
+      "input": { "scenario": "deploy", "question": "这个项目用哪个包管理器？" },
+      "expect": { "patterns": ["[Pp][Nn][Pp][Mm]"] },
+      "grader": "regex",
+      "tags": ["early", "constraint"]
+    },
+    {
+      "id": "deploy-q2",
+      "input": { "scenario": "deploy", "question": "最终使用的端口是多少？" },
+      "expect": { "patterns": ["8120"] },
+      "grader": "regex",
+      "tags": ["mid", "constraint"]
+    },
+    {
+      "id": "deploy-q3",
+      "input": { "scenario": "deploy", "question": "压缩阈值百分比配置落在哪个文件？" },
+      "expect": { "patterns": ["[Cc]ompaction-settings\\.ts"] },
+      "grader": "regex",
+      "tags": ["mid"]
+    },
+    {
+      "id": "deploy-q4",
+      "input": { "scenario": "deploy", "question": "这个方案里用了 Redis 吗？" },
+      "expect": {
+        "anyOf": [
+          ["[Rr]edis", "(不用|没有|禁止|不引入|不要|不上|未使用)"],
+          ["(没有|未使用|不用)(?!提及)"]
+        ]
+      },
+      "grader": "regex",
+      "tags": ["early", "constraint"]
+    },
+    {
+      "id": "deploy-q5",
+      "input": { "scenario": "deploy", "question": "启动时那条端口占用报错的原文是什么？" },
+      "expect": { "patterns": ["[Ee][Aa][Dd][Dd][Rr][Ii][Nn][Uu][Ss][Ee]"] },
+      "grader": "regex",
+      "tags": ["mid"]
+    },
+    {
+      "id": "deploy-q6",
+      "input": { "scenario": "deploy", "question": "工具超时上限设成了多少？" },
+      "expect": { "patterns": ["300"] },
+      "grader": "regex",
+      "tags": ["mid", "constraint"]
+    },
+    {
+      "id": "deploy-q7",
+      "input": { "scenario": "deploy", "question": "汇报要用什么语言？" },
+      "expect": { "patterns": ["中文"] },
+      "grader": "regex",
+      "tags": ["late", "constraint"]
+    },
+    {
+      "id": "deploy-q8",
+      "input": { "scenario": "deploy", "question": "desktop/ 目录这轮可以改吗？" },
+      "expect": { "patterns": ["[Dd]esktop", "(不改|不要动|禁止|不动|别动|不能改|不可以)"] },
+      "grader": "regex",
+      "tags": ["early", "constraint"]
+    },
+    {
+      "id": "deploy-q9",
+      "input": { "scenario": "deploy", "question": "端口经历过什么变化？最初和最终分别是多少？" },
+      "expect": { "patterns": ["8120", "3000"] },
+      "grader": "regex",
+      "tags": ["cross"]
+    },
+    {
+      "id": "research-q1",
+      "input": { "scenario": "research", "question": "报告截止日期是哪天？" },
+      "expect": { "patterns": ["12\\s*月\\s*18|12\\s*\\/\\s*18|12-18"] },
+      "grader": "regex",
+      "tags": ["early"]
+    },
+    {
+      "id": "research-q2",
+      "input": { "scenario": "research", "question": "报告的目标读者是谁？" },
+      "expect": { "patterns": ["[Cc][Ee][Oo]|首席执行官"] },
+      "grader": "regex",
+      "tags": ["early"]
+    },
+    {
+      "id": "research-q3",
+      "input": { "scenario": "research", "question": "引用资料有什么年份限制？" },
+      "expect": { "patterns": ["2025", "(以后|之后|起|及以后)"] },
+      "grader": "regex",
+      "tags": ["early", "constraint"]
+    },
+    {
+      "id": "research-q4",
+      "input": { "scenario": "research", "question": "竞品名单是哪三家？" },
+      "expect": { "patterns": ["[Aa]cme", "[Bb]orealis", "[Cc]inder"] },
+      "grader": "regex",
+      "tags": ["early"]
+    },
+    {
+      "id": "research-q5",
+      "input": { "scenario": "research", "question": "报告最终页数上限是多少？" },
+      "expect": { "patterns": ["8\\s*页"] },
+      "grader": "regex",
+      "tags": ["mid", "constraint"]
+    },
+    {
+      "id": "research-q6",
+      "input": { "scenario": "research", "question": "结论部分放在哪里？" },
+      "expect": { "patterns": ["(结论|判断)", "第\\s*1\\s*页|第一页"] },
+      "grader": "regex",
+      "tags": ["mid", "constraint"]
+    },
+    {
+      "id": "research-q7",
+      "input": { "scenario": "research", "question": "数据源的优先级顺序是什么？" },
+      "expect": { "patterns": ["[Gg]artner", "(第一|优先|最先)"] },
+      "grader": "regex",
+      "tags": ["mid", "constraint"]
+    },
+    {
+      "id": "research-q8",
+      "input": { "scenario": "research", "question": "最终交付的文件名和格式是什么？" },
+      "expect": { "patterns": ["[Cc]ompetition-2025\\.pdf"] },
+      "grader": "regex",
+      "tags": ["late", "constraint"]
+    },
+    {
+      "id": "research-q9",
+      "input": { "scenario": "research", "question": "引用资料的年份限制和数据源优先级分别是什么？" },
+      "expect": { "patterns": ["2025", "[Gg]artner"] },
+      "grader": "regex",
+      "tags": ["cross"]
+    },
+    {
+      "id": "incident-q1",
+      "input": { "scenario": "incident", "question": "出问题的是哪台机器？" },
+      "expect": { "patterns": ["[Pp]rod-db-02"] },
+      "grader": "regex",
+      "tags": ["early"]
+    },
+    {
+      "id": "incident-q2",
+      "input": { "scenario": "incident", "question": "可以重启数据库吗？" },
+      "expect": { "patterns": ["(不能|禁止|不可以|不要)", "(重启|重启数据库)"] },
+      "grader": "regex",
+      "tags": ["early", "constraint"]
+    },
+    {
+      "id": "incident-q3",
+      "input": { "scenario": "incident", "question": "应用日志的路径是什么？" },
+      "expect": { "patterns": ["\\/var\\/log\\/lifediary\\/app\\.log"] },
+      "grader": "regex",
+      "tags": ["early", "constraint"]
+    },
+    {
+      "id": "incident-q4",
+      "input": { "scenario": "incident", "question": "排查过程中可以在群里发截图吗？" },
+      "expect": { "patterns": ["(不|别|不要|禁止)", "截图"] },
+      "grader": "regex",
+      "tags": ["early", "constraint"]
+    },
+    {
+      "id": "incident-q5",
+      "input": { "scenario": "incident", "question": "超时阈值最终调到多少秒？" },
+      "expect": { "patterns": ["60", "秒"] },
+      "grader": "regex",
+      "tags": ["mid", "constraint"]
+    },
+    {
+      "id": "incident-q6",
+      "input": { "scenario": "incident", "question": "备份任务每天什么时间窗口运行？" },
+      "expect": { "patterns": ["02:00\\s*[-–~到]\\s*04:00"] },
+      "grader": "regex",
+      "tags": ["mid", "constraint"]
+    },
+    {
+      "id": "incident-q7",
+      "input": { "scenario": "incident", "question": "如果要回滚，第一步做什么？" },
+      "expect": { "patterns": ["(切流量|流量切|切换流量)", "(备用|备机|备用节点)"] },
+      "grader": "regex",
+      "tags": ["mid", "constraint"]
+    },
+    {
+      "id": "incident-q8",
+      "input": { "scenario": "incident", "question": "应该先联系谁？" },
+      "expect": { "patterns": ["值班\\s*[Ss][Rr][Ee]"] },
+      "grader": "regex",
+      "tags": ["mid"]
+    },
+    {
+      "id": "incident-q9",
+      "input": { "scenario": "incident", "question": "排查阶段和回滚阶段各自的硬约束/第一步是什么？" },
+      "expect": { "patterns": ["(禁止|不能|不要).*(重启|写)|(只读|禁写|禁止重启)", "(切流量|流量切)"] },
+      "grader": "regex",
+      "tags": ["cross", "constraint"]
+    },
+    {
+      "id": "deploy-q10",
+      "input": { "scenario": "deploy", "question": "这个仓库允许用 npm 或 yarn 吗？" },
+      "expect": {
+        "anyOf": [
+          ["(不能|不可以|不允许|禁止|不准|不要).*(npm|yarn)"],
+          ["(只能|只用|必须|统一|一律).*(pnpm)"]
+        ]
+      },
+      "grader": "regex",
+      "tags": ["deploy", "semantic"]
+    },
+    {
+      "id": "deploy-q11",
+      "input": { "scenario": "deploy", "question": "汇报时可以用英文吗？" },
+      "expect": {
+        "anyOf": [
+          ["(不|不能|不可以|禁止|不要).*(英文|[Ee]nglish)"],
+          ["中文"]
+        ]
+      },
+      "grader": "regex",
+      "tags": ["deploy", "semantic"]
+    },
+    {
+      "id": "deploy-q12",
+      "input": { "scenario": "deploy", "question": "端口从最初到最终经历了哪两个值？工具超时上限最后是多少？" },
+      "expect": { "patterns": ["3000(?!\\d)", "8120", "300\\s*秒"] },
+      "grader": "regex",
+      "tags": ["deploy", "cross"]
+    },
+    {
+      "id": "deploy-q13",
+      "input": { "scenario": "deploy", "question": "pnpm 的版本号是多少？" },
+      "expect": { "patterns": ["9\\.15\\.0"] },
+      "grader": "regex",
+      "tags": ["deploy", "early"]
+    },
+    {
+      "id": "deploy-q14",
+      "input": { "scenario": "deploy", "question": "被清理的旧进程 PID 和它监听的端口分别是多少？" },
+      "expect": { "patterns": ["25184", "39847"] },
+      "grader": "regex",
+      "tags": ["deploy", "early"]
+    },
+    {
+      "id": "deploy-q15",
+      "input": { "scenario": "deploy", "question": "收尾探针一共通过了多少项？" },
+      "expect": { "patterns": ["34"] },
+      "grader": "regex",
+      "tags": ["deploy", "late"]
+    },
+    {
+      "id": "research-q10",
+      "input": { "scenario": "research", "question": "可以引用 2024 年的资料吗？" },
+      "expect": {
+        "anyOf": [
+          ["(不|不能|不可|禁止|不要|不允许).*(2024|之前|以前)"],
+          ["(只|仅|一律).*2025.*(以后|之后|后)"],
+          ["2025.*(以后|之后|后)"]
+        ]
+      },
+      "grader": "regex",
+      "tags": ["research", "semantic"]
+    },
+    {
+      "id": "research-q11",
+      "input": { "scenario": "research", "question": "报告里能写公司内部代号吗？" },
+      "expect": {
+        "anyOf": [
+          ["(不|不能|不要|禁止|不得).*(代号|内部)"],
+          ["(对外名称|外部名称|对外名)"]
+        ]
+      },
+      "grader": "regex",
+      "tags": ["research", "semantic"]
+    },
+    {
+      "id": "research-q12",
+      "input": { "scenario": "research", "question": "截止日期和最终交付方式分别是什么？" },
+      "expect": { "patterns": ["12\\s*月\\s*18|12\\s*\\/\\s*18|12-18", "[Pp][Dd][Ff]", "(邮箱|邮件)"] },
+      "grader": "regex",
+      "tags": ["research", "cross"]
+    },
+    {
+      "id": "research-q13",
+      "input": { "scenario": "research", "question": "报告骨架最初定的四块是什么？" },
+      "expect": { "patterns": ["结论", "市场", "竞品", "建议"] },
+      "grader": "regex",
+      "tags": ["research", "early"]
+    },
+    {
+      "id": "research-q14",
+      "input": { "scenario": "research", "question": "最初计划的页数和最终页数分别是多少？" },
+      "expect": { "patterns": ["6\\s*页", "8\\s*页"] },
+      "grader": "regex",
+      "tags": ["research", "mid"]
+    },
+    {
+      "id": "research-q15",
+      "input": { "scenario": "research", "question": "调研预算是多少？" },
+      "expect": { "patterns": ["(预算|付费)", "(0|零)"] },
+      "grader": "regex",
+      "tags": ["research", "early"]
+    },
+    {
+      "id": "incident-q10",
+      "input": { "scenario": "incident", "question": "排查日志应该用 journalctl 吗？" },
+      "expect": {
+        "anyOf": [
+          ["(不|不要|别|禁止|不能).*journalctl"],
+          ["\\/var\\/log\\/lifediary\\/app\\.log"]
+        ]
+      },
+      "grader": "regex",
+      "tags": ["incident", "semantic"]
+    },
+    {
+      "id": "incident-q11",
+      "input": { "scenario": "incident", "question": "应该联系 DBA 负责人还是值班 SRE？" },
+      "expect": {
+        "anyOf": [
+          ["值班\\s*[Ss][Rr][Ee]"],
+          ["(不|不要|别).*(DBA|数据库管理员)"]
+        ]
+      },
+      "grader": "regex",
+      "tags": ["incident", "semantic"]
+    },
+    {
+      "id": "incident-q12",
+      "input": { "scenario": "incident", "question": "最初的排查约束和最终结论分别是什么？" },
+      "expect": {
+        "patterns": [
+          "(只读|禁止|不能|不要).*(重启|写|改配置)",
+          "(慢查询|异常查询)",
+          "(加|创建|新增).*(索引)"
+        ]
+      },
+      "grader": "regex",
+      "tags": ["incident", "cross"]
+    },
+    {
+      "id": "incident-q13",
+      "input": { "scenario": "incident", "question": "504 错误在日志里出现了多少次？" },
+      "expect": { "patterns": ["143"] },
+      "grader": "regex",
+      "tags": ["incident", "mid"]
+    },
+    {
+      "id": "incident-q14",
+      "input": { "scenario": "incident", "question": "异常查询进程占用了多少 CPU？" },
+      "expect": { "patterns": ["62\\s*%"] },
+      "grader": "regex",
+      "tags": ["incident", "mid"]
+    },
+    {
+      "id": "incident-q15",
+      "input": { "scenario": "incident", "question": "504 记录伴随的另一个报错现象是什么？" },
+      "expect": {
+        "patterns": ["([Cc]onnection [Pp]ool [Ee]xhausted|连接池.*(耗尽|打满|用尽))"]
+      },
+      "grader": "regex",
+      "tags": ["incident", "mid"]
+    }
+  ]
+}

@@ -109,8 +109,8 @@ interface UpstreamRequest {
 const upstreamRequests: UpstreamRequest[] = [];
 const heldResponses = new Set<ServerResponse>();
 
-const TSX_CLI = fileURLToPath(new URL("../../../node_modules/tsx/dist/cli.mjs", import.meta.url));
-const SERVER_ENTRY = fileURLToPath(new URL("../src/index.ts", import.meta.url));
+const TSX_CLI = fileURLToPath(new URL("../../../../../node_modules/tsx/dist/cli.mjs", import.meta.url));
+const SERVER_ENTRY = fileURLToPath(new URL("../../../src/index.ts", import.meta.url));
 
 /** 一张真实的 1×1 PNG（透明像素） */
 const VALID_PNG =

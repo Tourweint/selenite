@@ -1,0 +1,815 @@
+{
+  "datasetVersion": 1,
+  "suite": "memory-mcp",
+  "cases": [
+    {
+      "id": "mcp-recall-01",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-02",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-03",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-04",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-05",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-06",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-07",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-08",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-09",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-10",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-11",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-12",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-13",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-14",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-15",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-16",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-17",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-18",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-19",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-20",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-21",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-22",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-23",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-24",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-25",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-26",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-27",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-28",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-29",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-recall-30",
+      "input": {
+        "op": "recall",
+        "args": {
+          "question": "旧事",
+          "limit": 5
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-light-01",
+      "input": {
+        "op": "light",
+        "args": {
+          "text": "旧事"
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-light-02",
+      "input": {
+        "op": "light",
+        "args": {
+          "text": "旧事"
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-light-03",
+      "input": {
+        "op": "light",
+        "args": {
+          "text": "旧事"
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-light-04",
+      "input": {
+        "op": "light",
+        "args": {
+          "text": "旧事"
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-light-05",
+      "input": {
+        "op": "light",
+        "args": {
+          "text": "旧事"
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-light-06",
+      "input": {
+        "op": "light",
+        "args": {
+          "text": "旧事"
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-light-07",
+      "input": {
+        "op": "light",
+        "args": {
+          "text": "旧事"
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-light-08",
+      "input": {
+        "op": "light",
+        "args": {
+          "text": "旧事"
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-light-09",
+      "input": {
+        "op": "light",
+        "args": {
+          "text": "旧事"
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-light-10",
+      "input": {
+        "op": "light",
+        "args": {
+          "text": "旧事"
+        }
+      },
+      "expect": {
+        "facts": [
+          "fixture 命中正文"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-write-01",
+      "input": {
+        "op": "write",
+        "args": {
+          "body": "评测用写入",
+          "why": "评测"
+        }
+      },
+      "expect": {
+        "value": "prop-fixture-1"
+      },
+      "grader": "exact"
+    },
+    {
+      "id": "mcp-write-02",
+      "input": {
+        "op": "write",
+        "args": {
+          "body": "评测用写入",
+          "why": "评测"
+        }
+      },
+      "expect": {
+        "value": "prop-fixture-1"
+      },
+      "grader": "exact"
+    },
+    {
+      "id": "mcp-write-03",
+      "input": {
+        "op": "write",
+        "args": {
+          "body": "评测用写入",
+          "why": "评测"
+        }
+      },
+      "expect": {
+        "value": "prop-fixture-1"
+      },
+      "grader": "exact"
+    },
+    {
+      "id": "mcp-write-04",
+      "input": {
+        "op": "write",
+        "args": {
+          "body": "评测用写入",
+          "why": "评测"
+        }
+      },
+      "expect": {
+        "value": "prop-fixture-1"
+      },
+      "grader": "exact"
+    },
+    {
+      "id": "mcp-write-05",
+      "input": {
+        "op": "write",
+        "args": {
+          "body": "评测用写入",
+          "why": "评测"
+        }
+      },
+      "expect": {
+        "value": "prop-fixture-1"
+      },
+      "grader": "exact"
+    },
+    {
+      "id": "mcp-write-06",
+      "input": {
+        "op": "write",
+        "args": {
+          "body": "评测用写入",
+          "why": "评测"
+        }
+      },
+      "expect": {
+        "value": "prop-fixture-1"
+      },
+      "grader": "exact"
+    },
+    {
+      "id": "mcp-write-07",
+      "input": {
+        "op": "write",
+        "args": {
+          "body": "评测用写入",
+          "why": "评测"
+        }
+      },
+      "expect": {
+        "value": "prop-fixture-1"
+      },
+      "grader": "exact"
+    },
+    {
+      "id": "mcp-write-08",
+      "input": {
+        "op": "write",
+        "args": {
+          "body": "评测用写入",
+          "why": "评测"
+        }
+      },
+      "expect": {
+        "value": "prop-fixture-1"
+      },
+      "grader": "exact"
+    },
+    {
+      "id": "mcp-write-09",
+      "input": {
+        "op": "write",
+        "args": {
+          "body": "评测用写入",
+          "why": "评测"
+        }
+      },
+      "expect": {
+        "value": "prop-fixture-1"
+      },
+      "grader": "exact"
+    },
+    {
+      "id": "mcp-write-10",
+      "input": {
+        "op": "write",
+        "args": {
+          "body": "评测用写入",
+          "why": "评测"
+        }
+      },
+      "expect": {
+        "value": "prop-fixture-1"
+      },
+      "grader": "exact"
+    },
+    {
+      "id": "mcp-catalog-01",
+      "input": {
+        "op": "catalog",
+        "args": {}
+      },
+      "expect": {
+        "facts": [
+          "fixture 记忆库边界"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-catalog-02",
+      "input": {
+        "op": "catalog",
+        "args": {}
+      },
+      "expect": {
+        "facts": [
+          "fixture 记忆库边界"
+        ]
+      },
+      "grader": "keyword"
+    },
+    {
+      "id": "mcp-catalog-03",
+      "input": {
+        "op": "catalog",
+        "args": {}
+      },
+      "expect": {
+        "facts": [
+          "fixture 记忆库边界"
+        ]
+      },
+      "grader": "keyword"
+    }
+  ]
+}

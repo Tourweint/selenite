@@ -59,10 +59,10 @@ function isolatedEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
 async function main(): Promise<void> {
 	// 探针进程先按隔离 env 起真装配：动态 import，避免模块顶层先读开发机路径。
 	Object.assign(process.env, isolatedEnv({}));
-	const { createTools } = await import("../src/tools.ts");
-	const { partnersStore } = await import("../src/partner-rows.ts");
-	const { openPartnerSelfSessionLine } = await import("../src/agent/lifecycle-harness.ts");
-	const lifecycle = await import("../src/agent/lifecycle.ts");
+	const { createTools } = await import("../../../src/tools.ts");
+	const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
+	const { openPartnerSelfSessionLine } = await import("@lifediary/agent/agent/lifecycle-harness.ts");
+	const lifecycle = await import("@lifediary/agent/agent/lifecycle.ts");
 
 	const companionTools = createTools({
 		memory: null,
@@ -99,7 +99,7 @@ async function main(): Promise<void> {
 	const externalId = parsed.data?.conversationId ?? "";
 	check("工具执行：ok 并回 side externalId", parsed.ok && /-side-[0-9a-f]{8}$/.test(externalId), externalId);
 	check("交接话：投递成功（messageDelivered）", parsed.data?.messageDelivered === true, text.slice(0, 120));
-	const { openChat } = await import("../src/agent/session.ts");
+	const { openChat } = await import("@lifediary/agent/agent/session.ts");
 	const chat = await openChat(externalId);
 	check("会话行真实可打开", Boolean(chat), String(chat?.internalId));
 	const link = chat ? store.linkOfSession(chat.internalId) : null;
@@ -146,7 +146,7 @@ let child: ChildProcess | null = null;
 
 async function startServer(): Promise<ChildProcess> {
 	const proc = spawn(process.execPath, ["../../node_modules/tsx/dist/cli.mjs", "src/index.ts"], {
-		cwd: new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
+		cwd: new URL("../../..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
 		env: isolatedEnv({}),
 		stdio: ["ignore", "pipe", "pipe"],
 	});

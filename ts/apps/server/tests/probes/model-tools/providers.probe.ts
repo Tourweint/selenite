@@ -22,7 +22,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { probeTempDir } from "../probe-temp.ts";
 
 const PORT = Number(process.env.PROBE_PORT ?? 8106);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -37,18 +39,19 @@ const KEY_A = "keyA";
 const KEY_B = "keyB";
 const KEY_B2 = "keyB2";
 
-const DB = ".data/probe-providers.sqlite";
-const MEMORY_DB = ".data/probe-providers-memory.db";
+const PROBE_TMP = probeTempDir("providers");
+const DB = join(PROBE_TMP, "probe-providers.sqlite");
+const MEMORY_DB = join(PROBE_TMP, "probe-providers-memory.db");
 /** 必须隔离：播种会写文件，绝不能落到真实 .data/providers.json */
-const PROVIDERS = ".data/probe-providers.json";
-const RUNTIME = ".data/probe-providers-runtime.json";
-const FAUX_PROVIDERS = ".data/probe-providers-faux.json";
+const PROVIDERS = join(PROBE_TMP, "probe-providers.json");
+const RUNTIME = join(PROBE_TMP, "probe-providers-runtime.json");
+const FAUX_PROVIDERS = join(PROBE_TMP, "probe-providers-faux.json");
 const REAL_PROVIDERS = ".data/providers.json";
 /** §11 自带一套隔离数据：重启前后只碰这些文件，不干扰 §1–§10 的既有断言 */
-const RESTART_DB = ".data/probe-restart.sqlite";
-const RESTART_MEMORY = ".data/probe-restart-memory.db";
-const RESTART_PROVIDERS = ".data/probe-restart-providers.json";
-const RESTART_RUNTIME = ".data/probe-restart-runtime.json";
+const RESTART_DB = join(PROBE_TMP, "probe-restart.sqlite");
+const RESTART_MEMORY = join(PROBE_TMP, "probe-restart-memory.db");
+const RESTART_PROVIDERS = join(PROBE_TMP, "probe-restart-providers.json");
+const RESTART_RUNTIME = join(PROBE_TMP, "probe-restart-runtime.json");
 
 let failures = 0;
 function check(ok: boolean, label: string, detail = ""): void {
@@ -161,6 +164,7 @@ function serverEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 		LLM_MODEL_FAST: "",
 		AGENT_TOKEN: "",
 		AGENT_DB_PATH: DB,
+		LIFEDIARY_DB_PATH: join(PROBE_TMP, "lifediary.sqlite"),
 		MEMORY_DB_PATH: MEMORY_DB,
 		MEMORY_ENABLED: "false",
 		CHANCELLOR_ENABLED: "false",
@@ -178,7 +182,7 @@ function serverEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 
 function startServer(extra: NodeJS.ProcessEnv = {}, port = PORT): ChildProcess {
 	const child = spawn(process.execPath, ["../../node_modules/tsx/dist/cli.mjs", "src/index.ts"], {
-		cwd: import.meta.dirname ? `${import.meta.dirname}/..` : ".",
+		cwd: import.meta.dirname ? `${import.meta.dirname}/../../..` : ".",
 		env: { ...serverEnv(extra), PORT: String(port) },
 		stdio: ["ignore", "pipe", "pipe"],
 	});
@@ -795,8 +799,8 @@ try {
 			LLM_API_KEY: "",
 			PROVIDERS_CONFIG: "",
 			PROVIDERS_PATH: FAUX_PROVIDERS,
-			AGENT_DB_PATH: ".data/probe-providers-faux.sqlite",
-			MEMORY_DB_PATH: ".data/probe-providers-faux-memory.db",
+			AGENT_DB_PATH: join(PROBE_TMP, "probe-providers-faux.sqlite"),
+			MEMORY_DB_PATH: join(PROBE_TMP, "probe-providers-faux-memory.db"),
 		},
 		FAUX_PORT,
 	);
@@ -903,8 +907,8 @@ try {
 	rmSync(PROVIDERS, { force: true });
 	rmSync(RUNTIME, { force: true });
 	rmSync(FAUX_PROVIDERS, { force: true });
-	rmSync(".data/probe-providers-faux.sqlite", { force: true });
-	rmSync(".data/probe-providers-faux-memory.db", { force: true });
+	rmSync(join(PROBE_TMP, "probe-providers-faux.sqlite"), { force: true });
+	rmSync(join(PROBE_TMP, "probe-providers-faux-memory.db"), { force: true });
 	rmSync(RESTART_DB, { force: true });
 	rmSync(`${RESTART_DB}-wal`, { force: true });
 	rmSync(`${RESTART_DB}-shm`, { force: true });

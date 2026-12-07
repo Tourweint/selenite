@@ -12,12 +12,14 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { probeTempDir } from "../probe-temp.ts";
 
 const PORT = Number(process.env.PROBE_PORT ?? 8101);
 const BASE = `http://127.0.0.1:${PORT}`;
 const TOKEN = "edit-resend-probe-token";
-const PFX = ".data/probe-edit-resend";
+const PFX = join(probeTempDir("edit-resend"), "probe-edit-resend");
 
 let failures = 0;
 function check(ok: boolean, label: string, detail = ""): void {
@@ -49,7 +51,7 @@ function startServer(): ChildProcess {
 	delete cleanEnv.LLM_FAUX_TOOL;
 	delete cleanEnv.LLM_FAUX_ARGS;
 	return spawn(process.execPath, ["../../node_modules/tsx/dist/cli.mjs", "src/index.ts"], {
-		cwd: import.meta.dirname ? `${import.meta.dirname}/..` : ".",
+		cwd: import.meta.dirname ? `${import.meta.dirname}/../../..` : ".",
 		env: {
 			...cleanEnv,
 			PORT: String(PORT),

@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { probeTempDir } from "../probe-temp.ts";
 
 const RELAY_PORT = Number(process.env.PROBE_RELAY_PORT ?? 8094);
 const PORT_A = Number(process.env.PROBE_PORT_A ?? 8092);
@@ -19,7 +20,7 @@ const PORT_B = Number(process.env.PROBE_PORT_B ?? 8093);
 const RELAY_BASE = `http://127.0.0.1:${RELAY_PORT}`;
 const BASE_A = `http://127.0.0.1:${PORT_A}`;
 const BASE_B = `http://127.0.0.1:${PORT_B}`;
-const TMP = join(".data", `probe-home-${randomUUID().slice(0, 8)}`);
+const TMP = probeTempDir("home");
 
 let failures = 0;
 function check(ok: boolean, label: string, detail = ""): void {
@@ -32,7 +33,7 @@ function check(ok: boolean, label: string, detail = ""): void {
 
 function startHarness(port: number, relayToken: string, tag: string): ChildProcess {
 	const child = spawn(process.execPath, ["../../node_modules/tsx/dist/cli.mjs", "src/index.ts"], {
-		cwd: `${import.meta.dirname}/..`,
+		cwd: `${import.meta.dirname}/../../..`,
 		env: {
 			...process.env,
 			PORT: String(port),
@@ -40,6 +41,7 @@ function startHarness(port: number, relayToken: string, tag: string): ChildProce
 			LLM_API_KEY: "",
 			AGENT_TOKEN: "",
 			AGENT_DB_PATH: join(TMP, `${tag}-agent.sqlite`),
+			LIFEDIARY_DB_PATH: join(TMP, `${tag}-lifediary.sqlite`),
 			MEMORY_DB_PATH: join(TMP, `${tag}-memory.db`),
 			PROJECTS_DB_PATH: join(TMP, `${tag}-projects.sqlite`),
 			AGENT_SSE_SEQ_DB_PATH: join(TMP, `${tag}-chat-events.sqlite`),
@@ -70,7 +72,7 @@ function startHarness(port: number, relayToken: string, tag: string): ChildProce
 
 function startRelay(): ChildProcess {
 	const child = spawn(process.execPath, ["../../node_modules/tsx/dist/cli.mjs", "../relay/src/index.ts"], {
-		cwd: `${import.meta.dirname}/..`,
+		cwd: `${import.meta.dirname}/../../..`,
 		env: {
 			...process.env,
 			RELAY_PORT: String(RELAY_PORT),

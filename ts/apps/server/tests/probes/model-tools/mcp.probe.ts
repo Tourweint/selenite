@@ -78,11 +78,11 @@ function check(ok: boolean, label: string, detail = ""): void {
 	}
 }
 
-const { loadMcpTools, mcpServerStates } = await import("../src/mcp-tools.ts");
-const { capabilityOf } = await import("../src/tool-capability.ts");
-const { accessBlockReason } = await import("../src/agent/policy.ts");
-const { needsApproval } = await import("../src/approval-policy.ts");
-const { maskedConfigView } = await import("../src/mcp-config.ts");
+const { loadMcpTools, mcpServerStates } = await import("../../../src/mcp-tools.ts");
+const { capabilityOf } = await import("@lifediary/tools");
+const { accessBlockReason } = await import("@lifediary/agent/agent/policy.ts");
+const { needsApproval } = await import("@lifediary/tools");
+const { maskedConfigView } = await import("../../../src/mcp-config.ts");
 
 try {
 	const tools = await loadMcpTools();

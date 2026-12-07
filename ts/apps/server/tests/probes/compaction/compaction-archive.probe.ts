@@ -35,7 +35,8 @@ import { createServer as createNetServer } from "node:net";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
-import { CONSTRAINT_LEDGER_HEADER } from "../src/constraint-ledger.ts";
+import { CONSTRAINT_LEDGER_HEADER } from "@lifediary/agent/constraint-ledger.ts";
+import { probeTempDir } from "../probe-temp.ts";
 
 /** 固定针：摘要里必须出现，归档行正文里也必须出现。 */
 const NEEDLE = "ARCHIVE-NEEDLE-8120";
@@ -78,8 +79,8 @@ const SUMMARY_TEXT = `## Goal
 const TURNS = 28;
 const CHARS_PER_MESSAGE = 3000;
 
-const SERVER_DIR = resolve(import.meta.dirname ?? ".", "..");
-const DATA_DIR = join(SERVER_DIR, ".data");
+const SERVER_DIR = resolve(import.meta.dirname ?? ".", "../../..");
+const DATA_DIR = probeTempDir("compaction-archive");
 const probePath = (name: string): string => join(DATA_DIR, `probe-compaction-archive-${name}`);
 
 // 所有会落盘的路径都隔离，绝不碰真实 .data（照 http-probe 的先例）。
@@ -427,6 +428,7 @@ function startServer(upstream: FakeUpstream, extraEnv: NodeJS.ProcessEnv = {}): 
 				LLM_MODELS: "probe-archive",
 				AGENT_TOKEN: "",
 				AGENT_DB_PATH: DB,
+				LIFEDIARY_DB_PATH: probePath("lifediary.sqlite"),
 				MEMORY_DB_PATH: MEMORY_DB,
 				COMPACTION_ARCHIVE_DB_PATH: ARCHIVE_DB,
 				PROJECTS_DB_PATH: PROJECTS_DB,

@@ -22,7 +22,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const SERVER_ROOT = join(import.meta.dirname, "..");
+const SERVER_ROOT = join(import.meta.dirname, "../../..");
 const TSX = join(SERVER_ROOT, "..", "..", "node_modules", "tsx", "dist", "cli.mjs");
 const ROOT = mkdtempSync(join(tmpdir(), "lifediary-bank-probe-"));
 const DATA = join(ROOT, "data");

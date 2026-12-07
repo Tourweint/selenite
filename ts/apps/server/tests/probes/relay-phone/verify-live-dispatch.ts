@@ -3,10 +3,12 @@
 // 这个要一台真机在跑 lifediary worker，验的是整条链。
 // 用法：DASHSCOPE_API_KEY=... pnpm --filter @lifediary/server exec tsx scripts/verify-live-dispatch.ts "<requirement>"
 import { join } from "node:path";
+import { probeTempDir } from "../probe-temp.ts";
 
 const PORT = 8199;
 const TOKEN = "verify-token";
-const DIR = join(import.meta.dirname, "..");
+const DIR = join(import.meta.dirname, "../../..");
+const PROBE_TMP = probeTempDir("verify-live");
 
 const apiKey = (process.env.DASHSCOPE_API_KEY ?? process.env.LLM_API_KEY ?? "").trim();
 if (!apiKey) {
@@ -22,16 +24,17 @@ process.env.LLM_API_KEY = apiKey;
 process.env.LLM_MODEL = process.env.LLM_MODEL?.trim() || "deepseek-v4.1-flash";
 process.env.LLM_BASE_URL =
   process.env.LLM_BASE_URL?.trim() || "https://dashscope.aliyuncs.com/compatible-mode/v1";
-process.env.AGENT_DB_PATH = join(DIR, ".data/verify-live-agent.sqlite");
-process.env.MEMORY_DB_PATH = join(DIR, ".data/verify-live-memory.db");
+process.env.AGENT_DB_PATH = join(PROBE_TMP, "verify-live-agent.sqlite");
+process.env.MEMORY_DB_PATH = join(PROBE_TMP, "verify-live-memory.db");
+process.env.LIFEDIARY_DB_PATH = join(PROBE_TMP, "verify-live-lifediary.sqlite");
 process.env.CHANCELLOR_ENABLED = "true";
 process.env.CHANCELLOR_EMPLOYEE = "phone";
 process.env.CHANCELLOR_PHONE_TASK_BUDGET_MS = "180000";
 // 手机操作没有磁盘落点，这个探针也不铺工作区；项目前置由 src/projects.test.ts 覆盖。
 process.env.DELEGATION_PROJECT_REQUIRED = "false";
 
-await import("../src/index.ts");
-const { createTools } = await import("../src/tools.ts");
+await import("../../../src/index.ts");
+const { createTools } = await import("../../../src/tools.ts");
 
 const requirement =
   process.argv[2]?.trim() ||

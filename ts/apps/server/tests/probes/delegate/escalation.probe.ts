@@ -29,7 +29,7 @@ import { join } from "node:path";
 
 const PORT = 8197;
 const BASE = `http://127.0.0.1:${PORT}`;
-const DIR = join(import.meta.dirname, "..");
+const DIR = join(import.meta.dirname, "../../..");
 const CHIEF_SESSION = "partner-chief";
 const TOKEN = "escalation-probe-token";
 
@@ -57,7 +57,7 @@ async function startServer(): Promise<Phase> {
 	const logs: string[] = [];
 	const child = spawn(
 		process.execPath,
-		["../../node_modules/tsx/dist/cli.mjs", "scripts/escalation-probe-server.ts"],
+		["../../node_modules/tsx/dist/cli.mjs", "tests/probes/delegate/escalation-probe-server.ts"],
 		{
 			cwd: DIR,
 			env: {

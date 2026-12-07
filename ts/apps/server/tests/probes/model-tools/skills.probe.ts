@@ -22,24 +22,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
+import { probeTempDir } from "../probe-temp.ts";
 
 const PORT = Number(process.env.PROBE_PORT ?? 8118);
 const BASE = `http://127.0.0.1:${PORT}`;
 const TOKEN = "probe-skills-token";
 
-const DB = ".data/probe-skills.sqlite";
-const CHAT_META = ".data/probe-skills-chat-meta.json";
-const POLICY = ".data/probe-skills-policy.json";
-const PAIRING = ".data/probe-skills-pairing.json";
-const PROVIDERS = ".data/probe-skills-providers.json";
-const RUNTIME = ".data/probe-skills-runtime.json";
+const PROBE_TMP = probeTempDir("skills");
+const DB = join(PROBE_TMP, "probe-skills.sqlite");
+const CHAT_META = join(PROBE_TMP, "probe-skills-chat-meta.json");
+const POLICY = join(PROBE_TMP, "probe-skills-policy.json");
+const PAIRING = join(PROBE_TMP, "probe-skills-pairing.json");
+const PROVIDERS = join(PROBE_TMP, "probe-skills-providers.json");
+const RUNTIME = join(PROBE_TMP, "probe-skills-runtime.json");
 
 /**
  * 内置手册全集：跟 `apps/server/skills/` 目录走，不硬编码条数。
  * 批 11 把内置手册从 2 条扩到 6 条后没人重跑本探针，断言停在 `length === 2` 被绊住
  * （2026-11-10 接入 ego-browser 技能时撞见，改为按目录自同步）。
  */
-const BUILTIN_DIR = fileURLToPath(new URL("../../../packages/skills/skills", import.meta.url));
+const BUILTIN_DIR = fileURLToPath(new URL("../../../../../packages/skills/skills", import.meta.url));
 const BUILTIN_NAMES = existsSync(BUILTIN_DIR)
 	? readdirSync(BUILTIN_DIR)
 			.filter((file) => file.endsWith(".md"))
@@ -72,6 +74,7 @@ function baseEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 		LLM_API_KEY: "",
 		PROVIDERS_CONFIG: "false",
 		AGENT_DB_PATH: DB,
+		LIFEDIARY_DB_PATH: join(PROBE_TMP, "lifediary.sqlite"),
 		MEMORY_ENABLED: "false",
 		AGENT_CHAT_META_PATH: CHAT_META,
 		AGENT_POLICY_PATH: POLICY,
@@ -97,7 +100,7 @@ let server: ChildProcess | undefined;
 
 async function startServer(extra: NodeJS.ProcessEnv = {}): Promise<void> {
 	server = spawn(process.execPath, ["../../node_modules/tsx/dist/cli.mjs", "src/index.ts"], {
-		cwd: import.meta.dirname ? `${import.meta.dirname}/..` : ".",
+		cwd: import.meta.dirname ? `${import.meta.dirname}/../../..` : ".",
 		env: baseEnv(extra),
 		stdio: ["ignore", "pipe", "pipe"],
 	});

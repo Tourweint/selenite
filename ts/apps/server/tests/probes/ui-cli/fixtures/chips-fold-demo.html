@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>折叠条长什么样</title>
+<link rel="stylesheet" href="../apps/server/web/style.css" />
+<style>
+  body { padding: 24px 28px; background: var(--bg, #faf9f7); }
+  .box { width: 820px; margin-bottom: 28px; }
+  .cap { font-family: var(--mono); font-size: 11px; color: #999; margin-bottom: 8px; }
+</style>
+</head>
+<body>
+  <div class="box">
+    <div class="cap">① 一轮跑完（3 段思考 + 6 次执行）—— 默认就长这样：一枚「工作 9 步」</div>
+    <div id="folded"></div>
+  </div>
+  <div class="box">
+    <div class="cap">② 点一下这枚小条，铺开：想一下、做一下、再想、再做，按真实顺序</div>
+    <div id="opened"></div>
+  </div>
+
+<script type="module">
+import { createToolChips } from "../apps/server/web/tool-chips.js";
+
+const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>';
+
+function mount(id, items) {
+  const host = document.getElementById(id);
+  const group = createToolChips(host, { live: false });
+  for (const [verb, target, state, kind] of items) {
+    group.push({ verb, target, iconSvg: ICON, state: state || "ok", args: target, kind });
+  }
+  return group;
+}
+
+const ITEMS = [
+  ["思考", "", "ok", "think"],
+  ["读", "agent.ts", "ok"],
+  ["跑", "pnpm test", "ok"],
+  ["思考", "", "ok", "think"],
+  ["改", "b.ts", "ok"],
+  ["搜", "docs", "ok"],
+  ["思考", "", "ok", "think"],
+  ["写", "c.md", "ok"],
+  ["跑", "pnpm build", "err"],
+];
+
+const folded = mount("folded", ITEMS);
+folded.finish();
+
+const opened = mount("opened", ITEMS);
+opened.finish();
+// 点开第二栏，展示展开后的顺序
+setTimeout(() => {
+  document.querySelector("#opened .tchips-fold")?.click();
+}, 120);
+</script>
+</body>
+</html>

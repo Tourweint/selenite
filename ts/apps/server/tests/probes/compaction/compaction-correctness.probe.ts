@@ -37,7 +37,8 @@ import { createServer as createNetServer } from "node:net";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
-import { CONSTRAINT_LEDGER_HEADER } from "../src/constraint-ledger.ts";
+import { CONSTRAINT_LEDGER_HEADER } from "@lifediary/agent/constraint-ledger.ts";
+import { probeTempDir } from "../probe-temp.ts";
 
 // ── 固定针（探针自己的固定值，允许打印）──────────────────────────
 const NEEDLE_1 = "ALPHAMARKER4471";
@@ -58,8 +59,8 @@ const PORT_LATER = "9121";
 const TURNS = 28;
 const CHARS_PER_MESSAGE = 3000;
 
-const SERVER_DIR = resolve(import.meta.dirname ?? ".", "..");
-const DATA_DIR = join(SERVER_DIR, ".data");
+const SERVER_DIR = resolve(import.meta.dirname ?? ".", "../../..");
+const DATA_DIR = probeTempDir("compaction-correctness");
 const probePath = (name: string): string => join(DATA_DIR, `probe-compaction-correctness-${name}`);
 
 const DB = probePath("agent.sqlite");
@@ -489,6 +490,7 @@ function startServer(upstream: FakeUpstream, extraEnv: NodeJS.ProcessEnv = {}): 
 				LLM_MODELS: "probe-archive",
 				AGENT_TOKEN: "",
 				AGENT_DB_PATH: DB,
+				LIFEDIARY_DB_PATH: probePath("lifediary.sqlite"),
 				MEMORY_DB_PATH: MEMORY_DB,
 				COMPACTION_ARCHIVE_DB_PATH: ARCHIVE_DB,
 				PROJECTS_DB_PATH: PROJECTS_DB,

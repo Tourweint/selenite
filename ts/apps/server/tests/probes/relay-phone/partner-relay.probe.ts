@@ -328,7 +328,7 @@ async function startServer(extraEnv: Record<string, string>): Promise<ReturnType
 	// 直接 `node --import tsx`：tsx 的 CLI 会再起一个子进程跑 app，kill 父进程会留下
 	// 占着端口的孤儿（实测：下一段探针全连到上一段的服务上，症状是"建执事 400 重名"）。
 	const proc = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
-		cwd: new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
+		cwd: new URL("../../..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
 		env: {
 			...process.env,
 			PORT: String(PORT),

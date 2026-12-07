@@ -59,7 +59,7 @@ async function stubAsk(call: QoderCall): Promise<QoderResult> {
 }
 
 // 真服务入口（副作用导入：起 HTTP、装配 harness）。
-await import("../src/index.ts");
+await import("../../../src/index.ts");
 // **必须在真入口之后注入**：index.ts 启动段会调 installInternalAsk() 覆盖缝，
 // 先注入会被它盖掉（探针首跑踩过：拆单失败 faux 模式没有内部模型）。
 setInternalAsk(stubAsk);

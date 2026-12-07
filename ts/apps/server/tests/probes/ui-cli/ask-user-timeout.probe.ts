@@ -13,15 +13,18 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { probeTempDir } from "../probe-temp.ts";
 
 const PORT = Number(process.env.PROBE_PORT ?? 8101);
 const BASE = `http://127.0.0.1:${PORT}`;
-const DB = ".data/probe-ask-timeout.sqlite";
-const APPROVALS = ".data/probe-ask-timeout-approvals.json";
-const FLAGS = ".data/probe-ask-timeout-flags.json";
-const POLICY = ".data/probe-ask-timeout-policy.json";
-const CHAT_META = ".data/probe-ask-timeout-chat-meta.json";
+const PROBE_TMP = probeTempDir("ask-user-timeout");
+const DB = join(PROBE_TMP, "probe-ask-timeout.sqlite");
+const APPROVALS = join(PROBE_TMP, "probe-ask-timeout-approvals.json");
+const FLAGS = join(PROBE_TMP, "probe-ask-timeout-flags.json");
+const POLICY = join(PROBE_TMP, "probe-ask-timeout-policy.json");
+const CHAT_META = join(PROBE_TMP, "probe-ask-timeout-chat-meta.json");
 
 let failures = 0;
 function check(ok: boolean, label: string, detail = ""): void {
@@ -46,6 +49,7 @@ function baseEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 		LLM_API_KEY: "",
 		AGENT_TOKEN: "",
 		AGENT_DB_PATH: DB,
+		LIFEDIARY_DB_PATH: join(PROBE_TMP, "lifediary.sqlite"),
 		MEMORY_ENABLED: "false",
 		AGENT_APPROVALS_PATH: APPROVALS,
 		AGENT_FLAGS_PATH: FLAGS,
@@ -53,8 +57,8 @@ function baseEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 		AGENT_CHAT_META_PATH: CHAT_META,
 		CHANCELLOR_ENABLED: "false",
 		COMPANIONS_ENABLED: "false",
-		PROJECTS_DB_PATH: ".data/probe-ask-timeout-projects.sqlite",
-		AGENT_SKILLS_DIR: ".data/probe-ask-timeout-skills",
+		PROJECTS_DB_PATH: join(PROBE_TMP, "probe-ask-timeout-projects.sqlite"),
+		AGENT_SKILLS_DIR: join(PROBE_TMP, "probe-ask-timeout-skills"),
 		AGENT_ASK_USER_TIMEOUT_S: "2",
 		AGENT_APPROVAL_TIMEOUT_S: "60",
 		AGENT_MAX_TURNS: "2",
@@ -77,7 +81,7 @@ function killServer(): void {
 
 function startServer(extraEnv: NodeJS.ProcessEnv = {}): ChildProcess {
 	const child = spawn(process.execPath, ["../../node_modules/tsx/dist/cli.mjs", "src/index.ts"], {
-		cwd: import.meta.dirname ? `${import.meta.dirname}/..` : ".",
+		cwd: import.meta.dirname ? `${import.meta.dirname}/../../..` : ".",
 		env: baseEnv(extraEnv),
 		stdio: ["ignore", "pipe", "pipe"],
 	});

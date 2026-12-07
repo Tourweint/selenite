@@ -20,7 +20,7 @@ import {
   readRelayLink,
   relaySettingsFromLink,
   writeRelayLink,
-} from "../src/relay-link.ts";
+} from "../../../src/relay-link.ts";
 
 const OWNER = "owner-token-for-probe";
 const CODE = "R-probe-code-0123456789";

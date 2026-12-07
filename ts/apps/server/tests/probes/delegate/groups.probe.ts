@@ -299,7 +299,7 @@ function authHeaders(): Record<string, string> {
 
 async function startServer(extraEnv: Record<string, string>): Promise<ReturnType<typeof spawn>> {
 	const proc = spawn(process.execPath, ["../../node_modules/tsx/dist/cli.mjs", "src/index.ts"], {
-		cwd: new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
+		cwd: new URL("../../..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
 		env: {
 			...process.env,
 			PORT: String(PORT),

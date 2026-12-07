@@ -10,12 +10,14 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { probeTempDir } from "../probe-temp.ts";
 
 const PORT = Number(process.env.PROBE_PORT ?? 8099);
 const BASE = `http://127.0.0.1:${PORT}`;
 const TOKEN = "proactive-probe-token";
-const PFX = ".data/probe-proactive";
+const PFX = join(probeTempDir("proactive"), "probe-proactive");
 
 let failures = 0;
 function check(ok: boolean, label: string, detail = ""): void {
@@ -29,7 +31,7 @@ function startServer(extraEnv: Record<string, string>): ChildProcess {
 	delete cleanEnv.LLM_FAUX_TOOL;
 	delete cleanEnv.LLM_FAUX_ARGS;
 	return spawn(process.execPath, ["../../node_modules/tsx/dist/cli.mjs", "src/index.ts"], {
-		cwd: import.meta.dirname ? `${import.meta.dirname}/..` : ".",
+		cwd: import.meta.dirname ? `${import.meta.dirname}/../../..` : ".",
 		env: {
 			...cleanEnv,
 			PORT: String(PORT),
@@ -37,6 +39,7 @@ function startServer(extraEnv: Record<string, string>): ChildProcess {
 			LLM_API_KEY: "",
 			AGENT_TOKEN: TOKEN,
 			AGENT_DB_PATH: `${PFX}-agent.sqlite`,
+			LIFEDIARY_DB_PATH: `${PFX}-lifediary.sqlite`,
 			MEMORY_DB_PATH: `${PFX}-memory.db`,
 			PROJECTS_DB_PATH: `${PFX}-projects.sqlite`,
 			AGENT_CHAT_META_PATH: `${PFX}-chat-meta.json`,

@@ -37,11 +37,11 @@ import {
   executorForDelegation,
   writeExecutorConfigFull,
   type CustomExecutorDef,
-} from "../src/executor-config.ts";
-import { mountExecutorApi } from "../src/executor-mount.ts";
+} from "../../../src/executor-config.ts";
+import { mountExecutorApi } from "../../../src/executor-mount.ts";
 
-const TSX_CLI = fileURLToPath(new URL("../../../node_modules/tsx/dist/cli.mjs", import.meta.url));
-const SERVER_ENTRY = fileURLToPath(new URL("../src/index.ts", import.meta.url));
+const TSX_CLI = fileURLToPath(new URL("../../../../../node_modules/tsx/dist/cli.mjs", import.meta.url));
+const SERVER_ENTRY = fileURLToPath(new URL("../../../src/index.ts", import.meta.url));
 /** 本次探针独有：用来确认端口上的服务真是自己起的那个 */
 const TOKEN = "executor-registry-probe-token";
 /** 假 CLI 的版本首行；custom/test 断言靠它 */
@@ -729,7 +729,7 @@ async function runEndToEnd(root: string): Promise<void> {
   );
 
   // 子进程脚本写在临时目录里（不进仓），用 file URL 引仓内模块。
-  const executorConfigUrl = new URL("../src/executor-config.ts", import.meta.url).href;
+  const executorConfigUrl = new URL("../../../src/executor-config.ts", import.meta.url).href;
   const chancellorUrl = new URL("@lifediary/chancellor", import.meta.url).href;
   // .mts：临时目录里没有 package.json，`.ts` 会被 tsx 按 CJS 处理（顶层 await 报错）。
   const helperPath = join(root, "run-e2e.mts");

@@ -1,0 +1,76 @@
+{
+  "datasetVersion": 1,
+  "suite": "coding-tasks",
+  "cases": [
+    {
+      "id": "fix-func-bug",
+      "kind": "coding",
+      "difficulty": "easy",
+      "tags": ["bugfix", "math", "function"],
+      "grader": "exact",
+      "input": {
+        "fixture": "fix-func-bug",
+        "verifier": "fix-func-bug",
+        "acceptance": "node tests/bench/fixtures/coding-tasks/_verify/verify.mjs fix-func-bug <repo>",
+        "task": "修复 src/pricing.mjs 中的 finalPrice。discountPercent 是百分比（0-100），不是固定分值；最终价格按分四舍五入（Math.round）。让 test/pricing.test.mjs 全部通过，不要靠修改测试来通过。"
+      },
+      "expect": { "value": "pass" }
+    },
+    {
+      "id": "add-edge-case",
+      "kind": "coding",
+      "difficulty": "easy",
+      "tags": ["edge-case", "string", "function"],
+      "grader": "exact",
+      "input": {
+        "fixture": "add-edge-case",
+        "verifier": "add-edge-case",
+        "acceptance": "node tests/bench/fixtures/coding-tasks/_verify/verify.mjs add-edge-case <repo>",
+        "task": "src/text.mjs 的 initials 在空字符串或纯空白输入时会崩溃。补上边界分支：空或纯空白返回空字符串；其他输入保持“每个空白分隔单词的首字母大写”。让 test/text.test.mjs 全部通过，不要改测试。"
+      },
+      "expect": { "value": "pass" }
+    },
+    {
+      "id": "fix-output-format",
+      "kind": "coding",
+      "difficulty": "medium",
+      "tags": ["format", "output", "function"],
+      "grader": "exact",
+      "input": {
+        "fixture": "fix-output-format",
+        "verifier": "fix-output-format",
+        "acceptance": "node tests/bench/fixtures/coding-tasks/_verify/verify.mjs fix-output-format <repo>",
+        "task": "实现 src/format.mjs 的 formatBytes：小于 1024 输出 \"<n> B\"，不带小数；1024 及以上按 1024 进制，保留一位小数，单位依次为 KB / MB / GB（例如 \"1.0 KB\"、\"1.5 KB\"、\"1.0 MB\"）。让 test/format.test.mjs 全部通过，不要改测试。"
+      },
+      "expect": { "value": "pass" }
+    },
+    {
+      "id": "write-utility",
+      "kind": "coding",
+      "difficulty": "medium",
+      "tags": ["utility", "parser", "function"],
+      "grader": "exact",
+      "input": {
+        "fixture": "write-utility",
+        "verifier": "write-utility",
+        "acceptance": "node tests/bench/fixtures/coding-tasks/_verify/verify.mjs write-utility <repo>",
+        "task": "在 src/duration.mjs 实现 parseDuration：把 \"1h30m\"、\"45s\"、\"2h\"、\"0s\"、\"90m\" 这类紧凑时长解析成秒；支持单位 d / h / m / s；非法或空输入抛出 Error。让 test/duration.test.mjs 全部通过，不要改测试。"
+      },
+      "expect": { "value": "pass" }
+    },
+    {
+      "id": "fix-test-assertion",
+      "kind": "coding",
+      "difficulty": "easy",
+      "tags": ["test", "assertion", "debugging"],
+      "grader": "exact",
+      "input": {
+        "fixture": "fix-test-assertion",
+        "verifier": "fix-test-assertion",
+        "acceptance": "node tests/bench/fixtures/coding-tasks/_verify/verify.mjs fix-test-assertion <repo>",
+        "task": "test/tax.test.mjs 第一条断言的期望值写错了：8.25% of 1000 分 = 82.5 分，四舍五入应为 83。src/tax.mjs 的实现是正确的。只修改测试里的期望值，不要改实现；改完 test/tax.test.mjs 应全部通过。"
+      },
+      "expect": { "value": "pass" }
+    }
+  ]
+}

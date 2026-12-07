@@ -12,14 +12,15 @@
 // 用法：`pnpm --filter @lifediary/server phone`
 import { readFileSync, readdirSync, rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { probeTempDir } from "../probe-temp.ts";
 
 const PORT = 8193;
 const BASE = `http://127.0.0.1:${PORT}`;
 const TOKEN = "phone-probe-token";
-const DIR = join(import.meta.dirname, "..");
-/** 隔离任务单目录：chancellor 的 sqlite 落在 dirname(workRoot)/data，
- *  所以把 work 放到 .data/phone-probe/ 下，连库一起隔离，别混进真实 runs/ */
-const RUNS = join(DIR, ".data/phone-probe/work");
+const DIR = join(import.meta.dirname, "../../..");
+const PROBE_TMP = probeTempDir("phone-worker");
+/** 隔离任务单目录：chancellor 的 sqlite 落在 dirname(workRoot)/data，整棵放到临时目录。 */
+const RUNS = join(PROBE_TMP, "work");
 
 process.chdir(DIR);
 
@@ -37,12 +38,13 @@ process.env.LLM_API_KEY = apiKey;
 process.env.LLM_MODEL = process.env.LLM_MODEL?.trim() || "deepseek-v4.1-flash";
 process.env.LLM_BASE_URL =
   process.env.LLM_BASE_URL?.trim() || "https://dashscope.aliyuncs.com/compatible-mode/v1";
-process.env.AGENT_DB_PATH = join(DIR, ".data/phone-probe-agent.sqlite");
-process.env.MEMORY_DB_PATH = join(DIR, ".data/phone-probe-memory.db");
+process.env.AGENT_DB_PATH = join(PROBE_TMP, "phone-probe-agent.sqlite");
+process.env.MEMORY_DB_PATH = join(PROBE_TMP, "phone-probe-memory.db");
+process.env.LIFEDIARY_DB_PATH = join(PROBE_TMP, "phone-probe-lifediary.sqlite");
 // 播种会写 providers.json；探针必须隔离，别碰真实 .data
-process.env.PROVIDERS_PATH = join(DIR, ".data/phone-probe-providers.json");
+process.env.PROVIDERS_PATH = join(PROBE_TMP, "phone-probe-providers.json");
 // 受理回执必须隔离：requestId 是幂等的，复用真实回执库会让第二次跑直接返回上一轮的单
-process.env.DELEGATIONS_DB_PATH = join(DIR, ".data/phone-probe-delegations.sqlite");
+process.env.DELEGATIONS_DB_PATH = join(PROBE_TMP, "phone-probe-delegations.sqlite");
 process.env.CHANCELLOR_ENABLED = "true";
 process.env.CHANCELLOR_EMPLOYEE = "phone";
 process.env.CHANCELLOR_PHONE_TASK_BUDGET_MS = String(budgetMs);
@@ -55,9 +57,9 @@ process.env.DELEGATION_PROJECT_REQUIRED = "false";
 process.env.DELEGATION_ASYNC = "false";
 
 // 必须先设环境变量再 import：chancellor 的 EMPLOYEE 是模块加载时读的。
-await import("../src/index.ts");
+await import("../../../src/index.ts");
 
-const { createTools } = await import("../src/tools.ts");
+const { createTools } = await import("../../../src/tools.ts");
 
 let failures = 0;
 function check(ok: boolean, label: string, detail = ""): void {

@@ -14,7 +14,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildApi } from "@lifediary/llm";
 
-const envPath = join(import.meta.dirname, "..", ".env");
+const envPath = join(import.meta.dirname, "../../..", ".env");
 try {
 	for (const line of readFileSync(envPath, "utf8").split("\n")) {
 		const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);

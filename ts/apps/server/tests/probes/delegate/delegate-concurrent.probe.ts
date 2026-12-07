@@ -13,7 +13,7 @@ import type {
 	ChancellorRequest,
 	TicketResult,
 } from "@lifediary/chancellor";
-import type { DelegationEvent } from "../src/delegation-delegation-kickoff.ts";
+import type { DelegationEvent } from "../../../src/delegation-delegation-kickoff.ts";
 
 const temp = mkdtempSync(join(tmpdir(), "lifediary-concurrent-"));
 const RUNS = join(temp, "work");
@@ -26,9 +26,9 @@ process.env.AGENT_DB_PATH = join(temp, "agent.sqlite");
 mkdirSync(RUNS, { recursive: true });
 
 // 必须先设 env 再 import：受理回执库等单例都在首次用到时才按 env 落盘。
-const { createTools } = await import("../src/tools.ts");
-const { watchDelegation } = await import("../src/delegation-delegation-kickoff.ts");
-const { DelegationReceipts } = await import("../src/delegation-receipts.ts");
+const { createTools } = await import("../../../src/tools.ts");
+const { watchDelegation } = await import("../../../src/delegation-delegation-kickoff.ts");
+const { DelegationReceipts } = await import("../../../src/delegation-receipts.ts");
 
 type Runner = (req: ChancellorRequest, opts?: ChancellorOptions) => Promise<TicketResult>;
 type DelegateFrame = Extract<DelegationEvent, { type: "delegate" }>;

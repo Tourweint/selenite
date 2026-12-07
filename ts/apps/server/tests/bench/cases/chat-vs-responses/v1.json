@@ -1,0 +1,657 @@
+{
+  "datasetVersion": 1,
+  "suite": "chat-vs-responses",
+  "cases": [
+    {
+      "id": "short-arithmetic",
+      "kind": "short-qa",
+      "difficulty": "medium",
+      "tags": [
+        "short"
+      ],
+      "grader": "regex",
+      "input": {
+        "system": "你是一个简洁、准确的中文助手。直接回答用户问题，不要重复问题，不要寒暄。需要调用工具时严格按用户要求调用，不要编造工具结果。",
+        "temperature": 0,
+        "messages": [
+          {
+            "role": "user",
+            "content": "一个班有 37 名学生，其中 19 人参加合唱团，12 人参加篮球队，两个都参加的有 5 人。至少参加一个团体的人数是多少？请给出算式和结果。"
+          }
+        ],
+        "maxTokens": 160
+      },
+      "expect": {
+        "patterns": [
+          "\\S"
+        ]
+      }
+    },
+    {
+      "id": "short-list",
+      "kind": "short-qa",
+      "difficulty": "medium",
+      "tags": [
+        "short"
+      ],
+      "grader": "regex",
+      "input": {
+        "system": "你是一个简洁、准确的中文助手。直接回答用户问题，不要重复问题，不要寒暄。需要调用工具时严格按用户要求调用，不要编造工具结果。",
+        "temperature": 0,
+        "messages": [
+          {
+            "role": "user",
+            "content": "列出三种常见的数据库索引类型，每种用一句话说明适用场景。"
+          }
+        ],
+        "maxTokens": 200
+      },
+      "expect": {
+        "patterns": [
+          "\\S"
+        ]
+      }
+    },
+    {
+      "id": "short-idempotency",
+      "kind": "short-qa",
+      "difficulty": "medium",
+      "tags": [
+        "short"
+      ],
+      "grader": "regex",
+      "input": {
+        "system": "你是一个简洁、准确的中文助手。直接回答用户问题，不要重复问题，不要寒暄。需要调用工具时严格按用户要求调用，不要编造工具结果。",
+        "temperature": 0,
+        "messages": [
+          {
+            "role": "user",
+            "content": "用一句话解释什么是幂等性，并举一个 HTTP 例子。"
+          }
+        ],
+        "maxTokens": 120
+      },
+      "expect": {
+        "patterns": [
+          "\\S"
+        ]
+      }
+    },
+    {
+      "id": "short-translate",
+      "kind": "short-qa",
+      "difficulty": "medium",
+      "tags": [
+        "short"
+      ],
+      "grader": "regex",
+      "input": {
+        "system": "你是一个简洁、准确的中文助手。直接回答用户问题，不要重复问题，不要寒暄。需要调用工具时严格按用户要求调用，不要编造工具结果。",
+        "temperature": 0,
+        "messages": [
+          {
+            "role": "user",
+            "content": "把这句话翻译成英文：这个功能默认关闭，需要显式开启。"
+          }
+        ],
+        "maxTokens": 80
+      },
+      "expect": {
+        "patterns": [
+          "\\S"
+        ]
+      }
+    },
+    {
+      "id": "short-summarize",
+      "kind": "short-qa",
+      "difficulty": "medium",
+      "tags": [
+        "short"
+      ],
+      "grader": "regex",
+      "input": {
+        "system": "你是一个简洁、准确的中文助手。直接回答用户问题，不要重复问题，不要寒暄。需要调用工具时严格按用户要求调用，不要编造工具结果。",
+        "temperature": 0,
+        "messages": [
+          {
+            "role": "user",
+            "content": "把下面这句话压缩到 20 字以内：系统会在每天凌晨三点自动清理超过七天的临时文件，并在清理完成后写入一条审计日志。"
+          }
+        ],
+        "maxTokens": 80
+      },
+      "expect": {
+        "patterns": [
+          "\\S"
+        ]
+      }
+    },
+    {
+      "id": "short-distance",
+      "kind": "short-qa",
+      "difficulty": "medium",
+      "tags": [
+        "short"
+      ],
+      "grader": "regex",
+      "input": {
+        "system": "你是一个简洁、准确的中文助手。直接回答用户问题，不要重复问题，不要寒暄。需要调用工具时严格按用户要求调用，不要编造工具结果。",
+        "temperature": 0,
+        "messages": [
+          {
+            "role": "user",
+            "content": "地球到太阳的平均距离大约是多少公里？给出数量级即可。"
+          }
+        ],
+        "maxTokens": 100
+      },
+      "expect": {
+        "patterns": [
+          "\\S"
+        ]
+      }
+    },
+    {
+      "id": "long-log-e4417",
+      "kind": "long-context",
+      "difficulty": "medium",
+      "tags": [
+        "long"
+      ],
+      "grader": "regex",
+      "input": {
+        "system": "你是一个简洁、准确的中文助手。直接回答用户问题，不要重复问题，不要寒暄。需要调用工具时严格按用户要求调用，不要编造工具结果。",
+        "temperature": 0,
+        "messages": [
+          {
+            "role": "user",
+            "content": "下面是一段服务日志。请找出错误码 E-4417 第一次出现的时间戳（原文照抄），只回答时间戳。\n\n2026-11-30T08:00:13Z WARN worker-1 code=E-1000 component=scheduler detail=\"slow tick duration=120ms\"\n2026-11-30T08:01:13Z INFO worker-2 code=OK component=dispatch detail=\"batch=21 shard=1 duration=9ms\"\n2026-11-30T08:02:13Z INFO worker-3 code=OK component=dispatch detail=\"batch=22 shard=2 duration=10ms\"\n2026-11-30T08:03:13Z INFO worker-4 code=OK component=ingest detail=\"batch=23 shard=3 duration=11ms\"\n2026-11-30T08:04:13Z INFO worker-5 code=OK component=dispatch detail=\"batch=24 shard=4 duration=12ms\"\n2026-11-30T08:05:13Z INFO worker-6 code=OK component=dispatch detail=\"batch=25 shard=5 duration=13ms\"\n2026-11-30T08:06:13Z INFO worker-7 code=OK component=ingest detail=\"batch=26 shard=0 duration=14ms\"\n2026-11-30T08:07:13Z INFO worker-8 code=OK component=dispatch detail=\"batch=27 shard=1 duration=15ms\"\n2026-11-30T08:08:13Z INFO worker-1 code=OK component=dispatch detail=\"batch=28 shard=2 duration=16ms\"\n2026-11-30T08:09:13Z INFO worker-2 code=OK component=ingest detail=\"batch=29 shard=3 duration=17ms\"\n2026-11-30T08:10:13Z INFO worker-3 code=OK component=dispatch detail=\"batch=30 shard=4 duration=18ms\"\n2026-11-30T08:11:13Z WARN worker-4 code=E-1011 component=scheduler detail=\"slow tick duration=131ms\"\n2026-11-30T08:12:13Z INFO worker-5 code=OK component=ingest detail=\"batch=32 shard=0 duration=20ms\"\n2026-11-30T08:13:13Z INFO worker-6 code=OK component=dispatch detail=\"batch=33 shard=1 duration=21ms\"\n2026-11-30T08:14:13Z INFO worker-7 code=OK component=dispatch detail=\"batch=34 shard=2 duration=22ms\"\n2026-11-30T08:15:13Z INFO worker-8 code=OK component=ingest detail=\"batch=35 shard=3 duration=23ms\"\n2026-11-30T08:16:13Z INFO worker-1 code=OK component=dispatch detail=\"batch=36 shard=4 duration=24ms\"\n2026-11-30T08:17:13Z INFO worker-2 code=OK component=dispatch detail=\"batch=20 shard=5 duration=25ms\"\n2026-11-30T08:18:13Z INFO worker-3 code=OK component=ingest detail=\"batch=21 shard=0 duration=26ms\"\n2026-11-30T08:19:13Z INFO worker-4 code=OK component=dispatch detail=\"batch=22 shard=1 duration=27ms\"\n2026-11-30T08:20:13Z INFO worker-5 code=OK component=dispatch detail=\"batch=23 shard=2 duration=28ms\"\n2026-11-30T08:21:13Z INFO worker-6 code=OK component=ingest detail=\"batch=24 shard=3 duration=29ms\"\n2026-11-30T08:22:13Z WARN worker-7 code=E-1022 component=scheduler detail=\"slow tick duration=142ms\"\n2026-11-30T08:23:13Z INFO worker-8 code=OK component=dispatch detail=\"batch=26 shard=5 duration=31ms\"\n2026-11-30T08:24:13Z INFO worker-1 code=OK component=ingest detail=\"batch=27 shard=0 duration=32ms\"\n2026-11-30T08:25:13Z INFO worker-2 code=OK component=dispatch detail=\"batch=28 shard=1 duration=33ms\"\n2026-11-30T08:26:13Z INFO worker-3 code=OK component=dispatch detail=\"batch=29 shard=2 duration=34ms\"\n2026-11-30T08:27:13Z INFO worker-4 code=OK component=ingest detail=\"batch=30 shard=3 duration=35ms\"\n2026-11-30T08:28:13Z INFO worker-5 code=OK component=dispatch detail=\"batch=31 shard=4 duration=36ms\"\n2026-11-30T08:29:13Z INFO worker-6 code=OK component=dispatch detail=\"batch=32 shard=5 duration=37ms\"\n2026-11-30T08:30:13Z INFO worker-7 code=OK component=ingest detail=\"batch=33 shard=0 duration=38ms\"\n2026-11-30T08:31:13Z INFO worker-8 code=OK component=dispatch detail=\"batch=34 shard=1 duration=8ms\"\n2026-11-30T08:32:13Z INFO worker-1 code=OK component=dispatch detail=\"batch=35 shard=2 duration=9ms\"\n2026-11-30T08:33:13Z WARN worker-2 code=E-1033 component=scheduler detail=\"slow tick duration=153ms\"\n2026-11-30T08:34:13Z INFO worker-3 code=OK component=dispatch detail=\"batch=20 shard=4 duration=11ms\"\n2026-11-30T08:35:13Z INFO worker-4 code=OK component=dispatch detail=\"batch=21 shard=5 duration=12ms\"\n2026-11-30T08:36:13Z INFO worker-5 code=OK component=ingest detail=\"batch=22 shard=0 duration=13ms\"\n2026-11-30T08:37:13Z INFO worker-6 code=OK component=dispatch detail=\"batch=23 shard=1 duration=14ms\"\n2026-11-30T08:38:13Z INFO worker-7 code=OK component=dispatch detail=\"batch=24 shard=2 duration=15ms\"\n2026-11-30T08:39:13Z INFO worker-8 code=OK component=ingest detail=\"batch=25 shard=3 duration=16ms\"\n2026-11-30T08:40:13Z INFO worker-1 code=OK component=dispatch detail=\"batch=26 shard=4 duration=17ms\"\n2026-11-30T08:41:13Z INFO worker-2 code=OK component=dispatch detail=\"batch=27 shard=5 duration=18ms\"\n2026-11-30T08:42:13Z INFO worker-3 code=OK component=ingest detail=\"batch=28 shard=0 duration=19ms\"\n2026-11-30T08:43:13Z INFO worker-4 code=OK component=dispatch detail=\"batch=29 shard=1 duration=20ms\"\n2026-11-30T08:44:13Z WARN worker-5 code=E-1001 component=scheduler detail=\"slow tick duration=164ms\"\n2026-11-30T08:45:13Z INFO worker-6 code=OK component=ingest detail=\"batch=31 shard=3 duration=22ms\"\n2026-11-30T08:46:13Z INFO worker-7 code=OK component=dispatch detail=\"batch=32 shard=4 duration=23ms\"\n2026-11-30T08:47:13Z INFO worker-8 code=OK component=dispatch detail=\"batch=33 shard=5 duration=24ms\"\n2026-11-30T08:48:13Z INFO worker-1 code=OK component=ingest detail=\"batch=34 shard=0 duration=25ms\"\n2026-11-30T08:49:13Z INFO worker-2 code=OK component=dispatch detail=\"batch=35 shard=1 duration=26ms\"\n2026-11-30T08:50:13Z INFO worker-3 code=OK component=dispatch detail=\"batch=36 shard=2 duration=27ms\"\n2026-11-30T08:51:13Z INFO worker-4 code=OK component=ingest detail=\"batch=20 shard=3 duration=28ms\"\n2026-11-30T08:52:13Z INFO worker-5 code=OK component=dispatch detail=\"batch=21 shard=4 duration=29ms\"\n2026-11-30T08:53:13Z INFO worker-6 code=OK component=dispatch detail=\"batch=22 shard=5 duration=30ms\"\n2026-11-30T08:54:13Z INFO worker-7 code=OK component=ingest detail=\"batch=23 shard=0 duration=31ms\"\n2026-11-30T08:55:13Z WARN worker-8 code=E-1012 component=scheduler detail=\"slow tick duration=175ms\"\n2026-11-30T08:56:13Z INFO worker-1 code=OK component=dispatch detail=\"batch=25 shard=2 duration=33ms\"\n2026-11-30T08:57:13Z ERROR worker-7 code=E-4417 component=queue-retry detail=\"payload checksum mismatch offset=18432 retry=1\"\n2026-11-30T08:58:13Z INFO worker-3 code=OK component=dispatch detail=\"batch=27 shard=4 duration=35ms\"\n2026-11-30T08:59:13Z INFO worker-4 code=OK component=dispatch detail=\"batch=28 shard=5 duration=36ms\"\n2026-11-30T09:00:13Z INFO worker-5 code=OK component=ingest detail=\"batch=29 shard=0 duration=37ms\"\n2026-11-30T09:01:13Z INFO worker-6 code=OK component=dispatch detail=\"batch=30 shard=1 duration=38ms\"\n2026-11-30T09:02:13Z INFO worker-7 code=OK component=dispatch detail=\"batch=31 shard=2 duration=8ms\"\n2026-11-30T09:03:13Z INFO worker-8 code=OK component=ingest detail=\"batch=32 shard=3 duration=9ms\"\n2026-11-30T09:04:13Z INFO worker-1 code=OK component=dispatch detail=\"batch=33 shard=4 duration=10ms\"\n2026-11-30T09:05:13Z INFO worker-2 code=OK component=dispatch detail=\"batch=34 shard=5 duration=11ms\"\n2026-11-30T09:06:13Z WARN worker-3 code=E-1023 component=scheduler detail=\"slow tick duration=186ms\"\n2026-11-30T09:07:13Z INFO worker-4 code=OK component=dispatch detail=\"batch=36 shard=1 duration=13ms\"\n2026-11-30T09:08:13Z INFO worker-5 code=OK component=dispatch detail=\"batch=20 shard=2 duration=14ms\"\n2026-11-30T09:09:13Z INFO worker-6 code=OK component=ingest detail=\"batch=21 shard=3 duration=15ms\"\n2026-11-30T09:10:13Z INFO worker-7 code=OK component=dispatch detail=\"batch=22 shard=4 duration=16ms\"\n2026-11-30T09:11:13Z INFO worker-8 code=OK component=dispatch detail=\"batch=23 shard=5 duration=17ms\"\n2026-11-30T09:12:13Z INFO worker-1 code=OK component=ingest detail=\"batch=24 shard=0 duration=18ms\"\n2026-11-30T09:13:13Z INFO worker-2 code=OK component=dispatch detail=\"batch=25 shard=1 duration=19ms\"\n2026-11-30T09:14:13Z INFO worker-3 code=OK component=dispatch detail=\"batch=26 shard=2 duration=20ms\"\n2026-11-30T09:15:13Z INFO worker-4 code=OK component=ingest detail=\"batch=27 shard=3 duration=21ms\"\n2026-11-30T09:16:13Z INFO worker-5 code=OK component=dispatch detail=\"batch=28 shard=4 duration=22ms\"\n2026-11-30T09:17:13Z WARN worker-6 code=E-1034 component=scheduler detail=\"slow tick duration=127ms\"\n2026-11-30T09:18:13Z INFO worker-7 code=OK component=ingest detail=\"batch=30 shard=0 duration=24ms\"\n2026-11-30T09:19:13Z INFO worker-8 code=OK component=dispatch detail=\"batch=31 shard=1 duration=25ms\"\n2026-11-30T09:20:13Z INFO worker-1 code=OK component=dispatch detail=\"batch=32 shard=2 duration=26ms\"\n2026-11-30T09:21:13Z INFO worker-2 code=OK component=ingest detail=\"batch=33 shard=3 duration=27ms\"\n2026-11-30T09:22:13Z INFO worker-3 code=OK component=dispatch detail=\"batch=34 shard=4 duration=28ms\"\n2026-11-30T09:23:13Z INFO worker-4 code=OK component=dispatch detail=\"batch=35 shard=5 duration=29ms\"\n2026-11-30T09:24:13Z INFO worker-5 code=OK component=ingest detail=\"batch=36 shard=0 duration=30ms\"\n2026-11-30T09:25:13Z INFO worker-6 code=OK component=dispatch detail=\"batch=20 shard=1 duration=31ms\"\n2026-11-30T09:26:13Z INFO worker-7 code=OK component=dispatch detail=\"batch=21 shard=2 duration=32ms\"\n2026-11-30T09:27:13Z INFO worker-8 code=OK component=ingest detail=\"batch=22 shard=3 duration=33ms\"\n2026-11-30T09:28:13Z WARN worker-1 code=E-1002 component=scheduler detail=\"slow tick duration=138ms\"\n2026-11-30T09:29:13Z INFO worker-2 code=OK component=dispatch detail=\"batch=24 shard=5 duration=35ms\"\n2026-11-30T09:30:13Z INFO worker-3 code=OK component=ingest detail=\"batch=25 shard=0 duration=36ms\"\n2026-11-30T09:31:13Z INFO worker-4 code=OK component=dispatch detail=\"batch=26 shard=1 duration=37ms\"\n2026-11-30T09:32:13Z INFO worker-5 code=OK component=dispatch detail=\"batch=27 shard=2 duration=38ms\"\n2026-11-30T09:33:13Z INFO worker-6 code=OK component=ingest detail=\"batch=28 shard=3 duration=8ms\"\n2026-11-30T09:34:13Z INFO worker-7 code=OK component=dispatch detail=\"batch=29 shard=4 duration=9ms\"\n2026-11-30T09:35:13Z INFO worker-8 code=OK component=dispatch detail=\"batch=30 shard=5 duration=10ms\"\n2026-11-30T09:36:13Z INFO worker-1 code=OK component=ingest detail=\"batch=31 shard=0 duration=11ms\"\n2026-11-30T09:37:13Z INFO worker-2 code=OK component=dispatch detail=\"batch=32 shard=1 duration=12ms\"\n2026-11-30T09:38:13Z INFO worker-3 code=OK component=dispatch detail=\"batch=33 shard=2 duration=13ms\"\n2026-11-30T09:39:13Z WARN worker-4 code=E-1013 component=scheduler detail=\"slow tick duration=149ms\"\n2026-11-30T09:40:13Z INFO worker-5 code=OK component=dispatch detail=\"batch=35 shard=4 duration=15ms\"\n2026-11-30T09:41:13Z INFO worker-6 code=OK component=dispatch detail=\"batch=36 shard=5 duration=16ms\"\n2026-11-30T09:42:13Z INFO worker-7 code=OK component=ingest detail=\"batch=20 shard=0 duration=17ms\"\n2026-11-30T09:43:13Z INFO worker-8 code=OK component=dispatch detail=\"batch=21 shard=1 duration=18ms\"\n2026-11-30T09:44:13Z INFO worker-1 code=OK component=dispatch detail=\"batch=22 shard=2 duration=19ms\"\n2026-11-30T09:45:13Z INFO worker-2 code=OK component=ingest detail=\"batch=23 shard=3 duration=20ms\"\n2026-11-30T09:46:13Z INFO worker-3 code=OK component=dispatch detail=\"batch=24 shard=4 duration=21ms\"\n2026-11-30T09:47:13Z INFO worker-4 code=OK component=dispatch detail=\"batch=25 shard=5 duration=22ms\"\n2026-11-30T09:48:13Z INFO worker-5 code=OK component=ingest detail=\"batch=26 shard=0 duration=23ms\"\n2026-11-30T09:49:13Z INFO worker-6 code=OK component=dispatch detail=\"batch=27 shard=1 duration=24ms\"\n2026-11-30T09:50:13Z WARN worker-7 code=E-1024 component=scheduler detail=\"slow tick duration=160ms\"\n2026-11-30T09:51:13Z INFO worker-8 code=OK component=ingest detail=\"batch=29 shard=3 duration=26ms\"\n2026-11-30T09:52:13Z INFO worker-1 code=OK component=dispatch detail=\"batch=30 shard=4 duration=27ms\"\n2026-11-30T09:53:13Z INFO worker-2 code=OK component=dispatch detail=\"batch=31 shard=5 duration=28ms\"\n2026-11-30T09:54:13Z INFO worker-3 code=OK component=ingest detail=\"batch=32 shard=0 duration=29ms\"\n2026-11-30T09:55:13Z INFO worker-4 code=OK component=dispatch detail=\"batch=33 shard=1 duration=30ms\"\n2026-11-30T09:56:13Z INFO worker-5 code=OK component=dispatch detail=\"batch=34 shard=2 duration=31ms\"\n2026-11-30T09:57:13Z INFO worker-6 code=OK component=ingest detail=\"batch=35 shard=3 duration=32ms\"\n2026-11-30T09:58:13Z INFO worker-7 code=OK component=dispatch detail=\"batch=36 shard=4 duration=33ms\"\n2026-11-30T09:59:13Z INFO worker-8 code=OK component=dispatch detail=\"batch=20 shard=5 duration=34ms\"\n2026-11-30T10:00:13Z INFO worker-1 code=OK component=ingest detail=\"batch=21 shard=0 duration=35ms\"\n2026-11-30T10:01:13Z WARN worker-2 code=E-1035 component=scheduler detail=\"slow tick duration=171ms\"\n2026-11-30T10:02:13Z INFO worker-3 code=OK component=dispatch detail=\"batch=23 shard=2 duration=37ms\"\n2026-11-30T10:03:13Z INFO worker-4 code=OK component=ingest detail=\"batch=24 shard=3 duration=38ms\"\n2026-11-30T10:04:13Z INFO worker-5 code=OK component=dispatch detail=\"batch=25 shard=4 duration=8ms\"\n2026-11-30T10:05:13Z INFO worker-6 code=OK component=dispatch detail=\"batch=26 shard=5 duration=9ms\"\n2026-11-30T10:06:13Z INFO worker-7 code=OK component=ingest detail=\"batch=27 shard=0 duration=10ms\"\n2026-11-30T10:07:13Z INFO worker-8 code=OK component=dispatch detail=\"batch=28 shard=1 duration=11ms\"\n2026-11-30T10:08:13Z INFO worker-1 code=OK component=dispatch detail=\"batch=29 shard=2 duration=12ms\"\n2026-11-30T10:09:13Z INFO worker-2 code=OK component=ingest detail=\"batch=30 shard=3 duration=13ms\"\n2026-11-30T10:10:13Z INFO worker-3 code=OK component=dispatch detail=\"batch=31 shard=4 duration=14ms\"\n2026-11-30T10:11:13Z INFO worker-4 code=OK component=dispatch detail=\"batch=32 shard=5 duration=15ms\""
+          }
+        ],
+        "maxTokens": 64
+      },
+      "expect": {
+        "patterns": [
+          "\\S"
+        ]
+      }
+    },
+    {
+      "id": "long-config-retry",
+      "kind": "long-context",
+      "difficulty": "medium",
+      "tags": [
+        "long"
+      ],
+      "grader": "regex",
+      "input": {
+        "system": "你是一个简洁、准确的中文助手。直接回答用户问题，不要重复问题，不要寒暄。需要调用工具时严格按用户要求调用，不要编造工具结果。",
+        "temperature": 0,
+        "messages": [
+          {
+            "role": "user",
+            "content": "下面是一份配置手册。第 12 节里 sync 通道的默认重试次数是多少？只回答数字和单位。\n\n## 1. 总览\n\n- 总览相关配置项 1.1：默认值 = 10，作用域 = 服务端，变更后需重启 是\n- 总览相关配置项 1.2：默认值 = 11，作用域 = 会话级，变更后需重启 否\n- 总览相关配置项 1.3：默认值 = 12，作用域 = 服务端，变更后需重启 否\n- 总览相关配置项 1.4：默认值 = 13，作用域 = 会话级，变更后需重启 是\n- 总览相关配置项 1.5：默认值 = 14，作用域 = 服务端，变更后需重启 否\n- 总览相关配置项 1.6：默认值 = 15，作用域 = 会话级，变更后需重启 否\n- 总览相关配置项 1.7：默认值 = 16，作用域 = 服务端，变更后需重启 是\n\n## 2. 进程与端口\n\n- 进程与端口相关配置项 2.1：默认值 = 20，作用域 = 服务端，变更后需重启 是\n- 进程与端口相关配置项 2.2：默认值 = 21，作用域 = 会话级，变更后需重启 否\n- 进程与端口相关配置项 2.3：默认值 = 22，作用域 = 服务端，变更后需重启 否\n- 进程与端口相关配置项 2.4：默认值 = 23，作用域 = 会话级，变更后需重启 是\n- 进程与端口相关配置项 2.5：默认值 = 24，作用域 = 服务端，变更后需重启 否\n- 进程与端口相关配置项 2.6：默认值 = 25，作用域 = 会话级，变更后需重启 否\n- 进程与端口相关配置项 2.7：默认值 = 26，作用域 = 服务端，变更后需重启 是\n\n## 3. 日志落点\n\n- 日志落点相关配置项 3.1：默认值 = 30，作用域 = 服务端，变更后需重启 是\n- 日志落点相关配置项 3.2：默认值 = 31，作用域 = 会话级，变更后需重启 否\n- 日志落点相关配置项 3.3：默认值 = 32，作用域 = 服务端，变更后需重启 否\n- 日志落点相关配置项 3.4：默认值 = 33，作用域 = 会话级，变更后需重启 是\n- 日志落点相关配置项 3.5：默认值 = 34，作用域 = 服务端，变更后需重启 否\n- 日志落点相关配置项 3.6：默认值 = 35，作用域 = 会话级，变更后需重启 否\n- 日志落点相关配置项 3.7：默认值 = 36，作用域 = 服务端，变更后需重启 是\n\n## 4. 鉴权方式\n\n- 鉴权方式相关配置项 4.1：默认值 = 40，作用域 = 服务端，变更后需重启 是\n- 鉴权方式相关配置项 4.2：默认值 = 41，作用域 = 会话级，变更后需重启 否\n- 鉴权方式相关配置项 4.3：默认值 = 42，作用域 = 服务端，变更后需重启 否\n- 鉴权方式相关配置项 4.4：默认值 = 43，作用域 = 会话级，变更后需重启 是\n- 鉴权方式相关配置项 4.5：默认值 = 44，作用域 = 服务端，变更后需重启 否\n- 鉴权方式相关配置项 4.6：默认值 = 45，作用域 = 会话级，变更后需重启 否\n- 鉴权方式相关配置项 4.7：默认值 = 46，作用域 = 服务端，变更后需重启 是\n\n## 5. 配对与设备令牌\n\n- 配对与设备令牌相关配置项 5.1：默认值 = 50，作用域 = 服务端，变更后需重启 是\n- 配对与设备令牌相关配置项 5.2：默认值 = 51，作用域 = 会话级，变更后需重启 否\n- 配对与设备令牌相关配置项 5.3：默认值 = 52，作用域 = 服务端，变更后需重启 否\n- 配对与设备令牌相关配置项 5.4：默认值 = 53，作用域 = 会话级，变更后需重启 是\n- 配对与设备令牌相关配置项 5.5：默认值 = 54，作用域 = 服务端，变更后需重启 否\n- 配对与设备令牌相关配置项 5.6：默认值 = 55，作用域 = 会话级，变更后需重启 否\n- 配对与设备令牌相关配置项 5.7：默认值 = 56，作用域 = 服务端，变更后需重启 是\n\n## 6. 附件目录\n\n- 附件目录相关配置项 6.1：默认值 = 60，作用域 = 服务端，变更后需重启 是\n- 附件目录相关配置项 6.2：默认值 = 61，作用域 = 会话级，变更后需重启 否\n- 附件目录相关配置项 6.3：默认值 = 62，作用域 = 服务端，变更后需重启 否\n- 附件目录相关配置项 6.4：默认值 = 63，作用域 = 会话级，变更后需重启 是\n- 附件目录相关配置项 6.5：默认值 = 64，作用域 = 服务端，变更后需重启 否\n- 附件目录相关配置项 6.6：默认值 = 65，作用域 = 会话级，变更后需重启 否\n- 附件目录相关配置项 6.7：默认值 = 66，作用域 = 服务端，变更后需重启 是\n\n## 7. 记忆库路径\n\n- 记忆库路径相关配置项 7.1：默认值 = 70，作用域 = 服务端，变更后需重启 是\n- 记忆库路径相关配置项 7.2：默认值 = 71，作用域 = 会话级，变更后需重启 否\n- 记忆库路径相关配置项 7.3：默认值 = 72，作用域 = 服务端，变更后需重启 否\n- 记忆库路径相关配置项 7.4：默认值 = 73，作用域 = 会话级，变更后需重启 是\n- 记忆库路径相关配置项 7.5：默认值 = 74，作用域 = 服务端，变更后需重启 否\n- 记忆库路径相关配置项 7.6：默认值 = 75，作用域 = 会话级，变更后需重启 否\n- 记忆库路径相关配置项 7.7：默认值 = 76，作用域 = 服务端，变更后需重启 是\n\n## 8. 任务队列\n\n- 任务队列相关配置项 8.1：默认值 = 80，作用域 = 服务端，变更后需重启 是\n- 任务队列相关配置项 8.2：默认值 = 81，作用域 = 会话级，变更后需重启 否\n- 任务队列相关配置项 8.3：默认值 = 82，作用域 = 服务端，变更后需重启 否\n- 任务队列相关配置项 8.4：默认值 = 83，作用域 = 会话级，变更后需重启 是\n- 任务队列相关配置项 8.5：默认值 = 84，作用域 = 服务端，变更后需重启 否\n- 任务队列相关配置项 8.6：默认值 = 85，作用域 = 会话级，变更后需重启 否\n- 任务队列相关配置项 8.7：默认值 = 86，作用域 = 服务端，变更后需重启 是\n\n## 9. 重试与退避\n\n- 重试与退避相关配置项 9.1：默认值 = 90，作用域 = 服务端，变更后需重启 是\n- 重试与退避相关配置项 9.2：默认值 = 91，作用域 = 会话级，变更后需重启 否\n- 重试与退避相关配置项 9.3：默认值 = 92，作用域 = 服务端，变更后需重启 否\n- 重试与退避相关配置项 9.4：默认值 = 93，作用域 = 会话级，变更后需重启 是\n- 重试与退避相关配置项 9.5：默认值 = 94，作用域 = 服务端，变更后需重启 否\n- 重试与退避相关配置项 9.6：默认值 = 95，作用域 = 会话级，变更后需重启 否\n- 重试与退避相关配置项 9.7：默认值 = 96，作用域 = 服务端，变更后需重启 是\n\n## 10. 超时阈值\n\n- 超时阈值相关配置项 10.1：默认值 = 3，作用域 = 服务端，变更后需重启 是\n- 超时阈值相关配置项 10.2：默认值 = 4，作用域 = 会话级，变更后需重启 否\n- 超时阈值相关配置项 10.3：默认值 = 5，作用域 = 服务端，变更后需重启 否\n- 超时阈值相关配置项 10.4：默认值 = 6，作用域 = 会话级，变更后需重启 是\n- 超时阈值相关配置项 10.5：默认值 = 7，作用域 = 服务端，变更后需重启 否\n- 超时阈值相关配置项 10.6：默认值 = 8，作用域 = 会话级，变更后需重启 否\n- 超时阈值相关配置项 10.7：默认值 = 9，作用域 = 服务端，变更后需重启 是\n\n## 11. 限流与并发\n\n- 限流与并发相关配置项 11.1：默认值 = 13，作用域 = 服务端，变更后需重启 是\n- 限流与并发相关配置项 11.2：默认值 = 14，作用域 = 会话级，变更后需重启 否\n- 限流与并发相关配置项 11.3：默认值 = 15，作用域 = 服务端，变更后需重启 否\n- 限流与并发相关配置项 11.4：默认值 = 16，作用域 = 会话级，变更后需重启 是\n- 限流与并发相关配置项 11.5：默认值 = 17，作用域 = 服务端，变更后需重启 否\n- 限流与并发相关配置项 11.6：默认值 = 18，作用域 = 会话级，变更后需重启 否\n- 限流与并发相关配置项 11.7：默认值 = 19，作用域 = 服务端，变更后需重启 是\n\n## 12. 通道级默认值\n\n- 通道级默认值相关配置项 12.1：默认值 = 23，作用域 = 服务端，变更后需重启 是\n- 通道级默认值相关配置项 12.2：默认值 = 24，作用域 = 会话级，变更后需重启 否\n- 通道级默认值相关配置项 12.3：默认值 = 25，作用域 = 服务端，变更后需重启 否\n- sync 通道默认重试次数：7 次（指数退避，基数 200ms，封顶 5s）\n- 通道级默认值相关配置项 12.5：默认值 = 27，作用域 = 服务端，变更后需重启 否\n- 通道级默认值相关配置项 12.6：默认值 = 28，作用域 = 会话级，变更后需重启 否\n- 通道级默认值相关配置项 12.7：默认值 = 29，作用域 = 服务端，变更后需重启 是\n\n## 13. 审计与脱敏\n\n- 审计与脱敏相关配置项 13.1：默认值 = 33，作用域 = 服务端，变更后需重启 是\n- 审计与脱敏相关配置项 13.2：默认值 = 34，作用域 = 会话级，变更后需重启 否\n- 审计与脱敏相关配置项 13.3：默认值 = 35，作用域 = 服务端，变更后需重启 否\n- 审计与脱敏相关配置项 13.4：默认值 = 36，作用域 = 会话级，变更后需重启 是\n- 审计与脱敏相关配置项 13.5：默认值 = 37，作用域 = 服务端，变更后需重启 否\n- 审计与脱敏相关配置项 13.6：默认值 = 38，作用域 = 会话级，变更后需重启 否\n- 审计与脱敏相关配置项 13.7：默认值 = 39，作用域 = 服务端，变更后需重启 是\n\n## 14. 回滚开关\n\n- 回滚开关相关配置项 14.1：默认值 = 43，作用域 = 服务端，变更后需重启 是\n- 回滚开关相关配置项 14.2：默认值 = 44，作用域 = 会话级，变更后需重启 否\n- 回滚开关相关配置项 14.3：默认值 = 45，作用域 = 服务端，变更后需重启 否\n- 回滚开关相关配置项 14.4：默认值 = 46，作用域 = 会话级，变更后需重启 是\n- 回滚开关相关配置项 14.5：默认值 = 47，作用域 = 服务端，变更后需重启 否\n- 回滚开关相关配置项 14.6：默认值 = 48，作用域 = 会话级，变更后需重启 否\n- 回滚开关相关配置项 14.7：默认值 = 49，作用域 = 服务端，变更后需重启 是"
+          }
+        ],
+        "maxTokens": 64
+      },
+      "expect": {
+        "patterns": [
+          "\\S"
+        ]
+      }
+    },
+    {
+      "id": "long-port-week",
+      "kind": "long-context",
+      "difficulty": "medium",
+      "tags": [
+        "long"
+      ],
+      "grader": "regex",
+      "input": {
+        "system": "你是一个简洁、准确的中文助手。直接回答用户问题，不要重复问题，不要寒暄。需要调用工具时严格按用户要求调用，不要编造工具结果。",
+        "temperature": 0,
+        "messages": [
+          {
+            "role": "user",
+            "content": "下面是 12 周的会议纪要。端口是在第几周被调整为 39847 的？只回答周数和端口号。\n\n### 第 1 周\n- 事项 1-1：手机端联调 进展 = 7%，负责人 = 阿岚\n- 事项 1-2：记忆检索 进展 = 8%，负责人 = 周野\n- 事项 1-3：日志清理 进展 = 9%，负责人 = 小林\n- 事项 1-4：授权复查 进展 = 10%，负责人 = 阿岚\n- 事项 1-5：对账批处理 进展 = 11%，负责人 = 周野\n- 事项 1-6：手机端联调 进展 = 12%，负责人 = 小林\n- 事项 1-7：记忆检索 进展 = 13%，负责人 = 阿岚\n- 事项 1-8：日志清理 进展 = 14%，负责人 = 周野\n- 事项 1-9：授权复查 进展 = 15%，负责人 = 小林\n- 事项 1-10：对账批处理 进展 = 16%，负责人 = 阿岚\n### 第 2 周\n- 事项 2-1：记忆检索 进展 = 14%，负责人 = 周野\n- 事项 2-2：日志清理 进展 = 15%，负责人 = 小林\n- 事项 2-3：授权复查 进展 = 16%，负责人 = 阿岚\n- 事项 2-4：对账批处理 进展 = 17%，负责人 = 周野\n- 事项 2-5：手机端联调 进展 = 18%，负责人 = 小林\n- 事项 2-6：记忆检索 进展 = 19%，负责人 = 阿岚\n- 事项 2-7：日志清理 进展 = 20%，负责人 = 周野\n- 事项 2-8：授权复查 进展 = 21%，负责人 = 小林\n- 事项 2-9：对账批处理 进展 = 22%，负责人 = 阿岚\n- 事项 2-10：手机端联调 进展 = 23%，负责人 = 周野\n### 第 3 周\n- 事项 3-1：日志清理 进展 = 21%，负责人 = 小林\n- 事项 3-2：授权复查 进展 = 22%，负责人 = 阿岚\n- 事项 3-3：对账批处理 进展 = 23%，负责人 = 周野\n- 事项 3-4：手机端联调 进展 = 24%，负责人 = 小林\n- 事项 3-5：记忆检索 进展 = 25%，负责人 = 阿岚\n- 事项 3-6：日志清理 进展 = 26%，负责人 = 周野\n- 事项 3-7：授权复查 进展 = 27%，负责人 = 小林\n- 事项 3-8：对账批处理 进展 = 28%，负责人 = 阿岚\n- 事项 3-9：手机端联调 进展 = 29%，负责人 = 周野\n- 事项 3-10：记忆检索 进展 = 30%，负责人 = 小林\n### 第 4 周\n- 事项 4-1：授权复查 进展 = 28%，负责人 = 阿岚\n- 事项 4-2：对账批处理 进展 = 29%，负责人 = 周野\n- 事项 4-3：手机端联调 进展 = 30%，负责人 = 小林\n- 事项 4-4：记忆检索 进展 = 31%，负责人 = 阿岚\n- 事项 4-5：日志清理 进展 = 32%，负责人 = 周野\n- 事项 4-6：授权复查 进展 = 33%，负责人 = 小林\n- 事项 4-7：对账批处理 进展 = 34%，负责人 = 阿岚\n- 事项 4-8：手机端联调 进展 = 35%，负责人 = 周野\n- 事项 4-9：记忆检索 进展 = 36%，负责人 = 小林\n- 事项 4-10：日志清理 进展 = 37%，负责人 = 阿岚\n### 第 5 周\n- 事项 5-1：对账批处理 进展 = 35%，负责人 = 周野\n- 事项 5-2：手机端联调 进展 = 36%，负责人 = 小林\n- 事项 5-3：记忆检索 进展 = 37%，负责人 = 阿岚\n- 事项 5-4：日志清理 进展 = 38%，负责人 = 周野\n- 事项 5-5：授权复查 进展 = 39%，负责人 = 小林\n- 事项 5-6：对账批处理 进展 = 40%，负责人 = 阿岚\n- 事项 5-7：手机端联调 进展 = 41%，负责人 = 周野\n- 事项 5-8：记忆检索 进展 = 42%，负责人 = 小林\n- 事项 5-9：日志清理 进展 = 43%，负责人 = 阿岚\n- 事项 5-10：授权复查 进展 = 44%，负责人 = 周野\n### 第 6 周\n- 事项 6-1：手机端联调 进展 = 42%，负责人 = 小林\n- 事项 6-2：记忆检索 进展 = 43%，负责人 = 阿岚\n- 事项 6-3：日志清理 进展 = 44%，负责人 = 周野\n- 事项 6-4：授权复查 进展 = 45%，负责人 = 小林\n- 事项 6-5：对账批处理 进展 = 46%，负责人 = 阿岚\n- 事项 6-6：手机端联调 进展 = 47%，负责人 = 周野\n- 事项 6-7：记忆检索 进展 = 48%，负责人 = 小林\n- 事项 6-8：日志清理 进展 = 49%，负责人 = 阿岚\n- 事项 6-9：授权复查 进展 = 50%，负责人 = 周野\n- 事项 6-10：对账批处理 进展 = 51%，负责人 = 小林\n### 第 7 周\n- 事项 7-1：记忆检索 进展 = 49%，负责人 = 阿岚\n- 事项 7-2：日志清理 进展 = 50%，负责人 = 周野\n- 事项 7-3：授权复查 进展 = 51%，负责人 = 小林\n- 事项 7-4：对账批处理 进展 = 52%，负责人 = 阿岚\n- 事项 7-5：手机端联调 进展 = 53%，负责人 = 周野\n- 事项 7-6：记忆检索 进展 = 54%，负责人 = 小林\n- 事项 7-7：日志清理 进展 = 55%，负责人 = 阿岚\n- 事项 7-8：授权复查 进展 = 56%，负责人 = 周野\n- 事项 7-9：对账批处理 进展 = 57%，负责人 = 小林\n- 事项 7-10：手机端联调 进展 = 58%，负责人 = 阿岚\n### 第 8 周\n- 事项 8-1：日志清理 进展 = 56%，负责人 = 周野\n- 事项 8-2：授权复查 进展 = 57%，负责人 = 小林\n- 事项 8-3：对账批处理 进展 = 58%，负责人 = 阿岚\n- 事项 8-4：手机端联调 进展 = 59%，负责人 = 周野\n- 事项 8-5：记忆检索 进展 = 60%，负责人 = 小林\n- 事项 8-6：日志清理 进展 = 61%，负责人 = 阿岚\n- 事项 8-7：授权复查 进展 = 62%，负责人 = 周野\n- 事项 8-8：对账批处理 进展 = 63%，负责人 = 小林\n- 事项 8-9：手机端联调 进展 = 64%，负责人 = 阿岚\n- 事项 8-10：记忆检索 进展 = 65%，负责人 = 周野\n### 第 9 周\n- 事项 9-1：授权复查 进展 = 63%，负责人 = 小林\n- 事项 9-2：对账批处理 进展 = 64%，负责人 = 阿岚\n- 端口从 8082 调整为 39847，旧端口保留两周后下线。\n- 事项 9-4：记忆检索 进展 = 66%，负责人 = 小林\n- 事项 9-5：日志清理 进展 = 67%，负责人 = 阿岚\n- 事项 9-6：授权复查 进展 = 68%，负责人 = 周野\n- 事项 9-7：对账批处理 进展 = 69%，负责人 = 小林\n- 事项 9-8：手机端联调 进展 = 70%，负责人 = 阿岚\n- 事项 9-9：记忆检索 进展 = 71%，负责人 = 周野\n- 事项 9-10：日志清理 进展 = 72%，负责人 = 小林\n### 第 10 周\n- 事项 10-1：对账批处理 进展 = 70%，负责人 = 阿岚\n- 事项 10-2：手机端联调 进展 = 71%，负责人 = 周野\n- 事项 10-3：记忆检索 进展 = 72%，负责人 = 小林\n- 事项 10-4：日志清理 进展 = 73%，负责人 = 阿岚\n- 事项 10-5：授权复查 进展 = 74%，负责人 = 周野\n- 事项 10-6：对账批处理 进展 = 75%，负责人 = 小林\n- 事项 10-7：手机端联调 进展 = 76%，负责人 = 阿岚\n- 事项 10-8：记忆检索 进展 = 77%，负责人 = 周野\n- 事项 10-9：日志清理 进展 = 78%，负责人 = 小林\n- 事项 10-10：授权复查 进展 = 79%，负责人 = 阿岚\n### 第 11 周\n- 事项 11-1：手机端联调 进展 = 77%，负责人 = 周野\n- 事项 11-2：记忆检索 进展 = 78%，负责人 = 小林\n- 事项 11-3：日志清理 进展 = 79%，负责人 = 阿岚\n- 事项 11-4：授权复查 进展 = 80%，负责人 = 周野\n- 事项 11-5：对账批处理 进展 = 81%，负责人 = 小林\n- 事项 11-6：手机端联调 进展 = 82%，负责人 = 阿岚\n- 事项 11-7：记忆检索 进展 = 83%，负责人 = 周野\n- 事项 11-8：日志清理 进展 = 84%，负责人 = 小林\n- 事项 11-9：授权复查 进展 = 85%，负责人 = 阿岚\n- 事项 11-10：对账批处理 进展 = 86%，负责人 = 周野\n### 第 12 周\n- 事项 12-1：记忆检索 进展 = 84%，负责人 = 小林\n- 事项 12-2：日志清理 进展 = 85%，负责人 = 阿岚\n- 事项 12-3：授权复查 进展 = 86%，负责人 = 周野\n- 事项 12-4：对账批处理 进展 = 87%，负责人 = 小林\n- 事项 12-5：手机端联调 进展 = 88%，负责人 = 阿岚\n- 事项 12-6：记忆检索 进展 = 89%，负责人 = 周野\n- 事项 12-7：日志清理 进展 = 90%，负责人 = 小林\n- 事项 12-8：授权复查 进展 = 91%，负责人 = 阿岚\n- 事项 12-9：对账批处理 进展 = 92%，负责人 = 周野\n- 事项 12-10：手机端联调 进展 = 93%，负责人 = 小林"
+          }
+        ],
+        "maxTokens": 64
+      },
+      "expect": {
+        "patterns": [
+          "\\S"
+        ]
+      }
+    },
+    {
+      "id": "long-table-owner",
+      "kind": "long-context",
+      "difficulty": "medium",
+      "tags": [
+        "long"
+      ],
+      "grader": "regex",
+      "input": {
+        "system": "你是一个简洁、准确的中文助手。直接回答用户问题，不要重复问题，不要寒暄。需要调用工具时严格按用户要求调用，不要编造工具结果。",
+        "temperature": 0,
+        "messages": [
+          {
+            "role": "user",
+            "content": "下面是报销单明细表。单号 R-073 的负责人是谁？只回答姓名。\n\n| 单号 | 负责人 | 项目 | 金额 | 状态 |\n| --- | --- | --- | --- | --- |\n| R-001 | 阿岚 | 手机联调 | 137,153 | 待复核 |\n| R-002 | 周野 | 记忆检索 | 274,206 | 已完成 |\n| R-003 | 陈默 | 中继部署 | 411,259 | 已归档 |\n| R-004 | 顾清 | 日志清理 | 548,312 | 进行中 |\n| R-005 | 小林 | 支付对账 | 685,365 | 待复核 |\n| R-006 | 阿岚 | 手机联调 | 822,418 | 已完成 |\n| R-007 | 周野 | 记忆检索 | 959,471 | 已归档 |\n| R-008 | 陈默 | 中继部署 | 1096,524 | 进行中 |\n| R-009 | 顾清 | 日志清理 | 1233,577 | 待复核 |\n| R-010 | 小林 | 支付对账 | 1370,630 | 已完成 |\n| R-011 | 阿岚 | 手机联调 | 1507,683 | 已归档 |\n| R-012 | 周野 | 记忆检索 | 1644,736 | 进行中 |\n| R-013 | 陈默 | 中继部署 | 1781,789 | 待复核 |\n| R-014 | 顾清 | 日志清理 | 1918,842 | 已完成 |\n| R-015 | 小林 | 支付对账 | 2055,895 | 已归档 |\n| R-016 | 阿岚 | 手机联调 | 2192,948 | 进行中 |\n| R-017 | 周野 | 记忆检索 | 2329,101 | 待复核 |\n| R-018 | 陈默 | 中继部署 | 2466,154 | 已完成 |\n| R-019 | 顾清 | 日志清理 | 2603,207 | 已归档 |\n| R-020 | 小林 | 支付对账 | 2740,260 | 进行中 |\n| R-021 | 阿岚 | 手机联调 | 2877,313 | 待复核 |\n| R-022 | 周野 | 记忆检索 | 3014,366 | 已完成 |\n| R-023 | 陈默 | 中继部署 | 3151,419 | 已归档 |\n| R-024 | 顾清 | 日志清理 | 3288,472 | 进行中 |\n| R-025 | 小林 | 支付对账 | 3425,525 | 待复核 |\n| R-026 | 阿岚 | 手机联调 | 3562,578 | 已完成 |\n| R-027 | 周野 | 记忆检索 | 3699,631 | 已归档 |\n| R-028 | 陈默 | 中继部署 | 3836,684 | 进行中 |\n| R-029 | 顾清 | 日志清理 | 3973,737 | 待复核 |\n| R-030 | 小林 | 支付对账 | 4110,790 | 已完成 |\n| R-031 | 阿岚 | 手机联调 | 4247,843 | 已归档 |\n| R-032 | 周野 | 记忆检索 | 4384,896 | 进行中 |\n| R-033 | 陈默 | 中继部署 | 4521,949 | 待复核 |\n| R-034 | 顾清 | 日志清理 | 4658,102 | 已完成 |\n| R-035 | 小林 | 支付对账 | 4795,155 | 已归档 |\n| R-036 | 阿岚 | 手机联调 | 4932,208 | 进行中 |\n| R-037 | 周野 | 记忆检索 | 5069,261 | 待复核 |\n| R-038 | 陈默 | 中继部署 | 5206,314 | 已完成 |\n| R-039 | 顾清 | 日志清理 | 5343,367 | 已归档 |\n| R-040 | 小林 | 支付对账 | 5480,420 | 进行中 |\n| R-041 | 阿岚 | 手机联调 | 5617,473 | 待复核 |\n| R-042 | 周野 | 记忆检索 | 5754,526 | 已完成 |\n| R-043 | 陈默 | 中继部署 | 5891,579 | 已归档 |\n| R-044 | 顾清 | 日志清理 | 6028,632 | 进行中 |\n| R-045 | 小林 | 支付对账 | 6165,685 | 待复核 |\n| R-046 | 阿岚 | 手机联调 | 6302,738 | 已完成 |\n| R-047 | 周野 | 记忆检索 | 6439,791 | 已归档 |\n| R-048 | 陈默 | 中继部署 | 6576,844 | 进行中 |\n| R-049 | 顾清 | 日志清理 | 6713,897 | 待复核 |\n| R-050 | 小林 | 支付对账 | 6850,950 | 已完成 |\n| R-051 | 阿岚 | 手机联调 | 6987,103 | 已归档 |\n| R-052 | 周野 | 记忆检索 | 7124,156 | 进行中 |\n| R-053 | 陈默 | 中继部署 | 7261,209 | 待复核 |\n| R-054 | 顾清 | 日志清理 | 7398,262 | 已完成 |\n| R-055 | 小林 | 支付对账 | 7535,315 | 已归档 |\n| R-056 | 阿岚 | 手机联调 | 7672,368 | 进行中 |\n| R-057 | 周野 | 记忆检索 | 7809,421 | 待复核 |\n| R-058 | 陈默 | 中继部署 | 7946,474 | 已完成 |\n| R-059 | 顾清 | 日志清理 | 8083,527 | 已归档 |\n| R-060 | 小林 | 支付对账 | 8220,580 | 进行中 |\n| R-061 | 阿岚 | 手机联调 | 8357,633 | 待复核 |\n| R-062 | 周野 | 记忆检索 | 8494,686 | 已完成 |\n| R-063 | 陈默 | 中继部署 | 8631,739 | 已归档 |\n| R-064 | 顾清 | 日志清理 | 8768,792 | 进行中 |\n| R-065 | 小林 | 支付对账 | 8905,845 | 待复核 |\n| R-066 | 阿岚 | 手机联调 | 9042,898 | 已完成 |\n| R-067 | 周野 | 记忆检索 | 9179,951 | 已归档 |\n| R-068 | 陈默 | 中继部署 | 9316,104 | 进行中 |\n| R-069 | 顾清 | 日志清理 | 9453,157 | 待复核 |\n| R-070 | 小林 | 支付对账 | 9590,210 | 已完成 |\n| R-071 | 阿岚 | 手机联调 | 9727,263 | 已归档 |\n| R-072 | 周野 | 记忆检索 | 9864,316 | 进行中 |\n| R-073 | 陈默 | 支付对账 | 128,400 | 已完成 |\n| R-074 | 顾清 | 日志清理 | 10138,422 | 已完成 |\n| R-075 | 小林 | 支付对账 | 10275,475 | 已归档 |\n| R-076 | 阿岚 | 手机联调 | 10412,528 | 进行中 |\n| R-077 | 周野 | 记忆检索 | 10549,581 | 待复核 |\n| R-078 | 陈默 | 中继部署 | 10686,634 | 已完成 |\n| R-079 | 顾清 | 日志清理 | 10823,687 | 已归档 |\n| R-080 | 小林 | 支付对账 | 10960,740 | 进行中 |\n| R-081 | 阿岚 | 手机联调 | 11097,793 | 待复核 |\n| R-082 | 周野 | 记忆检索 | 11234,846 | 已完成 |\n| R-083 | 陈默 | 中继部署 | 11371,899 | 已归档 |\n| R-084 | 顾清 | 日志清理 | 11508,952 | 进行中 |\n| R-085 | 小林 | 支付对账 | 11645,105 | 待复核 |\n| R-086 | 阿岚 | 手机联调 | 11782,158 | 已完成 |\n| R-087 | 周野 | 记忆检索 | 11919,211 | 已归档 |\n| R-088 | 陈默 | 中继部署 | 12056,264 | 进行中 |\n| R-089 | 顾清 | 日志清理 | 12193,317 | 待复核 |\n| R-090 | 小林 | 支付对账 | 12330,370 | 已完成 |\n| R-091 | 阿岚 | 手机联调 | 12467,423 | 已归档 |\n| R-092 | 周野 | 记忆检索 | 12604,476 | 进行中 |\n| R-093 | 陈默 | 中继部署 | 12741,529 | 待复核 |\n| R-094 | 顾清 | 日志清理 | 12878,582 | 已完成 |\n| R-095 | 小林 | 支付对账 | 13015,635 | 已归档 |\n| R-096 | 阿岚 | 手机联调 | 13152,688 | 进行中 |\n| R-097 | 周野 | 记忆检索 | 13289,741 | 待复核 |\n| R-098 | 陈默 | 中继部署 | 13426,794 | 已完成 |\n| R-099 | 顾清 | 日志清理 | 13563,847 | 已归档 |\n| R-100 | 小林 | 支付对账 | 13700,900 | 进行中 |\n| R-101 | 阿岚 | 手机联调 | 13837,953 | 待复核 |\n| R-102 | 周野 | 记忆检索 | 13974,106 | 已完成 |\n| R-103 | 陈默 | 中继部署 | 14111,159 | 已归档 |\n| R-104 | 顾清 | 日志清理 | 14248,212 | 进行中 |\n| R-105 | 小林 | 支付对账 | 14385,265 | 待复核 |\n| R-106 | 阿岚 | 手机联调 | 14522,318 | 已完成 |\n| R-107 | 周野 | 记忆检索 | 14659,371 | 已归档 |\n| R-108 | 陈默 | 中继部署 | 14796,424 | 进行中 |\n| R-109 | 顾清 | 日志清理 | 14933,477 | 待复核 |\n| R-110 | 小林 | 支付对账 | 15070,530 | 已完成 |\n| R-111 | 阿岚 | 手机联调 | 15207,583 | 已归档 |\n| R-112 | 周野 | 记忆检索 | 15344,636 | 进行中 |\n| R-113 | 陈默 | 中继部署 | 15481,689 | 待复核 |\n| R-114 | 顾清 | 日志清理 | 15618,742 | 已完成 |\n| R-115 | 小林 | 支付对账 | 15755,795 | 已归档 |\n| R-116 | 阿岚 | 手机联调 | 15892,848 | 进行中 |\n| R-117 | 周野 | 记忆检索 | 16029,901 | 待复核 |\n| R-118 | 陈默 | 中继部署 | 16166,954 | 已完成 |\n| R-119 | 顾清 | 日志清理 | 16303,107 | 已归档 |\n| R-120 | 小林 | 支付对账 | 16440,160 | 进行中 |"
+          }
+        ],
+        "maxTokens": 64
+      },
+      "expect": {
+        "patterns": [
+          "\\S"
+        ]
+      }
+    },
+    {
+      "id": "long-mixed-cache",
+      "kind": "long-context",
+      "difficulty": "medium",
+      "tags": [
+        "long"
+      ],
+      "grader": "regex",
+      "input": {
+        "system": "你是一个简洁、准确的中文助手。直接回答用户问题，不要重复问题，不要寒暄。需要调用工具时严格按用户要求调用，不要编造工具结果。",
+        "temperature": 0,
+        "messages": [
+          {
+            "role": "user",
+            "content": "下面是一份混杂的技术片段。缓存键的默认保留时长是多少？只回答时长。\n\n片段 0：夜里十一点，机房的灯只亮着一排，巡检脚本沿着日志目录慢慢走过，把每一行异常都折进当天的报告里。\n\n片段 1：```ts\nfunction step1(value: number): number {\n  return value * 4 + 1;\n}\n```\n\n片段 2：2026-11-12T02:12:00Z INFO task=2 duration=36ms status=ok\n\n片段 3：夜里十一点，机房的灯只亮着一排，巡检脚本沿着日志目录慢慢走过，把每一行异常都折进当天的报告里。\n\n片段 4：```ts\nfunction step4(value: number): number {\n  return value * 7 + 4;\n}\n```\n\n片段 5：2026-11-15T05:12:00Z INFO task=5 duration=45ms status=retry\n\n片段 6：夜里十一点，机房的灯只亮着一排，巡检脚本沿着日志目录慢慢走过，把每一行异常都折进当天的报告里。\n\n片段 7：```ts\nfunction step7(value: number): number {\n  return value * 10 + 0;\n}\n```\n\n片段 8：2026-11-18T08:12:00Z INFO task=8 duration=54ms status=ok\n\n片段 9：夜里十一点，机房的灯只亮着一排，巡检脚本沿着日志目录慢慢走过，把每一行异常都折进当天的报告里。\n\n片段 10：```ts\nfunction step10(value: number): number {\n  return value * 13 + 3;\n}\n```\n\n片段 11：2026-11-21T02:12:00Z INFO task=11 duration=63ms status=ok\n\n片段 12：夜里十一点，机房的灯只亮着一排，巡检脚本沿着日志目录慢慢走过，把每一行异常都折进当天的报告里。\n\n片段 13：```ts\nfunction step13(value: number): number {\n  return value * 16 + 6;\n}\n```\n\n片段 14：2026-11-24T05:12:00Z INFO task=14 duration=72ms status=ok\n\n片段 15：夜里十一点，机房的灯只亮着一排，巡检脚本沿着日志目录慢慢走过，把每一行异常都折进当天的报告里。\n\n片段 16：```ts\nfunction step16(value: number): number {\n  return value * 19 + 2;\n}\n```\n\n片段 17：2026-11-27T08:12:00Z INFO task=17 duration=81ms status=ok\n\n片段 18：夜里十一点，机房的灯只亮着一排，巡检脚本沿着日志目录慢慢走过，把每一行异常都折进当天的报告里。\n\n片段 19：```ts\nfunction step19(value: number): number {\n  return value * 22 + 5;\n}\n```\n\n片段 20：2026-11-12T02:12:00Z INFO task=20 duration=90ms status=retry\n\n片段 21：夜里十一点，机房的灯只亮着一排，巡检脚本沿着日志目录慢慢走过，把每一行异常都折进当天的报告里。\n\n片段 22：```ts\nfunction step22(value: number): number {\n  return value * 25 + 1;\n}\n```\n\n片段 23：2026-11-15T05:12:00Z INFO task=23 duration=99ms status=ok\n\n片段 24：夜里十一点，机房的灯只亮着一排，巡检脚本沿着日志目录慢慢走过，把每一行异常都折进当天的报告里。\n\n片段 25：```ts\nfunction step25(value: number): number {\n  return value * 28 + 4;\n}\n```\n\n片段 26：2026-11-18T08:12:00Z INFO task=26 duration=108ms status=ok\n\n片段 27：夜里十一点，机房的灯只亮着一排，巡检脚本沿着日志目录慢慢走过，把每一行异常都折进当天的报告里。\n\n片段 28：```ts\nfunction step28(value: number): number {\n  return value * 31 + 0;\n}\n```\n\n片段 29：2026-11-21T02:12:00Z INFO task=29 duration=117ms status=ok\n\n片段 30：夜里十一点，机房的灯只亮着一排，巡检脚本沿着日志目录慢慢走过，把每一行异常都折进当天的报告里。\n\n运维备注：缓存键（cache key）的默认保留时长已改为 45 分钟，超出后自动失效；如需长期保留请在键名里显式带版本号。\n\n片段 32：2026-11-24T05:12:00Z INFO task=32 duration=126ms status=ok\n\n片段 33：夜里十一点，机房的灯只亮着一排，巡检脚本沿着日志目录慢慢走过，把每一行异常都折进当天的报告里。\n\n片段 34：```ts\nfunction step34(value: number): number {\n  return value * 37 + 6;\n}\n```\n\n片段 35：2026-11-27T08:12:00Z INFO task=35 duration=135ms status=retry\n\n片段 36：夜里十一点，机房的灯只亮着一排，巡检脚本沿着日志目录慢慢走过，把每一行异常都折进当天的报告里。\n\n片段 37：```ts\nfunction step37(value: number): number {\n  return value * 40 + 2;\n}\n```\n\n片段 38：2026-11-12T02:12:00Z INFO task=38 duration=144ms status=ok\n\n片段 39：夜里十一点，机房的灯只亮着一排，巡检脚本沿着日志目录慢慢走过，把每一行异常都折进当天的报告里。\n\n片段 40：```ts\nfunction step40(value: number): number {\n  return value * 43 + 5;\n}\n```\n\n片段 41：2026-11-15T05:12:00Z INFO task=41 duration=153ms status=ok\n\n片段 42：夜里十一点，机房的灯只亮着一排，巡检脚本沿着日志目录慢慢走过，把每一行异常都折进当天的报告里。\n\n片段 43：```ts\nfunction step43(value: number): number {\n  return value * 46 + 1;\n}\n```\n\n片段 44：2026-11-18T08:12:00Z INFO task=44 duration=162ms status=ok\n\n片段 45：夜里十一点，机房的灯只亮着一排，巡检脚本沿着日志目录慢慢走过，把每一行异常都折进当天的报告里。\n\n片段 46：```ts\nfunction step46(value: number): number {\n  return value * 49 + 4;\n}\n```\n\n片段 47：2026-11-21T02:12:00Z INFO task=47 duration=171ms status=ok\n\n片段 48：夜里十一点，机房的灯只亮着一排，巡检脚本沿着日志目录慢慢走过，把每一行异常都折进当天的报告里。\n\n片段 49：```ts\nfunction step49(value: number): number {\n  return value * 52 + 0;\n}\n```\n\n片段 50：2026-11-24T05:12:00Z INFO task=50 duration=180ms status=retry\n\n片段 51：夜里十一点，机房的灯只亮着一排，巡检脚本沿着日志目录慢慢走过，把每一行异常都折进当天的报告里。\n\n片段 52：```ts\nfunction step52(value: number): number {\n  return value * 55 + 3;\n}\n```\n\n片段 53：2026-11-27T08:12:00Z INFO task=53 duration=189ms status=ok\n\n片段 54：夜里十一点，机房的灯只亮着一排，巡检脚本沿着日志目录慢慢走过，把每一行异常都折进当天的报告里。\n\n片段 55：```ts\nfunction step55(value: number): number {\n  return value * 58 + 6;\n}\n```\n\n片段 56：2026-11-12T02:12:00Z INFO task=56 duration=198ms status=ok\n\n片段 57：夜里十一点，机房的灯只亮着一排，巡检脚本沿着日志目录慢慢走过，把每一行异常都折进当天的报告里。\n\n片段 58：```ts\nfunction step58(value: number): number {\n  return value * 61 + 2;\n}\n```\n\n片段 59：2026-11-15T05:12:00Z INFO task=59 duration=207ms status=ok"
+          }
+        ],
+        "maxTokens": 64
+      },
+      "expect": {
+        "patterns": [
+          "\\S"
+        ]
+      }
+    },
+    {
+      "id": "tool-weather",
+      "kind": "tool-call",
+      "difficulty": "medium",
+      "tags": [
+        "tool"
+      ],
+      "grader": "regex",
+      "input": {
+        "system": "你是一个简洁、准确的中文助手。直接回答用户问题，不要重复问题，不要寒暄。需要调用工具时严格按用户要求调用，不要编造工具结果。",
+        "temperature": 0,
+        "messages": [
+          {
+            "role": "user",
+            "content": "帮我查一下杭州现在的天气。"
+          }
+        ],
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "查询指定城市的实时天气",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string",
+                  "description": "城市名，例如 杭州"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            }
+          }
+        ],
+        "toolChoice": {
+          "name": "get_weather"
+        },
+        "maxTokens": 96
+      },
+      "expect": {
+        "patterns": [
+          "\\S"
+        ]
+      }
+    },
+    {
+      "id": "tool-calc",
+      "kind": "tool-call",
+      "difficulty": "medium",
+      "tags": [
+        "tool"
+      ],
+      "grader": "regex",
+      "input": {
+        "system": "你是一个简洁、准确的中文助手。直接回答用户问题，不要重复问题，不要寒暄。需要调用工具时严格按用户要求调用，不要编造工具结果。",
+        "temperature": 0,
+        "messages": [
+          {
+            "role": "user",
+            "content": "计算 37*(19-5)+12，请调用计算器工具。"
+          }
+        ],
+        "tools": [
+          {
+            "name": "calc",
+            "description": "计算一个算术表达式并返回结果",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "expression": {
+                  "type": "string",
+                  "description": "算术表达式"
+                }
+              },
+              "required": [
+                "expression"
+              ]
+            }
+          }
+        ],
+        "toolChoice": {
+          "name": "calc"
+        },
+        "maxTokens": 96
+      },
+      "expect": {
+        "patterns": [
+          "\\S"
+        ]
+      }
+    },
+    {
+      "id": "tool-note",
+      "kind": "tool-call",
+      "difficulty": "medium",
+      "tags": [
+        "tool"
+      ],
+      "grader": "regex",
+      "input": {
+        "system": "你是一个简洁、准确的中文助手。直接回答用户问题，不要重复问题，不要寒暄。需要调用工具时严格按用户要求调用，不要编造工具结果。",
+        "temperature": 0,
+        "messages": [
+          {
+            "role": "user",
+            "content": "把「周会结论：缓存命中率提升到 62%」存成一条标题为「周会」的笔记。"
+          }
+        ],
+        "tools": [
+          {
+            "name": "save_note",
+            "description": "保存一条笔记",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "description": "笔记标题"
+                },
+                "content": {
+                  "type": "string",
+                  "description": "笔记正文"
+                }
+              },
+              "required": [
+                "title",
+                "content"
+              ]
+            }
+          }
+        ],
+        "toolChoice": {
+          "name": "save_note"
+        },
+        "maxTokens": 128
+      },
+      "expect": {
+        "patterns": [
+          "\\S"
+        ]
+      }
+    },
+    {
+      "id": "tool-search",
+      "kind": "tool-call",
+      "difficulty": "medium",
+      "tags": [
+        "tool"
+      ],
+      "grader": "regex",
+      "input": {
+        "system": "你是一个简洁、准确的中文助手。直接回答用户问题，不要重复问题，不要寒暄。需要调用工具时严格按用户要求调用，不要编造工具结果。",
+        "temperature": 0,
+        "messages": [
+          {
+            "role": "user",
+            "content": "在文档库里搜索「SSE 断线重连策略」，最多返回 5 条。"
+          }
+        ],
+        "tools": [
+          {
+            "name": "search_docs",
+            "description": "搜索内部文档库",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "query": {
+                  "type": "string",
+                  "description": "搜索词"
+                },
+                "limit": {
+                  "type": "integer",
+                  "description": "返回条数，最大 20"
+                }
+              },
+              "required": [
+                "query"
+              ]
+            }
+          }
+        ],
+        "toolChoice": {
+          "name": "search_docs"
+        },
+        "maxTokens": 96
+      },
+      "expect": {
+        "patterns": [
+          "\\S"
+        ]
+      }
+    },
+    {
+      "id": "tool-reminder",
+      "kind": "tool-call",
+      "difficulty": "medium",
+      "tags": [
+        "tool"
+      ],
+      "grader": "regex",
+      "input": {
+        "system": "你是一个简洁、准确的中文助手。直接回答用户问题，不要重复问题，不要寒暄。需要调用工具时严格按用户要求调用，不要编造工具结果。",
+        "temperature": 0,
+        "messages": [
+          {
+            "role": "user",
+            "content": "创建一条明天 09:30 提醒我提交周报的提醒。"
+          }
+        ],
+        "tools": [
+          {
+            "name": "create_reminder",
+            "description": "创建一个定时提醒",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "time": {
+                  "type": "string",
+                  "description": "提醒时间，例如 明天 09:30"
+                },
+                "text": {
+                  "type": "string",
+                  "description": "提醒内容"
+                }
+              },
+              "required": [
+                "time",
+                "text"
+              ]
+            }
+          }
+        ],
+        "toolChoice": {
+          "name": "create_reminder"
+        },
+        "maxTokens": 96
+      },
+      "expect": {
+        "patterns": [
+          "\\S"
+        ]
+      }
+    },
+    {
+      "id": "multi-name",
+      "kind": "multi-turn",
+      "difficulty": "medium",
+      "tags": [
+        "multi-turn"
+      ],
+      "grader": "regex",
+      "input": {
+        "system": "你是一个简洁、准确的中文助手。直接回答用户问题，不要重复问题，不要寒暄。需要调用工具时严格按用户要求调用，不要编造工具结果。",
+        "temperature": 0,
+        "messages": [
+          {
+            "role": "user",
+            "content": "我叫小林，正在做一个支付对账系统，主要用 TypeScript。"
+          },
+          {
+            "role": "assistant",
+            "content": "记住了：你叫小林，在做支付对账系统，主要用 TypeScript。"
+          },
+          {
+            "role": "user",
+            "content": "我刚才说的项目用什么语言？"
+          }
+        ],
+        "maxTokens": 96
+      },
+      "expect": {
+        "patterns": [
+          "\\S"
+        ]
+      }
+    },
+    {
+      "id": "multi-edit",
+      "kind": "multi-turn",
+      "difficulty": "medium",
+      "tags": [
+        "multi-turn"
+      ],
+      "grader": "regex",
+      "input": {
+        "system": "你是一个简洁、准确的中文助手。直接回答用户问题，不要重复问题，不要寒暄。需要调用工具时严格按用户要求调用，不要编造工具结果。",
+        "temperature": 0,
+        "messages": [
+          {
+            "role": "user",
+            "content": "把这段文字改得更利落：系统在每天凌晨三点自动清理临时文件，清理完成后会写一条审计日志，如果清理失败则会重试两次并通知值班人员。"
+          },
+          {
+            "role": "assistant",
+            "content": "系统每天凌晨三点清理临时文件，成功后写审计日志，失败则重试两次并通知值班人员。"
+          },
+          {
+            "role": "user",
+            "content": "再压缩成一句话，不超过 20 个字。"
+          }
+        ],
+        "maxTokens": 96
+      },
+      "expect": {
+        "patterns": [
+          "\\S"
+        ]
+      }
+    },
+    {
+      "id": "multi-debug",
+      "kind": "multi-turn",
+      "difficulty": "medium",
+      "tags": [
+        "multi-turn"
+      ],
+      "grader": "regex",
+      "input": {
+        "system": "你是一个简洁、准确的中文助手。直接回答用户问题，不要重复问题，不要寒暄。需要调用工具时严格按用户要求调用，不要编造工具结果。",
+        "temperature": 0,
+        "messages": [
+          {
+            "role": "user",
+            "content": "我的 SSE 客户端偶尔收不到最后一帧，怎么办？"
+          },
+          {
+            "role": "assistant",
+            "content": "先检查服务端是否在结束前 flush，并让客户端按 [DONE] 或连接关闭收尾；同时确认中间代理没有缓冲响应。"
+          },
+          {
+            "role": "user",
+            "content": "如果服务端已经 flush 了，客户端还该检查什么？"
+          }
+        ],
+        "maxTokens": 128
+      },
+      "expect": {
+        "patterns": [
+          "\\S"
+        ]
+      }
+    },
+    {
+      "id": "multi-budget",
+      "kind": "multi-turn",
+      "difficulty": "medium",
+      "tags": [
+        "multi-turn"
+      ],
+      "grader": "regex",
+      "input": {
+        "system": "你是一个简洁、准确的中文助手。直接回答用户问题，不要重复问题，不要寒暄。需要调用工具时严格按用户要求调用，不要编造工具结果。",
+        "temperature": 0,
+        "messages": [
+          {
+            "role": "user",
+            "content": "我想去成都玩三天，预算 3000 元，帮我定个方向。"
+          },
+          {
+            "role": "assistant",
+            "content": "建议市区文化线：宽窄巷子、武侯祠、锦里，住地铁沿线，三天预算可控在 3000 元内。"
+          },
+          {
+            "role": "user",
+            "content": "如果预算降到 2000 元，方案要怎么调整？"
+          }
+        ],
+        "maxTokens": 160
+      },
+      "expect": {
+        "patterns": [
+          "\\S"
+        ]
+      }
+    }
+  ]
+}

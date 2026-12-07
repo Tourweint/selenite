@@ -26,10 +26,12 @@ import {
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { rmSync } from "node:fs";
-import { readTranscript } from "../src/agent/session.ts";
-import type { ResolvedChat } from "../src/agent/shared.ts";
+import { join } from "node:path";
+import { probeTempDir } from "../probe-temp.ts";
+import { readTranscript } from "@lifediary/agent/agent/session.ts";
+import type { ResolvedChat } from "@lifediary/agent/agent/shared.ts";
 
-const DB = ".data/probe-transcript-steps.sqlite";
+const DB = join(probeTempDir("transcript-steps"), "probe-transcript-steps.sqlite");
 const CTX = BACKGROUND_CONTEXT;
 
 rmSync(DB, { force: true });

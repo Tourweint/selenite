@@ -1,0 +1,366 @@
+{
+  "datasetVersion": 1,
+  "suite": "memory-catalog-ab",
+  "cases": [
+    {
+      "id": "case-01",
+      "input": {
+        "query": "lifediary 闲聊 写日记 开关 人格提示词 范围 方向",
+        "scopes": [
+          "global",
+          "project:d1159a91-8a74-4d09-ada1-69113c2423ae"
+        ],
+        "question": "我们这个 App 要不要在界面上放个让用户自己选是在闲聊还是写日记的开关？之前定过方向吧？还有写人格提示词的时候，范围该按什么来？"
+      },
+      "expect": {
+        "recordId": "3276e290-67e2-40cc-96e2-7bb2e9d4307c",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "difficulty": "medium",
+      "kind": "preference"
+    },
+    {
+      "id": "case-02",
+      "input": {
+        "query": "lifediary 安卓按钮 胶囊 圆角 设置页 方框 统一",
+        "scopes": [
+          "global",
+          "project:d1159a91-8a74-4d09-ada1-69113c2423ae"
+        ],
+        "question": "安卓按钮默认那种两头圆的胶囊样子我不想要，想让圆角更连贯，跟设置页那些方框统一，当时是怎么弄的？"
+      },
+      "expect": {
+        "recordId": "9b9ce227-d9bc-4154-9e1c-44eae5b39882",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "difficulty": "easy",
+      "kind": "fact"
+    },
+    {
+      "id": "case-03",
+      "input": {
+        "query": "侧滑菜单 收起 新会话 当前会话 回弹 特殊参数 范围",
+        "scopes": [
+          "global",
+          "project:d1159a91-8a74-4d09-ada1-69113c2423ae"
+        ],
+        "question": "侧滑菜单收起来时，只有点「新会话」和当前那条会话才用一种特别干脆的回弹，其他关闭方式还是老样子——这个特殊参数为什么、范围卡在哪？"
+      },
+      "expect": {
+        "recordId": "52278cae-9dd0-4355-919b-39554840e6bc",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "difficulty": "hard",
+      "kind": "fact"
+    },
+    {
+      "id": "case-04",
+      "input": {
+        "query": "登录横幅 背景透明 内容不缩 密码可见性图标 月亮图形",
+        "scopes": [
+          "global",
+          "project:d1159a91-8a74-4d09-ada1-69113c2423ae"
+        ],
+        "question": "登录那一屏顶上那条横幅，我想让背景透出来、里面的东西别往下缩，右边看密码的小眼睛照什么画的？月亮图形有什么讲究？"
+      },
+      "expect": {
+        "recordId": "38f56bb3-757a-4993-94e1-16aa0ebd8382",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "difficulty": "easy",
+      "kind": "fact"
+    },
+    {
+      "id": "case-05",
+      "input": {
+        "query": "lifediary 手机锁 四位数 存储 明文 逆推 连续输错 触发",
+        "scopes": [
+          "global",
+          "project:d1159a91-8a74-4d09-ada1-69113c2423ae"
+        ],
+        "question": "手机锁用的那串四位数，服务器上存的是明文吗，能不能被逆推出来？连续输错很多次会触发什么？"
+      },
+      "expect": {
+        "recordId": "dfbc56a6-ebe3-4fe6-a7dd-3d9ed751c2fb",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "difficulty": "hard",
+      "kind": "episode"
+    },
+    {
+      "id": "case-06",
+      "input": {
+        "query": "用户偏好 交代结果 平常话 位置 上手 决策 两个选项",
+        "scopes": [
+          "global",
+          "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71"
+        ],
+        "question": "以后跟我交代结果，别拿一堆术语和表格砸过来，用平常话讲清楚它在哪、我怎么上手；需要我做决定的地方直接给两个选项——这是我之前提过的吧？"
+      },
+      "expect": {
+        "recordId": "4c02b635-f264-44d4-b630-78295fe32a02",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "difficulty": "medium",
+      "kind": "preference"
+    },
+    {
+      "id": "case-07",
+      "input": {
+        "query": "自动动作 可发现性 用户知情 设计原则",
+        "scopes": [
+          "global",
+          "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71"
+        ],
+        "question": "我不喜欢软件在后台悄悄替我干活。以后设计自动动作，先想想我能不能发现、心里有没有数，对吧？"
+      },
+      "expect": {
+        "recordId": "a8765101-68ea-407c-8b97-94f67ec92b23",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "difficulty": "easy",
+      "kind": "preference"
+    },
+    {
+      "id": "case-08",
+      "input": {
+        "query": "工作区 多盘 项目 路径变更 摘除 重新挂载 助手 可访问目录 最高权限 范围",
+        "scopes": [
+          "global",
+          "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71"
+        ],
+        "question": "一个工作区挂了好几个不同盘的项目，路径还能随时改、或者先摘掉再挂回来，这种情况下助手到底能碰哪些目录？开了最高权限是不是就哪儿都能碰？"
+      },
+      "expect": {
+        "recordId": "ab1ac425-8a9f-4551-9d7d-b21b01a33894",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "difficulty": "hard",
+      "kind": "fact"
+    },
+    {
+      "id": "case-09",
+      "input": {
+        "query": "lifediary-harness 公网访问 内网穿透 手机流量 无线关闭",
+        "scopes": [
+          "global",
+          "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71"
+        ],
+        "question": "手机开着流量、无线关掉，直接开浏览器访问我们那个公网地址，是能通的吧？还是必须内网穿透或者跟电脑连同一个网？"
+      },
+      "expect": {
+        "recordId": "3831b6bd-9af6-4816-b75e-e71ae1e42e0f",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "case-10",
+      "input": {
+        "query": "技能文件 附加信息 读取 模型可见内容 名称 概述",
+        "scopes": [
+          "global",
+          "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71"
+        ],
+        "question": "技能文件里除了开头那段的说明，其他附加信息到底读不读？模型平时看到的是整篇内容，还是只有名字加一句概述？"
+      },
+      "expect": {
+        "recordId": "1f9e4494-ea58-48fd-a677-df6911be6d07",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "case-11",
+      "input": {
+        "query": "页面设计 解释性文字 卡片一行 颜色条 渐变 简洁",
+        "scopes": [
+          "global",
+          "project:660d77f3-6a46-4af7-825a-95dc375dacae"
+        ],
+        "question": "这个小程序的页面，我说过别放太多解释性的字吧？卡片能一行就一行，颜色条、渐变也别加，答辩时看着要干净。"
+      },
+      "expect": {
+        "recordId": "2bcb04f5-c856-48ec-8d3e-481041ee169d",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "difficulty": "easy",
+      "kind": "preference"
+    },
+    {
+      "id": "case-12",
+      "input": {
+        "query": "设计意见 必改 建议 可选 处理方式",
+        "scopes": [
+          "global",
+          "project:660d77f3-6a46-4af7-825a-95dc375dacae"
+        ],
+        "question": "我提设计意见时爱按必改、建议、可选三档列清单，你收到这种清单一般怎么处理，会一条条回吗？"
+      },
+      "expect": {
+        "recordId": "b49597bc-f542-4903-a716-f5f72bae32c8",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "difficulty": "medium",
+      "kind": "preference"
+    },
+    {
+      "id": "case-13",
+      "input": {
+        "query": "student-milk-order 学生为空 分组 异常处理",
+        "scopes": [
+          "global",
+          "project:660d77f3-6a46-4af7-825a-95dc375dacae"
+        ],
+        "question": "按学生汇总数据的时候，有些单子根本没写学生是谁，这种数据怎么会合法存在？代码里分组会不会直接崩？"
+      },
+      "expect": {
+        "recordId": "dc0a75c6-8ff0-4ced-9612-971183a87d75",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "difficulty": "hard",
+      "kind": "fact"
+    },
+    {
+      "id": "case-14",
+      "input": {
+        "query": "补发退款 原订单记录 关联 改期 同步修改",
+        "scopes": [
+          "global",
+          "project:660d77f3-6a46-4af7-825a-95dc375dacae"
+        ],
+        "question": "补发或者退钱的时候，系统靠哪条记录找到原来那一盒？如果任务中途被挪到别的日子，得一起改什么，不然会出什么问题？"
+      },
+      "expect": {
+        "recordId": "e60c8598-3725-45bd-99a8-e9cb41da05d3",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "difficulty": "hard",
+      "kind": "fact"
+    },
+    {
+      "id": "case-15",
+      "input": {
+        "query": "student-milk-order 家长 班主任 管理员 配送站 登录入口 绑定孩子",
+        "scopes": [
+          "global",
+          "project:660d77f3-6a46-4af7-825a-95dc375dacae"
+        ],
+        "question": "家长和班主任都能进小程序吧？班主任要先绑孩子吗？管理员和配送站的人呢，他们从哪儿登？"
+      },
+      "expect": {
+        "recordId": "d9326a13-f198-4c0e-855d-5bef28f01118",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "difficulty": "easy",
+      "kind": "fact"
+    },
+    {
+      "id": "case-16",
+      "input": {
+        "query": "report-video-agent 分镜确认 旁白字幕语言 画幅",
+        "scopes": [
+          "global",
+          "project:10676421-2e20-4c6f-b247-9766baa93e9d"
+        ],
+        "question": "做视频不能一步到位直接出片吧？中间那个分镜得先给我看、我确认完才往下走？旁白和字幕用什么语言，画幅怎么定？"
+      },
+      "expect": {
+        "recordId": "f648cf9d-bd9c-496e-8d07-b715d929dee3",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "difficulty": "easy",
+      "kind": "fact"
+    },
+    {
+      "id": "case-17",
+      "input": {
+        "query": "report-video-agent 模型输出校验 字段格式 类型多样性 重复检测 失败处理",
+        "scopes": [
+          "global",
+          "project:10676421-2e20-4c6f-b247-9766baa93e9d"
+        ],
+        "question": "模型吐出来的东西怎么保证不跑偏？是先查字段格式，再看类型够不够杂、有没有重复？没过的话会怎么处理？"
+      },
+      "expect": {
+        "recordId": "dc505c01-99cb-4a50-a551-941773274ab8",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "difficulty": "hard",
+      "kind": "fact"
+    },
+    {
+      "id": "case-18",
+      "input": {
+        "query": "取大模型配置 默认服务商 不写死 决策",
+        "scopes": [
+          "global",
+          "project:10676421-2e20-4c6f-b247-9766baa93e9d"
+        ],
+        "question": "那个取大模型配置的函数，不传参数时默认走哪家？我记得不能在代码里把某一家写死，不然某些流程会悄悄用错服务商——这事定过吗？"
+      },
+      "expect": {
+        "recordId": "b29aff62-247e-4826-98dd-64360198adef",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "case-19",
+      "input": {
+        "query": "网页预览 整页宽度 导出缩放 居中 叠层 放置",
+        "scopes": [
+          "global",
+          "project:10676421-2e20-4c6f-b247-9766baa93e9d"
+        ],
+        "question": "网页预览那块，整页宽度按什么设？导出缩放时用哪种缩放方式居中才不歪？还有叠层怎么放才能盖对地方？"
+      },
+      "expect": {
+        "recordId": "47d0a180-02b1-4ba4-a187-3fdd42c1c6c4",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "case-20",
+      "input": {
+        "query": "report-video-agent 画面排版 模板 版式 数量",
+        "scopes": [
+          "global",
+          "project:10676421-2e20-4c6f-b247-9766baa93e9d"
+        ],
+        "question": "生成画面排版时，是不是有一批现成模板可以给模型参考？大概多少种版式？"
+      },
+      "expect": {
+        "recordId": "f83942c3-d620-4e1f-a9f6-251c48f09433",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "difficulty": "medium",
+      "kind": "fact"
+    }
+  ]
+}

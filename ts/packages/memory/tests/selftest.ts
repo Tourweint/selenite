@@ -2022,4 +2022,62 @@ CREATE TABLE memories (
 	console.log("✓ 召回后去重：全等 / 包含 / 近似合并，跨 kind 与不同事实保留，阈值可调，开关生效");
 }
 
+// ── 23. 偏好注入单列上限（2026-12-06）──────────────────────
+// 前 6 条偏好全文（含 Why/How）；第 7 条起只留一行标题（第一段/首句，≤24 字）。
+// prefMax=0 = 不限，逐字节回到旧行为（全部全文）。
+{
+	const at = new Date("2026-12-06T00:00:00.000Z");
+	const store = new InMemoryStore();
+	const engine = new MemoryEngine({ store, now: () => at });
+	for (let index = 0; index < 7; index += 1) {
+		engine.remember({
+			kind: "preference",
+			scope: { type: "global" },
+			content: `偏好第 ${index} 条正文：这是一段刻意超过二十四个字符的说明，用来确保标题被截断\nWhy: 原因 ${index}\nHow: 做法 ${index}`,
+			// 同一时钟下按 importance 稳定排序：第 6 条（index=6）最低，必落标题行。
+			importance: 0.9 - index * 0.05,
+		});
+	}
+
+	const render = (options: { prefMax?: number }) => {
+		const text = engine.buildContext(
+			{ text: "偏好 正文", scopes: ["global"], limit: 10 },
+			{ maxChars: 4000, ...options },
+		);
+		const section = text.split("【用户偏好】")[1]?.split("【")[0] ?? "";
+		return section.split("\n").filter((line) => line.startsWith("- "));
+	};
+
+	const capped = render({});
+	assert(capped.length === 7, `7 条偏好都应出现在注入里，实际 ${capped.length}`);
+	const full = capped.filter((line) => line.includes("Why:"));
+	const titles = capped.filter((line) => !line.includes("Why:"));
+	assert(full.length === 6, `前 6 条应全文展开（含 Why），实际 ${full.length}`);
+	assert(titles.length === 1, `第 7 条应只有标题行，实际 ${titles.length}`);
+	assert(!titles[0]!.includes("How:"), "标题行不应带 How");
+	assert(titles[0]!.includes("偏好第 6 条正文"), `标题应取第一段：${titles[0]}`);
+	assert(titles[0]!.endsWith("…"), `超长标题应以省略号收尾：${titles[0]}`);
+	assert(
+		titles[0]!.replace("- ", "").replace(/^\[.*?\] /, "").length <= 24,
+		`标题（含省略号）应 ≤24 字：${titles[0]}`,
+	);
+	assert(
+		capped[6] === titles[0],
+		"标题行应排在第 7 条（段末），不改召回顺序",
+	);
+
+	const unlimited = render({ prefMax: 0 });
+	assert(unlimited.length === 7, "prefMax=0 时 7 条都在");
+	assert(
+		unlimited.every((line) => line.includes("Why:")),
+		"prefMax=0 = 不限：全部偏好全文展开（旧行为）",
+	);
+	assert(
+		render({ prefMax: -1 }).every((line) => line.includes("Why:")),
+		"prefMax 负数同样等于不限",
+	);
+
+	console.log("✓ 偏好单列上限：前 6 条全文 / 第 7 条标题行 / prefMax=0 旧行为");
+}
+
 console.log("✓ 记忆框架自测通过");

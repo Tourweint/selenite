@@ -61,7 +61,7 @@ function readUpstreamKey(): string | null {
 	// 只读不打印；文件缺失 / 没有这条就跳过真机段
 	try {
 		const map = JSON.parse(
-			readFileSync(join(import.meta.dirname ?? ".", "..", ".data", "provider-keys.json"), "utf8"),
+			readFileSync(join(import.meta.dirname ?? ".", "../../..", ".data", "provider-keys.json"), "utf8"),
 		) as Record<string, unknown>;
 		const value = map.LIFEDIARY_KEY_MAGPIE;
 		return typeof value === "string" && value.trim() ? value : null;
@@ -127,7 +127,7 @@ async function shapeSection(): Promise<void> {
 		process.env.PROVIDERS_PATH = providers;
 		process.env.MODEL_RUNTIME_PATH = join(dir, "runtime.json");
 		process.env.SHAPE_KEY = "probe-key";
-		const fresh = await import(`../src/provider.ts?shape=${Date.now()}`);
+		const fresh = await import(`../../../src/provider.ts?shape=${Date.now()}`);
 		const models = fresh.currentModels();
 		const model = models.getModel("shape", "resp") as {
 			api?: string;
@@ -437,7 +437,7 @@ async function chat(body: unknown): Promise<ChatOutcome> {
 
 function startServer(env: NodeJS.ProcessEnv): ChildProcess {
 	const child = spawn(process.execPath, ["../../node_modules/tsx/dist/cli.mjs", "src/index.ts"], {
-		cwd: join(import.meta.dirname ?? ".", ".."),
+		cwd: join(import.meta.dirname ?? ".", "../../.."),
 		env: {
 			...process.env,
 			PORT: String(PORT),

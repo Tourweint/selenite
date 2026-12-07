@@ -18,19 +18,21 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { probeTempDir } from "../probe-temp.ts";
 
 const PORT = Number(process.env.PROBE_PORT ?? 8108);
 const BASE = `http://127.0.0.1:${PORT}`;
 const TOKEN = "probe-settings-token";
 
-const DB = ".data/probe-settings.sqlite";
-const APPROVALS = ".data/probe-settings-approvals.json";
-const CHAT_META = ".data/probe-settings-chat-meta.json";
-const POLICY = ".data/probe-settings-policy.json";
-const PROJECTS_DB = ".data/probe-settings-projects.sqlite";
-const PAIRING = ".data/probe-settings-pairing.json";
-const PROVIDERS = ".data/probe-settings-providers.json";
-const RUNTIME = ".data/probe-settings-runtime.json";
+const PROBE_TMP = probeTempDir("settings");
+const DB = join(PROBE_TMP, "probe-settings.sqlite");
+const APPROVALS = join(PROBE_TMP, "probe-settings-approvals.json");
+const CHAT_META = join(PROBE_TMP, "probe-settings-chat-meta.json");
+const POLICY = join(PROBE_TMP, "probe-settings-policy.json");
+const PROJECTS_DB = join(PROBE_TMP, "probe-settings-projects.sqlite");
+const PAIRING = join(PROBE_TMP, "probe-settings-pairing.json");
+const PROVIDERS = join(PROBE_TMP, "probe-settings-providers.json");
+const RUNTIME = join(PROBE_TMP, "probe-settings-runtime.json");
 
 let failures = 0;
 function check(ok: boolean, label: string, detail = ""): void {
@@ -50,6 +52,7 @@ function baseEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 		LLM_PROVIDER: "faux",
 		LLM_API_KEY: "",
 		AGENT_DB_PATH: DB,
+		LIFEDIARY_DB_PATH: join(PROBE_TMP, "lifediary.sqlite"),
 		MEMORY_ENABLED: "false",
 		AGENT_APPROVALS_PATH: APPROVALS,
 		AGENT_CHAT_META_PATH: CHAT_META,
@@ -76,7 +79,7 @@ function baseEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 
 function startServer(extraEnv: NodeJS.ProcessEnv = {}): ChildProcess {
 	const child = spawn(process.execPath, ["../../node_modules/tsx/dist/cli.mjs", "src/index.ts"], {
-		cwd: import.meta.dirname ? `${import.meta.dirname}/..` : ".",
+		cwd: import.meta.dirname ? `${import.meta.dirname}/../../..` : ".",
 		env: baseEnv(extraEnv),
 		stdio: ["ignore", "pipe", "pipe"],
 	});
@@ -148,8 +151,8 @@ class ChatStream {
 	private readonly waiters = new Set<() => void>();
 	private readonly controller = new AbortController();
 
-	constructor(text: string) {
-		void this.pump(text);
+	constructor(text: string, conversationId?: string) {
+		void this.pump(text, conversationId);
 	}
 
 	async next<T extends SseEvent>(
@@ -186,12 +189,15 @@ class ChatStream {
 		this.waiters.clear();
 	}
 
-	private async pump(text: string): Promise<void> {
+	private async pump(text: string, conversationId?: string): Promise<void> {
 		try {
 			const response = await fetch(`${BASE}/api/v1/agent/chat`, {
 				method: "POST",
 				headers: authHeaders({ "content-type": "application/json" }),
-				body: JSON.stringify({ messages: [{ role: "user", content: text }] }),
+				body: JSON.stringify({
+					...(conversationId ? { conversationId } : {}),
+					messages: [{ role: "user", content: text }],
+				}),
 				signal: this.controller.signal,
 			});
 			if (!response.ok || !response.body) return;
@@ -429,12 +435,38 @@ try {
 	);
 	check(rename.status === 200, "改名接口可用", JSON.stringify(rename.body));
 
-	// 隐藏另一条：全局待办仍应出现（隐藏只管列表，不删会话）
-	const hide = await apiJson(
+	// 隐藏另一条（2026-11-13 起运行中禁止归档，session-meta archiveChatGuarded）：
+	// 先验 run 中被拒，再停掉 run 隐藏成功；隐藏后续跑同一会话，审批仍进全局待办。
+	const hideBusy = await apiJson(
 		`/api/v1/agent/chat/${encodeURIComponent(second.conversationId!)}/hide`,
 		{ method: "POST" },
 	);
-	check(hide.status === 200, "隐藏第二个会话", JSON.stringify(hide.body));
+	check(
+		hideBusy.status === 400 && hideBusy.body.error === "conversation_busy",
+		"run 中隐藏第二个会话 → 400 conversation_busy",
+		JSON.stringify(hideBusy.body),
+	);
+	// stop 会把挂着的审批按 aborted 结算；等 run 真正结束再归档
+	await stop(second.conversationId!);
+	second.abort();
+	const hideIdle = await apiJson(
+		`/api/v1/agent/chat/${encodeURIComponent(second.conversationId!)}/hide`,
+		{ method: "POST" },
+	);
+	check(hideIdle.status === 200, "结束 run 后隐藏第二个会话 → 200", JSON.stringify(hideIdle.body));
+
+	// 隐藏只管列表、不删会话：续跑同一会话挂的新审批仍应出现在全局待办
+	const resumed = new ChatStream("跑个命令 B2", second.conversationId!);
+	const resumedStart = await resumed.next((event) => event.type === "start");
+	const resumedApproval = await resumed.next<ApprovalEvent>(
+		(event) => event.type === "approval",
+		15_000,
+	);
+	check(
+		Boolean(resumedStart && resumedApproval),
+		"隐藏会话续跑并挂住新审批",
+		String(resumedApproval?.callId ?? ""),
+	);
 
 	// ── B2. 无参 GET = 全局 ──
 	const global = await globalApprovals();
@@ -442,12 +474,12 @@ try {
 	check(global.approvals.length === 2, "返回两条（跨会话）", String(global.approvals.length));
 	const byCallId = new Map(global.approvals.map((item) => [item.callId, item]));
 	check(
-		Boolean(byCallId.get(approvalA!.callId) && byCallId.get(approvalB!.callId)),
+		Boolean(byCallId.get(approvalA!.callId) && byCallId.get(resumedApproval!.callId)),
 		"两条 callId 都在",
 		JSON.stringify(global.approvals.map((item) => item.callId)),
 	);
 	const titleA = byCallId.get(approvalA!.callId)?.chatTitle;
-	const titleB = byCallId.get(approvalB!.callId)?.chatTitle;
+	const titleB = byCallId.get(resumedApproval!.callId)?.chatTitle;
 	check(titleA === "探针改名会话", "改名的那条带 chatTitle", String(titleA));
 	check(titleB === undefined, "未命名会话省略 chatTitle（前端显示未命名会话）", String(titleB));
 	check(
@@ -518,11 +550,12 @@ try {
 
 	// ── B5. 批准一条、拒绝一条 → 清零 ──
 	check((await decide(approvalA!.callId, "approve")) === 200, "批准 A");
-	check((await decide(approvalB!.callId, "reject")) === 200, "拒绝 B");
+	check((await decide(resumedApproval!.callId, "reject")) === 200, "拒绝 B（隐藏会话续跑的审批）");
 	// faux 会一直发起下一次工具调用；停掉两条，别让新审批补位
 	await Promise.all([stop(first.conversationId!), stop(second.conversationId!)]);
 	first.abort();
 	second.abort();
+	resumed.abort();
 	let cleared = await globalApprovals();
 	for (let attempt = 0; attempt < 10 && cleared.approvals.length > 0; attempt += 1) {
 		await Promise.all([stop(first.conversationId!), stop(second.conversationId!)]);

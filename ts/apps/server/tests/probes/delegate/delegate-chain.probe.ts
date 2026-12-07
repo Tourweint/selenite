@@ -9,13 +9,15 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { probeTempDir } from "../probe-temp.ts";
 
 const PORT = 8190;
 const BASE = `http://127.0.0.1:${PORT}`;
-const DIR = join(import.meta.dirname, "..");
-const DB = join(DIR, ".data/chain-probe-agent.sqlite");
-const MEMORY_DB = join(DIR, ".data/chain-probe-memory.db");
-const POOL_DB = join(DIR, ".data/chain-probe-worker-pool");
+const DIR = join(import.meta.dirname, "../../..");
+const PROBE_TMP = probeTempDir("chain");
+const DB = join(PROBE_TMP, "chain-probe-agent.sqlite");
+const MEMORY_DB = join(PROBE_TMP, "chain-probe-memory.db");
+const POOL_DB = join(PROBE_TMP, "chain-probe-worker-pool");
 
 const apiKey = (process.env.LLM_API_KEY ?? process.env.DASHSCOPE_API_KEY ?? "").trim();
 if (!apiKey) {
@@ -39,8 +41,9 @@ function startServer(): ChildProcess {
 			AGENT_TOKEN: "",
 			AGENT_DB_PATH: DB,
 			MEMORY_DB_PATH: MEMORY_DB,
+			LIFEDIARY_DB_PATH: join(PROBE_TMP, "chain-probe-lifediary.sqlite"),
 			// 播种会写 providers.json；探针必须隔离，别碰真实 .data
-			PROVIDERS_PATH: ".data/chain-probe-providers.json",
+			PROVIDERS_PATH: join(PROBE_TMP, "chain-probe-providers.json"),
 			NODE_OPTIONS: "",
 			CHANCELLOR_ENABLED: "true",
 			CHANCELLOR_EMPLOYEE: process.env.CHANCELLOR_EMPLOYEE?.trim() || "pool",

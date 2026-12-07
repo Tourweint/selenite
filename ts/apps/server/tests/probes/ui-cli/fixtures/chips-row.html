@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>灰块一行排版验证</title>
+<link rel="stylesheet" href="../apps/server/web/style-01-tokens.css">
+<link rel="stylesheet" href="../apps/server/web/style-06-tool-blocks.css">
+<style>
+  body {
+    margin: 0; padding: 22px 26px;
+    background: var(--bg); color: var(--text);
+    font-family: system-ui, "Segoe UI", sans-serif;
+  }
+  .demo {
+    padding: 12px 14px; margin-bottom: 20px;
+    border: 1px dashed color-mix(in srgb, var(--text) 18%, transparent);
+    border-radius: 10px;
+  }
+  .demo-head {
+    margin-bottom: 10px; font-family: var(--mono); font-size: 11px; color: var(--text-3);
+  }
+</style>
+</head>
+<body>
+  <div class="demo"><div class="demo-head">A · 容器 820px / 5 枚短块 —— 应全部摊在一行，无 +N</div><div id="a"></div></div>
+  <div class="demo"><div class="demo-head">B · 容器 820px / 12 枚 —— 应收成一行 + 「+N」</div><div id="b"></div></div>
+  <div class="demo"><div class="demo-head">C · 容器 520px / 8 枚（最后一枚运行中）—— 运行中的块不能被收走</div><div id="c"></div></div>
+  <div class="demo"><div class="demo-head">D · 一轮跑完（3 枚，finish）—— 应收成一枚折叠条</div><div id="d"></div></div>
+  <div class="demo"><div class="demo-head">E · 一轮跑完且中间有失败（4 枚，finish）</div><div id="e"></div></div>
+  <div class="demo"><div class="demo-head">F · 一轮跑完且开头有「思考」块（思考 + 3 工具，finish）—— 收成「工作 4 步」</div><div id="f"></div></div>
+  <div class="demo"><div class="demo-head">G · 一轮里有多段思考（3 段思考 + 5 工具，finish）—— 收成「工作 8 步」，点开才是逐段顺序</div><div id="g"></div></div>
+
+<script type="module">
+import { createToolChips } from "../apps/server/web/tool-chips.js";
+
+const ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">' +
+  '<path d="M4 7h16M4 12h10M4 17h6"/></svg>';
+
+function mount(id, width, items) {
+  const host = document.getElementById(id);
+  host.style.width = `${width}px`;
+  const group = createToolChips(host, { live: false });
+  for (const [verb, target, state, kind] of items) {
+    group.push({ verb, target, iconSvg: ICON, state: state || "ok", args: target, kind });
+  }
+  return group;
+}
+
+mount("a", 820, [
+  ["读", "agent.ts"],
+  ["改", "tool-chips.js"],
+  ["跑", "pnpm test"],
+  ["搜", "recall"],
+  ["写", "docs/17"],
+]);
+
+mount("b", 820, [
+  ["读", "agent.ts"],
+  ["改", "tool-chips.js"],
+  ["跑", "pnpm test"],
+  ["搜", "recall"],
+  ["写", "docs/17"],
+  ["读", "session-transcript.ts"],
+  ["改", "style-06-tool-blocks.css"],
+  ["跑", "pnpm gate"],
+  ["搜", "memory"],
+  ["写", "qa 记录"],
+  ["读", "worker-main.ts"],
+  ["跑", "pnpm smoke"],
+]);
+
+mount("c", 520, [
+  ["读", "agent.ts"],
+  ["改", "tool-chips.js"],
+  ["跑", "pnpm test"],
+  ["搜", "recall"],
+  ["写", "docs/17"],
+  ["读", "session-transcript.ts"],
+  ["改", "style-06-tool-blocks.css"],
+  ["跑", "pnpm gate", "run"],
+]);
+
+// D：跑完的默认形态——整组塌成一枚折叠条
+mount("d", 820, [
+  ["读", "agent.ts"],
+  ["改", "tool-chips.js"],
+  ["跑", "pnpm test"],
+]).finish();
+
+// E：中间有一枚失败，折叠条要红着（错不能藏在收起后面）
+const e = mount("e", 820, [
+  ["读", "agent.ts"],
+  ["改", "tool-chips.js"],
+  ["跑", "pnpm test"],
+  ["跑", "pnpm build", "err"],
+]);
+e.finish();
+
+// ?expand=1：把折叠条点开，验证"展开铺全部 + 收起按钮"
+// 等两帧再点：第一帧才完成首次排版。
+if (location.search.includes("expand")) {
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      for (const button of document.querySelectorAll(".tchips-fold")) {
+        if (!button.hidden) button.click();
+      }
+    });
+  });
+}
+
+// ?anim=1：在 60ms 后点开 D 的折叠条，配合小 budget 截图抓过渡中间帧
+if (location.search.includes("anim")) {
+  setTimeout(() => {
+    document.querySelector("#d .tchips-fold")?.click();
+  }, 60);
+}
+
+// F：思考块 + 工具块，收尾收起
+const f = mount("f", 820, [
+  ["思考", "", "ok", "think"],
+  ["读", "agent.ts"],
+  ["跑", "pnpm test"],
+  ["写", "docs/17"],
+]);
+f.finish();
+
+// G：三段落思考夹着工具，模拟一轮里模型来回想好几次
+const g = mount("g", 820, [
+  ["思考", "", "ok", "think"],
+  ["读", "a.ts"],
+  ["跑", "pnpm test"],
+  ["思考", "", "ok", "think"],
+  ["改", "b.ts"],
+  ["搜", "docs"],
+  ["思考", "", "ok", "think"],
+  ["写", "c.md"],
+]);
+g.finish();
+</script>
+</body>
+</html>

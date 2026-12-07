@@ -14,6 +14,7 @@
  *   pnpm --filter @lifediary/server bash-timeout
  */
 import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
 	contentText,
@@ -33,9 +34,10 @@ import {
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
-import { bashTimeoutSeconds } from "../src/reliability.ts";
+import { bashTimeoutSeconds } from "@lifediary/agent/reliability.ts";
+import { probeTempDir } from "../probe-temp.ts";
 
-const DB = ".data/probe-bash-timeout.sqlite";
+const DB = join(probeTempDir("bash-timeout"), "probe-bash-timeout.sqlite");
 const CTX = BACKGROUND_CONTEXT;
 const CWD = process.cwd();
 

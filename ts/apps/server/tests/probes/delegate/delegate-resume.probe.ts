@@ -12,17 +12,17 @@ import type {
 	ChancellorRequest,
 	TicketResult,
 } from "@lifediary/chancellor";
-import { startDelegation } from "../src/delegation-start-delegation.ts";
-import { watchDelegation } from "../src/delegation-delegation-kickoff.ts";
-import type { DelegationEvent, DelegationReport, DelegationRuntime } from "../src/delegation-delegation-kickoff.ts";
-import { createTools } from "../src/tools.ts";
-import { DelegationReceipts } from "../src/delegation-receipts.ts";
-import { DelegationMessages } from "../src/delegation-messages.ts";
+import { startDelegation } from "../../../src/delegation-start-delegation.ts";
+import { watchDelegation } from "../../../src/delegation-delegation-kickoff.ts";
+import type { DelegationEvent, DelegationReport, DelegationRuntime } from "../../../src/delegation-delegation-kickoff.ts";
+import { createTools } from "../../../src/tools.ts";
+import { DelegationReceipts } from "../../../src/delegation-receipts.ts";
+import { DelegationMessages } from "../../../src/delegation-messages.ts";
 import {
 	applyCancelProjection,
 	cancelTicketAction,
 	retryTicketAction,
-} from "../src/delegation-api.ts";
+} from "../../../src/delegation-api.ts";
 
 // 这个探针验的是路由（resume / 新派 / 会话隔离），要同步拿结论；
 // 异步受理与后台回灌由 `src/delegation.test.ts` 覆盖。
@@ -227,7 +227,7 @@ function watch(conversationId: number): { events: DelegationEvent[]; stop: () =>
 // 一次"从别的对话续跑别人的单"——正是这条映射要覆盖的情形。
 {
 	const store = new DelegationReceipts(DB);
-	const { reportRecoveredTickets } = await import("../src/recovery-report.ts");
+	const { reportRecoveredTickets } = await import("../../../src/recovery-report.ts");
 	const fake = makeFake({ prefix: "R" });
 	const call = makeTools(fake.run);
 	const KEY = "probe-shared-request";
@@ -494,7 +494,7 @@ function watch(conversationId: number): { events: DelegationEvent[]; stop: () =>
 // 9. 取消/重试的 HTTP 端点形状 + 回滚开关（Hono app.request 真过一遍路由）
 {
 	const { Hono } = await import("hono");
-	const { mountDelegationApi } = await import("../src/delegation-api.ts");
+	const { mountDelegationApi } = await import("../../../src/delegation-api.ts");
 	const store = new DelegationReceipts(DB);
 	const runtime: DelegationRuntime = {
 		run: (_request, options) => {

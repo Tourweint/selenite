@@ -1,0 +1,778 @@
+{
+  "datasetVersion": 1,
+  "suite": "qa-answer",
+  "cases": [
+    {
+      "id": "harness-port-round7",
+      "kind": "project-fact",
+      "difficulty": "medium",
+      "tags": [
+        "harness",
+        "ui",
+        "port"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "第七轮那次端口调整，调整前和调整后分别是哪两个数字？",
+        "memoryScopes": [
+          "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "8082",
+          "39847"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "harness-relay-address",
+      "kind": "project-fact",
+      "difficulty": "medium",
+      "tags": [
+        "harness",
+        "relay",
+        "network"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "手机通过公网中继做验证时，访问的是哪个 IP 和哪条路径？返回的设备数是多少？",
+        "memoryScopes": [
+          "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "39.106.6.53",
+          "8084",
+          "onlineDevices"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "harness-emulator-jdk",
+      "kind": "project-fact",
+      "difficulty": "medium",
+      "tags": [
+        "harness",
+        "android",
+        "emulator"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "手机仓模拟器验收时，Gradle 需要哪个 JDK 版本？截图坐标要放大多少倍？还有什么路径转换变量要注意？",
+        "memoryScopes": [
+          "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "MSYS_NO_PATHCONV",
+          "1.2",
+          "uiautomator"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "harness-composer-v2",
+      "kind": "project-fact",
+      "difficulty": "medium",
+      "tags": [
+        "harness",
+        "ui",
+        "composer"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "composer v2 的视觉和交互要点有哪些？思考强度后端契约分几档？",
+        "memoryScopes": [
+          "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "水晶",
+          "squircle",
+          "四档"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "harness-skill-loading",
+      "kind": "project-fact",
+      "difficulty": "medium",
+      "tags": [
+        "harness",
+        "skills",
+        "frontmatter"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "技能加载时 harness 会读 frontmatter 的哪些字段？模型实际能看到什么？",
+        "memoryScopes": [
+          "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "description",
+          "正文",
+          "摘要"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "harness-kill-node",
+      "kind": "project-preference",
+      "difficulty": "medium",
+      "tags": [
+        "harness",
+        "windows",
+        "process"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "Windows/Git Bash 下要可靠地杀掉 node 进程，演练脚本应该用什么方式，判据是什么？",
+        "memoryScopes": [
+          "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "child.kill",
+          "TerminateProcess",
+          "轮询端口"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "harness-autonomy-default",
+      "kind": "project-fact",
+      "difficulty": "easy",
+      "tags": [
+        "harness",
+        "autonomy",
+        "flag"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "自主轮开关的默认状态是什么？怎样才算显式关闭？",
+        "memoryScopes": [
+          "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "AUTONOMY_ENABLED",
+          "false",
+          "0"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "harness-multi-root-boundary",
+      "kind": "project-fact",
+      "difficulty": "hard",
+      "tags": [
+        "harness",
+        "project",
+        "path-guard"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "项目多根模型里，工作区根和项目是什么关系？agent 的读写边界由什么构成？'完全访问'能不能绕过路径闸门？移除项目是硬删还是软删？",
+        "memoryScopes": [
+          "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "path-guard",
+          "软删",
+          "工作区根"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "harness-skill-disable-marker",
+      "kind": "project-fact",
+      "difficulty": "easy",
+      "tags": [
+        "harness",
+        "skills",
+        "audit"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "当时有多少技能标了禁止模型调用的标记？这个标记实际执行了吗？",
+        "memoryScopes": [
+          "project:3e1bcd5e-1988-41d7-8a00-e43405f75a71",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "16",
+          "128"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "lifediary-build-versions",
+      "kind": "project-fact",
+      "difficulty": "easy",
+      "tags": [
+        "lifediary",
+        "android",
+        "build"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "这个 Android 项目用的 Gradle、AGP、Kotlin 版本分别是多少？",
+        "memoryScopes": [
+          "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "9.3.1",
+          "8.13.0",
+          "2.2.10"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "lifediary-jdk-misconfig",
+      "kind": "project-fact",
+      "difficulty": "medium",
+      "tags": [
+        "lifediary",
+        "android",
+        "jdk"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "构建环境要求哪个 JDK？配置文件曾经误配成哪个版本，导致哪个库失败？",
+        "memoryScopes": [
+          "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "gradle-daemon-jvm.properties",
+          "JDK 21",
+          "Room"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "lifediary-applock-pin",
+      "kind": "project-fact",
+      "difficulty": "medium",
+      "tags": [
+        "lifediary",
+        "applock",
+        "security"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "APP 锁的 PIN 用什么算法存？迭代多少次？连错几次会冷却多久？",
+        "memoryScopes": [
+          "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "PBKDF2-HMAC-SHA256",
+          "120k",
+          "30 秒"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "lifediary-applock-fresh-start",
+      "kind": "project-fact",
+      "difficulty": "easy",
+      "tags": [
+        "lifediary",
+        "applock",
+        "session"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "App 从后台回到前台后，离开超过多久会重新锁定？冷启动时是什么状态？",
+        "memoryScopes": [
+          "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "10 秒",
+          "冷启动",
+          "锁定态"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "lifediary-drawer-spring",
+      "kind": "project-fact",
+      "difficulty": "hard",
+      "tags": [
+        "lifediary",
+        "ui",
+        "animation"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "侧边栏抽屉关闭和打开的弹簧参数分别是什么？可见阈值是多少？",
+        "memoryScopes": [
+          "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "2000",
+          "700",
+          "0.0015"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "lifediary-theme-surface",
+      "kind": "project-fact",
+      "difficulty": "medium",
+      "tags": [
+        "lifediary",
+        "ui",
+        "theme"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "设置页分组卡在浅色和深色模式下的 surfaceContainer 色值分别是什么？",
+        "memoryScopes": [
+          "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "#F6F1E7",
+          "#1B1F3C"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "lifediary-architecture",
+      "kind": "project-fact",
+      "difficulty": "easy",
+      "tags": [
+        "lifediary",
+        "android",
+        "architecture"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "lifediary 的架构特点是什么？用了哪些依赖注入和数据库/配置存储方案？",
+        "memoryScopes": [
+          "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "Hilt",
+          "Room",
+          "DataStore"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "lifediary-format-check",
+      "kind": "project-fact",
+      "difficulty": "easy",
+      "tags": [
+        "lifediary",
+        "android",
+        "tooling"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "代码格式检查跑哪个 Gradle 任务？基于什么工具？",
+        "memoryScopes": [
+          "project:d1159a91-8a74-4d09-ada1-69113c2423ae",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "spotlessCheck",
+          "Spotless",
+          "ktlint"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "milk-miniprogram-roles",
+      "kind": "project-fact",
+      "difficulty": "medium",
+      "tags": [
+        "milk",
+        "miniprogram",
+        "auth"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "小程序登录允许哪些角色？在哪个后端类里做角色校验？",
+        "memoryScopes": [
+          "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "AuthServiceImpl.requireMiniProgramRole",
+          "家长",
+          "班主任"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "milk-relocate-primitive",
+      "kind": "project-fact",
+      "difficulty": "medium",
+      "tags": [
+        "milk",
+        "delivery",
+        "calendar"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "配送日历的六个工具，后端其实是同一个什么原语？它按哪两个维度挪盒？",
+        "memoryScopes": [
+          "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "relocateTask",
+          "源任务",
+          "目标策略"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "milk-calendar-v2-route",
+      "kind": "project-fact",
+      "difficulty": "medium",
+      "tags": [
+        "milk",
+        "delivery",
+        "ui"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "配送日历 V2 原型的路由、菜单项和路由注册文件分别是什么？",
+        "memoryScopes": [
+          "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "/delivery-calendar-v2",
+          "配送日历·新版",
+          "router/index.ts"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "milk-committed-ahead",
+      "kind": "project-fact",
+      "difficulty": "medium",
+      "tags": [
+        "milk",
+        "quota",
+        "commit"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "关于套餐库存的方案 A，接口名是什么？针对什么死线？提交号是多少？",
+        "memoryScopes": [
+          "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "committed-ahead",
+          "到货死线",
+          "36921a5"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "milk-teacher-null-student",
+      "kind": "project-fact",
+      "difficulty": "hard",
+      "tags": [
+        "milk",
+        "task",
+        "java"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "教师自购任务的 student_id 是什么值？按学生分组聚合时要注意什么异常？",
+        "memoryScopes": [
+          "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "student_id",
+          "Collectors.groupingBy",
+          "null"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "milk-experiment-numbering",
+      "kind": "project-fact",
+      "difficulty": "medium",
+      "tags": [
+        "milk",
+        "test",
+        "experiment"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "实验类的编号命名规则是什么？哪个测试类占用了编号，导致新实验被迫改名？",
+        "memoryScopes": [
+          "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "22",
+          "TermWindowPackageTest",
+          "25"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "milk-weekend-modes",
+      "kind": "project-fact",
+      "difficulty": "hard",
+      "tags": [
+        "milk",
+        "delivery",
+        "weekend"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "学生奶的周末不送有哪两种实现？分别怎么排课/下单？",
+        "memoryScopes": [
+          "project:660d77f3-6a46-4af7-825a-95dc375dacae",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "下单即最终网格",
+          "在售套餐",
+          "周四"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "persona-dashscope-image",
+      "kind": "project-fact",
+      "difficulty": "medium",
+      "tags": [
+        "persona-metric",
+        "dashscope",
+        "image"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "阿里云 DashScope 那个文生图接口的模型名是什么？用的哪个同步端点？在命令行里传中文 body 有什么编码坑？",
+        "memoryScopes": [
+          "project:8d8a7c22-807e-490b-a66e-542bddbccd2b",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "qwen-image-3.0-pro",
+          "multimodal-generation",
+          "Git Bash"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "persona-reference-projects",
+      "kind": "project-fact",
+      "difficulty": "easy",
+      "tags": [
+        "persona-metric",
+        "reference",
+        "architecture"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "我指定的两个本地参考项目分别是什么？各自对应什么范式/形态？",
+        "memoryScopes": [
+          "project:8d8a7c22-807e-490b-a66e-542bddbccd2b",
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "Agent 任务编排范式",
+          "legacy-agent-orchestrator",
+          "对话式 UI"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "global-spoc-progress",
+      "kind": "global-fact",
+      "difficulty": "easy",
+      "tags": [
+        "global",
+        "course",
+        "spoc"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "《教师职业道德》SPOC 在哪个平台修？讨论区代发到哪几章、总共多少帖？",
+        "memoryScopes": [
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "MOOC",
+          "40帖"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "global-reference-catalog",
+      "kind": "global-fact",
+      "difficulty": "medium",
+      "tags": [
+        "global",
+        "reference",
+        "catalog"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "reference 目录索引库叫什么名字？规模和重建、查询脚本分别是什么？",
+        "memoryScopes": [
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "catalog.db",
+          "build.mjs",
+          "q.mjs"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "global-agent-book",
+      "kind": "global-fact",
+      "difficulty": "medium",
+      "tags": [
+        "global",
+        "docs",
+        "book"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "那本讲多 Agent 协作与许愿式编程的书落在哪个目录？多少章？哪年完成初版？",
+        "memoryScopes": [
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "D:\\Projects\\docs\\agent-design",
+          "18",
+          "2026"
+        ],
+        "minHit": 0.67
+      }
+    },
+    {
+      "id": "global-deepseek-models",
+      "kind": "global-preference",
+      "difficulty": "easy",
+      "tags": [
+        "global",
+        "llm",
+        "deepseek"
+      ],
+      "grader": "keyword",
+      "input": {
+        "question": "我主要用哪家 API？默认模型和复杂推理模型分别是什么？base_url 是什么？",
+        "memoryScopes": [
+          "global"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "deepseek-chat",
+          "deepseek-reasoner",
+          "https://api.deepseek.com"
+        ],
+        "minHit": 0.67
+      }
+    }
+  ]
+}

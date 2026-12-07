@@ -26,8 +26,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const TSX_CLI = fileURLToPath(new URL("../../../node_modules/tsx/dist/cli.mjs", import.meta.url));
-const SERVER_ENTRY = fileURLToPath(new URL("../src/index.ts", import.meta.url));
+const TSX_CLI = fileURLToPath(new URL("../../../../../node_modules/tsx/dist/cli.mjs", import.meta.url));
+const SERVER_ENTRY = fileURLToPath(new URL("../../../src/index.ts", import.meta.url));
 /** 本次探针独有：用来确认端口上的服务真是自己起的那个 */
 const TOKEN = "flags-cascade-probe-token";
 

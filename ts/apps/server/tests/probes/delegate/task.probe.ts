@@ -29,15 +29,17 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { allTasks, renderTask, templateOf, type TaskSpec } from "../src/tasks.ts";
+import { allTasks, renderTask, templateOf, type TaskSpec } from "../../../src/tasks.ts";
+import { probeTempDir } from "../probe-temp.ts";
 
 const PORT = Number(process.env.PROBE_PORT ?? 8097);
 const UPSTREAM_PORT = PORT + 1;
 const BASE = `http://127.0.0.1:${PORT}`;
-const DB = ".data/probe-task.sqlite";
-const MEMORY_DB = ".data/probe-task-memory.db";
+const PROBE_TMP = probeTempDir("task");
+const DB = join(PROBE_TMP, "probe-task.sqlite");
+const MEMORY_DB = join(PROBE_TMP, "probe-task-memory.db");
 /** 供应商配置探针独立文件（播种会写它） */
-const PROVIDERS_DB = ".data/probe-task-providers.json";
+const PROVIDERS_DB = join(PROBE_TMP, "probe-task-providers.json");
 
 /** App 仓库的 prompt 资产目录（黄金用例的对照源；跨仓只读；本机路径用 PROBE_APP_PROMPTS_DIR 传入） */
 const APP_PROMPTS_DIR = process.env.PROBE_APP_PROMPTS_DIR ?? "<手机仓 core/ai 的 prompts 资产目录>";
@@ -122,7 +124,7 @@ const upstream: Server = createServer(async (request, response) => {
 // ── 被测服务 ──────────────────────────────────────────────
 function startServer(): ChildProcess {
 	const child = spawn(process.execPath, ["../../node_modules/tsx/dist/cli.mjs", "src/index.ts"], {
-		cwd: import.meta.dirname ? `${import.meta.dirname}/..` : ".",
+		cwd: import.meta.dirname ? `${import.meta.dirname}/../../..` : ".",
 		env: {
 			...process.env,
 			PORT: String(PORT),

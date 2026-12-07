@@ -1,0 +1,642 @@
+[
+  {
+    "name": "approval",
+    "command": "pnpm --filter @lifediary/server approval",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "ui-cli"
+    ]
+  },
+  {
+    "name": "ask-user-timeout",
+    "command": "pnpm --filter @lifediary/server ask-user-timeout",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "ui-cli"
+    ]
+  },
+  {
+    "name": "bash-timeout",
+    "command": "pnpm --filter @lifediary/server bash-timeout",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "ui-cli"
+    ]
+  },
+  {
+    "name": "chief",
+    "command": "pnpm --filter @lifediary/server chief",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "delegate"
+    ]
+  },
+  {
+    "name": "codebuddy",
+    "command": "pnpm --filter @lifediary/server codebuddy",
+    "needsModel": true,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "ui-cli"
+    ]
+  },
+  {
+    "name": "compaction-archive",
+    "command": "pnpm --filter @lifediary/server compaction-archive",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "compaction"
+    ]
+  },
+  {
+    "name": "compaction-correctness",
+    "command": "pnpm --filter @lifediary/server compaction-correctness",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "compaction"
+    ]
+  },
+  {
+    "name": "companion",
+    "command": "pnpm --filter @lifediary/server companion",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "delegate"
+    ]
+  },
+  {
+    "name": "d3-partner-manage",
+    "command": "pnpm --filter @lifediary/server d3",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "delegate"
+    ]
+  },
+  {
+    "name": "delegate-chain",
+    "command": "pnpm --filter @lifediary/server chain",
+    "needsModel": true,
+    "needsKey": true,
+    "estMinutes": null,
+    "modules": [
+      "delegate"
+    ]
+  },
+  {
+    "name": "delegate-concurrent",
+    "command": "pnpm --filter @lifediary/server concurrent",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "delegate"
+    ]
+  },
+  {
+    "name": "delegate-gate",
+    "command": "pnpm --filter @lifediary/server gate",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "delegate"
+    ]
+  },
+  {
+    "name": "delegate-resume",
+    "command": "pnpm --filter @lifediary/server resume",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "delegate"
+    ]
+  },
+  {
+    "name": "delegate-wake",
+    "command": "pnpm --filter @lifediary/server delegate-wake",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "delegate"
+    ]
+  },
+  {
+    "name": "dist",
+    "command": "pnpm --filter @lifediary/server dist:probe",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "misc"
+    ]
+  },
+  {
+    "name": "durable",
+    "command": "pnpm --filter @lifediary/server durable",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "http-session"
+    ]
+  },
+  {
+    "name": "edit-resend",
+    "command": "pnpm --filter @lifediary/server edit-resend",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "http-session"
+    ]
+  },
+  {
+    "name": "escalation",
+    "command": "pnpm --filter @lifediary/server escalation",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "delegate"
+    ]
+  },
+  {
+    "name": "executor-registry",
+    "command": "pnpm --filter @lifediary/server executor-registry",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "model-tools"
+    ]
+  },
+  {
+    "name": "files",
+    "command": "pnpm --filter @lifediary/server files",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "ui-cli"
+    ]
+  },
+  {
+    "name": "flags-cascade",
+    "command": "pnpm --filter @lifediary/server flags-cascade",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "model-tools"
+    ]
+  },
+  {
+    "name": "goal-mode",
+    "command": "pnpm --filter @lifediary/server goal",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "delegate"
+    ]
+  },
+  {
+    "name": "group-manage",
+    "command": "pnpm --filter @lifediary/server group-manage",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "delegate"
+    ]
+  },
+  {
+    "name": "groups",
+    "command": "pnpm --filter @lifediary/server groups",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "delegate"
+    ]
+  },
+  {
+    "name": "harness-heal",
+    "command": "pnpm --filter @lifediary/server harness-heal",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "http-session"
+    ]
+  },
+  {
+    "name": "harness-resume-busy",
+    "command": "pnpm --filter @lifediary/server resume-busy",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "http-session"
+    ]
+  },
+  {
+    "name": "home",
+    "command": "pnpm --filter @lifediary/server home",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "ui-cli"
+    ]
+  },
+  {
+    "name": "host-worker",
+    "command": "pnpm --filter @lifediary/server host-probe",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "delegate"
+    ]
+  },
+  {
+    "name": "http",
+    "command": "pnpm --filter @lifediary/server http",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "http-session"
+    ]
+  },
+  {
+    "name": "matrix",
+    "command": "pnpm --filter @lifediary/server matrix",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "relay-phone"
+    ]
+  },
+  {
+    "name": "mcp",
+    "command": "pnpm --filter @lifediary/server mcp",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "model-tools"
+    ]
+  },
+  {
+    "name": "memory-bank",
+    "command": "pnpm --filter @lifediary/server memory-bank",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "memory"
+    ]
+  },
+  {
+    "name": "mobile-proxy",
+    "command": "pnpm --filter @lifediary/server mobile-proxy",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "relay-phone"
+    ]
+  },
+  {
+    "name": "partner-relay",
+    "command": "pnpm --filter @lifediary/server partner-relay",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "relay-phone"
+    ]
+  },
+  {
+    "name": "partner-self-session",
+    "command": "pnpm --filter @lifediary/server self-session",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "delegate"
+    ]
+  },
+  {
+    "name": "phone-worker",
+    "command": "pnpm --filter @lifediary/server phone",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "relay-phone"
+    ]
+  },
+  {
+    "name": "pid-liveness",
+    "command": "pnpm --filter @lifediary/server pid",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "delegate"
+    ]
+  },
+  {
+    "name": "proactive-hidden",
+    "command": "pnpm --filter @lifediary/server proactive-hidden",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "ui-cli"
+    ]
+  },
+  {
+    "name": "providers",
+    "command": "pnpm --filter @lifediary/server providers",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "model-tools"
+    ]
+  },
+  {
+    "name": "qoder",
+    "command": "pnpm --filter @lifediary/server qoder",
+    "needsModel": true,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "ui-cli"
+    ]
+  },
+  {
+    "name": "relay",
+    "command": "pnpm --filter @lifediary/server relay",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "relay-phone"
+    ]
+  },
+  {
+    "name": "relay-link",
+    "command": "pnpm --filter @lifediary/server relay-link",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "relay-phone"
+    ]
+  },
+  {
+    "name": "reminder-distill",
+    "command": "pnpm --filter @lifediary/server reminder-distill",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "ui-cli"
+    ]
+  },
+  {
+    "name": "responses",
+    "command": "pnpm --filter @lifediary/server responses",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "model-tools"
+    ]
+  },
+  {
+    "name": "server-tools",
+    "command": "pnpm --filter @lifediary/server server-tools",
+    "needsModel": true,
+    "needsKey": true,
+    "estMinutes": null,
+    "modules": [
+      "model-tools"
+    ]
+  },
+  {
+    "name": "settings",
+    "command": "pnpm --filter @lifediary/server settings",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "model-tools"
+    ]
+  },
+  {
+    "name": "sidebar",
+    "command": "pnpm --filter @lifediary/server sidebar",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "ui-cli"
+    ]
+  },
+  {
+    "name": "ui",
+    "command": "pnpm --filter @lifediary/server ui",
+    "needsModel": false,
+    "needsKey": true,
+    "estMinutes": null,
+    "modules": [
+      "ui-cli"
+    ]
+  },
+  {
+    "name": "skills",
+    "command": "pnpm --filter @lifediary/server skills",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "model-tools"
+    ]
+  },
+  {
+    "name": "steer",
+    "command": "pnpm --filter @lifediary/server probe --suite=steer",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "http-session"
+    ]
+  },
+  {
+    "name": "task",
+    "command": "pnpm --filter @lifediary/server tasks",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "delegate"
+    ]
+  },
+  {
+    "name": "thinking",
+    "command": "pnpm --filter @lifediary/server thinking",
+    "needsModel": true,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "model-tools"
+    ]
+  },
+  {
+    "name": "transcript-steps",
+    "command": "pnpm --filter @lifediary/server transcript-steps",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "http-session"
+    ]
+  },
+  {
+    "name": "worktree-cleanup",
+    "command": "pnpm --filter @lifediary/server worktree",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "delegate"
+    ]
+  },
+  {
+    "name": "mobile-proxy-relay",
+    "command": "pnpm --filter @lifediary/relay mobile-proxy-probe",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "relay-phone"
+    ]
+  },
+  {
+    "name": "compaction-summary",
+    "command": "pnpm --filter @lifediary/server compaction-effect",
+    "needsModel": true,
+    "needsKey": true,
+    "estMinutes": null,
+    "modules": [
+      "bench"
+    ]
+  },
+  {
+    "name": "memory-catalog-ab",
+    "command": "pnpm --filter @lifediary/server memory-catalog-ab",
+    "needsModel": true,
+    "needsKey": true,
+    "estMinutes": null,
+    "modules": [
+      "bench"
+    ]
+  },
+  {
+    "name": "memory-mcp",
+    "command": "pnpm --filter @lifediary/server memory-mcp",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "bench"
+    ]
+  },
+  {
+    "name": "memory-recall",
+    "command": "pnpm --filter @lifediary/server memory-effect",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "bench"
+    ]
+  },
+  {
+    "name": "qa-answer",
+    "command": "pnpm --filter @lifediary/server qa-answer",
+    "needsModel": true,
+    "needsKey": true,
+    "estMinutes": null,
+    "modules": [
+      "bench"
+    ]
+  },
+  {
+    "name": "tool-select",
+    "command": "pnpm --filter @lifediary/server tool-select",
+    "needsModel": true,
+    "needsKey": true,
+    "estMinutes": null,
+    "modules": [
+      "bench"
+    ]
+  },
+  {
+    "name": "chat-vs-responses",
+    "command": "pnpm --filter @lifediary/server chat-vs-responses",
+    "needsModel": true,
+    "needsKey": true,
+    "estMinutes": null,
+    "modules": [
+      "bench"
+    ]
+  },
+  {
+    "name": "selftest",
+    "command": "pnpm --filter @lifediary/memory selftest",
+    "needsModel": false,
+    "needsKey": false,
+    "estMinutes": null,
+    "modules": [
+      "memory"
+    ]
+  },
+  {
+    "name": "coding-tasks",
+    "command": "pnpm --filter @lifediary/server coding-tasks",
+    "needsModel": true,
+    "needsKey": true,
+    "estMinutes": null,
+    "modules": [
+      "bench"
+    ]
+  }
+]

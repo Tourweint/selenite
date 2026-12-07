@@ -19,8 +19,9 @@ import { mkdirSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { probeTempDir } from "../probe-temp.ts";
 
-const TMP = join(".data", `probe-mobile-proxy-${randomUUID().slice(0, 8)}`);
+const TMP = probeTempDir("mobile-proxy");
 const AGENT_TOKEN = randomBytes(24).toString("hex");
 const OWNER_TOKEN = randomBytes(24).toString("hex");
 
@@ -62,7 +63,7 @@ function capture(name: string, child: ChildProcess): void {
 
 function startRelay(port: number): ChildProcess {
 	const child = spawn(process.execPath, ["../../node_modules/tsx/dist/cli.mjs", "../relay/src/index.ts"], {
-		cwd: `${import.meta.dirname}/..`,
+		cwd: `${import.meta.dirname}/../../..`,
 		env: {
 			...process.env,
 			RELAY_PORT: String(port),
@@ -78,7 +79,7 @@ function startRelay(port: number): ChildProcess {
 
 function startHarness(port: number, relayPort: number, relayToken: string, mobileProxy: "on" | "off"): ChildProcess {
 	const child = spawn(process.execPath, ["../../node_modules/tsx/dist/cli.mjs", "src/index.ts"], {
-		cwd: `${import.meta.dirname}/..`,
+		cwd: `${import.meta.dirname}/../../..`,
 		env: {
 			...process.env,
 			PORT: String(port),
@@ -86,6 +87,7 @@ function startHarness(port: number, relayPort: number, relayToken: string, mobil
 			LLM_API_KEY: "",
 			AGENT_TOKEN,
 			AGENT_DB_PATH: join(TMP, "agent.sqlite"),
+			LIFEDIARY_DB_PATH: join(TMP, "lifediary.sqlite"),
 			MEMORY_DB_PATH: join(TMP, "memory.db"),
 			PROJECTS_DB_PATH: join(TMP, "projects.sqlite"),
 			AGENT_SSE_SEQ_DB_PATH: join(TMP, "chat-events.sqlite"),

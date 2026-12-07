@@ -16,14 +16,22 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { inflateRawSync } from "node:zlib";
+import "./http-probe-env.ts";
+import { HTTP_PROBE_TMP } from "./http-probe-env.ts";
 import type { Ticket } from "@lifediary/chancellor/types";
+import { installRealAgentDelegationPort } from "../../../src/agent-delegation-port.test-support.ts";
+
+// B7（agent→delegation 依赖倒置）：生产由 src/index.ts 启动早期注入端口；本探针进程内直接
+// import lifecycle/session，不走 index.ts，必须自己补装一次（模块顶层，早于任何 getHarness()）。
+// test-support 只装内存实现，不读 .data。
+installRealAgentDelegationPort();
 
 const PORT = Number(process.env.PROBE_PORT ?? 8098);
 const BASE = `http://127.0.0.1:${PORT}`;
-const DB = ".data/probe-http.sqlite";
-const MEMORY_DB = ".data/probe-http-memory.db";
+const DB = join(HTTP_PROBE_TMP, "probe-http.sqlite");
+const MEMORY_DB = join(HTTP_PROBE_TMP, "probe-http-memory.db");
 /** 项目登记表必须隔离：本探针会建工作区/项目，绝不能碰真实 .data/projects.sqlite */
-const PROJECTS_DB = ".data/probe-http-projects.sqlite";
+const PROJECTS_DB = join(HTTP_PROBE_TMP, "probe-http-projects.sqlite");
 
 let failures = 0;
 function check(ok: boolean, label: string, detail = ""): void {
@@ -37,7 +45,7 @@ function check(ok: boolean, label: string, detail = ""): void {
 
 function startServer(extraEnv: NodeJS.ProcessEnv = {}): ChildProcess {
 	const child = spawn(process.execPath, ["../../node_modules/tsx/dist/cli.mjs", "src/index.ts"], {
-		cwd: import.meta.dirname ? `${import.meta.dirname}/..` : ".",
+		cwd: import.meta.dirname ? `${import.meta.dirname}/../../..` : ".",
 		env: {
 			...process.env,
 			PORT: String(PORT),
@@ -47,6 +55,8 @@ function startServer(extraEnv: NodeJS.ProcessEnv = {}): ChildProcess {
 			AGENT_DB_PATH: DB,
 			MEMORY_DB_PATH: MEMORY_DB,
 			PROJECTS_DB_PATH: PROJECTS_DB,
+			// P2：本地库迁移 / 保留策略默认 .data/lifediary.sqlite，探针必须指到临时目录
+			LIFEDIARY_DB_PATH: join(HTTP_PROBE_TMP, "lifediary.sqlite"),
 			// 归档 / 永久删除都写 chat-meta：必须隔离，绝不碰真实 .data/chat-meta.json
 			// （2026-11-13 实测：§14.7/§14.8 归档的探针会话 id 写进了生产文件，
 			//  清库后全成孤儿，归档页显示 120 条却一条取不出）
@@ -60,7 +70,7 @@ function startServer(extraEnv: NodeJS.ProcessEnv = {}): ChildProcess {
 			// 播种会写 providers.json；探针必须隔离，别碰真实 .data
 			PROVIDERS_PATH: ".data/probe-http-providers.json",
 			// 执事库 / 家目录隔离：§18 会播种一个带 domain 的执事，绝不能碰真实 .data/partners.sqlite
-			PARTNERS_DB_PATH: ".data/probe-http-partners.sqlite",
+			PARTNERS_DB_PATH: join(HTTP_PROBE_TMP, "probe-http-partners.sqlite"),
 			PARTNER_HOMES_ROOT: ".data/probe-http-partner-homes",
 			// 本机开发实例可能把权限档切成 read-only（.data/policy.json）；探针要验写工具链路，必须隔离
 			AGENT_POLICY_PATH: ".data/probe-http-policy.json",
@@ -232,7 +242,7 @@ rmSync(DB, { force: true });
 rmSync(MEMORY_DB, { force: true });
 rmSync(PROJECTS_DB, { force: true });
 // seq 事件库也走探针路径，别污染真实 .data/chat-events.sqlite
-const SEQ_DB = ".data/probe-http-chat-events.sqlite";
+const SEQ_DB = join(HTTP_PROBE_TMP, "probe-http-chat-events.sqlite");
 rmSync(SEQ_DB, { force: true });
 // 空按需名单（AGENT_TOOL_INDEX 回滚开关 2026-11-21 退役后，让工具全量常驻的正当机制）
 const POOL_EMPTY_PATH = ".data/probe-http-tool-pool.json";
@@ -2418,9 +2428,9 @@ try {
 	const TICKETS_BASE = resolve(".data/probe-http-tickets");
 	// workRoot 的 managers/ 在同级：必须把工作根再下沉一层，别碰到真实的 .data/managers。
 	const TICKETS_ROOT = join(TICKETS_BASE, "runs");
-	const TICKETS_DB = resolve(".data/probe-http-delegations.sqlite");
-	const PARTNER_DB = resolve(".data/probe-http-partners.sqlite");
-	const PARTNER_HOMES = resolve(".data/probe-http-partner-homes");
+	const TICKETS_DB = join(HTTP_PROBE_TMP, "probe-http-delegations.sqlite");
+	const PARTNER_DB = join(HTTP_PROBE_TMP, "probe-http-partners.sqlite");
+	const PARTNER_HOMES = join(HTTP_PROBE_TMP, "probe-http-partner-homes");
 	rmSync(TICKETS_BASE, { recursive: true, force: true });
 	rmSync(TICKETS_DB, { force: true });
 	server.kill();
@@ -2450,11 +2460,13 @@ try {
 	process.env.MEMORY_ENABLED = "false";
 	process.env.LLM_PROVIDER = "faux";
 	process.env.PROVIDERS_PATH = resolve(".data/probe-http-providers.json");
-	process.env.PARTNERS_DB_PATH = resolve(".data/probe-http-partners.sqlite");
+	process.env.PARTNERS_DB_PATH = join(HTTP_PROBE_TMP, "probe-http-partners.sqlite");
 	process.env.COMPANIONS_ENABLED = "false";
 	process.env.CHANCELLOR_ENABLED = "false";
-		const { externalChatIds } = await import("../src/agent/session.ts");
-	const { getHarness } = await import("../src/agent/lifecycle.ts");
+	// 只借内外 id 映射：别让进程内 harness 读开发机真实 .data/mcp.json 起 MCP
+	process.env.MCP_ENABLED = "false";
+		const { externalChatIds } = await import("@lifediary/agent/agent/session.ts");
+	const { getHarness } = await import("@lifediary/agent/agent/lifecycle.ts");
 	const idMap = await externalChatIds();
 	const internalId = [...idMap.entries()].find(
 		([, external]) => external === sourceConversationId,
@@ -2464,7 +2476,7 @@ try {
 	await (await getHarness()).close(BACKGROUND_CONTEXT);
 
 	const { Store } = await import("@lifediary/chancellor/store");
-	const { DelegationReceipts } = await import("../src/delegation-receipts.ts");
+	const { DelegationReceipts } = await import("../../../src/delegation-receipts.ts");
 	const nowIso = new Date().toISOString();
 	const fixture = (id: string, extra: Record<string, unknown> = {}) =>
 		({
@@ -2522,7 +2534,7 @@ try {
 
 	// 领域单：chiefName 按 ticket.options.domain 反查 partners 表的执事名（L1 §2.2）。
 	// 2026-12-05 C2-2：分管已撤，旧领域目录按磁盘形状手搭（chancellor 只读历史扫描仍认）。
-	const { PartnersStore } = await import("../src/partner-store.ts");
+	const { PartnersStore } = await import("@lifediary/agent/partner-store.ts");
 	const domainDir = join(TICKETS_BASE, "managers", "probe-domain");
 	const domainRunsDir = join(domainDir, "runs");
 	mkdirSync(domainRunsDir, { recursive: true });

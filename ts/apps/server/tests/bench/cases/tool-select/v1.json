@@ -1,0 +1,186 @@
+{
+  "datasetVersion": 1,
+  "suite": "tool-select",
+  "cases": [
+    {
+      "id": "read-file-head",
+      "input": { "task": "把项目根目录 README.md 的前 50 行内容读出来给我看。" },
+      "expect": { "tool": "read", "value": "read" },
+      "grader": "exact",
+      "difficulty": "easy",
+      "kind": "file-read",
+      "tags": ["file"]
+    },
+    {
+      "id": "write-new-note",
+      "input": { "task": "新建 docs/notes.md，写入这段纪要：今天三项待办是修登录、补测试、发版。" },
+      "expect": { "tool": "write", "value": "write" },
+      "grader": "exact",
+      "difficulty": "easy",
+      "kind": "file-write",
+      "tags": ["file"]
+    },
+    {
+      "id": "edit-port-line",
+      "input": { "task": "用精确文本替换把 src/config.ts 里的 PORT=3000 改成 PORT=3001，其他内容别动。" },
+      "expect": { "tool": "edit", "value": "edit" },
+      "grader": "exact",
+      "difficulty": "easy",
+      "kind": "file-edit",
+      "tags": ["file"]
+    },
+    {
+      "id": "ls-src-children",
+      "input": { "task": "看看 src 目录下面直接有哪些文件和子目录。" },
+      "expect": { "tool": "ls", "value": "ls" },
+      "grader": "exact",
+      "difficulty": "easy",
+      "kind": "file-list",
+      "tags": ["file"]
+    },
+    {
+      "id": "glob-test-files",
+      "input": { "task": "找出 tests 目录下所有以 .test.ts 结尾的文件路径。" },
+      "expect": { "tool": "glob", "value": "glob" },
+      "grader": "exact",
+      "difficulty": "easy",
+      "kind": "file-search",
+      "tags": ["file", "search"]
+    },
+    {
+      "id": "grep-eaddrinuse",
+      "input": { "task": "在仓库里搜索所有提到 EADDRINUSE 的文件和行号。" },
+      "expect": { "tool": "grep", "value": "grep" },
+      "grader": "exact",
+      "difficulty": "easy",
+      "kind": "content-search",
+      "tags": ["search"]
+    },
+    {
+      "id": "bash-typecheck",
+      "input": { "task": "跑一遍 pnpm typecheck，把类型错误结果告诉我。" },
+      "expect": { "tool": "bash", "value": "bash" },
+      "grader": "exact",
+      "difficulty": "easy",
+      "kind": "shell",
+      "tags": ["shell"]
+    },
+    {
+      "id": "remember-allergy",
+      "input": { "task": "记住：我对花生过敏，以后推荐吃的要注意。" },
+      "expect": { "tool": "remember", "value": "remember" },
+      "grader": "exact",
+      "difficulty": "easy",
+      "kind": "memory-write",
+      "tags": ["memory"]
+    },
+    {
+      "id": "recall-coffee",
+      "input": { "task": "我之前说过我喜欢喝什么咖啡？去记忆里查一下。" },
+      "expect": { "tool": "recall", "value": "recall" },
+      "grader": "exact",
+      "difficulty": "easy",
+      "kind": "memory-recall",
+      "tags": ["memory"]
+    },
+    {
+      "id": "memory-list-all",
+      "input": { "task": "盘点一下现在长期记忆里都存了哪些条目。" },
+      "expect": { "tool": "memory_list", "value": "memory_list" },
+      "grader": "exact",
+      "difficulty": "medium",
+      "kind": "memory-list",
+      "tags": ["memory"]
+    },
+    {
+      "id": "memory-delete-wrong",
+      "input": { "task": "把记忆 id mem-20261201-003 那条记错的过敏信息硬删掉，不要只是标过时。" },
+      "expect": { "tool": "memory_delete", "value": "memory_delete" },
+      "grader": "exact",
+      "difficulty": "medium",
+      "kind": "memory-delete",
+      "tags": ["memory"]
+    },
+    {
+      "id": "session-list-all",
+      "input": { "task": "我目前都有哪些对话会话？列出来看看。" },
+      "expect": { "tool": "session_list", "value": "session_list" },
+      "grader": "exact",
+      "difficulty": "easy",
+      "kind": "session-list",
+      "tags": ["session"]
+    },
+    {
+      "id": "session-read-recent",
+      "input": { "task": "按会话 id 42，把它最近 10 条消息的正文读出来。" },
+      "expect": { "tool": "session_read", "value": "session_read" },
+      "grader": "exact",
+      "difficulty": "medium",
+      "kind": "session-read",
+      "tags": ["session"]
+    },
+    {
+      "id": "task-list-running",
+      "input": { "task": "看看现在有哪些派活任务在跑、哪些卡住了。" },
+      "expect": { "tool": "task_list", "value": "task_list" },
+      "grader": "exact",
+      "difficulty": "easy",
+      "kind": "task-list",
+      "tags": ["task"]
+    },
+    {
+      "id": "task-get-detail",
+      "input": { "task": "打开任务单 T-20261206-001，看它的完整详情和进度。" },
+      "expect": { "tool": "task_get", "value": "task_get" },
+      "grader": "exact",
+      "difficulty": "medium",
+      "kind": "task-detail",
+      "tags": ["task"]
+    },
+    {
+      "id": "delegate-refactor",
+      "input": { "task": "在 lifediary-harness 项目里，这个跨十几个文件的重构我不想自己做，派个工人去改并跑测试。" },
+      "expect": { "tool": "delegate", "value": "delegate" },
+      "grader": "exact",
+      "difficulty": "medium",
+      "kind": "delegation",
+      "tags": ["delegate"]
+    },
+    {
+      "id": "reminder-morning-report",
+      "input": { "task": "明天早上八点提醒我交周报。" },
+      "expect": { "tool": "set_reminder", "value": "set_reminder" },
+      "grader": "exact",
+      "difficulty": "easy",
+      "kind": "reminder",
+      "tags": ["reminder"]
+    },
+    {
+      "id": "ask-user-choose",
+      "input": { "task": "两个技术方案都可行，需要用户先选一个再继续。" },
+      "expect": { "tool": "ask_user", "value": "ask_user" },
+      "grader": "exact",
+      "difficulty": "medium",
+      "kind": "ask-user",
+      "tags": ["interaction"]
+    },
+    {
+      "id": "persona-edit-tone",
+      "input": { "task": "把 SOUL 里「说话简洁」这条改成「说话更详细」。" },
+      "expect": { "tool": "persona_edit", "value": "persona_edit" },
+      "grader": "exact",
+      "difficulty": "medium",
+      "kind": "persona",
+      "tags": ["persona"]
+    },
+    {
+      "id": "context-compact-now",
+      "input": { "task": "当前会话上下文快满了，把较早的对话压缩一下腾出空间。" },
+      "expect": { "tool": "context_compact", "value": "context_compact" },
+      "grader": "exact",
+      "difficulty": "medium",
+      "kind": "context",
+      "tags": ["context"]
+    }
+  ]
+}

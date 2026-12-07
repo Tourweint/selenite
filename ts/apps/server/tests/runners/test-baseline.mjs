@@ -12,14 +12,14 @@
  * docs/变更记录/2026-11-21-测试基线现状与归属判定.md。
  *
  * 用法（任意目录均可）：
- *   node ts/apps/server/scripts/test-baseline.mjs
+ *   node ts/apps/server/tests/runners/test-baseline.mjs
  * 退出码：0 = 三支全绿；非 0 = 有红条。
  */
 import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const files = [
 	"src/arch-guard.test.ts",
 	"src/auxiliary.test.ts",

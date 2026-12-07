@@ -17,9 +17,10 @@ import { createModels } from "@earendil-works/pi-ai";
 import { createRegistry, Harness, SessionFailed, type Storage } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { mkdirSync, rmSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
+import { probeTempDir } from "../probe-temp.ts";
 
-const DB = ".data/probe-harness-heal.sqlite";
+const DB = join(probeTempDir("harness-heal"), "probe-harness-heal.sqlite");
 const CTX = BACKGROUND_CONTEXT;
 const registry = createRegistry();
 const models = createModels();

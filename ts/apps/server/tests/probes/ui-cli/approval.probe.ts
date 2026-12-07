@@ -17,22 +17,25 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { probeTempDir } from "../probe-temp.ts";
 
 const PORT = Number(process.env.PROBE_PORT ?? 8099);
 const BASE = `http://127.0.0.1:${PORT}`;
-const DB = ".data/probe-approval.sqlite";
-const APPROVALS = ".data/probe-approval-approvals.json";
-const POLICY = ".data/probe-approval-policy.json";
+const PROBE_TMP = probeTempDir("approval");
+const DB = join(PROBE_TMP, "probe-approval.sqlite");
+const APPROVALS = join(PROBE_TMP, "probe-approval-approvals.json");
+const POLICY = join(PROBE_TMP, "probe-approval-policy.json");
 /** 新形态段：批准后工具真的执行 → 这个文件出现（命令由 LLM_FAUX_ARGS 注入） */
-const RAN_ASYNC = ".data/probe-approval-ran.txt";
+const RAN_ASYNC = join(PROBE_TMP, "probe-approval-ran.txt");
 /** 换参数段：旧参数写这个文件、新参数写 RAN_SWAP */
-const RAN_MISMATCH = ".data/probe-approval-ran-old.txt";
-const RAN_SWAP = ".data/probe-approval-ran2.txt";
+const RAN_MISMATCH = join(PROBE_TMP, "probe-approval-ran-old.txt");
+const RAN_SWAP = join(PROBE_TMP, "probe-approval-ran2.txt");
 /** 三档矩阵段：write 工具真的落盘 */
-const RAN_WRITE = ".data/probe-approval-write.txt";
+const RAN_WRITE = join(PROBE_TMP, "probe-approval-write.txt");
 /** 三档矩阵段的项目库（delegate 的 needs_project 判定用，绝不碰真实 .data） */
-const PROJECTS_DB = ".data/probe-approval-projects.sqlite";
+const PROJECTS_DB = join(PROBE_TMP, "probe-approval-projects.sqlite");
 
 let failures = 0;
 function check(ok: boolean, label: string, detail = ""): void {
@@ -75,6 +78,7 @@ function baseEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 		LLM_API_KEY: "",
 		AGENT_TOKEN: "",
 		AGENT_DB_PATH: DB,
+		LIFEDIARY_DB_PATH: join(PROBE_TMP, "lifediary.sqlite"),
 		MEMORY_ENABLED: "false",
 		AGENT_APPROVALS_PATH: APPROVALS,
 		AGENT_POLICY_PATH: POLICY,
@@ -99,7 +103,7 @@ function baseEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 
 function startServer(extraEnv: NodeJS.ProcessEnv = {}): ChildProcess {
 	const child = spawn(process.execPath, ["../../node_modules/tsx/dist/cli.mjs", "src/index.ts"], {
-		cwd: import.meta.dirname ? `${import.meta.dirname}/..` : ".",
+		cwd: import.meta.dirname ? `${import.meta.dirname}/../../..` : ".",
 		env: baseEnv(extraEnv),
 		stdio: ["ignore", "pipe", "pipe"],
 	});

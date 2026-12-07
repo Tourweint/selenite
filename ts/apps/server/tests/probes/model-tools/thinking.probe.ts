@@ -19,18 +19,21 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { probeTempDir } from "../probe-temp.ts";
 
 const PORT = Number(process.env.PROBE_PORT ?? 8110);
 const UPSTREAM_PORT = PORT + 1;
 const BASE = `http://127.0.0.1:${PORT}`;
 const UPSTREAM_BASE = `http://127.0.0.1:${UPSTREAM_PORT}`;
 
-const PROVIDERS = ".data/probe-thinking-providers.json";
-const RUNTIME = ".data/probe-thinking-runtime.json";
-const DB = ".data/probe-thinking.sqlite";
-const MEMORY_DB = ".data/probe-thinking-memory.db";
-const EVENTS_DB = ".data/probe-thinking-events.sqlite";
+const PROBE_TMP = probeTempDir("thinking");
+const PROVIDERS = join(PROBE_TMP, "probe-thinking-providers.json");
+const RUNTIME = join(PROBE_TMP, "probe-thinking-runtime.json");
+const DB = join(PROBE_TMP, "probe-thinking.sqlite");
+const MEMORY_DB = join(PROBE_TMP, "probe-thinking-memory.db");
+const EVENTS_DB = join(PROBE_TMP, "probe-thinking-events.sqlite");
 
 const KEY = "probe-key";
 const PROVIDER_ID = "bailian";
@@ -178,7 +181,7 @@ function serverEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 
 function startServer(extra: NodeJS.ProcessEnv = {}): ChildProcess {
 	const child = spawn(process.execPath, ["../../node_modules/tsx/dist/cli.mjs", "src/index.ts"], {
-		cwd: import.meta.dirname ? `${import.meta.dirname}/..` : ".",
+		cwd: import.meta.dirname ? `${import.meta.dirname}/../../..` : ".",
 		env: serverEnv(extra),
 		stdio: ["ignore", "pipe", "pipe"],
 	});

@@ -16,7 +16,7 @@ import { join } from "node:path";
 process.env.LLM_PROVIDER = "faux";
 process.env.LLM_API_KEY = "";
 
-const { HostWorkerSupervisor } = await import("../src/host-worker/host-worker.ts");
+const { HostWorkerSupervisor } = await import("../../../src/host-worker/host-worker.ts");
 
 const root = mkdtempSync(join(tmpdir(), "lifediary-host-probe-"));
 const taskDir = join(root, "ticket", "01-task");

@@ -35,8 +35,10 @@ import {
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { probeTempDir } from "../probe-temp.ts";
 
-const DB = ".data/probe-durable.sqlite";
+const DB = join(probeTempDir("durable"), "probe-durable.sqlite");
 const CTX = BACKGROUND_CONTEXT;
 const CWD = process.cwd();
 

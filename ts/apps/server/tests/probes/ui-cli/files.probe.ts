@@ -32,7 +32,7 @@ const PROJECTS_DB = join(FIXTURE, "projects.sqlite");
 
 function startServer(extraEnv: NodeJS.ProcessEnv = {}): ChildProcess {
 	const child = spawn(process.execPath, ["../../node_modules/tsx/dist/cli.mjs", "src/index.ts"], {
-		cwd: import.meta.dirname ? `${import.meta.dirname}/..` : ".",
+		cwd: import.meta.dirname ? `${import.meta.dirname}/../../..` : ".",
 		env: {
 			...process.env,
 			PORT: String(PORT),

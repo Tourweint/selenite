@@ -17,8 +17,8 @@ import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createSseDecoder, type ChatEvent } from "@lifediary/shared";
 
-/** apps/server（scripts/ 的上一级） */
-const ROOT = dirname(import.meta.dirname);
+/** apps/server（tests/probes/misc/ 往上三级） */
+const ROOT = dirname(dirname(dirname(import.meta.dirname)));
 const DIST = join(ROOT, "dist");
 const PORT = Number(process.env.PROBE_PORT ?? 8123);
 const BASE = `http://127.0.0.1:${PORT}`;
