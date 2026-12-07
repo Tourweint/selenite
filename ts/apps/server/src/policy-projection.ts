@@ -1,0 +1,41 @@
+import { getPolicy } from "@lifediary/agent/agent/policy.ts";
+import {
+  attachmentsEnabled,
+  editResendEnabled,
+  fileAttachmentsEnabled,
+  chatProjectLabelEnabled,
+  flagCascadeEnabled,
+  flagsUiEnabled,
+} from "@lifediary/core";
+import { chatMapEnabled } from "@lifediary/agent/agent/chat-map.ts";
+import { chatBranchEnabled } from "@lifediary/agent/agent/branch-copy.ts";
+
+/**
+ * 前端声明式显隐注册表的总闸（2026-11-25）：`PLUGIN_SURFACE_HIDE=false|0|off` 算关，缺省开。
+ * 关着时前端不再按 `/agent/flags` 的 effectiveValue 收面（回到「关了照旧显示、点了才 404」）。
+ */
+export function pluginSurfacesEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = (env.PLUGIN_SURFACE_HIDE ?? "").trim().toLowerCase();
+  return !(raw === "false" || raw === "0" || raw === "off");
+}
+
+/** policy 投影：档位 + 标签 + 能力开关（只读投影，不写 .data/policy.json）。 */
+export function policyProjection() {
+  return {
+    ...getPolicy(),
+    attachments: attachmentsEnabled(),
+    fileAttachments: fileAttachmentsEnabled(),
+    editResend: editResendEnabled(),
+    // 会话画板（2026-11-17）：前端据此决定会话顶栏要不要挂「会话地图」。
+    chatMap: chatMapEnabled(),
+    // 会话分叉（2026-11-17 批3b；2026-11-18 抠进插件清单）：前端据此决定回答脚注要不要挂「从这里分支」。
+    chatBranch: chatBranchEnabled(),
+    // 会话工作归属标签（2026-11-18）：前端据此决定输入框左下角要不要显示只读项目/工作区。
+    chatProjectLabel: chatProjectLabelEnabled(),
+    // 前置连开 / 父项连带关的总闸（2026-11-25）：前端据此决定画不画「打开这些前置」/「确认关闭」。
+    // AGENT_FLAGS_UI=false 时插件页整组不挂，这两个门也不该报 true（契约字段不能撒谎）。
+    flagCascade: flagsUiEnabled() && flagCascadeEnabled(),
+    // 界面显隐注册表总闸（2026-11-25）：前端据此决定收不收面。
+    pluginSurfaces: flagsUiEnabled() && pluginSurfacesEnabled(),
+  };
+}
