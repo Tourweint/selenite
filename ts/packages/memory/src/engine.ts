@@ -88,6 +88,31 @@ const PROACTIVE_MAX_CHARS = 80;
 const PROACTIVE_MIN_IMPORTANCE = 0.7;
 const PROACTIVE_STALE_DAYS = 7;
 
+/**
+ * 偏好单独条数上限的默认值（2026-12-06）。
+ *
+ * 偏好永不删除且排在最前；`MEMORY_INJECT_LIMIT` 一放宽，十几条偏好会把每轮预算
+ * 全吃掉。前 6 条照旧全文注入，其余压成一行标题；0 / 负数 = 不限（旧行为）。
+ * env 解析在 server 的 `memory-inject.ts`，这一层只收算好的值。
+ */
+export const DEFAULT_INJECT_PREF_MAX = 6;
+/** 压缩标题的最大字数（含省略号）。 */
+const PREF_TITLE_MAX_CHARS = 24;
+
+/**
+ * 偏好压缩标题：取第一段 / 首句，最长 24 字。被截断（含丢了 Why/How 或后续句子）
+ * 时补省略号；完整短句原样返回，避免每行都以 `…` 结尾。
+ */
+function preferenceTitle(text: string): string {
+	const firstParagraph = (text.split(/\r?\n/, 1)[0] ?? "").trim();
+	const firstSentence =
+		firstParagraph.split(/(?<=[。！？!?；;])/, 1)[0]?.trim() || firstParagraph;
+	const one = firstSentence.replace(/\s+/g, " ").trim();
+	const full = text.replace(/\s+/g, " ").trim();
+	if (one.length >= PREF_TITLE_MAX_CHARS) return `${one.slice(0, PREF_TITLE_MAX_CHARS - 1)}…`;
+	return one.length < full.length ? `${one}…` : one;
+}
+
 export class MemoryEngine {
 	private readonly store: MemoryStore;
 	private readonly extractor: Extractor;
@@ -395,8 +420,16 @@ export class MemoryEngine {
 
 		if (preferences.length > 0) {
 			pushLine("【用户偏好】");
-			for (const hit of preferences) {
-				const body = flat(hit.record.content);
+			// 偏好单列上限（2026-12-06）：前 N 条全文，其余只留标题行。0 / 负数 =
+			// 不限，回到旧行为（全部全文）。预算仍由 maxChars 统一约束。
+			const prefMax = options.prefMax ?? DEFAULT_INJECT_PREF_MAX;
+			const fullPrefCount = prefMax > 0 ? Math.floor(prefMax) : preferences.length;
+			for (let index = 0; index < preferences.length; index += 1) {
+				const hit = preferences[index]!;
+				const body =
+					index < fullPrefCount
+						? flat(hit.record.content)
+						: preferenceTitle(hit.record.content);
 				if (!pushEntry(labeled(hit.record, body) ?? `- ${body}`)) break;
 			}
 		}

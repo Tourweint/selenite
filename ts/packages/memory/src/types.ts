@@ -229,6 +229,12 @@ export interface RecallHit {
 export interface InjectOptions {
 	maxChars?: number;
 	/**
+	 * 偏好单独条数上限（2026-12-06）：前 N 条按全文渲染，其余压成一行标题；
+	 * 0 / 负数 = 不限（旧行为）。不传 = engine 默认 6（`DEFAULT_INJECT_PREF_MAX`）。
+	 * 只影响注入文本的渲染，不改召回排序 / 存储 / 打分。
+	 */
+	prefMax?: number;
+	/**
 	 * 是否渲染「也许值得提起」分组（2026-11-10 批 17 §二）。
 	 *
 	 * 默认 false —— 这是"主动开口"类能力，先观望。只有总管主对话装配层会传 true
