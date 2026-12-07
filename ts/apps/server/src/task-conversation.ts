@@ -211,11 +211,36 @@ function warnOnce(ticketId: string, reason: string): void {
 }
 
 /**
- * 打开或新建这张单的专线会话（幂等：同单复用同会话）。
+ * 按票号取专线会话——所有调用方的统一入口（幂等：同单复用同会话）。
+ *
+ * 默认是真实实现 `openTaskConversation`；单测可以用 `setTaskConversationEnsurerForTest`
+ * 换成内存替身（不打开 Harness）。真实实现会经 `openHarness()` 打开会话库，
+ * 单测里不隔离就会去写仓库真实的 `.data/agent.sqlite`（2026-12-07 会话库编号冲突 D2）。
+ * 这里**不抛**：专线是旁路，替身与真实实现都返回 `ResolvedChat | null`。
+ */
+export function ensureTaskConversation(ticketId: string): Promise<ResolvedChat | null> {
+	return ensureOverride ? ensureOverride(ticketId) : openTaskConversation(ticketId);
+}
+
+/** 「按票号取专线会话」这一步的替身（形状与 `ensureTaskConversation` 一致）。 */
+export type TaskConversationEnsurer = (ticketId: string) => Promise<ResolvedChat | null>;
+
+let ensureOverride: TaskConversationEnsurer | null = null;
+
+/**
+ * 测试注入口（2026-12-07）：换掉「按票号取专线会话」这一步。传 `null` = 复位回真实实现。
+ * 只给单测用——生产装配不要调。
+ */
+export function setTaskConversationEnsurerForTest(ensurer: TaskConversationEnsurer | null): void {
+	ensureOverride = ensurer;
+}
+
+/**
+ * 真实实现：打开或新建这张单的专线会话。
  *
  * 没配模型 / 存储打不开时返回 null，**不抛**：专线是旁路，不能把派活主链路拖下水。
  */
-export async function ensureTaskConversation(ticketId: string): Promise<ResolvedChat | null> {
+async function openTaskConversation(ticketId: string): Promise<ResolvedChat | null> {
 	const cached = chats.get(ticketId);
 	if (cached) return cached;
 	const pending = creating.get(ticketId);

@@ -523,6 +523,10 @@ export type TurnPhase = "thinking" | "working";
  * 为什么要有：`error.message` 是给人看的中文措辞，客户端不该拿它做判断
  * （文案一改就碎）。分类在服务端做完（见 `apps/server/src/stream-error.ts`），
  * 这里只是把结果带给前端。`detail` 已在服务端脱敏（剥 key / 上游地址）。
+ *
+ * 2026-12-07 增 `storage_conflict`（方案《会话库编号冲突》D4b）：本地会话库写入冲突——记录编号
+ * 被另一个进程占用、或库被另一个进程打开。它不是上游 / 模型错误，以前被笼统归进 `model_error`，
+ * 文案把人引去查模型和网关。对外只增不减：老客户端不认识时按通用错误展示 `message`。
  */
 export type StreamErrorCode =
 	| "rate_limited"
@@ -531,6 +535,7 @@ export type StreamErrorCode =
 	| "network"
 	| "context_overflow"
 	| "model_error"
+	| "storage_conflict"
 	| "unknown";
 
 /**
@@ -597,7 +602,7 @@ export type ChatEvent =
 			message: string;
 			/**
 			 * 错误类别（2026-11-10，纯增量）：`rate_limited` / `auth` / `timeout` /
-			 * `network` / `context_overflow` / `model_error` / `unknown`。
+			 * `network` / `context_overflow` / `model_error` / `storage_conflict` / `unknown`。
 			 * 客户端按 code 决定卡片措辞与动作，**不要解析 message 文案**（那是给人看的）。
 			 */
 			code?: StreamErrorCode;
