@@ -450,6 +450,7 @@ function openProviderModelDialog(host, index) {
           </label>
         </div>
       </div>
+      <p class="modal-hint" id="pm-api-hint"></p>
       <p class="modal-hint" id="pm-hint"></p>
       <div class="modal-actions">
         <button class="ghost" type="button" data-modal-cancel>取消</button>
@@ -465,6 +466,18 @@ function openProviderModelDialog(host, index) {
     const apiBoxes = [...body.querySelectorAll(".pm-api")];
     const detect = body.querySelector("#pm-detect");
     const save = body.querySelector("#pm-save");
+    const apiHint = body.querySelector("#pm-api-hint");
+    const renderApiHint = () => {
+      const api = apiBoxes.some((box) => box.checked && box.value === "openai-responses")
+        ? "openai-responses"
+        : "openai-completions";
+      if (apiHint) {
+        apiHint.textContent =
+          api === "openai-responses" ? "支持原生工具延迟加载" : "不支持原生工具延迟加载";
+      }
+    };
+    renderApiHint();
+    for (const box of apiBoxes) box.addEventListener("change", renderApiHint);
 
     body.querySelector("[data-modal-cancel]")?.addEventListener("click", closeModal);
 

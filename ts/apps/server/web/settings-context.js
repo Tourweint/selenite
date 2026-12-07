@@ -15,7 +15,7 @@
  */
 
 import { chevSvg } from "./icons.js";
-import { esc } from "./markdown.js";
+import { attr, esc } from "./markdown.js";
 import { request } from "./net.js";
 import { parsePartnerExternalId } from "./partner-sessions.js";
 import { currentRoute } from "./route.js";
@@ -126,6 +126,26 @@ function chatLabel(chat) {
 	return chat?.title || "会话";
 }
 
+/** 执事会话的角色：列表接口的 sessionRole 是链接表口径，老数据缺字段时按 id 形状兜底。 */
+function partnerRoleOfChat(chat) {
+	return chat?.sessionRole || parsePartnerExternalId(chat?.conversationId)?.role || "";
+}
+
+/**
+ * 这个会话该不该出现在下拉里（2026-12-06 用户口径）：
+ * - 群聊会话先不记录，以后单独考虑；
+ * - `partner-chief` 是定时任务 / 派活唤醒的落点，不是总管和用户聊出来的会话；
+ * - `task-` 开头的隐藏会话服务端已经排除，这里再兜一道（深链合成项不走这个过滤）。
+ */
+function chatVisible(chat) {
+	const conversationId = String(chat?.conversationId || "");
+	if (!conversationId || conversationId.startsWith("task-")) return false;
+	if (chat.chatKind !== "partner") return true;
+	const partnerId = chat.partnerId || parsePartnerExternalId(conversationId)?.partnerId || "";
+	if (!partnerId || partnerId === "chief") return false;
+	return partnerRoleOfChat(chat) !== "group";
+}
+
 /** 深链 `#/settings/context?chat=<外部id>&label=<显示名>`（2026-11-24）。
  * 只服务「一条不列在会话清单里、但按 id 读得到」的会话（开场问候的隐藏生成会话）；
  * 没带 chat 时逐字保持旧行为。 */
@@ -150,17 +170,19 @@ function deepLinkChatFromHash() {
 
 function chatChoices() {
 	const rows = (state.chats || [])
-		.filter((chat) => chat && chat.conversationId)
+		.filter((chat) => chatVisible(chat))
 		.slice()
 		.sort((left, right) => (right.lastAt || 0) - (left.lastAt || 0));
 	// 2026-11-24：深链 `?chat=` 指定一条不在会话清单里的会话（如开场问候的隐藏生成会话
 	// `task-greeting-…`）。只给这一次渲染合成一个选项，不并入 state.chats、不列其它 task- 会话。
+	// 2026-12-06：合成项标记 synthetic，分组时落「其他」，不按 chatKind 冒充真实角色。
 	if (deepLinkChat && !rows.some((chat) => chat.conversationId === deepLinkChat.conversationId)) {
 		rows.unshift({
 			conversationId: deepLinkChat.conversationId,
 			title: deepLinkChat.title,
 			chatKind: "hidden",
 			lastAt: 0,
+			synthetic: true,
 		});
 	}
 	// 2026-11-17：只有一条真实会话都没有时才用兜底的「当前会话」。
@@ -173,6 +195,7 @@ function chatChoices() {
 			title: "当前会话",
 			chatKind: state.chatKind || "",
 			lastAt: 0,
+			fallback: true,
 		});
 	}
 	return rows.slice(0, 40);
@@ -297,9 +320,13 @@ function badgeMarkup(stability) {
 // 2026-11-21（箭头统一批）：指下/180° 翻面 → 全站口径指右/90°（旋转行为在 style-27 的 .chev）
 const CHEVRON = chevSvg("ctx-chevron chev");
 
-/** 一行 = 名字 + 徽标 + token；点开是原文，空行点开是「当前没有开销」。 */
-function rowMarkup(row) {
-	const seq = row.seq ? `<span class="ctx-row-seq">${esc(row.seq)}</span>` : "";
+/**
+ * 一行 = 名字 + 徽标 + token；点开是原文，空行点开是「当前没有开销」。
+ * plain（请求详情用）：去掉序号与稳定性徽标——那是解释，不是内容；
+ * 「调用 / 结果」「可编辑」仍保留，前者区分同名条目，后者是功能入口。
+ */
+function rowMarkup(row, { plain = false } = {}) {
+	const seq = !plain && row.seq ? `<span class="ctx-row-seq">${esc(row.seq)}</span>` : "";
 	const tag = row.tag ? `<span class="ctx-row-tag">${esc(row.tag)}</span>` : "";
 	const mono = row.mono ? " is-mono" : "";
 	const text = String(row.text || "");
@@ -321,8 +348,8 @@ function rowMarkup(row) {
 	return `<div class="ctx-row">
     <button class="ctx-row-head" type="button" data-ctx-row aria-expanded="false">
       ${seq}<span class="ctx-row-name${mono}">${esc(row.name)}</span>${tag}${
-				row.stability ? badgeMarkup(row.stability) : ""
-			}${row.editable ? '<span class="ctx-badge is-editable">可编辑</span>' : ""}
+				row.stability && !plain ? badgeMarkup(row.stability) : ""
+				}${row.editable ? '<span class="ctx-badge is-editable">可编辑</span>' : ""}
       <span class="ctx-row-tokens">${fmtTokens(row.tokens)} token</span>
       ${CHEVRON}
     </button>
@@ -336,20 +363,151 @@ function rowMarkup(row) {
   </div>`;
 }
 
+function byLastAtDesc(left, right) {
+	return (Number(right?.lastAt) || 0) - (Number(left?.lastAt) || 0);
+}
+
+/** 普通会话（worker / 其他 / 深链合成 / 当前会话兜底）：组内多条才补时间，合成项没有真实 lastAt。 */
+function plainChatItems(chats) {
+	const sorted = chats.slice().sort(byLastAtDesc);
+	const duplicated = sorted.length > 1;
+	return sorted.map((chat) => {
+		const name = chat.fallback ? String(chat.title || "当前会话") : chatLabel(chat);
+		const withTime = duplicated && !chat.synthetic && !chat.fallback;
+		return { chat, label: withTime ? `${name} · ${fmtAt(chat.lastAt)}` : name };
+	});
+}
+
+/** 副会话：有标题就带短标题，没有才用时间——同组主会话永远第一，副会话靠标题区分。 */
+function sideChatLabel(name, chat) {
+	const raw = String(chat.title || chat.firstText || "").replace(/\s+/g, " ").trim();
+	const short = raw.length > 16 ? `${raw.slice(0, 16)}…` : raw;
+	return short ? `${name} · 副会话 · ${short}` : `${name} · 副会话 · ${fmtAt(chat.lastAt)}`;
+}
+
+/**
+ * 会话下拉的分组（2026-12-06 用户口径）：
+ *   总管 → 每个执事一组（组间按最近一条 lastAt 倒序）→ 普通 worker → 其他。
+ * 执事组只放主会话 / 副会话；群聊与 partner-chief 已在 chatVisible 里排除。
+ * 深链合成项与兜底的「当前会话」都落「其他」，不按 chatKind 冒充真实角色。
+ */
+function chatGroups(choices) {
+	const chief = [];
+	const workers = [];
+	const others = [];
+	const partners = new Map();
+	for (const chat of choices) {
+		if (chat.fallback) {
+			others.push(chat);
+			continue;
+		}
+		if (chat.chatKind === "chief") {
+			chief.push(chat);
+			continue;
+		}
+		if (chat.chatKind === "worker") {
+			workers.push(chat);
+			continue;
+		}
+		if (chat.chatKind === "partner") {
+			const partnerId = chat.partnerId || parsePartnerExternalId(chat.conversationId)?.partnerId || "";
+			if (!partnerId) {
+				others.push(chat);
+				continue;
+			}
+			let group = partners.get(partnerId);
+			if (!group) {
+				group = { partnerId, name: partnerName(partnerId) || "执事", chats: [] };
+				partners.set(partnerId, group);
+			}
+			group.chats.push(chat);
+			continue;
+		}
+		others.push(chat);
+	}
+
+	const groups = [];
+	if (chief.length) {
+		groups.push({
+			label: "总管",
+			items: chief.sort(byLastAtDesc).map((chat) => ({ chat, label: `总管 · ${fmtAt(chat.lastAt)}` })),
+		});
+	}
+	const partnerGroups = [...partners.values()]
+		.map((group) => ({
+			...group,
+			lastAt: group.chats.reduce((max, chat) => Math.max(max, Number(chat.lastAt) || 0), 0),
+		}))
+		.sort((left, right) => right.lastAt - left.lastAt);
+	for (const group of partnerGroups) {
+		const canonical = group.chats.filter((chat) => partnerRoleOfChat(chat) === "canonical").sort(byLastAtDesc)[0];
+		const sides = group.chats.filter((chat) => partnerRoleOfChat(chat) === "side").sort(byLastAtDesc);
+		const items = [];
+		if (canonical) items.push({ chat: canonical, label: `${group.name} · 主会话 · ${fmtAt(canonical.lastAt)}` });
+		for (const chat of sides) items.push({ chat, label: sideChatLabel(group.name, chat) });
+		// 老数据缺链接、既不是主也不是副时别把这一组画空，按普通会话兜底。
+		if (!items.length) items.push(...plainChatItems(group.chats));
+		groups.push({ label: group.name, items });
+	}
+	if (workers.length) groups.push({ label: "普通 worker", items: plainChatItems(workers) });
+	if (others.length) groups.push({ label: "其他", items: plainChatItems(others) });
+	return groups;
+}
+
+function chatOptionMarkup(groups, selected) {
+	return groups
+		.map(
+			(group) =>
+				`<optgroup label="${attr(group.label)}">${group.items
+					.map(
+						({ chat, label }) =>
+							`<option value="${attr(chat.conversationId)}"${
+								chat.conversationId === selected ? " selected" : ""
+							}>${esc(label)}</option>`,
+					)
+					.join("")}</optgroup>`,
+		)
+		.join("");
+}
+
+/**
+ * 花名册晚于设置页到达（2026-12-06）：组名与选项里的执事名要跟着换成真名。
+ * 只重建 #ctx-chat 的选项，保留当前选中；已加载的上下文与请求列表不重拉。
+ */
+function refreshChatSelect() {
+	const select = document.getElementById("ctx-chat");
+	if (!(select instanceof HTMLSelectElement)) return;
+	const choices = chatChoices();
+	const selected = select.value || selectedChatId(choices);
+	select.innerHTML = choices.length
+		? chatOptionMarkup(chatGroups(choices), selected)
+		: `<option value="">还没有会话</option>`;
+	select.hidden = contextMode !== "session" || !choices.length;
+	select.disabled = !choices.length;
+}
+
+// 模块顶层只挂一次；不在页面时函数自己 no-op（与 task-thread 的头像重画同一路事件）。
+window.addEventListener("lifediary:roster", refreshChatSelect);
+
+/**
+ * 直接深链进设置页时花名册还没拉过（loadRoster 只在聊天外壳里跑）：
+ * 组名与选项会退回「执事」。这里补一次只读拉取，拿到真名后重建下拉。
+ */
+function ensureRoster() {
+	if (Array.isArray(state.partners) && state.partners.length > 0) return;
+	void request("/api/v1/partners", { cache: "no-store" })
+		.then((response) => (response.ok ? response.json() : null))
+		.then((data) => {
+			if (!Array.isArray(data?.partners)) return;
+			state.partners = data.partners;
+			refreshChatSelect();
+		})
+		.catch(() => undefined);
+}
+
 function toolbarMarkup(mode, choices, selected, roles, role) {
-	// 同名会话（同一个执事的两条会话）才补时间，避免两条“小记”分不清。
-	const names = choices.map((chat) => chatLabel(chat));
-	const duplicated = names.some((name, index) => names.indexOf(name) !== index);
 	const options = choices.length
-		? choices
-				.map((chat, index) => {
-					const name = names[index];
-					const label = duplicated ? `${name} · ${fmtAt(chat.lastAt)}` : name;
-					return `<option value="${esc(chat.conversationId)}"${
-						chat.conversationId === selected ? " selected" : ""
-					}>${esc(label)}</option>`;
-				})
-				.join("")
+		? chatOptionMarkup(chatGroups(choices), selected)
 		: `<option value="">还没有会话</option>`;
 	// 2026-11-23（用户口径）：两个开关靠在一起放，别再一左一右夹着会话框；
 	// 会话框收窄到 200px，工具栏整条留在左边，右边不再被拉开一段空。
@@ -429,8 +587,8 @@ function contextSettingsMarkup() {
 	const selected = selectedChatId(choices);
 	// 只有「当前会话」兜底、没有任何真实会话记录时直接进默认开销：
 	// 用户不聊天也能看到总管基线，不必先点模式按钮。
-	const hasRealChats =
-		(state.chats || []).some((chat) => chat && chat.conversationId) || Boolean(deepLinkChat);
+	// 2026-12-06：按过滤后的清单算——只剩群聊 / partner-chief 时也算没有可看的会话。
+	const hasRealChats = choices.some((chat) => !chat.fallback);
 	contextMode = hasRealChats ? "session" : "default";
 	// 2026-11-22：深链带了 role 就直接看这个角色的默认开销；没带时上面的旧口径逐字不变。
 	const deepLinkRole = deepLinkRoleFromHash();
@@ -844,8 +1002,11 @@ function buildGroups(data) {
 	return groups;
 }
 
-/** 浮层里的一组：组头 + 行；「全部」打开时默认收起，只列组头，想看的点「展开」。 */
-function groupSectionMarkup(group, color, { foldable = false, folded = false } = {}) {
+/**
+ * 浮层里的一组：组头 + 行；「全部」打开时默认收起，只列组头，想看的点「展开」。
+ * plainRows（请求详情用）：组头只留 token 数，行里也不带序号 / 稳定性徽标。
+ */
+function groupSectionMarkup(group, color, { foldable = false, folded = false, plainRows = false } = {}) {
 	const isFolded = foldable && folded;
 	const foldButton = foldable
 		? `<button class="ctx-pop-fold" type="button" data-ctx-group-fold aria-expanded="${
@@ -856,10 +1017,14 @@ function groupSectionMarkup(group, color, { foldable = false, folded = false } =
     <div class="ctx-pop-group-head">
       <span class="ctx-dot" style="background:var(--ctx-g${((color - 1) % 6) + 1})"></span>
       <b>${esc(group.label)}</b>
-      <span class="ctx-pop-group-num">${esc(group.count)} · ${fmtTokens(group.tokens)} token</span>
+      <span class="ctx-pop-group-num">${
+				plainRows ? `${fmtTokens(group.tokens)} token` : `${esc(group.count)} · ${fmtTokens(group.tokens)} token`
+			}</span>
       ${foldButton}
     </div>
-    <div class="ctx-group-body"${isFolded ? " hidden" : ""}>${group.rows.map(rowMarkup).join("")}</div>
+    <div class="ctx-group-body"${isFolded ? " hidden" : ""}>${group.rows
+			.map((row) => rowMarkup(row, { plain: plainRows }))
+			.join("")}</div>
   </div>`;
 }
 
@@ -905,7 +1070,7 @@ function popoverShowing(key) {
  * 下面没地方就翻到上方；transform-origin 落在触发点上，缩放看起来是从那块长出来的。
  * `key` 记这次浮的是哪个主题，供 popoverShowing 判断“再点一次收起”。
  */
-function openPopover(anchor, { key = "", title, color, meta, body, footer = "" }) {
+function openPopover(anchor, { key = "", title, color, meta, body, footer = "", footClass = "" }) {
 	const pop = ensurePopover();
 	const host = document.getElementById("ctx-content");
 	if (!pop || !host || !anchor) return;
@@ -918,7 +1083,7 @@ function openPopover(anchor, { key = "", title, color, meta, body, footer = "" }
       <button class="ctx-pop-close" type="button" data-ctx-pop-close aria-label="关闭">×</button>
     </div>
     <div class="ctx-pop-body">${body}</div>
-    ${footer ? `<div class="ctx-note">${footer}</div>` : ""}`;
+    ${footer ? `<div class="ctx-note${footClass ? ` ${footClass}` : ""}">${footer}</div>` : ""}`;
 	pop.hidden = false;
 	pop.classList.remove("is-open");
 	pop.style.visibility = "hidden";
@@ -1332,74 +1497,15 @@ async function loadRequests(page = 1, conversationId = "") {
 }
 
 /**
- * 消息层结论（2026-11-21）：按服务端算好的 shared / replaced / appended 转成人话。
- * 临时注入不在存档里，这里说的都是已存档的正文前缀。
+ * 单条请求详情：固定前缀 + 当时已存档的消息。
+ * 2026-12-06 用户口径：卡片只放内容，不放下面的解释——重复 meta、与上一条的对比长句、
+ * 段数 / 工具数计数、行序号与稳定性徽标全部移除；列表行已有 !/↑/T/C 标记，信息不丢。
  */
-function messageVerdict(compare) {
-	const diff = compare.messages || null;
-	if (!diff) return { text: "", broke: false };
-	if (diff.replaced > 0) {
-		return {
-			text: `已存档消息从第 ${fmtNum(diff.shared + 1)} 条起与上一条不同（旧 ${fmtNum(diff.replaced)} 条被换掉${
-				diff.appended > 0 ? `、另追加 ${fmtNum(diff.appended)} 条` : ""
-			}）——可缓存前缀在这里断掉`,
-			broke: true,
-		};
-	}
-	if (diff.appended > 0) {
-		return {
-			text: `已存档消息与上一条逐条一致，往后只追加了 ${fmtNum(diff.appended)} 条（追加不改前缀）`,
-			broke: false,
-		};
-	}
-	return { text: "已存档消息与上一条完全一致", broke: false };
-}
-
-function compareMarkup(compare, sectionLabels, hitRate) {
-	if (!compare) {
-		return `<div class="ctx-cache-compare">这是保留窗口里的第一条请求，没有可对比的上一条。</div>`;
-	}
-	const labelOf = (key) => sectionLabels.get(key) || key;
-	const changes = [];
-	if (compare.systemChanged) {
-		const parts = [];
-		if (compare.changedSections.length) parts.push(`变了 ${compare.changedSections.map(labelOf).join("、")}`);
-		if (compare.addedSections.length) parts.push(`新增 ${compare.addedSections.map(labelOf).join("、")}`);
-		if (compare.removedSections.length) parts.push(`移除 ${compare.removedSections.map(labelOf).join("、")}`);
-		if (compare.orderChanged) parts.push("段顺序变了");
-		changes.push(`system ${parts.join("；") || "正文变了"}`);
-	}
-	if (compare.toolsChanged) {
-		const added = compare.toolsAdded.length ? `+${compare.toolsAdded.join("、")}` : "";
-		const removed = compare.toolsRemoved.length ? `−${compare.toolsRemoved.join("、")}` : "";
-		changes.push(`工具面 ${[added, removed].filter(Boolean).join(" ") || "声明变了"}`);
-	}
-	const verdict = messageVerdict(compare);
-	const tail = compare.at ? `（上一条 · ${esc(fmtAt(compare.at))}）` : "";
-	if (!changes.length && !verdict.broke) {
-		// 0% 且前缀完全一致：把「锅在上游」写在脸上，不给“是不是我这边改了什么”留悬念。
-		const attribution =
-			Number(hitRate) < 0.05
-				? `这条命中率 ${pct(hitRate)}——可缓存前缀其实完全一致，没命中是上游把缓存丢了（过期 / 淘汰 / 上游不稳），不是这边改了前缀`
-				: "";
-		const body = [verdict.text, attribution].filter(Boolean).join("；");
-		return `<div class="ctx-cache-compare is-good">与上一条请求相比：固定前缀与工具面都没变${
-			body ? `；${esc(body)}` : ""
-		}${tail}。</div>`;
-	}
-	const pieces = [...changes, verdict.text].filter(Boolean);
-	return `<div class="ctx-cache-compare is-warn">与上一条请求相比：${esc(pieces.join("；"))}${tail}。</div>`;
-}
-
-/** 单条请求详情：与上一条的差异 + 固定前缀 + 当时已存档的消息。 */
-function requestDetailMarkup(data, seq) {
-	const row = data.request;
-	const labels = new Map((data.system.sections || []).map((section) => [section.key, section.label]));
+function requestDetailMarkup(data) {
 	const systemRows = (data.context.system.sections || []).map((section) => ({
 		name: section.label,
 		tokens: section.tokens,
 		text: section.empty ? "" : section.text,
-		stability: section.stability,
 	}));
 	const messages = data.context.entries || [];
 	const messageRows = messages.map((entry) => ({
@@ -1408,7 +1514,6 @@ function requestDetailMarkup(data, seq) {
 		text: entry.text,
 		chars: entry.chars,
 		truncated: entry.truncated,
-		seq: `#${entry.index + 1}`,
 		tag: ENTRY_TAG[entry.kind] || "",
 	}));
 	const systemTokens = (data.context.system.sections || []).reduce(
@@ -1416,30 +1521,18 @@ function requestDetailMarkup(data, seq) {
 		0,
 	);
 	const messageTokens = messages.reduce((sum, entry) => sum + Number(entry.tokens || 0), 0);
-	const omitted = Number(data.context.entriesOmitted || 0);
-	const meta = `#${fmtNum(seq)} · ${esc(fmtAt(row.at))} · ${esc(
-		String(row.model || "unknown").replace(/#.*$/, ""),
-	)} · prompt ${fmtTokens(row.promptTokens)} token · 命中 ${pct(row.hitRate)}`;
-	return `<div class="ctx-req-detail-meta">${meta}</div>
-    ${compareMarkup(data.compare, labels, row.hitRate)}
+	return `<div class="ctx-req-detail">
     ${groupSectionMarkup(
-			{
-				label: "固定前缀",
-				count: `${(data.context.system.sections || []).length} 段 · 工具 ${fmtNum(data.system.tools)} 个`,
-				tokens: systemTokens,
-				rows: systemRows,
-			},
-			1,
-		)}
+		{ label: "固定前缀", tokens: systemTokens, rows: systemRows },
+		1,
+		{ plainRows: true },
+	)}
     ${groupSectionMarkup(
-			{
-				label: "当时已存档的消息",
-				count: `${fmtNum(data.context.entriesTotal)} 条${omitted > 0 ? `（只列最后 ${messages.length} 条）` : ""}`,
-				tokens: messageTokens,
-				rows: messageRows,
-			},
-			2,
-		)}`;
+		{ label: "当时已存档的消息", tokens: messageTokens, rows: messageRows },
+		2,
+		{ plainRows: true },
+	)}
+  </div>`;
 }
 
 async function openRequestDetail(entryId, anchor) {
@@ -1455,7 +1548,7 @@ async function openRequestDetail(entryId, anchor) {
 		key: popKey,
 		title: row ? `请求 #${row.seq}` : "请求详情",
 		color: 1,
-		meta: row ? `${fmtAt(row.at)} · ${fmtTokens(row.promptTokens)} token` : "读取中…",
+		meta: row ? fmtAt(row.at) : "读取中…",
 		body: `<div class="ctx-item-empty">读取这一轮上下文…</div>`,
 	});
 	try {
@@ -1486,9 +1579,10 @@ async function openRequestDetail(entryId, anchor) {
 			key: popKey,
 			title: `请求 #${seq}`,
 			color: 1,
-			meta: `${esc(fmtAt(data.request.at))} · ${esc(String(data.request.model || "unknown").replace(/#.*$/, ""))}`,
-			body: requestDetailMarkup(data, seq),
-			footer: esc(data.note || ""),
+			meta: `${esc(fmtAt(data.request.at))} · 命中 ${pct(data.request.hitRate)}`,
+			body: requestDetailMarkup(data),
+			footer: "临时注入（记忆召回 / 项目 / 执事）不进存档",
+			footClass: "ctx-req-detail-note",
 		});
 	} catch (error) {
 		// 别把渲染错误伪装成网络错误：控制台留一行，弹层里也写清是哪一类。
@@ -1796,6 +1890,7 @@ function syncRoleOptions(roles, selected) {
 function wireContextSettings() {
 	// 只在这个设置页活着时接线：路由已经不是 settings/context 就不挂。
 	if (currentRoute() !== "settings") return;
+	ensureRoster();
 	wireClicks();
 	void loadContext();
 }
