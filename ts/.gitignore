@@ -17,3 +17,7 @@ apps/server/data/
 runs/
 data/
 apps/server/managers/
+
+# 效果测试报告（2026-12-06 测试体系重构）：可反复生成，不入库；只保留 README 说明
+apps/server/tests/bench/results/*
+!apps/server/tests/bench/results/README.md

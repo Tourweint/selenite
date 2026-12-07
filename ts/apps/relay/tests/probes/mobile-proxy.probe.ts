@@ -9,8 +9,8 @@ import {
 	type RelayInvokePayload,
 	type RelayWelcome,
 } from "@lifediary/shared";
-import { createRelayServer, type RelayServer } from "../src/server.ts";
-import { RelayStore } from "../src/store.ts";
+import { createRelayServer, type RelayServer } from "../../src/server.ts";
+import { RelayStore } from "../../src/store.ts";
 
 /**
  * 中继手机代理面探针（2026-11-11 批R）。
@@ -19,7 +19,7 @@ import { RelayStore } from "../src/store.ts";
  * 逐项验：反代透传 / 离线 502 / 超时 504 / 扫码加入全流程 / presence 广播 / 回滚开关。
  * 不是 mock 单测——HTTP、WS、鉴权、落盘全部走真实路径。
  *
- * 跑法：pnpm --filter @lifediary/relay exec tsx scripts/mobile-proxy-probe.ts
+ * 跑法：pnpm --filter @lifediary/relay exec tsx tests/probes/mobile-proxy.probe.ts
  */
 
 let failures = 0;

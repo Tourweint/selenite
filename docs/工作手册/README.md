@@ -18,11 +18,20 @@
 改了就补跑对应那条（命令都在 `ts/` 下；没跑的如实说）：
 
 - 任意 TS → `pnpm typecheck`
-- 内核语义 / HTTP 契约 → `pnpm probe` / `pnpm --filter @lifediary/server http`
-- 供应商 / 记忆四层 / 日记任务手机 → `... providers` / `pnpm memtest` / `... diary`·`... tasks`·`... phone`
+- 内核语义 → `pnpm probe`（根入口；跑 durable + thinking 两条）
+- 正确性（真服务 + 真 HTTP）→ `pnpm --filter @lifediary/server probe --suite=http`；旧命令 `pnpm --filter @lifediary/server http` 等价。看全部 suite：`pnpm --filter @lifediary/server probe --list`
+- 效果（真模型）→ 先 `pnpm --filter @lifediary/server bench --suite=memory-recall --dry-run`；真跑 `pnpm --filter @lifediary/server bench --suite=memory-recall --conditions=v2 --runs=3`
+- 界面 → `pnpm --filter @lifediary/server ui`（需 Chrome + `AGENT_TOKEN`）
+- 供应商 / 记忆四层 / 任务与手机 → `... providers` / `pnpm memtest` / `... tasks`·`... phone`
 - 全套单测 → `pnpm --filter @lifediary/server test`
 
+可用 bench suite：`memory-recall` / `memory-mcp` / `memory-catalog-ab` / `compaction-summary` / `qa-answer` / `tool-select` / `chat-vs-responses` / `coding-tasks`。
+
+资产目录：正确性在 `ts/apps/server/tests/probes/`，效果在 `ts/apps/server/tests/bench/`，资产索引 `ts/apps/server/tests/matrix.json`。
+
 探针都是"真起服务 + 真 HTTP"，不是 mock 单测；改了对应链路要重跑并**看输出**，不要只看 exit code。
+
+**已知红（2026-12-06）**：`arch-guard.test.ts` 的「send_to_agent 在只读档应放行」随并行会话在途改动暂红，不是测试体系重构引入。
 
 ## 完成标准
 
