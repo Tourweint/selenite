@@ -8,6 +8,7 @@
  */
 
 import { openConversation } from "./chat-open.js";
+import { createComposerDraftController, taskDraftKey } from "./composer-drafts.js";
 import { el } from "./dom.js";
 import { chevSvg } from "./icons.js";
 import { esc } from "./markdown.js";
@@ -258,6 +259,9 @@ function renderTicketDetail(data, fallbackId) {
   }
 }
 
+/** 当前任务详情回话框的草稿 controller（详情重绘时换绑到新的 textarea）。 */
+let ticketConvoDrafts = null;
+
 /* ── 任务专线：回读 + 回话（2026-11-08 扫尾批 8g）────────────
  * 回读走既有 GET messages（没建过会话 = 404，按"还没有记录"展示）；
  * 回话走 POST /tickets/:id/say，成功后重绘详情（服务端会带回新的会话 id）。
@@ -268,6 +272,19 @@ function wireTicketConversation(ticketId, conversationId) {
   const send = document.getElementById("td-convo-send");
   const open = document.getElementById("td-convo-open");
   if (!list || !input || !send) return;
+
+  // 回话框草稿（2026-12-06）：按任务 id + reply 分键，和主输入框的任务线程分开存
+  // （两个 input 不能共用一份，否则一边发送会清掉另一边屏幕上还没发的字）。
+  // 详情每次重绘都会换掉 textarea：先把旧节点上最后一笔落盘，再解绑换新。
+  ticketConvoDrafts?.flush();
+  ticketConvoDrafts?.detach();
+  const replyDraftKey = taskDraftKey(ticketId, "reply");
+  ticketConvoDrafts = createComposerDraftController();
+  ticketConvoDrafts.attach({
+    input,
+    getKey: () => replyDraftKey,
+  });
+  ticketConvoDrafts.switchTo(replyDraftKey);
 
   if (open) {
     open.addEventListener("click", () => {
@@ -336,6 +353,8 @@ function wireTicketConversation(ticketId, conversationId) {
         toast(data?.message || `没发出去：HTTP ${response.status}`);
         return;
       }
+      // 服务端受理成功才清草稿；失败时输入框与草稿都保留。
+      ticketConvoDrafts?.clearIfMatches(taskDraftKey(ticketId, "reply"), text);
       input.value = "";
       toast("已发到专线");
       // 重绘一次：服务端会把新建的专线 id 一起带回（首次回话时列表由它变成可读）。

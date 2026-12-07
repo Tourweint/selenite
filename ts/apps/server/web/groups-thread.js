@@ -10,7 +10,7 @@
 import { paintAvatar } from "./avatar.js";
 import { el } from "./dom.js";
 import { groupMemberAvatar, groups } from "./groups-base.js";
-import { clearGroupAtHint, resizeGroupInput, scrollGroupThread, updateGroupSendState } from "./groups-composer.js";
+import { clearGroupAtHint, resizeGroupInput, saveGroupDraftNow, scrollGroupThread, updateGroupSendState } from "./groups-composer.js";
 import { popAnimateIn, popAnimateOut } from "./pop-anim.js";
 import { state } from "./state.js";
 import { toast } from "./ui-atoms.js";
@@ -308,6 +308,8 @@ function insertGroupMention(member) {
   el.groupInput.focus();
   resizeGroupInput();
   updateGroupSendState();
+  // 程序改值不会触发 input 事件：@ 插入后补存一次，切群/刷新不丢。
+  saveGroupDraftNow();
   clearGroupAtHint();
 }
 
@@ -421,6 +423,7 @@ function insertGroupBroadcastMention() {
   el.groupInput.focus();
   resizeGroupInput();
   updateGroupSendState();
+  saveGroupDraftNow();
 }
 
 document.addEventListener("pointerdown", (event) => {

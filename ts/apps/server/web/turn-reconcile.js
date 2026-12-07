@@ -77,15 +77,16 @@ function liveTurn() {
  * 断流不取消工作：reader.cancel() 只停这条连接的推送，那一轮照原样跑完。
  */
 async function steerIntoTurn(text) {
-  if (!text) return;
+  if (!text) return false;
   if (!state.conversationId) {
     // 还没有会话可插（新会话第一轮还没拿到 start 帧）：这句留在输入框，
     // 本地队列已退役（扫尾批 8a），不能让它变成一个没有落点的动作
     el.input.value = text;
     resize();
     addNotice("这一轮还没跑起来，这句先留在输入框。");
-    return;
+    return false;
   }
+  let accepted = false;
   const live = liveTurn();
   const bubble = addMessage("user", text, Date.now(), [], live ? { fresh: true, parent: live.flow } : { fresh: true });
   if (live) {
@@ -108,8 +109,9 @@ async function steerIntoTurn(text) {
       addNotice("插话没发出去，已经放回输入框。");
       el.input.value = text;
       resize();
-      return;
+      return false;
     }
+    accepted = true;
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "";
     let receipt = null;
@@ -151,8 +153,17 @@ async function steerIntoTurn(text) {
       if (receipt.steer === "new-turn") scheduleTurnReconcile(state.conversationId);
     }
   } catch {
-    addNotice("插话的结果没确认，稍后看这一轮正文有没有带上它。");
+    if (!accepted) {
+      // 请求没被受理：和上面失败分支同一口径，把话放回输入框、草稿留着。
+      bubble.root.remove();
+      el.input.value = text;
+      resize();
+      addNotice("插话没发出去，已经放回输入框。");
+    } else {
+      addNotice("插话的结果没确认，稍后看这一轮正文有没有带上它。");
+    }
   }
+  return accepted;
 }
 
 /**

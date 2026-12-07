@@ -60,6 +60,8 @@ export async function runReminderDistill(button) {
         openChiefChat();
         // 照 runSkillAdvice：预填不代发——主人看过、点发送，总管在主人选的模型上干活
         el.input.value = String(data.prompt || "");
+        // 程序预填也要落成当前会话草稿：否则旧草稿会在切换后把预填内容顶掉。
+        el.input.dispatchEvent(new Event("input", { bubbles: true }));
         resize();
         el.input.focus();
         toast("沉淀提示词已填进总管输入框——看过没问题就发送");

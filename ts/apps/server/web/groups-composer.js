@@ -8,6 +8,7 @@
  */
 
 import { paintAvatar } from "./avatar.js";
+import { createComposerDraftController, groupDraftKey } from "./composer-drafts.js";
 import { el } from "./dom.js";
 import { groupMemberAvatar, groups, renderGroupPulse, renderGroupSidebar } from "./groups-base.js";
 import { appendGroupDayDivider, appendGroupMessageToThread, formatGroupTime, groupDayOf, groupMetaOf, insertGroupMention, renderGroupTimeline } from "./groups-thread.js";
@@ -32,6 +33,39 @@ function resizeGroupInput() {
   el.groupInput.style.height = "0px";
   const next = Math.min(Math.max(el.groupInput.scrollHeight, 30), 200);
   el.groupInput.style.height = `${next}px`;
+}
+
+/* ── 群草稿（2026-12-06）────────────────────────────────
+   按群 id 分键；切群 / 离开群路由 / 关页前把当前文字落盘，回来时恢复。
+   restore 后要重算输入框高度和发送按钮可用态（需求：不能破坏现有输入逻辑）。 */
+const groupDrafts = createComposerDraftController();
+groupDrafts.attach({
+  input: el.groupInput,
+  getKey: () => groupDraftKey(groups.current?.id),
+  onRestore: () => {
+    resizeGroupInput();
+    updateGroupSendState();
+    closeGroupAtPop();
+  },
+});
+window.addEventListener("hashchange", () => {
+  // 离开群会话（去群列表 / 对话 / 任务页）：先把最后几笔落盘。
+  if (!location.hash.startsWith("#/group/")) flushGroupDraft();
+});
+
+/** 切群：先落上一群的草稿，再恢复这一群的（openGroupChat 在设置 groups.current 前调）。 */
+function switchGroupDraft(groupId) {
+  groupDrafts.switchTo(groupDraftKey(groupId));
+}
+
+/** 立即保存当前群的草稿（@ 插入等程序改值后补一笔，不等防抖）。 */
+function saveGroupDraftNow() {
+  return groupDrafts.saveNow();
+}
+
+/** 离开群视图 / 关页前落盘。 */
+function flushGroupDraft() {
+  return groupDrafts.flush();
 }
 
 /* 一轮的临时态：等待行 / 流式气泡 / 累计正文。start 前先有一行占位，
@@ -71,6 +105,10 @@ function updateGroupSendState() {
 async function sendGroupMessage() {
   const text = el.groupInput.value.trim();
   if (!text || groups.sending || !groups.current) return;
+  // 提交时记下群 key：发送期间切群也不会清错别人的草稿。
+  const draftKey = groupDraftKey(groups.current.id);
+  // 先落盘再清空，并取消待执行的防抖，避免定时器把刚发出的内容写成空串。
+  groupDrafts.flush();
   el.groupInput.value = "";
   resizeGroupInput();
   closeGroupAtPop();
@@ -103,7 +141,7 @@ async function sendGroupMessage() {
     });
     if (response.status === 409) {
       toast("这个群上一轮还在跑，等它说完（或点停止）");
-      rollbackLocalMessage(localMessage.id, text);
+      rollbackLocalMessage(localMessage.id, text, localMessage.groupId);
       return;
     }
     if (response.status === 400) {
@@ -111,15 +149,17 @@ async function sendGroupMessage() {
       toast(data.message || "发不出去");
       // 重名歧义：后端把候选（名字 + 领域）带回来，这里给一条可点的长标签提示条
       showGroupAtHint(data.candidates);
-      rollbackLocalMessage(localMessage.id, text);
+      rollbackLocalMessage(localMessage.id, text, localMessage.groupId);
       return;
     }
     if (!response.ok || !response.body) {
       toast(`请求失败：HTTP ${response.status}`);
-      rollbackLocalMessage(localMessage.id, text);
+      rollbackLocalMessage(localMessage.id, text, localMessage.groupId);
       return;
     }
 
+    // 服务端已受理这一轮：发送成功，清这一群的草稿。
+    groupDrafts.clearIfMatches(draftKey, text);
     // POST 已被接受、首帧可能还要几秒：先落一行等待，别让线程一片空白
     showGroupWait();
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -159,7 +199,10 @@ async function sendGroupMessage() {
   }
 }
 
-function rollbackLocalMessage(localId, text) {
+function rollbackLocalMessage(localId, text, groupId = "") {
+  // 发送期间已经切到别的群：当前 messages/thread/输入框都不是这一群的了，
+  // 不能回滚到别人身上（草稿仍在旧群 key 里，下次打开旧群会恢复）。
+  if (groupId && groups.current?.id !== groupId) return;
   groups.messages = groups.messages.filter((m) => m.id !== localId);
   const bubble = el.groupThread.querySelector(`[data-msg-id="${localId}"]`);
   bubble?.remove();
@@ -169,6 +212,8 @@ function rollbackLocalMessage(localId, text) {
   el.groupInput.value = text;
   resizeGroupInput();
   updateGroupSendState();
+  // 回滚把原文放回输入框：草稿跟着回到这份原文，别留发送期间新打的那几笔。
+  groupDrafts.saveNow();
 }
 
 /** 工具步数条：插在名字行与正文之间，点开看每一步；没有工具就不占位。 */
@@ -447,6 +492,7 @@ function pickGroupAt(index) {
   closeGroupAtPop();
   resizeGroupInput();
   updateGroupSendState();
+  groupDrafts.saveNow();
   el.groupInput.focus();
 }
 
@@ -485,4 +531,4 @@ function showGroupAtHint(candidates) {
   el.groupAtHint.hidden = false;
 }
 
-export { clearGroupAtHint, closeGroupAtPop, groupAt, handleGroupStreamEvent, pickGroupAt, refreshGroupSidebarQuiet, refreshGroupTimeline, resizeGroupInput, rollbackLocalMessage, scrollGroupThread, sendGroupMessage, showGroupAtHint, stopGroupRoundWeb, updateGroupAtPop, updateGroupSendState };
+export { clearGroupAtHint, closeGroupAtPop, flushGroupDraft, groupAt, handleGroupStreamEvent, pickGroupAt, refreshGroupSidebarQuiet, refreshGroupTimeline, resizeGroupInput, rollbackLocalMessage, saveGroupDraftNow, scrollGroupThread, sendGroupMessage, showGroupAtHint, stopGroupRoundWeb, switchGroupDraft, updateGroupAtPop, updateGroupSendState };

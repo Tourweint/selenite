@@ -12,6 +12,7 @@ import { freezeChatProjectLabel } from "./chat-project.js";
 import { addError, addNotice, attachUsage, fileChangeCollector, hideChatError, maybeNotify, mountFileSummary, scrollToEnd, syncCtxMeter } from "./chat-notice.js";
 import { addMessage, stampMessageClock, syncEditEntry } from "./chat-thread.js";
 import { stopRunningWatch, watchRunningTurn } from "./chat-open.js";
+import { chatDraftKey, mainDrafts } from "./composer-drafts.js";
 import { closeChatArchiveConfirm, loadChats, renderChats } from "./chats-list.js";
 import { KEY_CONV, el } from "./dom.js";
 import { renderMarkdown, syncDelegateHint } from "./markdown.js";
@@ -126,14 +127,14 @@ async function busyWhenSteerDefault() {
  * 也正因为这样，这条流要读到底：它收尾 = 排进来的那一轮也跑完了。
  */
 async function followUp(text) {
-  if (!text) return;
+  if (!text) return false;
   if (!state.conversationId) {
     // 新会话的第一轮还没拿到 start 帧：此时提交会**新建一条会话**，把话送错地方。
     // 这句留在输入框，等这一轮跑起来再发。
     el.input.value = text;
     resize();
     addNotice("这一轮还没跑起来，这句先留在输入框。");
-    return;
+    return false;
   }
   const conversationId = state.conversationId;
   const bubble = addMessage("user", text, Date.now(), [], { fresh: true });
@@ -152,7 +153,7 @@ async function followUp(text) {
       addNotice("这条没发出去，已经放回输入框。");
       el.input.value = text;
       resize();
-      return;
+      return false;
     }
     pendingFollowUps += 1;
     void new Response(response.body)
@@ -165,15 +166,41 @@ async function followUp(text) {
         if (state.conversationId !== conversationId) return;
         scheduleTurnReconcile(conversationId);
       });
+    return true;
   } catch {
     bubble.root.remove();
     addNotice("这条没发出去，已经放回输入框。");
     el.input.value = text;
     resize();
+    return false;
   }
 }
 
+/** 发送失败后把原文放回当前输入框（只在还停在同一上下文、用户没重新打字时）。 */
+function restoreFailedMainDraft(draftKey, text) {
+  if (!text) return;
+  const currentKey = chatDraftKey({
+    conversationId: state.conversationId,
+    chatKind: state.chatKind,
+    draftTask: Boolean(state.draftTask),
+  });
+  // 已经切走会话：不能把这句话塞进别人的输入框；草稿仍在 localStorage 里。
+  if (currentKey !== draftKey) return;
+  if (el.input.value.trim()) return;
+  el.input.value = text;
+  resize();
+  syncSendEnabled();
+  mainDrafts.saveNow();
+}
+
 async function send(text, images = [], files = []) {
+  // 提交时的上下文 key：发送成功才按它清草稿（新会话随后拿到 id 时也不影响这里）。
+  const draftKey = chatDraftKey({
+    conversationId: state.conversationId,
+    chatKind: state.chatKind,
+    draftTask: Boolean(state.draftTask),
+  });
+  let accepted = false;
   // 空白任务页（2026-12-05 新建任务去弹窗）：第一条消息 = 建单。
   // 不走进 LLM 流式发送、不建会话；建单端点只有 requirement 一个正文槽，
   // 附件没有落点——拦下来提示先发文字，不静默丢附件。
@@ -189,11 +216,13 @@ async function send(text, images = [], files = []) {
     }
     const { submitDraftTask } = await import("./tasks-create.js");
     const ok = await submitDraftTask(requirement);
+    if (ok) mainDrafts.clearIfMatches(draftKey, requirement);
     // 失败：把话放回输入框（错误卡已由 submitDraftTask 显示），草稿保留可重试。
     if (!ok && state.draftTask) {
       el.input.value = requirement;
       resize();
       syncSendEnabled();
+      mainDrafts.saveNow();
     }
     return;
   }
@@ -204,10 +233,8 @@ async function send(text, images = [], files = []) {
   // 失败把原文放回输入框；成功由 task-thread 自己补用户气泡。
   if (isTaskConversation(state.conversationId)) {
     const ok = await sendTaskMessage(text);
-    if (!ok) {
-      el.input.value = text;
-      resize();
-    }
+    if (ok) mainDrafts.clearIfMatches(draftKey, text);
+    if (!ok) restoreFailedMainDraft(draftKey, text);
     return;
   }
   setSending(true);
@@ -360,6 +387,9 @@ async function send(text, images = [], files = []) {
         // 派给谁（2026-11-30）：优先用服务端 worker 的展示名；老事件没有 → 空，退回 domain。
         event.worker?.label,
       );
+      // 派单跨轮：轮收尾后这枚块标「已转后台」，但只要票还在执行，
+      // 全页流光层仍把它当活跃载体（见 tool-chips-glow 的 setBackgroundRunResolver）。
+      if (event.ticketId) entry.row.dataset.bgTicket = event.ticketId;
       delegateRows.set(event.ticketId, entry);
     }
     return entry;
@@ -543,9 +573,18 @@ async function send(text, images = [], files = []) {
 
     if (response.status === 404 && state.conversationId) {
       // 服务重启过、或者那个会话已经不在：当新会话重发一次。
+      // 只有用户还停在提交时那条会话上，才迁移草稿；中途切走了就别动别人的草稿。
+      const sameContext =
+        chatDraftKey({
+          conversationId: state.conversationId,
+          chatKind: state.chatKind,
+          draftTask: Boolean(state.draftTask),
+        }) === draftKey;
       state.conversationId = "";
       state.renderedConv = "";
       localStorage.removeItem(KEY_CONV);
+      // 旧会话没了：把它的草稿迁到"新会话"这一档，重发失败时字还在。
+      if (sameContext) mainDrafts.retarget(chatDraftKey({ conversationId: "", chatKind: "chief" }));
       turn.root.remove();
       setSending(false);
       return send(text, images, files);
@@ -553,8 +592,13 @@ async function send(text, images = [], files = []) {
     if (!response.ok || !response.body) {
       turn.root.remove();
       addError(`请求失败：HTTP ${response.status}`, { retryable: true });
+      // 没受理 = 没发成功：原文放回输入框（草稿本来就没删）。
+      restoreFailedMainDraft(draftKey, text);
       return;
     }
+    // 服务端已受理这一轮（后面流断不断是另一回事）：到这一刻才算发送成功，清草稿。
+    accepted = true;
+    mainDrafts.clearIfMatches(draftKey, text);
 
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "";
@@ -582,6 +626,9 @@ async function send(text, images = [], files = []) {
             // 新会话才冻结归属：续话的 workdir 由 openChat 回读，不能拿当前侧栏选择顶替
             const wasNew = !state.conversationId;
             state.conversationId = event.conversationId;
+            // 新会话拿到 id：草稿上下文从 new:chief / new:worker 迁到 chat:<id>；
+            // 发送过程中用户新打的那几笔也跟着迁，不能留在旧 key 里。
+            if (wasNew) mainDrafts.retarget(chatDraftKey({ conversationId: event.conversationId }));
             // 这一屏从此就是这条会话（新建的第一轮也在上面跑）：再点侧栏不该重读冲掉过程。
             state.renderedConv = event.conversationId;
             streamConv = event.conversationId;
@@ -800,6 +847,9 @@ async function send(text, images = [], files = []) {
       addError("模型没有返回内容。", { retryable: true });
     }
   } catch (error) {
+    // 请求根本没被受理（断网 / 上游异常）：把原文放回输入框，草稿保留。
+    // 已经受理的流中断不回填——那会把已发出的内容又变成一条草稿，重发就是两遍。
+    if (!accepted) restoreFailedMainDraft(draftKey, text);
     if (error.message !== "forbidden") {
       addError(`连接中断：${error.message}`, { retryable: true });
       // 流是断着结束的：done 没等到，可能缺帧。带 seq 去补一次（2026-11-04 seq 方案）。

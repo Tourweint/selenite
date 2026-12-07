@@ -168,6 +168,8 @@ function openSkillAgentCreate() {
   openChiefChat();
   if (!el.input) return;
   el.input.value = skillAgentCreatePrompt();
+  // 预填即当前会话的草稿（与手工输入同一条保存链路），切换会话回来不会被旧草稿盖掉。
+  el.input.dispatchEvent(new Event("input", { bubbles: true }));
   resize();
   el.input.focus();
   toast("已打开总管对话——把需求说清楚，写好回来开启");

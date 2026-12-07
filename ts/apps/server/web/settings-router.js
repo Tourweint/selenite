@@ -597,6 +597,8 @@ async function renderSettings() {
       // 只给一句开头：时间、频率、内容都由 Agent 在对话里问清楚并调工具，界面不替它猜。
       openChiefChat();
       el.input.value = "帮我定个定时任务（触发消息要可见还是像你主动找我，你先问我）：";
+      // 预填落成当前会话草稿（同手工输入），切走回来不会被旧草稿覆盖。
+      el.input.dispatchEvent(new Event("input", { bubbles: true }));
       resize();
       el.input.focus();
       toast("已填好开头——直接发送，剩下的交给 Agent");

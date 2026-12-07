@@ -10,7 +10,7 @@
 
 import { el } from "./dom.js";
 import { groups, initGroups, paintGroupAvatar, renderGroupPulse, renderGroupSidebar, startGroupPulse, stopGroupPulse } from "./groups-base.js";
-import { closeGroupAtPop, resizeGroupInput, updateGroupSendState } from "./groups-composer.js";
+import { closeGroupAtPop, flushGroupDraft, resizeGroupInput, switchGroupDraft, updateGroupSendState } from "./groups-composer.js";
 import { gsResponderShort } from "./groups-settings.js";
 import { renderGroupMembersBar, renderGroupTimeline } from "./groups-thread.js";
 import { request } from "./net.js";
@@ -23,6 +23,8 @@ async function openGroupsView() {
   closeGroupAtPop();
   const id = groupRouteId();
   if (!id) {
+    // 离开群会话：最后一笔草稿落盘（防抖窗口里直接点返回也不能丢）。
+    flushGroupDraft();
     el.groupsTitleText.textContent = "群组";
     el.groupsTitleSub.textContent = "";
     el.groupSettingsBtn.hidden = true;
@@ -130,6 +132,9 @@ async function openGroupChat(groupId) {
     return;
   }
   const data = await response.json().catch(() => ({}));
+  // 切群上下文：在改 groups.current 之前先落上一群的草稿、再恢复这一群的。
+  // 此时 getKey 仍指向旧群；switchTo 内部用 activeKey 落盘，不靠 getKey 猜。
+  if (data.group) switchGroupDraft(groupId);
   groups.current = data.group ?? null;
   groups.messages = [];
   groups.streamSender = null;
@@ -167,7 +172,7 @@ async function openGroupChat(groupId) {
     groups.lastSeq = Number(msgData.lastSeq ?? 0);
     renderGroupTimeline();
   }
-  el.groupInput.value = "";
+  // 不再无条件清空：switchGroupDraft 已经恢复/清空了这一群的输入框。
   resizeGroupInput();
   // 状态胶囊（2026-11-08 批三）：先按详情里的轮次状态画一帧，再开轮询
   groups.round = groups.current.round ?? null;

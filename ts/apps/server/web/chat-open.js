@@ -12,6 +12,7 @@ import { addError, addNotice, attachUsage, collectFileChangesFromSteps, dismissC
 import { clearChatProject, setChatWorkdir, syncChatProjectPill } from "./chat-project.js";
 import { addMessage, clearThread, syncEditEntry } from "./chat-thread.js";
 import { renderChats } from "./chats-list.js";
+import { chatDraftKey, mainDrafts } from "./composer-drafts.js";
 import { KEY_CONV, el } from "./dom.js";
 import { refreshModelPill } from "./hover-tip.js";
 import { dayKeyOfAt, dayLabelOf } from "./groups-thread.js";
@@ -360,6 +361,10 @@ async function openChat(conversationId, { anchor = null, deep = false, force = f
       chatKind: state.chatKind,
     };
   }
+  // 切会话 = 切草稿上下文：先把上一条会话当前文字落盘，再恢复这一条的草稿。
+  // 必须放在改 state 之前、且同步执行：openChiefChat 之类的调用方会在 openChat
+  // 返回后立刻往输入框预填提示词，恢复不能晚一步把预填内容盖掉。
+  mainDrafts.switchTo(chatDraftKey({ conversationId }));
   stopRunningWatch();
   const token = ++state.navToken; // 作废还在飞的 open / 上一次 openChat
   const owner = () => token === state.navToken && state.conversationId === conversationId;
@@ -549,6 +554,8 @@ function discardDraftTask() {
 
 function startNewChat(kind = "chief") {
   discardDraftTask();
+  // 新会话没有 id：按 new:chief / new:worker 分键。上一会话的草稿先落盘。
+  mainDrafts.switchTo(chatDraftKey({ conversationId: "", chatKind: kind }));
   state.navToken += 1;
   // 新会话不归上一条会话的后台轮次管：停掉那边的自动重读
   stopRunningWatch();

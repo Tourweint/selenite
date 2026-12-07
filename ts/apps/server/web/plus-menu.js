@@ -14,6 +14,9 @@ import { syncChatMapEntry } from "./chat-map.js";
 import { syncChatProjectPill } from "./chat-project.js";
 import { syncEditEntry } from "./chat-thread.js";
 import { busyWhenSteerDefault, followUp, send, syncSendEnabled } from "./composer-send.js";
+// composer 草稿缓存（2026-12-06）：主输入框的恢复 / 防抖保存挂在这里，
+// 切会话（chat-open）与发送成功清草稿（composer-send）共用同一个 controller。
+import { chatDraftKey, draftsEnabled, mainDrafts, pruneDrafts } from "./composer-drafts.js";
 import { el } from "./dom.js";
 import { closeGroupSettingsDrawer, groupSettingsOpen } from "./groups-settings.js";
 // 目标模式（2026-11-25）：目标弹层里的状态行与动作按钮；服务端 GOAL_MODE 关着时整段不出
@@ -210,6 +213,8 @@ async function openGoalDialog(initialGoal) {
         }
         // 目标来自输入框草稿且保存成功：把草稿清掉，别让它连着下一句一起发出去
         if (!current && draft && goal) {
+          // 草稿已作为目标保存：输入框和草稿一起清，别让它连着下一句再发一遍。
+          mainDrafts.clearIfMatches(mainDraftKey(), draft);
           el.input.value = "";
           resize();
           syncSendEnabled();
@@ -406,6 +411,10 @@ let steerNextSubmit = false;
 
 el.composer.addEventListener("submit", (event) => {
   event.preventDefault();
+  // 提交时的草稿 key：异步发送期间可能新建会话拿到 id，清草稿仍按提交这一刻算。
+  const draftKey = mainDraftKey();
+  // 先把当前文字落盘并取消待执行的防抖：紧接着会清空输入框，不能让旧定时器把草稿写成空。
+  mainDrafts.flush();
   // 插话意图先消费（2026-11-07 修）：放回 text 判空之后的话，Ctrl+Enter 对着
   // 空输入框按下时标志会残留，下一次普通发送就被误当成插话
   const steer = steerNextSubmit;
@@ -425,6 +434,8 @@ el.composer.addEventListener("submit", (event) => {
       return;
     }
     el.input.value = "";
+    // 命令已提交（输入被消费掉）：草稿跟着清；命令本身失败也不会把命令名留成草稿。
+    mainDrafts.clearIfMatches(draftKey, text);
     // 鼠标点发送时面板可能还开着（键盘回车会先被面板截走做补全）：清输入不会触发 input，
     // 这里显式收掉，免得命令跑完了屏上还挂着一张旧候选单。
     closeSkillSuggest();
@@ -445,9 +456,12 @@ el.composer.addEventListener("submit", (event) => {
     el.input.value = "";
     resize();
     void (async () => {
-      // 插话意图（Ctrl/⌘+Enter）优先；普通 Enter 读插件卡档位（缺省插话）
-      if (steer || (await busyWhenSteerDefault())) await steerIntoTurn(text);
-      else await followUp(text);
+      // 插话意图（Ctrl/⌘+Enter）优先；普通 Enter 读插件卡档位（缺省插话）。
+      // 只有服务端受理（返回 true）才清草稿；没发出去的那句由各分支放回输入框。
+      let ok = false;
+      if (steer || (await busyWhenSteerDefault())) ok = await steerIntoTurn(text);
+      else ok = await followUp(text);
+      if (ok) mainDrafts.clearIfMatches(draftKey, text);
     })();
     return;
   }
@@ -542,6 +556,35 @@ function resize() {
   el.input.style.height = `${Math.min(el.input.scrollHeight, 200)}px`;
 }
 el.input.addEventListener("input", resize);
+// 草稿可能在对话页隐藏时恢复（刷新落在设置页），当时量不到 scrollHeight；
+// 回到对话页 input 重新获得焦点时补一次高度，避免恢复出 0 高度的输入框。
+el.input.addEventListener("focus", resize);
+
+/** 主输入框当前上下文 key：会话 / 伙伴 / 任务 / 新会话共用一套规则（见 composer-drafts.js）。 */
+function mainDraftKey() {
+  return chatDraftKey({
+    conversationId: state.conversationId,
+    chatKind: state.chatKind,
+    draftTask: Boolean(state.draftTask),
+  });
+}
+
+mainDrafts.attach({
+  input: el.input,
+  getKey: mainDraftKey,
+  onRestore: () => {
+    // 隐藏时不量高度（display:none 下 scrollHeight 为 0），等 focus 时再补。
+    if (el.input.offsetParent !== null) resize();
+    syncSendEnabled();
+    // 切走上下文时，旧输入框上的技能 / 斜杠候选已经过时，收掉。
+    closeSkillSuggest();
+  },
+});
+// 启动时先清超过 30 天 / 损坏 / 空正文的草稿，再恢复首屏上下文；
+// 开关关着就别动存储。
+if (draftsEnabled()) pruneDrafts();
+// 首屏恢复：有落盘会话就按会话 key，没有就是 new:chief / new:worker。
+mainDrafts.switchTo(mainDraftKey());
 
 /** 停止当前这一轮：人的明确意图（跟客户端断开是两回事） */
 async function stopStreaming() {

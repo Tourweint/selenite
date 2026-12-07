@@ -498,6 +498,8 @@ el.railChief?.addEventListener("click", () => {
 for (const hint of document.querySelectorAll("[data-hint]")) {
   hint.addEventListener("click", () => {
     el.input.value = hint.dataset.hint;
+    // 点提示 = 预填，同样按当前会话存草稿（与手工输入一致）。
+    el.input.dispatchEvent(new Event("input", { bubbles: true }));
     resize();
     el.send.disabled = false;
     el.input.focus();

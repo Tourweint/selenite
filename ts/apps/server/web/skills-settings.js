@@ -172,6 +172,8 @@ async function runSkillAdvice() {
     if (data.ok) skillAdvice.view = data;
     openChiefChat();
     el.input.value = data.prompt;
+    // 预填同步成草稿，避免切走再回来被上一次的草稿恢复覆盖。
+    el.input.dispatchEvent(new Event("input", { bubbles: true }));
     resize();
     el.input.focus();
     toast("评估提示词已填进总管输入框——看过没问题就发送");

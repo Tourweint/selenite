@@ -14,6 +14,7 @@
  */
 
 import { discardDraftTask, openConversation, startNewChat } from "./chat-open.js";
+import { mainDrafts } from "./composer-drafts.js";
 import { addError } from "./chat-notice.js";
 import { el } from "./dom.js";
 import { esc } from "./markdown.js";
@@ -106,6 +107,9 @@ export async function openNewTask() {
   // 先清掉上一屏的一切（含旧草稿），再把新草稿放上；startNewChat 内部会 discardDraftTask。
   startNewChat("chief");
   state.draftTask = project;
+  // 空白任务页还没有任务 id：刻意不存草稿（见 composer-drafts.js 的 chatDraftKey）。
+  // switchTo("") 让 controller 停止接管；上一屏恢复出来的新会话草稿留在原 key 里。
+  mainDrafts.switchTo("");
   paintDraftPage();
 }
 
