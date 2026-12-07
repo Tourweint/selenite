@@ -69,6 +69,10 @@ import {
 	writeToolResult,
 	textToolResult,
 } from "./tool-handler-common.ts";
+import { flagEnabled } from "@lifediary/core";
+import { cycleIfCreate, defaultBudget } from "./orchestrate.ts";
+import { readJson, Store } from "@lifediary/chancellor/store";
+import path from "node:path";
 
 export interface DelegationToolDeps {
 	projects?: ProjectsStore | null;
@@ -265,6 +269,33 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 										description:
 											"这张单交给哪个本机运行时：pool=执行器池，host=宿主内运行时（与宿主同进程）。" +
 											"不填 = 设置里的默认执行器。",
+									}),
+								),
+							}
+						: {}),
+					// E 批 O1/O2：编排字段。开关关着时一律忽略（保留旧行为）。
+					// 追加在参数表末尾，不动既有参数顺序 / 描述。
+					...(flagEnabled("ORCHESTRATION_ENABLED")
+						? {
+								parentTicketId: Type.Optional(Type.String({ description: "编排：这张子票的父票 id。" })),
+								groupId: Type.Optional(Type.String({ description: "编排：同一次父派活共享的批次 id。" })),
+								dependsOn: Type.Optional(
+									Type.Array(Type.String(), {
+										description: "编排：依赖的兄弟票 id；全部 done 前不启动。",
+									}),
+								),
+								budget: Type.Optional(
+									Type.Object({
+										maxTokens: Type.Optional(Type.Number()),
+										maxMinutes: Type.Optional(Type.Number()),
+										maxToolCalls: Type.Optional(Type.Number()),
+										onExceed: Type.Optional(
+											Type.Union([
+												Type.Literal("pause"),
+												Type.Literal("degrade"),
+												Type.Literal("escalate"),
+											]),
+										),
 									}),
 								),
 							}
@@ -520,6 +551,51 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 					}
 				}
 	
+				// E 批 O1：编排字段（开关关着时全部当没传，走旧行为）。
+				const orchOn = flagEnabled("ORCHESTRATION_ENABLED");
+				const dependsOn = orchOn && Array.isArray((args as { dependsOn?: unknown }).dependsOn)
+					? ((args as { dependsOn: string[] }).dependsOn.filter((id) => typeof id === "string" && id.trim()))
+					: undefined;
+				const groupId = orchOn && typeof (args as { groupId?: unknown }).groupId === "string"
+					? (args as { groupId: string }).groupId.trim()
+					: undefined;
+				const parentTicketId = orchOn && typeof (args as { parentTicketId?: unknown }).parentTicketId === "string"
+					? (args as { parentTicketId: string }).parentTicketId.trim()
+					: undefined;
+				// 环检测放建票前：有环 400 拒绝，不猜、不自动断环。
+				if (orchOn && dependsOn && dependsOn.length > 0 && parentTicketId) {
+					try {
+						const store = new Store(path.resolve(chancellorWorkRoot()));
+						const siblings = groupId ? store.ticketsInGroup(groupId) : store.childrenOf(parentTicketId);
+						const freshId = `t-pending-${Date.now().toString(36)}`;
+						const cycle = cycleIfCreate(siblings, freshId, dependsOn);
+						store.close();
+						if (cycle) {
+							return delegateFailedResult(
+								ok({ error: "dependency_cycle", message: `派活失败：依赖成环（${cycle.join(" → ")}），已拒绝建票。` }),
+							);
+						}
+					} catch {
+						// 环检测失败不挡派单（读不到同组票就按无环处理，执行层仍会判依赖）。
+					}
+				}
+				let budgetJson: ReturnType<typeof defaultBudget> | undefined;
+				if (orchOn) {
+					const raw = (args as { budget?: Partial<ReturnType<typeof defaultBudget>> }).budget;
+					if (raw && typeof raw === "object") {
+						const base = defaultBudget();
+						budgetJson = {
+							maxTokens: typeof raw.maxTokens === "number" && Number.isFinite(raw.maxTokens) && raw.maxTokens > 0
+								? Math.floor(raw.maxTokens) : base.maxTokens,
+							maxMinutes: typeof raw.maxMinutes === "number" && Number.isFinite(raw.maxMinutes) && raw.maxMinutes > 0
+								? Math.floor(raw.maxMinutes) : base.maxMinutes,
+							maxToolCalls: typeof raw.maxToolCalls === "number" && Number.isFinite(raw.maxToolCalls) && raw.maxToolCalls > 0
+								? Math.floor(raw.maxToolCalls) : base.maxToolCalls,
+							onExceed: raw.onExceed === "degrade" || raw.onExceed === "escalate" ? raw.onExceed : base.onExceed,
+						};
+					}
+				}
+
 				// 立即受理：同步拿到任务单号，后台跑完再发事件/回灌。
 				const { ticketId, outcome, fellBack, executor } = startDelegation(
 					{
@@ -546,6 +622,11 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 						...(senderOf(conversationId)
 							? { sender: senderOf(conversationId)! }
 							: {}),
+						// E 批：编排字段（开关关着时上面已收敛为 undefined，旧行为不变）。
+						...(parentTicketId ? { parentTicketId } : {}),
+						...(groupId ? { groupId } : {}),
+						...(dependsOn && dependsOn.length > 0 ? { dependsOn } : {}),
+						...(budgetJson ? { budgetJson } : {}),
 					},
 					{
 						run: (request, options) =>

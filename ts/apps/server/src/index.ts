@@ -165,8 +165,11 @@ import { routineEngine } from "./routines.ts";
 import { installGoalMode, pauseGoalOnStop, settleGoalForChat } from "@lifediary/agent/goal-mode.ts";
 import { watchAllEvents } from "@lifediary/agent/agent/shared.ts";
 import { mountApprovalApi } from "./approval-api.ts";
+// 审批卡按 group 聚合（E 批 O3）：只读 GET，挂在审批答复同一区块。
+import { mountApprovalOrchApi } from "./approval-orch-api.ts";
 // 事件回放（2026-12-06 P3）：GET /api/v1/agent/events；EVENT_LOG=off 时回空列表。
 import { mountEventsApi } from "./events-api.ts";
+import { mountOrchestrationApi } from "./orchestration-api.ts";
 // 提问超时（2026-12-02）：到点结算 ask_user pending 并向会话续跑一轮；审批超时不在此列。
 import { installAskUserTimeoutHandler, startAskUserTimeoutWatcher } from "@lifediary/agent/ask-user-timeout.ts";
 import { continueConversation } from "@lifediary/agent/agent/session-transcript.ts";
@@ -840,6 +843,8 @@ mountSearch(app);
 
 // 审批答复（2026-11-04 批次二）：待批列表 + 幂等答复。开关关着时列表恒为空。
 mountApprovalApi(app);
+// 审批卡按 group 聚合（E 批 O3）：只读 GET，紧跟审批答复，不重排既有 mount。
+mountApprovalOrchApi(app);
 // 事件回放（2026-12-06 P3）：挂在 /api/v1/* 鉴权之内；只读、无副作用。
 mountEventsApi(app);
 // bash 后台任务管理面（2026-11-10 批 21 §二）：转后台之后要能看见、能收尾。
@@ -873,6 +878,10 @@ mountReminderCandidates(app, {
 mountReminderAdvice(app, {
   engine: () => (flagEnabled("MEMORY_ENABLED") ? memoryEngine : null),
 });
+
+// 多智能体编排观察面板（E 批 O4）：挂在 mount 集中区块末尾、mountWeb 之前，
+// 不重排既有 mount 顺序（Hono 按注册顺序匹配）。ORCHESTRATION_ENABLED=false 时返回空态。
+mountOrchestrationApi(app);
 
 // 界面（2026-11-03）：原来那张 M0 调试页换成了真界面，仍然是同源静态文件。
 // 桌面壳和浏览器打开的都是这个 `/`。

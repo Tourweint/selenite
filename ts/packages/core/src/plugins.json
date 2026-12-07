@@ -508,8 +508,28 @@
 			"freq": "常用",
 			"scene": "scene-dispatch"
 		},
-		{
-			"key": "CHANCELLOR_CLI_STREAM_EVENTS",
+			{
+				"key": "ORCHESTRATION_ENABLED",
+				"label": "多智能体编排",
+				"summary": "父子票据的依赖调度、预算止损、双闸排队、父票汇总与级联取消。关 = 回到子票立刻跑的旧行为（不读写新列）。默认开，重启服务后生效。",
+				"group": "autonomy",
+				"scope": "core",
+				"type": "boolean",
+				"values": [
+					"true",
+					"false"
+				],
+				"surface": "settings",
+				"requires": [
+					"CHANCELLOR_ENABLED"
+				],
+				"defaultValue": "true",
+				"hot": false,
+				"freq": "低频",
+				"scene": "scene-dispatch"
+			},
+			{
+				"key": "CHANCELLOR_CLI_STREAM_EVENTS",
 			"label": "外部 CLI 步骤事件",
 			"summary": "Claude Code / Codex / OpenCode / 豆包派活时采集「大概干了啥」（工具名 + 成败）进任务中心与任务目录 steps.jsonl；结果回写最多加一行统计。关 = 回到只有最终结果的形态，过程不进任何模型上下文。默认开，即时生效。",
 			"group": "autonomy",

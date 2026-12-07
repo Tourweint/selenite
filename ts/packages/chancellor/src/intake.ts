@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Store } from "./store.ts";
-import type { EmployeeKind, Ticket, TicketOptions } from "./types.ts";
+import type { EmployeeKind, Ticket, TicketBudget, TicketOptions } from "./types.ts";
 
 export function intake(
   store: Store,
@@ -19,6 +19,10 @@ export function intake(
    * 形状不合法或目录已存在时**回落自生成**——不因一个可选参数把收单卡死。
    */
   requestedId?: string,
+  /** E 批：编排字段，只有开关打开时由调用方传入；不传 = 旧 ticket 形状。 */
+  groupId?: string,
+  dependsOn?: string[],
+  budgetJson?: TicketBudget,
 ): Ticket {
   fs.mkdirSync(store.workRoot, { recursive: true });
   const now = new Date();
@@ -37,6 +41,11 @@ export function intake(
     ...(parentTicketId ? { parentTicketId } : {}),
     ...(originConversationId ? { originConversationId } : {}),
     ...(steps && steps.length > 0 ? { steps: [...steps] } : {}),
+    ...(groupId ? { groupId } : {}),
+    ...(dependsOn && dependsOn.length > 0
+      ? { dependsOn: [...dependsOn], blockedReason: "deps" }
+      : {}),
+    ...(budgetJson ? { budgetJson } : {}),
   };
   store.saveTicket(ticket);
   return ticket;

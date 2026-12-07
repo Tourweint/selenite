@@ -183,6 +183,12 @@ export interface DelegationKickoff {
 	 * 等于同一句话出现两次。留言表照写（过渡期兜底视图），只跳过会话镜像。
 	 */
 	skipMessageMirror?: boolean;
+	/** E 批 O1：编排批次 id；同一次父派活的全部子票共享。 */
+	parentTicketId?: string;
+	groupId?: string;
+	dependsOn?: string[];
+	/** E 批 O2：每票预算；缺省由 chancellor 按 ORCH_* env 填。 */
+	budgetJson?: import("@lifediary/chancellor/types").TicketBudget;
 }
 
 export function chancellorWorkRoot(): string {

@@ -325,6 +325,31 @@ export interface Ticket {
    * 只落 ticket.json 并进规划器提示词，不参与验收判定。
    */
   steps?: string[];
+  /** E 批 O1：编排批次 id；同一次父派活下的全部子票共享，便于一次查全树。 */
+  groupId?: string;
+  /** E 批 O1：依赖的兄弟票 id；全部 done 前这张票不启动（blockedReason="deps"）。 */
+  dependsOn?: string[];
+  /** E 批 O2：每票预算快照。落库为 TEXT，读出时容错坏数据。 */
+  budgetJson?: TicketBudget;
+  /** E 批 O2：实时消耗快照。落库为 TEXT，读出时容错坏数据。 */
+  spentJson?: TicketSpent;
+  /** E 批 O1/O2：阻塞原因（deps / queue / budget）；缺省 = 不阻塞。 */
+  blockedReason?: string;
+}
+
+/** E 批 O2：每票预算。缺省见 orchestrate 的 defaultBudget。 */
+export interface TicketBudget {
+  maxTokens: number;
+  maxMinutes: number;
+  maxToolCalls: number;
+  onExceed: "pause" | "degrade" | "escalate";
+}
+
+/** E 批 O2：每票实时消耗；由既有结算路径累加。 */
+export interface TicketSpent {
+  tokens: number;
+  minutes: number;
+  toolCalls: number;
 }
 
 export interface Task {
@@ -482,8 +507,19 @@ export interface ChancellorRequest {
   idempotencyKey?: string;
   /** 这张单是哪个父单派出来的；子单会被父单的完成闸门收口。 */
   parentTicketId?: string;
+  /** E 批 O1：编排批次 id；同一次父派活的全部子票共享。 */
+  groupId?: string;
+  /** E 批 O1：依赖的兄弟票 id；全部 done 前不启动。 */
+  dependsOn?: string[];
+  /** E 批 O2：每票预算；缺省由 chancellor 按 env 默认值填。 */
+  budgetJson?: TicketBudget;
   /** 接着一张停在 needs_you 的单往下跑；不会新建 ticket。 */
   resumeTicketId?: string;
+  /**
+   * E 批 O1：唤醒一张被依赖阻塞（blockedReason="deps"/"queue"）的票，复用原单号从
+   * ticket.json 重跑，不新建 ticket。requirement 传原票 prompt。
+   */
+  wakeTicketId?: string;
   /**
    * 续跑一张已经到终态的单（2026-12-02 返工）：不再要求有 blocked 的任务，
    * 取最后一个 task 再用同一个 worker 会话跑一轮。只由宿主 `/say` 在 done 单上带。

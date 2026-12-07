@@ -45,3 +45,5 @@
 @import url("./style-30-snapshot-error.css");
 /* 设置 → 注入 → MCP（2026-11-30）：只新增 .mcp-*，复用设置页与模态现有原子。 */
 @import url("./style-31-mcp.css");
+/* 编排观察面板 + 审批按组聚合（2026-12-07 E 批）：只新增 .orch-* / .approval-agg-*，复用既有折叠语言。 */
+@import url("./style-32-orchestration.css");

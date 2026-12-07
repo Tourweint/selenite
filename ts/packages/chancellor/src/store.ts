@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { PlannedTask, Task, Ticket, TicketStatus } from "./types.ts";
+import type { PlannedTask, Task, Ticket, TicketStatus, TicketBudget, TicketSpent } from "./types.ts";
 
 export interface TicketRow {
   id: string;
@@ -99,8 +99,8 @@ export class Store {
     writeJson(path.join(this.ticketDir(ticket.id), "ticket.json"), ticket);
     this.conn()
       .prepare(
-        `INSERT INTO tickets (id, prompt, status, created_at, updated_at, employee, error, idempotency_key, parent_ticket_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO tickets (id, prompt, status, created_at, updated_at, employee, error, idempotency_key, parent_ticket_id, group_id, depends_on, budget_json, spent_json, blocked_reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            prompt = excluded.prompt,
            status = excluded.status,
@@ -108,7 +108,12 @@ export class Store {
            employee = excluded.employee,
            error = excluded.error,
            idempotency_key = excluded.idempotency_key,
-           parent_ticket_id = excluded.parent_ticket_id`,
+           parent_ticket_id = excluded.parent_ticket_id,
+           group_id = excluded.group_id,
+           depends_on = excluded.depends_on,
+           budget_json = excluded.budget_json,
+           spent_json = excluded.spent_json,
+           blocked_reason = excluded.blocked_reason`,
       )
       .run(
         ticket.id,
@@ -120,6 +125,11 @@ export class Store {
         ticket.error ?? null,
         ticket.idempotencyKey ?? null,
         ticket.parentTicketId ?? null,
+        ticket.groupId ?? null,
+        jsonOrNull(ticket.dependsOn),
+        jsonOrNull(ticket.budgetJson),
+        jsonOrNull(ticket.spentJson),
+        ticket.blockedReason ?? null,
       );
   }
 
@@ -272,6 +282,37 @@ export class Store {
     return tickets;
   }
 
+  /**
+   * E 批 O1：同组全部票（含父票），从 runs/ 明文读——sqlite 只是索引，ticket.json 才是事实源。
+   * 迁移前老库没有 group_id 列时，返回空数组（老票不参与编排）。
+   */
+  ticketsInGroup(groupId: string): Ticket[] {
+    const rows = this.conn()
+      .prepare("SELECT id FROM tickets WHERE group_id = ? ORDER BY created_at")
+      .all(groupId) as Array<{ id?: unknown }>;
+    const tickets: Ticket[] = [];
+    for (const row of rows) {
+      if (typeof row.id !== "string") continue;
+      const ticket = readJson<Ticket>(path.join(this.ticketDir(row.id), "ticket.json"));
+      if (ticket) tickets.push(ticket);
+    }
+    return tickets;
+  }
+
+  /** E 批 O1/O2：按阻塞原因取票（deps / queue / budget）；排队用 created_at 做 FIFO。 */
+  ticketsByBlockedReason(reason: string): Ticket[] {
+    const rows = this.conn()
+      .prepare("SELECT id FROM tickets WHERE blocked_reason = ? ORDER BY created_at")
+      .all(reason) as Array<{ id?: unknown }>;
+    const tickets: Ticket[] = [];
+    for (const row of rows) {
+      if (typeof row.id !== "string") continue;
+      const ticket = readJson<Ticket>(path.join(this.ticketDir(row.id), "ticket.json"));
+      if (ticket) tickets.push(ticket);
+    }
+    return tickets;
+  }
+
   /** db 丢了或为空时，从 runs/ 的明文记录重建索引。 */
   ensureIndex(): void {
     const db = this.conn();
@@ -304,11 +345,20 @@ export class Store {
     this.addColumnIfMissing(db, "tickets", "employee");
     this.addColumnIfMissing(db, "tickets", "idempotency_key");
     this.addColumnIfMissing(db, "tickets", "parent_ticket_id");
+    // E 批 O1：编排字段，5 列全 TEXT，老行保持 NULL。
+    this.addColumnIfMissing(db, "tickets", "group_id");
+    this.addColumnIfMissing(db, "tickets", "depends_on");
+    this.addColumnIfMissing(db, "tickets", "budget_json");
+    this.addColumnIfMissing(db, "tickets", "spent_json");
+    this.addColumnIfMissing(db, "tickets", "blocked_reason");
     // 同一个 key 只能落一张单；老行都是 NULL，不受唯一约束影响。
     db.exec(
       `CREATE UNIQUE INDEX IF NOT EXISTS idx_tickets_idempotency
        ON tickets(idempotency_key) WHERE idempotency_key IS NOT NULL`,
     );
+    // E 批 O1：按组 / 按父查全树走索引。
+    db.exec("CREATE INDEX IF NOT EXISTS idx_tickets_group ON tickets(group_id)");
+    db.exec("CREATE INDEX IF NOT EXISTS idx_tickets_parent ON tickets(parent_ticket_id)");
   }
 
   private addColumnIfMissing(db: DatabaseSync, table: string, column: string): void {
@@ -328,8 +378,8 @@ export class Store {
       return;
     }
     const insertTicket = db.prepare(
-      `INSERT INTO tickets (id, prompt, status, created_at, updated_at, employee, error, idempotency_key, parent_ticket_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO tickets (id, prompt, status, created_at, updated_at, employee, error, idempotency_key, parent_ticket_id, group_id, depends_on, budget_json, spent_json, blocked_reason)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          prompt = excluded.prompt,
          status = excluded.status,
@@ -337,7 +387,12 @@ export class Store {
          employee = excluded.employee,
          error = excluded.error,
          idempotency_key = excluded.idempotency_key,
-         parent_ticket_id = excluded.parent_ticket_id`,
+         parent_ticket_id = excluded.parent_ticket_id,
+         group_id = excluded.group_id,
+         depends_on = excluded.depends_on,
+         budget_json = excluded.budget_json,
+         spent_json = excluded.spent_json,
+         blocked_reason = excluded.blocked_reason`,
     );
     const insertTask = db.prepare(
       `INSERT INTO tasks (ticket_id, seq, slug, title, dir, status, employee, updated_at)
@@ -367,6 +422,11 @@ export class Store {
         ticket.error ?? null,
         ticket.idempotencyKey ?? null,
         ticket.parentTicketId ?? null,
+        ticket.groupId ?? null,
+        jsonOrNull(ticket.dependsOn),
+        jsonOrNull(ticket.budgetJson),
+        jsonOrNull(ticket.spentJson),
+        ticket.blockedReason ?? null,
       );
 
       const plan = readJson<{ tasks?: PlannedTask[] }>(path.join(dir, "plan.json"));
@@ -405,6 +465,16 @@ export function ensureDir(dir: string): void {
 }
 
 /** 清掉这张单所有 task 目录里的执行前快照；目录读不到就当没事。 */
+
+/** JSON 字段落库：坏数据按 null 存，不让一张坏票把整个索引写挂。 */
+function jsonOrNull(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return null;
+  }
+}
 
 export function writeJson(file: string, value: unknown): void {
   ensureDir(path.dirname(file));

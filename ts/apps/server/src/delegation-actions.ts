@@ -7,6 +7,7 @@
 import { runChancellor } from "@lifediary/chancellor";
 import { listManagers } from "@lifediary/chancellor/manager/registry";
 import { Store } from "@lifediary/chancellor/store";
+import { cancellationOrder, emitOrchestrationState } from "./orchestrate.ts";
 import { Ticket } from "@lifediary/chancellor/types";
 import { currentApprovalLevel, currentAuthority } from "./delegation-authority.ts";
 import { workerSteerEnabled } from "./delegation-gates.ts";
@@ -122,9 +123,27 @@ export function cancelTicketAction(
 ): TicketActionResult {
 	const found = findTicket(workRoot, ticketId);
 	if (!found) return { status: 404, body: { ok: false, error: "not_found" } };
-	try {
-		const originStatus = String(found.ticket.status ?? "");
-		if (CANCEL_TERMINAL_STATUSES.has(originStatus)) {
+		try {
+			const originStatus = String(found.ticket.status ?? "");
+			// E 批 O3：父票取消 → 递归停全部后代（先子后父），再把自己置终态。
+			// 开关关着时这段不存在 = 旧行为（只停当前票）。
+			if (flagEnabled("ORCHESTRATION_ENABLED")) {
+				try {
+					const order = cancellationOrder(found.store, ticketId);
+					// order 末项是父票自己（本函数继续按既有路径取消它）；只停后代。
+					for (const childId of order.slice(0, -1)) {
+						if (abortTicket(childId)) {
+							emitOrchestrationState(childId, "canceled", { cascade: true });
+						} else {
+							abortWorkerTicket(found.ticket.employee, childId);
+						}
+					}
+				} catch (error) {
+					const detail = error instanceof Error ? error.message : String(error);
+					console.warn(`[orch] 级联取消异常（不影响本票取消）: ${detail.slice(0, 160)}`);
+				}
+			}
+			if (CANCEL_TERMINAL_STATUSES.has(originStatus)) {
 			return {
 				status: 400,
 				body: {

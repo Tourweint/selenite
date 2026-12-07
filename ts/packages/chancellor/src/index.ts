@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { assertMcpConfigured, DELEGATION_RESUME_POLICY, EMPLOYEE, MAX_TASKS_DEFAULT, resolveProfile } from "./config.ts";
+import { assertMcpConfigured, DELEGATION_RESUME_POLICY, EMPLOYEE, MAX_TASKS_DEFAULT, orchestrationEnabled, resolveProfile } from "./config.ts";
 import { decideResume, parseWorkerReport, readSessionId, taskDirName } from "./dispatch.ts";
 import { assertPhoneConfigured } from "./employee/index.ts";
 import { formatStatsLine, mergeToolStats, stepLineOf } from "./employee/steps.ts";
@@ -111,6 +111,9 @@ export async function runChancellor(
   const resumeTicketId =
     typeof req.resumeTicketId === "string" ? req.resumeTicketId.trim() : "";
   if (resumeTicketId !== "") return resumeTicket(req, resumeTicketId, opts);
+  const wakeTicketId =
+    typeof req.wakeTicketId === "string" ? req.wakeTicketId.trim() : "";
+  if (wakeTicketId !== "") return wakeTicket(req, wakeTicketId, opts);
 
   const requirement = typeof req.requirement === "string" ? req.requirement.trim() : "";
   if (!requirement) {
@@ -218,6 +221,12 @@ export async function runChancellor(
     typeof req.ticketId === "string" && req.ticketId.trim() !== ""
       ? req.ticketId.trim()
       : undefined,
+    // E 批 O1/O2：编排字段只在新字段出现时落盘；老调用方 ticket 形状一字不变。
+    typeof req.groupId === "string" && req.groupId.trim() !== ""
+      ? req.groupId.trim()
+      : undefined,
+    Array.isArray(req.dependsOn) && req.dependsOn.length > 0 ? req.dependsOn : undefined,
+    req.budgetJson,
   );
   // 进行中标记：进程被杀后靠它判断这张单断在哪一步；dry 单不派活、已终态的幂等命中也不记。
   if (!dry && !FINAL_TICKET_STATUSES.has(ticket.status)) {
@@ -268,6 +277,14 @@ export async function runChancellor(
   }
 
   try {
+  // E 批 O1：依赖未满足的票不进 runRound，落 received + blockedReason="deps" 直接返回。
+  // 开关关掉时（req.groupId / dependsOn 为空）这段整个跳过 = 旧行为（子票立刻跑）。
+  if (ticket.blockedReason === "deps") {
+    store.setTicketStatus(ticket, "received");
+    const line = `等待依赖：${(ticket.dependsOn ?? []).join("、") || "兄弟票"}`;
+    emitFor("finished", { message: line });
+    return { ticketId: ticket.id, status: "idle", line, tasks: [] };
+  }
   const ticketDir = store.ticketDir(ticket.id);
 
   /** 一轮 = 拆单 → 执行 → 收口（2026-11-19 起没有验收 / 返工）。 */
@@ -560,6 +577,39 @@ async function finishRuns(ctx: FinishRunsContext): Promise<TicketResult> {
   }
 
   ticket.stage = stage;
+  // E 批 O2：真实结算路径累加 spentJson（token / 时长 / 工具调用数）。
+  // 开关关着时完全跳过——不读也不写新列，逐字节回到改动前。
+  if (orchestrationEnabled() && (ticket.groupId || ticket.dependsOn || ticket.budgetJson)) {
+    const merged = mergeToolStats(
+      runs
+        .map((run) => run.toolStats)
+        .filter((stats): stats is ToolStats => stats !== undefined),
+    );
+    const previous = ticket.spentJson ?? { tokens: 0, minutes: 0, toolCalls: 0 };
+    const minutes = Math.round(
+      (Date.now() - new Date(ticket.created_at).getTime()) / 60_000,
+    );
+    ticket.spentJson = {
+      // 真实 token 口径尚未接入 chancellor（员工上报无 usage 字段）；这里用工具事件数
+      // 作保守近似，并在预算判断时明确是近似值——不假装是精确 token。
+      tokens: previous.tokens + merged.total,
+      minutes: previous.minutes + Math.max(0, minutes),
+      toolCalls: previous.toolCalls + merged.total,
+    };
+    // 超预算只记事件（emitEvent 在 apps 层，这里只落到数据 + 汇报行），动作由宿主钩子执行。
+    // 见 orchestrate.checkBudget / onTicketTerminal。
+    if (ticket.budgetJson) {
+      const b = ticket.budgetJson;
+      const s = ticket.spentJson;
+      if (
+        s.tokens > b.maxTokens ||
+        s.minutes > b.maxMinutes ||
+        s.toolCalls > b.maxToolCalls
+      ) {
+        emitFor("ticket", { message: `超预算（${b.onExceed}）：token≈${s.tokens}/${b.maxTokens}` });
+      }
+    }
+  }
   store.setTicketStatus(ticket, status, error);
   emitFor("finished", { message: line });
   return {
@@ -1004,6 +1054,134 @@ async function autoResumeTicket(
     }
     await notifyTicket(recoveredEntry(ticket), onTicket);
     return false;
+  } finally {
+    store.close();
+  }
+}
+
+/**
+ * E 批 O1/O2：唤醒一张被依赖 / 双闸阻塞的票，复用原单号跑起来。
+ * 与 resumeTicket 的区别：不是回答「需要你」的问题，而是依赖满足 / 槽位空出来了，
+ * 从 received + blockedReason 状态直接进规划 / 执行。requirement 走原票 prompt。
+ */
+async function wakeTicket(
+  req: ChancellorRequest,
+  wakeTicketId: string,
+  opts: ChancellorOptions,
+): Promise<TicketResult> {
+  const workRoot = path.resolve(
+    req.workRoot && req.workRoot.trim() !== ""
+      ? req.workRoot
+      : path.join(process.cwd(), "runs"),
+  );
+  const store = new Store(workRoot);
+  const ticketDir = store.ticketDir(wakeTicketId);
+  const ticket = readJson<Ticket>(path.join(ticketDir, "ticket.json"));
+  if (!ticket) throw new Error(`找不到要唤醒的单：${wakeTicketId}`);
+  if (ticket.blockedReason !== "deps" && ticket.blockedReason !== "queue") {
+    throw new Error(`这张单不在阻塞态，不能唤醒：${wakeTicketId}（${ticket.blockedReason ?? "无阻塞"}）`);
+  }
+  // 清掉阻塞标记并落盘：唤醒后这张票就是正常的一轮，观察面板不再显示阻塞。
+  delete ticket.blockedReason;
+  store.saveTicket(ticket);
+  startInflight(ticketDir, ticket.id);
+
+  const kind = workerKindOf(ticket.employee, ticket.options.customEmployee) ?? EMPLOYEE;
+  if (kind === "mcp") assertMcpConfigured();
+  if (kind === "phone") assertPhoneConfigured();
+  const profile = ticket.options.employeeProfile;
+
+  const notify = opts.onEvent ?? (() => {});
+  const signal = opts.signal;
+  const emit: EventSink = (event) => {
+    store.saveTicketProgress(ticket, progressOfEvent(event));
+    notify(event);
+  };
+  const emitFor = (
+    type: ChancellorEvent["type"],
+    extra: { seq?: number; slug?: string; message?: string; total?: number } = {},
+  ): void => {
+    emit({ type, ticketId: ticket.id, ...extra });
+  };
+  emitFor("ticket", { message: "依赖就绪，开始拆单" });
+
+  try {
+    store.setTicketStatus(ticket, "planning");
+    const resolved = resolveRequestTasks({
+      raw: req.tasks,
+      maxTasks: req.maxTasks ?? MAX_TASKS_DEFAULT,
+      requirement: ticket.prompt,
+      ...(ticket.steps ? { steps: ticket.steps } : {}),
+      employee: kind,
+    });
+    if (!resolved.ok) {
+      ticket.stage = "person/blocked";
+      store.setTicketStatus(ticket, "needs_you", resolved.error);
+      const line = renderPlanFailureLine(ticket.id, resolved.error ?? "拆单失败");
+      emitFor("finished", { message: line });
+      return { ticketId: ticket.id, status: "needs_you", line, tasks: [] };
+    }
+    writeJson(path.join(ticketDir, "plan.json"), {
+      ticket: ticket.id,
+      employee: kind,
+      ok: true,
+      tasks: resolved.tasks,
+      droppedDeps: resolved.droppedDeps,
+      error: null,
+      attempts: [],
+      source: resolved.source,
+      created_at: new Date().toISOString(),
+    });
+    const taskRows: Task[] = resolved.tasks.map((task, index) => {
+      const seq = index + 1;
+      return {
+        ticket_id: ticket.id,
+        seq,
+        slug: task.slug,
+        title: task.title,
+        dir: taskDirName(seq, task.slug),
+        status: "pending",
+        employee: kind,
+        updated_at: new Date().toISOString(),
+      };
+    });
+    for (const row of taskRows) store.saveTask(row);
+    emitFor("planned", { total: resolved.tasks.length, message: `唤醒后拆出 ${resolved.tasks.length} 个任务` });
+    store.setTicketStatus(ticket, "dispatching");
+    const scheduled = await runScheduledTasks({
+      ticket,
+      store,
+      tasks: resolved.tasks,
+      rows: taskRows,
+      project: ticket.options.project,
+      signal,
+      employeeKind: kind,
+      ...(profile ? { employeeProfile: profile } : {}),
+      ...(ticket.options.isolation ? { isolation: ticket.options.isolation } : {}),
+      emit: (event) => emit({ ...event, ticketId: ticket.id }),
+      onEscalation: (escalation) => emit({ type: "escalation", ticketId: ticket.id, escalation }),
+      onStep: (seq, slug, step: CliStepEvent) =>
+        emit({ type: "step", ticketId: ticket.id, seq, slug, message: stepLineOf(step), step }),
+    });
+    return await finishRuns({
+      ticket,
+      store,
+      taskRows,
+      runs: scheduled.runs,
+      emitFor,
+      signal,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    try {
+      ticket.stage = "failed";
+      store.setTicketStatus(ticket, "failed", message);
+    } catch {
+      /* 记录失败不能覆盖原始错误 */
+    }
+    const line = renderErrorLine(ticket.id, message);
+    emitFor("finished", { message: line });
+    return { ticketId: ticket.id, status: "failed", line, tasks: [] };
   } finally {
     store.close();
   }

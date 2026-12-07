@@ -99,6 +99,7 @@ test("scope：系统核心 = 记忆 / 执事体系 / 派活 / 目标模式 / 工
 		"COMPANIONS_ENABLED",
 		"GOAL_MODE",
 		"MEMORY_ENABLED",
+		"ORCHESTRATION_ENABLED",
 		"WORKER_RUNTIME",
 	].sort());
 	const env: NodeJS.ProcessEnv = { AGENT_FLAGS_PATH: join(root, "scope.json") };
@@ -217,6 +218,7 @@ test("JSON 清单：API 返回名称 / 说明 / 分组 / 档位 / groups，前�
 		data.flags.filter((flag) => flag.surface === "settings").map((flag) => flag.key),
 		[
 			"CHANCELLOR_ENABLED",
+			"ORCHESTRATION_ENABLED",
 			"ARCHIVE_AUTO_ENABLED",
 			"ARCHIVE_AUTO_DAYS",
 			"AGENT_COMPACT_ENABLED",

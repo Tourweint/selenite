@@ -431,6 +431,34 @@ function readPositiveInt(raw: string | undefined, fallback: number): number {
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
 }
 
+/** E 批 O2：编排总闸（chancellor 侧读裸 env；apps/server 侧用 flagEnabled 活读）。 */
+export function orchestrationEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return readBool(env.ORCHESTRATION_ENABLED, true);
+}
+
+/** E 批 O2：默认预算，env 可覆盖上限；onExceed 只认三档。 */
+export function defaultOrchBudget(env: NodeJS.ProcessEnv = process.env) {
+  const raw = env.ORCH_ON_EXCEED?.trim().toLowerCase();
+  const onExceed = raw === "degrade" || raw === "escalate" ? raw : "pause";
+  return {
+    maxTokens: readPositiveInt(env.ORCH_MAX_TOKENS, 200_000),
+    maxMinutes: readPositiveInt(env.ORCH_MAX_MINUTES, 30),
+    maxToolCalls: readPositiveInt(env.ORCH_MAX_TOOL_CALLS, 200),
+    onExceed,
+  } as const;
+}
+
+/** E 批 O2：双闸上限；0 / 负数按默认。 */
+export function orchLimits(env: NodeJS.ProcessEnv = process.env): {
+  maxTickets: number;
+  maxProcesses: number;
+} {
+  return {
+    maxTickets: readPositiveInt(env.ORCH_MAX_TICKETS, 3),
+    maxProcesses: readPositiveInt(env.ORCH_MAX_PROCESSES, 6),
+  };
+}
+
 /**
  * 超时类 env：0 / 负数本身是"不限"的合法写法，不能像 readPositiveInt 那样回落默认值。
  * 只有空值或非数字才回落默认。

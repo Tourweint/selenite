@@ -11,6 +11,7 @@
 import { openConversation } from "./chat-open.js";
 import { el } from "./dom.js";
 import { chevSvg } from "./icons.js";
+import { refreshOrchestrationPanel } from "./orchestration-panel.js";
 import { chiefDisplayName, partnerDisplayName } from "./partners-status.js";
 import { state } from "./state.js";
 import { TASK_STATUS, relativeTime } from "./tasks-model.js";
@@ -217,4 +218,7 @@ export function renderGroupedChats(rows) {
 			),
 		);
 	}
+	// 编排观察（E 批 O4）：复用任务分区的折叠文件夹形态，异步取数后追加到末尾。
+	// 无群上下文 / 开关关 / 读失败都在面板模块内归一成空态，不影响既有分组渲染。
+	void refreshOrchestrationPanel();
 }

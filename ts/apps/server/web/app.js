@@ -93,6 +93,10 @@ import "./groups-settings.js";
 import "./groups-settings-panels.js";
 // 会话画板（2026-11-17 画板批）：路由 #/map/<id>、顶栏入口、画布交互都在这一个模块里
 import "./chat-map.js";
+// 观察面板（E 批 O4）：复用侧栏任务分区，模块顶层无副作用（入口由 chats-groups 触发）
+import "./orchestration-panel.js";
+// 审批按 group 聚合（E 批 O3）：纯副作用模块，顶层起 5s 轮询（与审批浮窗同频）
+import "./approval-aggregate.js";
 
 // 启动代码用到、来自各模块的绑定
 import { refreshApprovalPopups, startApprovalPopWatch } from "./approval-pop.js";

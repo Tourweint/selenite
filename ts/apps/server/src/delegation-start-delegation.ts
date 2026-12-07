@@ -21,12 +21,13 @@ import { failureStreak, takeoverHintEnabled } from "@lifediary/core";
 import { noteWorkSettlementForConversation } from "@lifediary/agent/partner-living.ts";
 import { WorkStatus } from "@lifediary/agent/work-record.ts";
 import { DelegationPhase } from "@lifediary/shared";
-import { formatMessageLine, formatProgressLine, formatReport, truncate } from "./delegation-delegation-kickoff.ts";
+import { chancellorWorkRoot, formatMessageLine, formatProgressLine, formatReport, truncate } from "./delegation-delegation-kickoff.ts";
 import type { DelegationKickoff, DelegationReport, DelegationRuntime } from "./delegation-delegation-kickoff.ts";
 import { registerTicketAbort, unregisterTicketAbort } from "./worker-control.ts";
 import { flagEnabled } from "@lifediary/core";
 import { appendTaskWork } from "./task-work-log.ts";
 import { emitEvent } from "./event-log.ts";
+import { onTicketTerminal } from "./orchestrate.ts";
 
 export function startDelegation(
 	kick: DelegationKickoff,
@@ -209,6 +210,29 @@ export function startDelegation(
 			actor: "system",
 			data: { status: result.status, done, total, canceled },
 		});
+		// E 批 O1/O3：编排终态钩子——依赖释放 / 父票汇总 / 双闸排队唤醒。
+		// 挂在 settled 守卫之后；canceled 的单不算 done，不参与依赖释放，因此在
+		// canceled 早退之前用 canceled 变量把住（不传运行状态给钩子）。
+		// 全程只 warn、不抛；开关关着时 onTicketTerminal 内部直接返回旧行为。
+		if (flagEnabled("ORCHESTRATION_ENABLED") && !canceled) {
+			try {
+				onTicketTerminal(ticketId, result.status, {
+					run: (request, options) => {
+						const launched = runtime.run(request, options);
+						return launched.then((r) => ({
+							ticketId: r.ticketId,
+							status: r.status,
+							line: r.line,
+						}));
+					},
+					workRoot: chancellorWorkRoot(),
+					log: (line) => runtime.log?.(line),
+				}, flagEnabled("ORCHESTRATION_ENABLED"));
+			} catch (error) {
+				const detail = error instanceof Error ? error.message : String(error);
+				runtime.log?.(`[orch] 终态钩子异常（不影响结算）: ${detail.slice(0, 200)}`);
+			}
+		}
 		const workStatus: WorkStatus | null = canceled
 			? "canceled"
 			: result.status === "done" || result.status === "failed" || result.status === "aborted"
@@ -542,10 +566,17 @@ export function startDelegation(
 						? { isolation: kick.isolation }
 						: {}),
 					// 质检方式（2026-11-19 批2）：只有新派带；续跑沿用现状（内部请求）。
-					// 来源对话只透传（2026-11-05 跨仓契约）：chancellor 落 ticket.json，
-					// 子单从父单继承；这里给内部会话 id 的字符串形式，接口层再换对外 uuid。
-					originConversationId: String(kick.conversationId),
-				},
+						// 来源对话只透传（2026-11-05 跨仓契约）：chancellor 落 ticket.json，
+						// 子单从父单继承；这里给内部会话 id 的字符串形式，接口层再换对外 uuid。
+						originConversationId: String(kick.conversationId),
+						// E 批：编排字段只在新派带；续跑沿用原单，不覆盖。
+						...(kick.parentTicketId ? { parentTicketId: kick.parentTicketId } : {}),
+						...(kick.groupId ? { groupId: kick.groupId } : {}),
+						...(kick.dependsOn && kick.dependsOn.length > 0
+							? { dependsOn: kick.dependsOn }
+							: {}),
+						...(kick.budgetJson ? { budgetJson: kick.budgetJson } : {}),
+					},
 	);
 	// 双保险：事件通道之外再按 launch 同步返回的单号挂一次（同一张单，后者覆盖前者）。
 	if (first.id) registerTicketAbort(first.id, ticketAbort);
