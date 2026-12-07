@@ -1,23 +1,25 @@
 /**
- * 工作块的运行流光层（2026-12-01）。
+ * 工作块的运行流光层（2026-12-01；2026-12-06 改成全页单活跃）。
  *
- * 以前整轮"还在跑"的持续动画挂在载体元素的 `::after` 上（R 块 / 折叠条 / 行尾
- * 「+N」），标记由 tool-chips.js 的 turn.syncCarrier 按 planCarrier 打。载体一换、
- * 一藏、一发牌，动画就跟着空窗：展开的牌还在排队（opacity 0）、点「+N」时真身
- * 被 visibility:hidden 而克隆还是透明的、收牌途中块先藏——这些时刻屏幕上会出现
- * 一段没有流光的时间，连续点几下就特别明显。
+ * 以前整轮"还在跑"的持续动画挂在载体元素的 `::after` 上，载体一换、一藏、
+ * 一发牌就空窗。2026-12-01 改成每轮一个独立的流光层；但"每轮一份"留下了
+ * 新问题：旧轮未落定的 run 块 / delegate 跨轮 / 历史 DOM 残留会同时亮多份，
+ * 而 `hold` 又会把流光钉在上一个载体位置，分页发牌时就浮在空处。
  *
- * 现在改成**每轮一个独立的流光层**：`.tchip-run-glow` 常驻在 `.flow` 上，整块
- * 动画跑在它自己的 `::after` 上（外层只负责定位，transform 不会被动画覆盖）。
- * 每帧按当前载体重新量一次 `getBoundingClientRect()`，发牌 / ghost 滑动时都能跟住；
- * 载体暂时不可见就 `hold`——钉在最后的位置上不跳不灭，`none` 才淡出。
+ * 现在改成**全页一个流光层、一个 rAF 循环、一个活跃回合**：
+ * - 元素只有一份，跟着当前活跃回合的 `.flow` 挂载；
+ * - 每帧重新选"最新一排里的最后一个 run 块"（含仍在后台执行的 delegate 块），
+ *   载体一换就跟着换；不再 `hold` 旧矩形——载体滚出视口就跟着滚出去，
+ *   载体透明（发牌 / +N 克隆）也照样按它的实时矩形跟，宁可跟到屏幕外，
+ *   也不在旧位置留一块假光；
+ * - 载体标记（转圈、accent 配色、expand-in 排除）由本模块统一打/摘，
+ *   旧回合的 `data-carrier` 一定被摘掉——全页最多一个转圈图标；
+ * - 循环持续到全页没有 run 块为止；每帧重新量，不依赖每个调用点都记得
+ *   `syncCarrier`，发牌 / ghost 滑动 / 收合 / 滚动都能自愈。
  *
  * 分工：
  * - `planCarrier` / `resolveCarrierView`：纯函数判型，单测覆盖；
- * - `createRunGlow`：DOM 与 rAF 循环，只认传入的 turn / 组 API，不 import
- *   tool-chips.js（避免循环依赖）。载体标记（转圈图标、accent 配色、expand-in
- *   排除）仍由 tool-chips.js 打；rAF 里判型变了会回调 `turn.applyCarrierMarks`，
- *   让发牌延迟期结束、块真正露出来的那一帧也能补上标记。
+ * - `createRunGlow`：保留给 tool-chips.js 的每轮句柄，实际只注册到全局管理器。
  */
 
 /**
@@ -31,7 +33,7 @@
  * 优先级：收起 → 折叠条（收起时块全藏，只有它露着）；R 露着 → R；
  * R 被藏且有「+N」→ 该组「+N」；兜底（`TOOL_CHIP_PAGING=false` 的跑动默认形态：
  * 行尾左格是「收起」、没有数字 +N）→ 回退首组折叠条。
- * 纯函数：只判型，不碰 DOM 也不量宽度——取 R、判可见在 createRunGlow。
+ * 纯函数：只判型，不碰 DOM 也不量宽度——取 R、判可用在全局管理器里。
  */
 export function planCarrier({ hasRun, collapsed, runShown, pagerMore }) {
   if (!hasRun) return "none";
@@ -42,170 +44,362 @@ export function planCarrier({ hasRun, collapsed, runShown, pagerMore }) {
 }
 
 /**
- * 流光层这一刻该跟谁（2026-12-01）。
+ * 流光层这一刻该跟谁（2026-12-06 口径）。
  *
- * 比 planCarrier 多两个东西：载体"有没有效可见"由调用方量好传进来，判型结果
- * 多了 `hold`——有 run 块、但当前没有任何载体真的露着（发牌排队、+N 克隆冻结、
- * 折叠条滚出视口……）。`hold` 不换位置：流光钉在最后露过的地方，等下一个载体
- * 出现再接过去；这是修掉动画空窗的核心。
+ * `*Usable` 由调用方量好：元素有布局矩形、display/visibility 可用即可，
+ * **不要求 opacity > 0，也不要求落在视口里**。发牌期间块还是透明的、
+ * 「+N」克隆刚创建时 opacity 为 0、折叠条滚出视口——这些都是真实载体；
+ * 旧实现把它们判成不可见后 `hold` 在上一位置，正是"小方块散落到别处"的来源。
+ * 只有所有载体连布局都没有（display:none / hidden）时才 `hold`；管理器对
+ * `hold` 的处理是隐藏流光，不再钉旧矩形。
  */
-export function resolveCarrierView({ hasRun, collapsed, chipVisible, pagerMore, pagerVisible, foldVisible }) {
+export function resolveCarrierView({
+  hasRun,
+  collapsed,
+  chipUsable,
+  chipOnScreen = chipUsable,
+  pagerMore,
+  pagerUsable,
+  foldUsable,
+  foldOnScreen = foldUsable,
+}) {
   if (!hasRun) return "none";
-  if (collapsed) return foldVisible ? "fold" : "hold";
-  if (chipVisible) return "chip";
-  if (pagerMore) return pagerVisible ? "pager" : "hold";
-  return foldVisible ? "fold" : "hold";
+  if (collapsed) {
+    // 收起置位那一刻牌还在飞：折叠条在屏幕里就交给它（唯一载体）；
+    // 折叠条已经滚出屏幕、牌还在屏上时先跟牌，免得牌还亮着、光却已经跑了。
+    if (foldOnScreen) return "fold";
+    if (chipUsable && chipOnScreen) return "chip";
+    return foldUsable ? "fold" : "hold";
+  }
+  if (chipUsable) return "chip";
+  if (pagerMore) return pagerUsable ? "pager" : "hold";
+  return foldUsable ? "fold" : "hold";
 }
 
-/** 元素这一刻是不是真的看得见（虚线盒子 / visibility / 透明度都算）。 */
-function effectivelyVisible(node) {
-  if (!node) return false;
-  if (!node.getClientRects().length) return false;
+/** 元素这一刻有没有可依附的布局矩形（透明不算不可用；display/visibility 才算）。 */
+function hasLayout(node) {
+  if (!node || !node.isConnected || typeof node.getClientRects !== "function") return false;
+  const rects = node.getClientRects();
+  if (!rects.length) return false;
   const style = getComputedStyle(node);
   if (style.display === "none" || style.visibility === "hidden") return false;
-  return (parseFloat(style.opacity) || 0) > 0.05;
+  return rects[0].width > 0 || rects[0].height > 0;
 }
 
-/** 折叠条在滚动容器（.thread）的视口内：滚出屏幕的折叠条不算可用载体。 */
-function foldInThreadView(foldEl) {
-  const rect = foldEl.getBoundingClientRect();
+/** 元素在不在聊天滚动容器的可视区（没有 .scroll 祖先就按窗口算）。 */
+function onScreen(node) {
+  const rect = node.getBoundingClientRect();
   if (!rect.width && !rect.height) return false;
-  const thread = typeof foldEl.closest === "function" ? foldEl.closest(".thread") : null;
-  if (!thread) return rect.bottom > 0 && rect.top < window.innerHeight;
-  const view = thread.getBoundingClientRect();
+  const scroller = typeof node.closest === "function" ? node.closest(".scroll") : null;
+  if (!scroller) return rect.bottom > 0 && rect.top < window.innerHeight;
+  const view = scroller.getBoundingClientRect();
   return rect.bottom > view.top && rect.top < view.bottom;
 }
 
+/* ── 全页单活跃管理器 ───────────────────────────────────────── */
+
+/** 已注册的回合（按创建顺序；新的在后面）。 */
+const registry = [];
+/** 唯一流光元素与它当前挂载的 host。 */
+let glowEl = null;
+let glowHost = null;
+let raf = 0;
+let lastOpacity = 0;
+/** 当前已打标的载体，换人时按这个摘旧标记。 */
+let marked = { chip: null, fold: null, group: null };
+/** 后台任务是不是还在跑（由 tasks-live.js 注入；避免本模块反向 import state）。 */
+let backgroundRunActive = () => false;
+
+export function setBackgroundRunResolver(resolver) {
+  backgroundRunActive = typeof resolver === "function" ? resolver : () => false;
+}
+
+function isRunChip(chip) {
+  if (!chip) return false;
+  if (chip.dataset.state === "run") return true;
+  const ticketId = chip.dataset.bgTicket;
+  if (!ticketId) return false;
+  try {
+    return Boolean(backgroundRunActive(ticketId));
+  } catch {
+    return false;
+  }
+}
+
+function entryOf(turn) {
+  return registry.find((entry) => entry.turn === turn) || null;
+}
+
+function hostOf(entry) {
+  // 首组记下的 host 可能因为换容器 / DOM 重画而先断链：按登记顺序找第一个还连着的。
+  for (const host of [entry.host, entry.turn.host, entry.turn.master?.hostEl?.()]) {
+    if (host && host.isConnected) return host;
+  }
+  return null;
+}
+
+function register(host, turn) {
+  const found = entryOf(turn);
+  if (found) {
+    if (host && found.host !== host) found.host = host;
+    return found;
+  }
+  const entry = { host, turn };
+  registry.push(entry);
+  return entry;
+}
+
+function unregister(turn) {
+  const index = registry.findIndex((entry) => entry.turn === turn);
+  if (index >= 0) registry.splice(index, 1);
+}
+
+/* 一个回合这一刻的载体判型。只读 DOM，不写状态。 */
+function resolveView(entry) {
+  const turn = entry.turn;
+  let chip = null;
+  let group = null;
+  for (const item of turn.groups || []) {
+    for (const candidate of item.allChips()) {
+      if (isRunChip(candidate)) {
+        chip = candidate;
+        group = item;
+      }
+    }
+  }
+  const hasRun = Boolean(chip);
+  const collapsed = Boolean(turn.collapsed);
+  const chipUsable = hasRun && hasLayout(chip);
+  const chipOnScreen = chipUsable && onScreen(chip);
+  const pagerMore = Boolean(group && group.pagerIsMore());
+  const pagerEl = group ? group.pagerViewEl() : null;
+  const pagerUsable = Boolean(pagerEl && hasLayout(pagerEl));
+  const foldEl = turn.master ? turn.master.foldEl() : null;
+  const foldUsable = Boolean(foldEl && hasLayout(foldEl));
+  const foldOnScreen = foldUsable && onScreen(foldEl);
+  const kind = resolveCarrierView({
+    hasRun,
+    collapsed,
+    chipUsable,
+    chipOnScreen,
+    pagerMore,
+    pagerUsable,
+    foldUsable,
+    foldOnScreen,
+  });
+  let targetEl = null;
+  if (kind === "chip") targetEl = chip;
+  else if (kind === "pager") targetEl = pagerEl;
+  else if (kind === "fold") targetEl = foldEl;
+  return { kind, chip, group, targetEl, foldEl, host: hostOf(entry) };
+}
+
+function ensureGlow() {
+  if (glowEl) return glowEl;
+  glowEl = document.createElement("div");
+  glowEl.className = "tchip-run-glow is-idle";
+  glowEl.setAttribute("aria-hidden", "true");
+  glowEl.style.opacity = "0";
+  lastOpacity = 0;
+  return glowEl;
+}
+
+function mountGlow(host) {
+  const glow = ensureGlow();
+  // 同一个 host 也可能被外部重画把子节点清掉：元素还在引用里、但不在 DOM 上。
+  if (glowHost === host && glow.parentElement === host) return glow;
+  if (glowHost && glowHost !== host) glowHost.classList.remove("has-run-glow");
+  // host 不一定是 .flow：没有定位上下文时补一个 relative（只改定位基准，不改布局）。
+  if (getComputedStyle(host).position === "static") {
+    host.dataset.runGlowPosition = "1";
+    host.style.position = "relative";
+  }
+  host.append(glow);
+  host.classList.add("has-run-glow");
+  glowHost = host;
+  return glow;
+}
+
+function unmountGlow() {
+  if (glowHost) {
+    glowHost.classList.remove("has-run-glow");
+    if (glowHost.dataset.runGlowPosition === "1") {
+      glowHost.style.removeProperty("position");
+      delete glowHost.dataset.runGlowPosition;
+    }
+    glowHost = null;
+  }
+  glowEl?.remove();
+  glowEl = null;
+  lastOpacity = 0;
+}
+
+function clearMarks() {
+  if (marked.chip) delete marked.chip.dataset.carrier;
+  if (marked.fold) delete marked.fold.dataset.running;
+  if (marked.group) marked.group.setPagerCarrier(false);
+  marked = { chip: null, fold: null, group: null };
+}
+
+function markActive(view) {
+  const nextChip = view.kind === "chip" ? view.chip : null;
+  const nextFold = view.kind === "fold" ? view.foldEl : null;
+  const nextGroup = view.kind === "pager" ? view.group : null;
+  if (marked.chip === nextChip && marked.fold === nextFold && marked.group === nextGroup) {
+    // 发牌中途可能刚换了 ghost：accent 皮要贴到新克隆上（同组不重打其余标记）。
+    if (nextGroup) nextGroup.setPagerCarrier(true);
+    return;
+  }
+  clearMarks();
+  if (nextChip) nextChip.dataset.carrier = "1";
+  if (nextFold) nextFold.dataset.running = "1";
+  if (nextGroup) nextGroup.setPagerCarrier(true);
+  marked = { chip: nextChip, fold: nextFold, group: nextGroup };
+}
+
 /**
- * 一轮的流光层（元素常驻，不因载体切换重建）。
+ * 设置透明度；从 0 → 正值的第一次出现不走 180ms 过渡。
+ * 否则新回合第一帧被采样成 opacity 0，就是"有 run 块但 0 份动画"。
+ */
+function setGlowOpacity(value, instant) {
+  const glow = ensureGlow();
+  if (instant) {
+    glow.style.transition = "none";
+    glow.style.opacity = String(value);
+    void glow.offsetWidth;
+    glow.style.removeProperty("transition");
+  } else {
+    glow.style.opacity = String(value);
+  }
+  lastOpacity = value;
+}
+
+function renderView(view) {
+  const host = view.host;
+  const target = view.targetEl;
+  if (!host || !target) return false;
+  const glow = mountGlow(host);
+  const hostRect = host.getBoundingClientRect();
+  const rect = target.getBoundingClientRect();
+  glow.style.left = `${rect.left - hostRect.left}px`;
+  glow.style.top = `${rect.top - hostRect.top}px`;
+  glow.style.width = `${rect.width}px`;
+  glow.style.height = `${rect.height}px`;
+  const opacity = Math.max(0.35, parseFloat(getComputedStyle(target).opacity) || 0);
+  const appearing = glow.classList.contains("is-idle") || lastOpacity <= 0.01;
+  glow.classList.remove("is-idle");
+  setGlowOpacity(opacity, appearing);
+  return true;
+}
+
+function hideGlow() {
+  if (!glowEl) return;
+  glowEl.classList.add("is-idle");
+  setGlowOpacity(0, false);
+}
+
+function startLoop() {
+  if (raf || typeof requestAnimationFrame !== "function") return;
+  raf = requestAnimationFrame(tick);
+}
+
+function stopLoop() {
+  if (!raf) return;
+  cancelAnimationFrame(raf);
+  raf = 0;
+}
+
+/**
+ * 全页重算一次：选活跃回合、跟载体、打标记。
+ * 返回活跃视图（给同步调用方）或 null。
+ */
+function syncAll() {
+  if (glowHost && !glowHost.isConnected) unmountGlow();
+  let active = null;
+  let activeView = null;
+  for (let index = registry.length - 1; index >= 0; index -= 1) {
+    const entry = registry[index];
+    const host = hostOf(entry);
+    if (!host) {
+      registry.splice(index, 1);
+      continue;
+    }
+    const view = resolveView(entry);
+    if (view.chip) {
+      active = entry;
+      activeView = view;
+      break;
+    }
+    // 收尾的旧回合（普通历史）没有 run / 后台任务：从注册表摘掉，
+    // 别让长会话每帧都扫一遍所有历史块。句柄留着，真的再来 run 会重新注册。
+    if (entry.turn.finished) registry.splice(index, 1);
+  }
+  if (!active || !activeView) {
+    clearMarks();
+    hideGlow();
+    if (!registry.length) unmountGlow();
+    stopLoop();
+    return null;
+  }
+  if (activeView.kind === "hold" || !renderView(activeView)) {
+    // 有 run 块但连一个带布局的载体都没有：先隐藏，等载体出现再跟；
+    // 绝不把流光留在上一个位置。
+    clearMarks();
+    hideGlow();
+  } else {
+    markActive(activeView);
+  }
+  startLoop();
+  return activeView;
+}
+
+function tick() {
+  raf = 0;
+  try {
+    syncAll();
+  } catch {
+    // 单帧异常（节点在变 / 刚好被移除）不能把循环打死：下一帧重试。
+    startLoop();
+  }
+}
+
+/**
+ * 票状态 / 任务列表更新后主动重算一次（2026-12-06）。
+ * 后台任务从"跑着"变"完成"（或反过来）不一定经过聊天 DOM 的 syncCarrier；
+ * 这里让全页管理器立刻接上 / 落定，不用等下一次鼠标交互。
+ */
+export function refreshRunGlow() {
+  syncAll();
+}
+
+/**
+ * 一轮的流光句柄（保留旧 API；实际是注册到全页管理器）。
  *
  * @param {Element} host 这一轮的 `.flow`（createToolChips 记在 turn.host 上）
  * @param {object} turn createTurnWork 的返回值
  * @returns {{syncNow: () => object, destroy: () => void}}
  */
 export function createRunGlow(host, turn) {
-  const glow = document.createElement("div");
-  glow.className = "tchip-run-glow";
-  glow.setAttribute("aria-hidden", "true");
-  host.append(glow);
-  host.classList.add("has-run-glow");
-
-  let raf = 0;
-  let lastRect = null;
-  let lastOpacity = 0;
-  let lastKind = null;
-
-  /** 取 R（跨组最后一枚 run 块）与这一刻的判型；只读 DOM，不写状态。 */
-  const resolveNow = () => {
-    let chip = null;
-    let group = null;
-    for (const item of turn.groups || []) {
-      for (const candidate of item.allChips()) {
-        if (candidate.dataset.state === "run") {
-          chip = candidate;
-          group = item;
-        }
-      }
-    }
-    const hasRun = Boolean(chip);
-    const collapsed = Boolean(turn.collapsed);
-    const chipVisible = hasRun && !collapsed && effectivelyVisible(chip);
-    const pagerMore = Boolean(group && group.pagerIsMore());
-    const pagerEl = group ? group.pagerViewEl() : null;
-    const pagerVisible = Boolean(pagerEl && effectivelyVisible(pagerEl));
-    const foldEl = turn.master ? turn.master.foldEl() : null;
-    const foldVisible = Boolean(foldEl && effectivelyVisible(foldEl) && foldInThreadView(foldEl));
-    const kind = resolveCarrierView({
-      hasRun,
-      collapsed,
-      chipVisible,
-      pagerMore,
-      pagerVisible,
-      foldVisible,
-    });
-    let targetEl = null;
-    if (kind === "chip") targetEl = chip;
-    else if (kind === "pager") targetEl = pagerEl;
-    else if (kind === "fold") targetEl = foldEl;
-    return { kind, chip, group, targetEl };
-  };
-
-  /**
-   * 跟住目标；`hold` 不更新位置——保持最后露过的矩形与透明度。
-   * 目标透明度直接取 computed opacity（发牌 / ghost 滑动的飞行值都在里面），
-   * 下限 0.35：牌开始透明时流光别淡到看不见。
-   */
-  const render = (view) => {
-    if (view.kind === "none") {
-      glow.classList.add("is-idle");
-      glow.style.opacity = "0";
-      return;
-    }
-    glow.classList.remove("is-idle");
-    if (view.kind === "hold") {
-      if (lastRect) glow.style.opacity = String(lastOpacity);
-      return;
-    }
-    const target = view.targetEl;
-    if (!target) return;
-    const hostRect = host.getBoundingClientRect();
-    const rect = target.getBoundingClientRect();
-    const left = rect.left - hostRect.left;
-    const top = rect.top - hostRect.top;
-    glow.style.left = `${left}px`;
-    glow.style.top = `${top}px`;
-    glow.style.width = `${rect.width}px`;
-    glow.style.height = `${rect.height}px`;
-    const opacity = Math.max(0.35, parseFloat(getComputedStyle(target).opacity) || 0);
-    glow.style.opacity = String(opacity);
-    lastRect = { left, top, width: rect.width, height: rect.height };
-    lastOpacity = opacity;
-  };
-
-  const stopLoop = () => {
-    if (!raf) return;
-    cancelAnimationFrame(raf);
-    raf = 0;
-  };
-
-  const destroy = () => {
-    stopLoop();
-    glow.remove();
-    // 同一个 host 上可能还挂着别的轮的流光层（多轮共用 .flow 的极端情形）。
-    if (!host.querySelector(".tchip-run-glow")) host.classList.remove("has-run-glow");
-    if (turn.glow === api) turn.glow = null;
-  };
-
-  const tick = () => {
-    raf = 0;
-    if (!host.isConnected) {
-      destroy();
-      return;
-    }
-    const view = resolveNow();
-    render(view);
-    const changed = view.kind !== lastKind;
-    lastKind = view.kind;
-    // 判型变化往往晚于显式 syncCarrier（发牌排队期 opacity=0 → 亮出来才变 chip）：
-    // 这一帧把载体标记补上，别让转圈图标要等下一次交互才出现。
-    if (changed) turn.applyCarrierMarks?.(view);
-    if (view.kind !== "none" && !raf) raf = requestAnimationFrame(tick);
-  };
-
+  register(host, turn);
   const api = {
-    /**
-     * 立即解析一次并渲染，返回 {kind, chip, group, targetEl} 给 tool-chips.js 打
-     * data 标记；有 run 块就确保 rAF 循环在跑，`none` 则停循环并淡出。
-     */
+    /** 立即重算全页并返回本回合的判型（data 标记已由管理器同步打好）。 */
     syncNow() {
-      const view = resolveNow();
-      render(view);
-      lastKind = view.kind;
-      if (view.kind === "none") stopLoop();
-      else if (!raf && typeof requestAnimationFrame === "function") raf = requestAnimationFrame(tick);
-      return view;
+      register(host, turn);
+      syncAll();
+      const entry = entryOf(turn);
+      return entry ? resolveView(entry) : { kind: "none", chip: null, group: null, targetEl: null, foldEl: null };
     },
-    destroy,
+    destroy() {
+      unregister(turn);
+      if (turn.glow === api) turn.glow = null;
+      if (!registry.length) {
+        clearMarks();
+        unmountGlow();
+        stopLoop();
+      } else {
+        syncAll();
+      }
+    },
   };
   return api;
 }

@@ -288,11 +288,11 @@
   color: var(--accent);
 }
 
-/* ── 运行动效：每轮一个独立流光层（2026-12-01）───────────────────
+/* ── 运行动效：全页一份、跟当前活跃块（2026-12-01；2026-12-06 单活跃）────
    以前整块流光挂在载体元素的 ::after 上（块 / 折叠条 / 行尾），载体一换、一藏、
-   一发牌就空窗。现在 `.flow` 里常驻一个 `.tchip-run-glow`（tool-chips-glow.js
-   创建并逐帧定位），动画跑在它自己的 ::after 上；载体只决定它跟到哪。
-   外层只负责矩形与透明度，transform 留给 ::after 的 tchipSheen。 */
+   一发牌就空窗。现在全页常驻一个 `.tchip-run-glow`（tool-chips-glow.js 创建并
+   逐帧定位到当前活跃回合的 `.flow` 里），动画跑在它自己的 ::after 上；载体只
+   决定它跟到哪。外层只负责矩形与透明度，transform 留给 ::after 的 tchipSheen。 */
 .flow.has-run-glow { position: relative; }
 
 .tchip-run-glow {

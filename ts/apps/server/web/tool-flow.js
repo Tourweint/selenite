@@ -163,6 +163,7 @@ function createToolFlow(root, options = {}) {
           chip.__setTarget?.(targetOf(text));
         },
         close(ok, output) {
+          delete chip.dataset.bgTicket;
           chip.__setState?.(ok ? "ok" : "err");
           chip.__setDetail?.({ output });
         },

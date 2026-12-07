@@ -17,6 +17,7 @@ import { request } from "./net.js";
 import { state } from "./state.js";
 import { createToolChips, createTurnWork } from "./tool-chips.js";
 import { TOOL_ICON_PATHS, toolKindOf } from "./tool-meta.js";
+import { taskChipState, taskIsExecuting } from "./task-work-state.js";
 
 const REPORT_ICON = TOOL_ICON_PATHS.say;
 
@@ -103,6 +104,16 @@ function buildView(anchor, ticketId, live, lettered) {
 		running: true,
 		lastEventAt: 0,
 		hasBody: false,
+		/** 最新一条真实工作事件的块（可能被标成 run）。 */
+		lastChip: null,
+		lastChipId: "",
+		lastItemFailed: false,
+		/** 当前正在承载运行动画的块（真实步骤或「执行中」状态块）。 */
+		activeChip: null,
+		activeId: "",
+		/** 还没有任何工作事件时，用票的真实状态撑住动画。 */
+		statusChip: null,
+		statusVerb: "",
 	};
 }
 
@@ -148,13 +159,15 @@ function ensureChips() {
 	return view.chips;
 }
 
-function chipSpecOf(item, id) {
+function chipSpecOf(item, id, state = "ok") {
+	// 失败步骤如实标红；其余按调用方给的状态（执行中的最新一步是 run）。
+	const chipState = item.failed ? "err" : state;
 	if (item.type === "thinking") {
 		return {
 			id,
 			verb: "思考",
 			iconSvg: toolIconSvg("think"),
-			state: "ok",
+			state: chipState,
 			kind: "think",
 			output: item.detail || "",
 		};
@@ -164,7 +177,7 @@ function chipSpecOf(item, id) {
 			id,
 			verb: String(item.name || "状态").trim() || "状态",
 			iconSvg: toolIconSvg("think"),
-			state: item.failed ? "err" : "ok",
+			state: chipState,
 			output: item.detail || "",
 			args: item.detail || "",
 		};
@@ -176,7 +189,7 @@ function chipSpecOf(item, id) {
 		verb: kind.verb || name || "工具",
 		target: item.detail || "",
 		iconSvg: toolIconSvg(kind.icon),
-		state: item.failed ? "err" : "ok",
+		state: chipState,
 		output: item.detail || "",
 		args: item.detail || "",
 	};
@@ -197,6 +210,123 @@ function appendText(text) {
 	view.hasBody = true;
 }
 
+const STATUS_VERBS = {
+	received: "已接单",
+	planning: "规划中",
+	dispatching: "派发中",
+	running: "执行中",
+};
+
+function statusVerbOf(status) {
+	return STATUS_VERBS[String(status || "")] || "执行中";
+}
+
+/** 票 / 任务线程里的真实状态（先看专线条目，再看任务看板）。 */
+function taskStatusOf(ticketId) {
+	const id = String(ticketId || "");
+	if (!id) return "";
+	const chat = Array.isArray(state.taskChats)
+		? state.taskChats.find((item) => item.ticketId === id)
+		: null;
+	const ticket = Array.isArray(state.tickets)
+		? state.tickets.find((item) => item.id === id)
+		: null;
+	return String(chat?.status || ticket?.status || "");
+}
+
+/** 还没有真实工作事件：用票的真实状态撑一枚「执行中」块，不伪造步骤。 */
+function ensureStatusChip(status) {
+	if (!view || !view.running) return null;
+	const verb = statusVerbOf(status);
+	if (view.statusChip?.isConnected) {
+		if (view.statusVerb === verb) {
+			view.statusChip.__setState?.("run");
+			return view.statusChip;
+		}
+		// 状态换了档（规划中 → 执行中）：重建文案，不在一枚块上骗人。
+		removeStatusChip();
+	}
+	const chip = ensureChips()?.push({
+		id: "task-status",
+		verb,
+		iconSvg: toolIconSvg("think"),
+		state: "run",
+		output: "任务在执行，工作步骤还没到。",
+	});
+	if (!chip) return null;
+	view.statusChip = chip;
+	view.statusVerb = verb;
+	view.activeChip = chip;
+	view.activeId = "task-status";
+	return chip;
+}
+
+function removeStatusChip() {
+	if (!view?.statusChip) return;
+	const chip = view.statusChip;
+	if (view.activeChip === chip) {
+		view.activeChip = null;
+		view.activeId = "";
+	}
+	view.statusChip = null;
+	view.statusVerb = "";
+	view.chips?.remove("task-status");
+}
+
+/** 把当前承载动画的那一步落定；状态块直接撤掉。 */
+function settleActive(state) {
+	if (!view?.activeChip) return;
+	const chip = view.activeChip;
+	view.activeChip = null;
+	view.activeId = "";
+	if (view.statusChip === chip) {
+		removeStatusChip();
+		return;
+	}
+	chip.__setState?.(state);
+}
+
+/**
+ * 让"最新一步"接住运行动画（2026-12-06）：
+ * - 执行中：最新一条真实工作事件标 run；它本身失败就标 err，另起状态块接动画；
+ * - 已落定：所有块回到 ok，状态块撤掉；
+ * - 还没有工作事件：用票的真实状态撑住一枚 run 块。
+ * 全程最多 one run 块（与全页单活跃流光层配合）。
+ */
+function syncTaskWorkRunning() {
+	if (!view || !view.running) return;
+	const status = taskStatusOf(view.ticketId);
+	const executing = taskIsExecuting({
+		status,
+		lastEventAt: view.lastEventAt,
+		running: view.running,
+		live: view.live,
+	});
+	if (!executing) {
+		settleActive("ok");
+		removeStatusChip();
+		return;
+	}
+	const last = view.lastChip;
+	if (last?.isConnected) {
+		const state = taskChipState({ executing: true, failed: view.lastItemFailed });
+		if (state === "err") {
+			// 失败的这一步自己标红；之前承载动画的那枚先落定，动画交给状态块。
+			if (view.activeChip && view.activeChip !== last) settleActive("ok");
+			if (view.activeChip === last) settleActive("err");
+			ensureStatusChip(status);
+			return;
+		}
+		removeStatusChip();
+		if (view.activeChip !== last) settleActive("ok");
+		if (last.dataset.state !== "run") last.__setState?.("run");
+		view.activeChip = last;
+		view.activeId = view.lastChipId;
+		return;
+	}
+	ensureStatusChip(status);
+}
+
 function appendItem(item) {
 	if (!view) return;
 	if (item.type === "plan") {
@@ -205,7 +335,15 @@ function appendItem(item) {
 		// 工人说的话就是页面上最正常的内容：直接铺正文，不折进详情。
 		appendText(item.detail);
 	} else {
-		ensureChips()?.push(chipSpecOf(item, `w${item.n || view.lastN + 1}`));
+		// 真实步骤到了：状态占位块该退场，不能和真实步骤并存。
+		removeStatusChip();
+		const id = `w${item.n || view.lastN + 1}`;
+		const chip = ensureChips()?.push(chipSpecOf(item, id, "ok"));
+		if (chip) {
+			view.lastChip = chip;
+			view.lastChipId = id;
+			view.lastItemFailed = item.failed === true;
+		}
 	}
 	view.lastEventAt = Date.parse(item.at) || Date.now();
 	if (view.live && state.stick) scrollToEnd();
@@ -242,6 +380,10 @@ export function noteTaskWorkReport() {
 		pendingReport = true;
 		return;
 	}
+	// 汇报到达 = 这一轮在正常收尾：当前步先落定，别让 chips.finish 的 seal()
+	// 把还在跑的那一枚误判成失败。
+	settleActive("ok");
+	removeStatusChip();
 	if (hasContent()) {
 		ensureChips()?.push({
 			id: "report",
@@ -263,13 +405,20 @@ function finishCurrent() {
 	if (!view?.running) return;
 	const current = view;
 	current.running = false;
-	const hadChips = Boolean(current.chips);
+	// 真实终态：当前步按成功落定（failed / aborted 才标 err），不能交给
+	// chips.finish 的 seal() 一律判失败。
+	const status = taskStatusOf(current.ticketId);
+	settleActive(status === "failed" || status === "aborted" ? "err" : "ok");
+	removeStatusChip();
+	const keep = Boolean(
+		current.planData || current.hasBody || (current.chips && current.chips.chipCount() > 0),
+	);
 	if (current.chips) {
 		current.chips.finish({ collapse: true });
 		current.chips = null;
 	}
-	// 什么工作事件都没有（老单 / 只回了话）：这枚空壳别留在页面上。
-	if (!current.planData && !current.hasBody && !hadChips) {
+	// 什么工作事件都没有（老单 / 只回了话 / 只有状态占位）：这枚空壳别留在页面上。
+	if (!keep) {
 		current.wrap.remove();
 		if (view === current) view = null;
 	}
@@ -300,6 +449,8 @@ async function pollWork() {
 		lastCursor = view.lastN;
 		// 增量轮询可能没带 plan（after 之后没有新 plan），但全量快照每次都在。
 		if (data.plan) renderPlan(data.plan);
+		// 最新一条工作事件/票状态决定哪一枚块接住运行动画。
+		syncTaskWorkRunning();
 		// 历史回读时汇报先到了：现在事件铺完，补上「汇报」灰块并收尾。
 		if (pendingReport && view) {
 			pendingReport = false;
@@ -321,17 +472,12 @@ export function resetTaskWorkView() {
 /** 票状态到终态但可能没有汇报时，别让一轮一直进行。 */
 export function syncTaskWorkStatus() {
 	if (!view?.running) return;
+	// 先把「最新一步是不是 run」与票状态对齐（现场续跑时状态可能滞后）。
+	syncTaskWorkRunning();
 	// 续跑刚发出去时，侧栏 / 任务徽标的 status 可能还停在上一轮的 done；
 	// 最近 15 秒内还有工作事件就说明这一轮在跑，别急着收。
 	if (view.lastEventAt > 0 && Date.now() - view.lastEventAt < 15_000) return;
-	const ticketId = view.ticketId;
-	const chat = Array.isArray(state.taskChats)
-		? state.taskChats.find((item) => item.ticketId === ticketId)
-		: null;
-	const ticket = Array.isArray(state.tickets)
-		? state.tickets.find((item) => item.id === ticketId)
-		: null;
-	const status = String(chat?.status || ticket?.status || "");
+	const status = taskStatusOf(view.ticketId);
 	if (!status) return;
 	if (status === "received" || status === "planning" || status === "dispatching" || status === "running") return;
 	finishCurrent();

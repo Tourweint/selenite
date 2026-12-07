@@ -16,10 +16,25 @@ import { state } from "./state.js";
 import { syncTasksBadge } from "./tasks-board.js";
 import { showTicketDetail } from "./tasks-detail.js";
 import { loadTickets } from "./tasks-kanban.js";
+import { refreshRunGlow, setBackgroundRunResolver } from "./tool-chips-glow.js";
 import { BADGE_POLL_MS, PHASE_STATUS, TASKS_POLL_MS } from "./tasks-model.js";
 import { refreshSchedulerStatus, renderTasksView } from "./tasks-redesign.js";
 import { renderReview } from "./tasks-review.js";
 import { closeModal, openModal, toast } from "./ui-atoms.js";
+
+/**
+ * 派单跨轮（2026-12-06）：主对话那一轮结束后，delegate 块标成「已转后台」，
+ * 但只要票还在执行，全页流光层仍把 `data-bg-ticket` 块当活跃载体——
+ * 用户在总管页就看到「工作 N 步」折叠条上还有一份动画，而不是任务在跑却满屏静止。
+ * 票到终态（或取消）后 resolver 返回 false，流光自动落定。
+ */
+const BACKGROUND_ACTIVE = new Set(["received", "planning", "dispatching", "running"]);
+setBackgroundRunResolver((ticketId) => {
+  const ticket = Array.isArray(state.tickets)
+    ? state.tickets.find((item) => item.id === ticketId)
+    : null;
+  return Boolean(ticket && BACKGROUND_ACTIVE.has(String(ticket.status || "")));
+});
 
 /* ── 取消 / 重试（扫尾批 1 A1）─────────────────────────────
  * 作废 = harness 侧不再汇报、不写回对话；执行端可能继续跑完、产物照常落盘。
@@ -146,6 +161,8 @@ function applyTicketEvent(event) {
     Boolean(ticket.parentTicketId) &&
     !state.tickets.some((item) => item.id === ticket.parentTicketId);
   syncTasksBadge();
+  // 派单跨轮的主对话动画跟着票状态走：running → 继续亮，done/失败 → 立刻落定。
+  refreshRunGlow();
   scheduleTasksRender();
   scheduleTicketsSync(ownerMissing ? 400 : 900);
 }

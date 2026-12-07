@@ -48,6 +48,7 @@ import {
 	resetTaskWorkView,
 	syncTaskWorkStatus,
 } from "./task-work-view.js";
+import { refreshRunGlow } from "./tool-chips-glow.js";
 import { toast } from "./ui-atoms.js";
 
 const TASK_PREFIX = "task-";
@@ -71,6 +72,8 @@ const letterAvatars = new Map();
 /** 侧栏任务清单 / 工单列表 / 花名册加载后：对工作状态，补来信头像。 */
 export function refreshTaskCards() {
 	syncTaskWorkStatus();
+	// 票状态变了：总管页那枚「已转后台」的 delegate 块要立刻接上 / 落定动画。
+	refreshRunGlow();
 	repaintLetterAvatars();
 }
 
