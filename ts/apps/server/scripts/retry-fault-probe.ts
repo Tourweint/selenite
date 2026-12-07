@@ -43,8 +43,8 @@ import {
 	noteWriteToolExecuted,
 	resetChatRetryStateForTest,
 	retryingModels,
-} from "../src/chat-retry.ts";
-import { compactionSettings, readCompactionConfig } from "../src/compaction-settings.ts";
+} from "@lifediary/agent/chat-retry.ts";
+import { compactionSettings, readCompactionConfig } from "@lifediary/agent/compaction-settings.ts";
 
 const PROVIDER_ID = "retry-probe";
 const MODEL_ID = "fault-probe";

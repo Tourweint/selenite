@@ -105,6 +105,33 @@ test("分类：配额/账单不算限流（不重试）；鉴权失败不重试"
 	assert.equal(auth.category, "auth");
 });
 
+test("分类：本地会话库写入冲突（storage_conflict）→ 一律不重试", () => {
+	// 2026-12-07 会话库编号冲突 D4b：号被另一个进程占着 / 库被别的进程打开，
+	// 重发同一条请求照样撞。显式归为不重试，不交给 pi-ai 的可重试判定。
+	for (const detail of [
+		"ID 6360 already belongs to entry",
+		"storage_locked: 会话库 .data/agent.sqlite 正被另一个进程打开（pid 18208）。请先结束那个进程再重试。",
+		// 裸数字撞上状态码关键词的形态：同样不许被带走。
+		"storage_locked: 会话库 x.sqlite 正被另一个进程打开（pid 4290）。",
+	]) {
+		const d = classifyForRetry("model_error", detail, { baseDelayMs: 800, random: () => 0.5 });
+		assert.equal(d.action, "fail", detail);
+		assert.equal(d.category, "storage_conflict", detail);
+		assert.equal(d.maxRetries, 0);
+
+		// 总闸开着、没执行过写工具、次数也没用掉：带状态的决策同样是不重试。
+		const decided = decideRetry({
+			reason: "model_error",
+			detail,
+			state: newRetryPolicyState(),
+			env: env(),
+			random: () => 0.5,
+		});
+		assert.equal(decided.action, "fail", detail);
+		assert.equal(decided.category, "storage_conflict", detail);
+	}
+});
+
 test("退避：指数 + 抖动边界 + base 解析", () => {
 	assert.equal(backoffDelayMs(1, 800, () => 0.5), 800);
 	assert.equal(backoffDelayMs(1, 800, () => 0), 640);

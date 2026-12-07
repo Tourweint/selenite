@@ -63,6 +63,7 @@ import { UNATTENDED_SKIP_MESSAGE, isUnattended, noteTurnToolError, noteUnattende
 import { WORLD_STATE_TOOLS, confirmWorldStateEnabled, verifyWorldState, worldStateTarget } from "@lifediary/core";
 import { approvalArgsHash } from "./approval-key.ts";
 import { chancellorEnabled, memoryEngine, scopeOf, skillStore } from "./assist.ts";
+import { acquireSessionDbLock } from "./db-single-writer-lock.ts";
 import { setChatKindsSource, setProjectBindingsSource, setProjectLabelResolver, setProjectStateResolver } from "./project-scope.ts";
 import { guardRelayDelivery } from "./injection-guard.ts";
 import {
@@ -72,6 +73,7 @@ import {
 	guardProvider,
 } from "./injection.ts";
 import { externalBankCatalogProvider, lifecycleMessageProviders, personaRecallLightTextFor, clarifyContractProvider, currentProjectProvider, personaProvider, skillsProvider, userProfileProvider, verificationIronLawProvider } from "./lifecycle-injections.ts";
+import { assertLiveDataAllowed } from "./live-data-gate.ts";
 import {
 	getCompactionArchiveStore,
 	setCompactionArchiveStore as setRegistryCompactionArchiveStore,
@@ -825,9 +827,17 @@ function offeredByAgentModelTools(state: Readonly<AgentState> | undefined): Set<
 }
 
 async function openHarness(): Promise<Harness> {
+	// 测试闸门（2026-12-07 方案《会话库编号冲突》D1）：必须是第一行。测试进程（NODE_TEST_CONTEXT）
+	// 用默认相对路径打开 = 打开仓库真实的 .data/agent.sqlite——另一个进程也会打开它，pi-durable
+	// 的记录编号就撞车。在这里拦下时库、MCP 子进程什么都还没拉起。豁免：LIFEDIARY_ALLOW_LIVE_DATA=1。
+	assertLiveDataAllowed({ env: process.env, dbPath: DB_PATH, cwd: process.cwd() });
 	const config = readLlmConfig();
 	if (!config) throw new Error("LLM 未配置：设 LLM_API_KEY 之后再启动");
 
+	// 会话库单写入者锁（同方案 D3）：打开库之前确认没有别的活进程持有 `<库>.lock`；别的进程占着
+	// 就抛 storage_locked:（聊天入口按它归类到 storage_conflict）。同进程重开（弃用 / 维护窗口）
+	// 是自己持锁，放行；只在进程退出时释放。回滚：AGENT_DB_SINGLE_WRITER=false。
+	acquireSessionDbLock(DB_PATH);
 	mkdirSync(dirname(DB_PATH), { recursive: true });
 	const storage = await openNodeSqliteStorage(DB_PATH);
 

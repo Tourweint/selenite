@@ -73,7 +73,9 @@ export type RetryCategory =
 	| "transient"
 	| "auth"
 	| "aborted"
-	| "model_error";
+	| "model_error"
+	/** 本地会话库写入冲突（2026-12-07）：恒不重试 */
+	| "storage_conflict";
 
 export interface RetryDecision {
 	action: RetryAction;
@@ -280,6 +282,10 @@ export function classifyForRetry(
 		};
 	}
 	if (code === "auth") return { action: "fail", category: "auth", maxRetries: 0 };
+	// 本地会话库写入冲突（2026-12-07 会话库编号冲突 D4b）：号被另一个进程占着 / 库被别的进程打开，
+	// 重发同一条请求照样撞，自动重试只会把冲突再刷一遍。显式归为不重试——不交给下面的
+	// pi-ai 可重试判定（原文里的编号 / pid 是裸数字，可能撞上它的状态码关键词）。
+	if (code === "storage_conflict") return { action: "fail", category: "storage_conflict", maxRetries: 0 };
 	if (!retryable) return { action: "fail", category: "model_error", maxRetries: 0 };
 
 	if (code === "timeout") {

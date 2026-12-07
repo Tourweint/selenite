@@ -65,6 +65,35 @@ test("认不出的原文归 model_error，不谎报具体原因", () => {
 	assert.equal(result?.code, "model_error");
 });
 
+test("本地会话库写入冲突 → storage_conflict：编号被别的进程占用 / 库被别的进程打开", () => {
+	// 2026-12-07 会话库编号冲突 D4b：2026-12-06 现网原文就是这两类，以前被归成 model_error。
+	const conflict = describeStreamError("model_error", "ID 6360 already belongs to entry");
+	assert.equal(conflict?.code, "storage_conflict");
+	const locked = describeStreamError(
+		"model_error",
+		"storage_locked: 会话库 .data/agent.sqlite 正被另一个进程打开（pid 18208）。请先结束那个进程再重试。",
+	);
+	assert.equal(locked?.code, "storage_conflict");
+	for (const result of [conflict, locked]) {
+		assert.equal(result?.message, describeStreamError("model_error", "ID 1 already belongs to entry")?.message, "同类同一句");
+		assert.ok(!result?.message.includes("上游"), "不许把人引去查模型 / 网关");
+		assert.ok(result?.message.includes("再发一次"), "给出处置：再发一次");
+		assert.ok(result?.message.includes("重启服务"), "给出处置：反复出现时检查或重启服务");
+	}
+});
+
+test("会话库冲突最先判：原文里的裸数字不会被误认成鉴权 / 限流", () => {
+	// 4031 里有 403（鉴权关键词）、4290 里有 429（限流关键词）——先判会话库冲突才不会被带走。
+	assert.equal(describeStreamError("model_error", "ID 4031 already belongs to conversation")?.code, "storage_conflict");
+	assert.equal(
+		describeStreamError("model_error", "storage_locked: 会话库 x.sqlite 正被另一个进程打开（pid 4290）。")?.code,
+		"storage_conflict",
+	);
+	// 普通的编号 / 进程号表述不算冲突：不影响既有分类。
+	assert.equal(describeStreamError("model_error", "request id 6360 rejected with status 401")?.code, "auth");
+	assert.equal(describeStreamError("model_error", "Error 429: Too Many Requests")?.code, "rate_limited");
+});
+
 test("detail 脱敏：上游地址剥主机留路径", () => {
 	const result = describeStreamError(
 		"model_error",
