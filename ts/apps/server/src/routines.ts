@@ -890,6 +890,8 @@ function delegateEventFields(event: DelegationEvent): Record<string, string> {
 	if (event.type === "notice") return { type: "notice" };
 	// 决策上报（批2）不是可触发事件：同 notice，中性字段。
 	if (event.type === "escalation") return { type: "notice" };
+	// Agent 消息（2026-12-08 P1）不是可触发事件：同 notice，中性字段。
+	if (event.type === "agent_message") return { type: "notice" };
 	return { type: "approval", tool: event.tool };
 }
 

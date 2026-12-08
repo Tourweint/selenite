@@ -109,6 +109,7 @@ export const ReminderTask = defineTask<
 						recordReminderRun({
 							reminderId: task.input.reminderId,
 							partnerId: task.input.partnerId ?? null,
+							conversationId: result.conversationId ?? null,
 							trigger: "scheduled",
 							status: result.ok ? "success" : "failed",
 							at: task.input.at,
@@ -122,6 +123,7 @@ export const ReminderTask = defineTask<
 						recordReminderRun({
 							reminderId: task.input.reminderId,
 							partnerId: task.input.partnerId ?? null,
+							conversationId: null,
 							trigger: "scheduled",
 							status: "failed",
 							at: task.input.at,

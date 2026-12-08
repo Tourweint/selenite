@@ -27,6 +27,8 @@ export interface ScheduledRunResult {
 	ok: boolean;
 	text?: string;
 	error?: string;
+	/** 这一轮实际回复落在哪条会话（对外 id，如 partner-chief）；取不到时缺省。 */
+	conversationId?: string;
 }
 
 export type ScheduledRunHandler = (input: ScheduledRunInput) => Promise<ScheduledRunResult | void>;

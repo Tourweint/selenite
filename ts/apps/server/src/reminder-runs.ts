@@ -27,6 +27,8 @@ export interface ReminderRunRecord {
 	id: string;
 	reminderId: string;
 	partnerId: string | null;
+	/** 这一轮实际回复落在哪条会话（对外 id，如 partner-chief）；旧记录为 null。 */
+	conversationId: string | null;
 	trigger: ReminderRunTrigger;
 	status: ReminderRunStatus;
 	/** 计划触发时刻（epoch 毫秒） */
@@ -62,13 +64,22 @@ function load(): ReminderRunsState {
 		if (parsed.version !== 1 || !Array.isArray(parsed.runs)) return emptyState();
 		return {
 			version: 1,
-			runs: parsed.runs.filter(
-				(run): run is ReminderRunRecord =>
-					Boolean(run) &&
-					typeof run === "object" &&
-					typeof (run as ReminderRunRecord).reminderId === "string" &&
-					typeof (run as ReminderRunRecord).at === "number",
-			),
+			runs: parsed.runs
+				.filter(
+					(run): run is ReminderRunRecord =>
+						Boolean(run) &&
+						typeof run === "object" &&
+						typeof (run as ReminderRunRecord).reminderId === "string" &&
+						typeof (run as ReminderRunRecord).at === "number",
+				)
+				// 旧 JSON 没有落点字段：统一读成 null，接口口径不出现 undefined。
+				.map((run) => ({
+					...run,
+					conversationId:
+						typeof run.conversationId === "string" && run.conversationId.length > 0
+							? run.conversationId
+							: null,
+				})),
 		};
 	} catch {
 		// 文件坏了就当没有历史：不为一条记账挡住定时任务本身。
@@ -116,6 +127,8 @@ function ensureReminderBackfill(): boolean {
 export function recordReminderRun(input: {
 	reminderId: string;
 	partnerId?: string | null;
+	/** 这一轮实际回复落在哪条会话（对外 id）；取不到时缺省，按旧记录 null 处理。 */
+	conversationId?: string | null;
 	trigger: ReminderRunTrigger;
 	status: ReminderRunStatus;
 	at: number;
@@ -128,6 +141,7 @@ export function recordReminderRun(input: {
 			id: randomUUID(),
 			reminderId: input.reminderId,
 			partnerId: input.partnerId ?? null,
+			conversationId: input.conversationId ?? null,
 			trigger: input.trigger,
 			status: input.status,
 			at: input.at,

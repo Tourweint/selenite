@@ -9,7 +9,7 @@
 import { PROACTIVE_HIDDEN_MARKER } from "@lifediary/shared";
 import { CHIEF_PARTNER_ID } from "@lifediary/agent/partner-contract.ts";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
-import { runPartnerTurn } from "@lifediary/agent/partner-runtime.ts";
+import { ensurePartnerSession, runPartnerTurn } from "@lifediary/agent/partner-runtime.ts";
 import { setScheduledRunHandler, type ScheduledRunInput } from "./scheduled-run-deliverer.ts";
 
 /** 目标执事：显式指定 → 建任务的会话所属执事 → 兜底总管。 */
@@ -23,6 +23,17 @@ function resolvePartnerId(input: ScheduledRunInput): string {
 export function installScheduledRunHandler(): void {
 	setScheduledRunHandler(async (input) => {
 		const partnerId = resolvePartnerId(input);
+		// 实际落点：本轮固定复用执事主会话（runPartnerTurn 内部同一入口，persistent）。
+		// 先取一次 ensurePartnerSession 只为拿对外会话 id，**不重跑模型轮**；
+		// 取不到就按"落点未知"记账，不影响本轮执行。2026-12-07 定时任务回复落点可见性。
+		let conversationId: string | undefined;
+		try {
+			conversationId = (await ensurePartnerSession(partnerId))?.externalId;
+		} catch (error) {
+			console.warn(
+				`[scheduled-run] 取落点会话失败（这一轮仍按原链路跑）: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
 		// 触发指令：默认加隐藏标记；2026-11-17 定时任务重做后，手动新建可选"可见"，
 		// 这时正文就是用户写的那段话。runPartnerTurn 会再拼 autonomous 透明头，
 		// 模型靠它知道"自主"；隐藏/可见只影响回读展示，不影响模型上下文。
@@ -38,6 +49,11 @@ export function installScheduledRunHandler(): void {
 			console.warn(`[scheduled-run] 会话 ${input.conversationId} 到点跑模型失败: ${result.error ?? "未知原因"}`);
 		}
 		// 把结果交回 reminder.deliver / run_now 端点记账；错误原文只留在上面的服务端日志。
-		return { ok: result.ok, text: result.text, error: result.ok ? undefined : "这一轮没跑完" };
+		return {
+			ok: result.ok,
+			text: result.text,
+			error: result.ok ? undefined : "这一轮没跑完",
+			...(conversationId ? { conversationId } : {}),
+		};
 	});
 }

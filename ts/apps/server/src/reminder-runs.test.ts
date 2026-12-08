@@ -36,14 +36,40 @@ test("执行历史：按 reminderId 归组，新的在前", () => {
 		trigger: "manual",
 		status: "success",
 		at: 3000,
+		conversationId: "partner-chief",
 		summary: "第二轮",
 	});
 	const runs = listReminderRuns("a");
 	assert.equal(runs.length, 2);
 	assert.equal(runs[0]?.summary, "第二轮");
 	assert.equal(runs[0]?.trigger, "manual");
+	assert.equal(runs[0]?.conversationId, "partner-chief");
 	assert.equal(runs[1]?.summary, "第一轮");
+	assert.equal(runs[1]?.conversationId, null, "未给落点时按 null 记账");
 	assert.equal(listReminderRuns("b")[0]?.status, "failed");
+});
+
+test("执行历史：旧 JSON 缺落点字段读成 null", () => {
+	writeFileSync(
+		statePath,
+		JSON.stringify({
+			version: 1,
+			runs: [
+				{
+					id: "legacy-run",
+					reminderId: "legacy",
+					partnerId: null,
+					trigger: "scheduled",
+					status: "success",
+					at: 1,
+					endedAt: "2026-12-06T12:00:00.000Z",
+					summary: "旧记录",
+				},
+			],
+		}),
+		"utf8",
+	);
+	assert.equal(listReminderRuns("legacy")[0]?.conversationId, null);
 });
 
 test("执行历史：摘要截断到 200 字，文件有界 500 条", () => {

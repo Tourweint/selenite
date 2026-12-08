@@ -5,9 +5,11 @@
  * 各自导出独立工厂，由 tools.ts 在**原注册位置**调用——注册顺序是缓存前缀资产，
  * 不能按本文件里的排列顺序注册。
  */
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
+import { randomUUID } from "node:crypto";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { nextReminderAt, ReminderTask } from "./reminder.ts";
+import { CHIEF_PARTNER_ID } from "@lifediary/agent/partner-contract.ts";
 import { WORK_REVIEW_HINT } from "./delegation-delegation-kickoff.ts";
 import { performRoutineAction, defaultRoutineManageContext, type RoutineManageAction, type RoutineManageResult } from "./routine-manage.ts";
 import type { RoutineTrigger } from "@lifediary/agent/partner-types.ts";
@@ -130,11 +132,31 @@ export function createSetReminderTool(): ToolRegistration {
 					);
 				}
 	
+				// 2026-12-07 签名：任务由谁发起就写谁；从普通会话发起兜底总管（与
+				// scheduled-run-handler 的 resolvePartnerId 同序）。写入后执行直接用这个值，
+				// 不再依赖任务会话之后的链接变化。reminderId 一并补上：没有它列表只能按
+				// legacy-<taskId> 归组、执行历史也记不上（reminder.ts:108）。
+				let partnerId: string = CHIEF_PARTNER_ID;
+				try {
+					partnerId =
+						partnersStore().partnerIdOfSession(Number(api.conversationId)) ?? CHIEF_PARTNER_ID;
+				} catch {
+					// 读库失败按总管兜底；不把原始错误回给模型
+				}
 				await api.commit(
 					(tx) =>
 						tx.createTask(
 							ReminderTask,
-							{ text: args.text, at, repeat, weekdays, dayOfMonth, until },
+							{
+								text: args.text,
+								at,
+								repeat,
+								weekdays,
+								dayOfMonth,
+								until,
+								partnerId,
+								reminderId: randomUUID(),
+							},
 							{ ownership: { kind: "conversation" } },
 						),
 					context,

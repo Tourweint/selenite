@@ -340,7 +340,18 @@ app.get("/api/v1/agent/reminders", async (c) => {
   const reminders = await listReminders();
   // 2026-11-17：手机端不传这个参数 → 继续只同步真会响的；桌面设置页传 1 才能看到暂停项。
   const includePaused = c.req.query("includePaused") === "1";
-  return c.json({ reminders: includePaused ? reminders : reminders.filter((item) => item.enabled) });
+  const visible = includePaused ? reminders : reminders.filter((item) => item.enabled);
+  // 2026-12-07 定时任务回复落点可见性：列表行按最新一次运行给"上次回复在…"入口。
+  // lastRun = null 表示没有执行记录；对象里的 conversationId 为 null 表示旧记录未记录落点。
+  return c.json({
+    reminders: visible.map((item) => {
+      const run = listReminderRuns(item.reminderId, 1)[0] ?? null;
+      return {
+        ...item,
+        lastRun: run ? { conversationId: run.conversationId, endedAt: run.endedAt } : null,
+      };
+    }),
+  });
 });
 
 /**
@@ -545,6 +556,7 @@ app.post("/api/v1/agent/reminders/:taskId/run_now", async (c) => {
   recordReminderRun({
     reminderId: task.reminderId,
     partnerId: task.partnerId,
+    conversationId: result.conversationId ?? null,
     trigger: "manual",
     status: result.ok ? "success" : "failed",
     at: task.at,

@@ -15,6 +15,7 @@
 import { fetchModelCatalog, normalizeModelRow, renderModelMenu } from "./hover-tip.js";
 import { attr, esc } from "./markdown.js";
 import { request } from "./net.js";
+import { parsePartnerExternalId, partnerCanonicalExternalId } from "./partner-sessions.js";
 import { openSecMenu } from "./sec-menu.js";
 import { mountSegmented, syncSegmented } from "./settings-atoms.js";
 import { KEY_MODEL_PROVIDER } from "./shell.js";
@@ -402,6 +403,9 @@ function reminderTaskItem(reminder, nameById) {
     canRunNow: true,
     canHistory: true,
     canDelete: true,
+    // 2026-12-07 回复落点：null = 没跑过；对象里 conversationId = 该轮实际落点；
+    // undefined = 老服务端（未重启）没这个字段，不据此下结论。
+    lastRun: reminder.lastRun,
     raw: reminder,
   };
 }
@@ -445,24 +449,88 @@ function taskTriggerText(run) {
   return String(run.trigger || "");
 }
 
-function renderTaskRuns(box, runs) {
+/* ── 回复落点（2026-12-07 定时任务回复落点可见性）────────────
+ * 两种来源，分开用：
+ *   - 历史逐条：只认服务端记录的实际落点（conversationId）。undefined（老服务端没字段）
+ *     不渲染；null（旧记录没落点）明说"旧记录未记录"、不可点——不回填、不猜。
+ *   - 任务行：手动 reminder 的执行落点固定（服务端 resolvePartnerId：显式执事 →
+ *     建任务会话所属执事 → 兜底总管），所以按 canonical 规则推导一个"固定落点"入口，
+ *     不依赖运行记录；旧记录也能点开。routine 的"每次新开"不是 canonical，不推导。 */
+function rmReplyLabel(conversationId, missingText) {
+  if (conversationId === undefined) return null;
+  if (typeof conversationId !== "string" || !conversationId) {
+    return { text: missingText, clickable: false };
+  }
+  const parsed = parsePartnerExternalId(conversationId);
+  const who = parsed ? taskPersonLabel(parsed.partnerId) : "";
+  return {
+    text: parsed
+      ? parsed.role === "canonical"
+        ? `${who}的主会话`
+        : `${who}的会话`
+      : "一条会话",
+    clickable: true,
+    conversationId,
+  };
+}
+
+function rmReplyMarkup(prefix, reply) {
+  if (!reply) return "";
+  const label = `${prefix}${reply.text}`;
+  if (!reply.clickable) return `<span class="rm-reply is-static">${esc(label)}</span>`;
+  return `<button class="rm-reply" type="button" data-reply-conv="${attr(reply.conversationId)}">${esc(label)}</button>`;
+}
+
+/**
+ * 手动 reminder 的固定落点（canonical 外部 id）。
+ * 规则与服务端 `resolvePartnerId`（scheduled-run-handler.ts:16-20）一致：
+ * 显式 partnerId → 建任务会话若是执事主会话 → 兜底 chief。只给 reminder 用。
+ */
+function rmFixedLandingOf(item) {
+  if (item?.kind !== "reminder") return "";
+  if (item.partnerId) return partnerCanonicalExternalId(item.partnerId);
+  const fromSession = parsePartnerExternalId(String(item.raw?.conversationId || ""));
+  if (fromSession && fromSession.role === "canonical") {
+    return partnerCanonicalExternalId(fromSession.partnerId);
+  }
+  return partnerCanonicalExternalId("chief");
+}
+
+/** 落点按钮统一走 openConversation；动态 import 避免 chat-open ↔ 设置页的静态环。 */
+function bindTaskReplyLinks(root) {
+  for (const node of root.querySelectorAll("[data-reply-conv]")) {
+    node.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const conversationId = node.getAttribute("data-reply-conv");
+      if (!conversationId) return;
+      void import("./chat-open.js").then(({ openConversation }) => openConversation(conversationId));
+    });
+  }
+}
+
+function renderTaskRuns(box, runs, item) {
   const list = (Array.isArray(runs) ? runs : []).slice(0, 10);
   if (list.length === 0) {
     box.innerHTML = `<div class="set-hint">还没有执行记录。</div>`;
     return;
   }
+  const showReply = item?.kind === "reminder";
   box.innerHTML = list
     .map((run) => {
       const info = TASK_RUN_STATUS[run.status] || { text: run.status || "未知", cls: "" };
       const summary = String(run.summary || "").replace(/\s+/g, " ").trim().slice(0, 200);
+      const reply = showReply ? rmReplyLabel(run.conversationId, "旧记录未记录") : null;
       return `<div class="rm-run">
         <span class="pill-tag ${info.cls}">${esc(info.text)}</span>
         <span class="rm-run-trigger">${esc(taskTriggerText(run))}</span>
         <span class="rm-run-summary">${esc(summary || "—")}</span>
+        ${rmReplyMarkup("回复在：", reply)}
         <span class="rm-run-time">${esc(taskRunTime(run))}</span>
       </div>`;
     })
     .join("");
+  bindTaskReplyLinks(box);
 }
 
 function taskDeleteEndpoint(item) {
@@ -586,7 +654,7 @@ async function taskToggleHistory(item, itemNode) {
     const response = await request(taskRunsEndpoint(item), { cache: "no-store" });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.message || String(response.status));
-    renderTaskRuns(runsBox, data.runs);
+    renderTaskRuns(runsBox, data.runs, item);
   } catch (error) {
     if (error.message !== "forbidden") {
       runsBox.innerHTML = `<div class="set-hint is-error">读不到历史：${esc(error.message)}</div>`;
@@ -749,6 +817,7 @@ function renderScheduledTaskList(box, items, options = {}) {
       openSecMenu(menuButton, taskMenuItems(item, itemNode, onChanged));
     });
   });
+  bindTaskReplyLinks(box);
 }
 
 async function loadReminders() {
@@ -870,6 +939,23 @@ function openScheduledTaskModal(spec = null, onDone = null) {
   };
   let view = new Date(initialDate.getFullYear(), initialDate.getMonth(), 1);
   const title = memoryEditing ? "改时间" : editing ? "编辑定时任务" : "新建定时任务";
+  // 编辑态第一行元信息（2026-12-08）：谁 · 频率 + 时刻 · 回复落点。
+  // 全部从现有 item / scheduleBase 与落点助手推导，拿不到就省掉对应片段；新建不显示。
+  const metaParts = [];
+  if (editing) {
+    const metaWho = item?.who || partnerName;
+    if (metaWho) metaParts.push(metaWho);
+    const metaSchedule = String(item?.scheduleText || "");
+    const metaAt =
+      Number(scheduleBase?.at) > 0 && !metaSchedule.includes(":")
+        ? rmTimeText(Number(scheduleBase.at))
+        : "";
+    if (metaSchedule) metaParts.push(metaAt ? `${metaSchedule} ${metaAt}` : metaSchedule);
+    const metaLanding = rmFixedLandingOf(item);
+    const metaReply = metaLanding ? rmReplyLabel(metaLanding, "") : null;
+    if (metaReply?.text) metaParts.push(`回复在：${metaReply.text}`);
+  }
+  const metaText = metaParts.join(" · ");
   const targetOptions = state.partners
     .filter((entry) => entry.id !== "chief" && entry.status === "active")
     .map(
@@ -896,6 +982,7 @@ function openScheduledTaskModal(spec = null, onDone = null) {
     (body) => {
       body.innerHTML = `
       <div class="rm-form">
+        ${metaText ? `<div class="rm-meta">${esc(metaText)}</div>` : ""}
         ${
           memoryEditing
             ? `<div class="rm-subject"><span class="rm-field-label">做什么</span>
@@ -909,56 +996,69 @@ function openScheduledTaskModal(spec = null, onDone = null) {
                 : ""
             }
             <div class="rm-field">
-              <span class="rm-field-label">到点做什么</span>
-              <textarea class="modal-input rm-textarea" id="reminder-text" rows="4" maxlength="100000" placeholder="例如：用你自己的话跟我说一句早安；先看一眼今天有没有要提醒我的事">${esc(initialText)}</textarea>
-              <p class="modal-hint rm-text-hint">到点后，${esc(partnerName)} 会拿这段话自己跑一轮：能查就查、能做就做，然后把结果回在你们的主会话；做不了会回一句。不是照念这段话。第一次可以先点「立即跑」试一次。</p>
+              <span class="rm-field-label">做什么</span>
+              <textarea class="modal-input rm-textarea" id="reminder-text" rows="8" maxlength="100000" spellcheck="false" placeholder="例如：用你自己的话跟我说一句早安；先看一眼今天有没有要提醒我的事">${esc(initialText)}</textarea>
             </div>`
         }
-        ${partnerControl}
-        ${
-          memoryEditing
-            ? ""
-            : routineEditing
-              ? `<div class="rm-mode-row">
-                   <span class="rm-field-label">触发消息</span>
-                   <div class="rm-subject-text">可见（到点会留一条你发的指令）</div>
-                 </div>`
-              : `<div class="rm-mode-row rm-delivery-row">
-                   <span class="rm-field-label" data-tip="隐藏=看不到你发的那条指令，只看到 TA 自己说的一句；可见=会话里留一条你写的触发消息">触发消息</span>
-                   <div class="rm-modes" role="radiogroup" aria-label="触发消息是否可见">
-                     <button class="rm-mode${visibility === "hidden" ? " is-on" : ""}" type="button" data-visibility="hidden" role="radio" aria-checked="${visibility === "hidden"}" data-tip="看不到你发的指令，只看到 TA 自己说的一句">像 TA 主动找我</button>
-                     <button class="rm-mode${visibility === "visible" ? " is-on" : ""}" type="button" data-visibility="visible" role="radio" aria-checked="${visibility === "visible"}" data-tip="会话里留一条你写的触发指令，做完再回你">留一条我发的指令</button>
-                   </div>
-                 </div>
-                 <p class="modal-hint rm-delivery-hint">「像 TA 主动找我」：只看到回复；「留一条我发的指令」：会话里能看到你写的这段话，适合需要接着聊的跟进任务。</p>`
-        }
-        ${
-          scheduleLocked
-            ? `<div class="rm-field" id="reminder-lock">
-                 <span class="rm-field-label">什么时候</span>
-                 <div class="rm-subject-text">${esc(item?.scheduleText || "高级触发")}</div>
-                 <p class="modal-hint">这是 Agent 建的高级触发（interval / event / 复杂 cron）。这里只改内容；要改触发请交给 Agent，或点下面改成按时间。</p>
-                 <div><button class="ghost" id="reminder-unlock" type="button">改成按时间</button></div>
-               </div>`
-            : ""
-        }
-        <div id="reminder-schedule" ${scheduleLocked ? "hidden" : ""}>
-          <div class="rm-mode-row">
-            <span class="rm-field-label">重复</span>
-            <div class="rm-modes" role="radiogroup" aria-label="重复方式">
-              <button class="rm-mode" type="button" data-mode="once" role="radio">单日</button>
-              <button class="rm-mode" type="button" data-mode="range" role="radio">区间</button>
-              <button class="rm-mode" type="button" data-mode="daily" role="radio">每天</button>
-              <button class="rm-mode" type="button" data-mode="weekly" role="radio">每周</button>
-              <button class="rm-mode" type="button" data-mode="monthly" role="radio">每月</button>
+        <div class="rm-grid">
+          <div class="rm-col">
+            ${
+              scheduleLocked
+                ? `<div class="rm-field" id="reminder-lock">
+                     <span class="rm-field-label">什么时候</span>
+                     <div class="rm-subject-text">${esc(item?.scheduleText || "高级触发")}</div>
+                     <p class="modal-hint">这是 Agent 建的高级触发（interval / event / 复杂 cron）。这里只改内容；要改触发请交给 Agent，或点下面改成按时间。</p>
+                     <div><button class="ghost" id="reminder-unlock" type="button">改成按时间</button></div>
+                   </div>`
+                : ""
+            }
+            <div id="reminder-schedule" class="rm-col-body" ${scheduleLocked ? "hidden" : ""}>
+              <div class="rm-field">
+                <span class="rm-field-label">重复</span>
+                <div class="rm-modes" role="radiogroup" aria-label="重复方式">
+                  <button class="rm-mode" type="button" data-mode="once" role="radio">单日</button>
+                  <button class="rm-mode" type="button" data-mode="range" role="radio">区间</button>
+                  <button class="rm-mode" type="button" data-mode="daily" role="radio">每天</button>
+                  <button class="rm-mode" type="button" data-mode="weekly" role="radio">每周</button>
+                  <button class="rm-mode" type="button" data-mode="monthly" role="radio">每月</button>
+                </div>
+              </div>
+              <div class="rm-field rm-date-field">
+                <span class="rm-field-label" id="reminder-date-label">哪一天</span>
+                <div class="rm-date" id="reminder-date"></div>
+              </div>
             </div>
           </div>
-          <div class="rm-form-cols">
-            <div class="rm-field rm-date-field">
-              <span class="rm-field-label" id="reminder-date-label">哪一天</span>
-              <div class="rm-date" id="reminder-date"></div>
-            </div>
-            <div class="rm-field rm-time-field">
+          <div class="rm-col">
+            ${partnerControl}
+            ${
+              memoryEditing
+                ? ""
+                : routineEditing
+                  ? `<div class="rm-field">
+                       <span class="rm-field-label">触发消息</span>
+                       <div class="rm-subject-text">可见（到点会留一条你发的指令）</div>
+                     </div>`
+                  : `<div class="rm-field">
+                       <span class="rm-field-label" data-tip="隐藏=看不到你发的那条指令，只看到 TA 自己说的一句；可见=会话里留一条你写的触发消息">触发消息</span>
+                       <div class="rm-modes" role="radiogroup" aria-label="触发消息是否可见">
+                         <button class="rm-mode${visibility === "hidden" ? " is-on" : ""}" type="button" data-visibility="hidden" role="radio" aria-checked="${visibility === "hidden"}" data-tip="看不到你发的指令，只看到 TA 自己说的一句">像 TA 主动找我</button>
+                         <button class="rm-mode${visibility === "visible" ? " is-on" : ""}" type="button" data-visibility="visible" role="radio" aria-checked="${visibility === "visible"}" data-tip="会话里留一条你写的触发指令，做完再回你">留一条我发的指令</button>
+                       </div>
+                     </div>`
+            }
+            ${
+              routineEditing
+                ? `<div class="rm-field">
+                     <span class="rm-field-label">会话</span>
+                     <div class="rm-modes" role="radiogroup" aria-label="会话方式">
+                       <button class="rm-mode${sessionMode === "persistent" ? " is-on" : ""}" type="button" data-session="persistent" role="radio" aria-checked="${sessionMode === "persistent"}">接着聊</button>
+                       <button class="rm-mode${sessionMode === "fresh" ? " is-on" : ""}" type="button" data-session="fresh" role="radio" aria-checked="${sessionMode === "fresh"}">每次新开</button>
+                     </div>
+                   </div>`
+                : ""
+            }
+            <div class="rm-field rm-time-field" id="reminder-time" ${scheduleLocked ? "hidden" : ""}>
               <span class="rm-field-label">几点</span>
               <div class="rm-wheel" id="reminder-wheel" role="group" aria-label="时间">
                 <div class="rm-wheel-col" data-wheel="hour" aria-label="小时"></div>
@@ -968,17 +1068,6 @@ function openScheduledTaskModal(spec = null, onDone = null) {
             </div>
           </div>
         </div>
-        ${
-          routineEditing
-            ? `<div class="rm-mode-row">
-                 <span class="rm-field-label">会话</span>
-                 <div class="rm-modes" role="radiogroup" aria-label="会话方式">
-                   <button class="rm-mode${sessionMode === "persistent" ? " is-on" : ""}" type="button" data-session="persistent" role="radio" aria-checked="${sessionMode === "persistent"}">接着聊</button>
-                   <button class="rm-mode${sessionMode === "fresh" ? " is-on" : ""}" type="button" data-session="fresh" role="radio" aria-checked="${sessionMode === "fresh"}">每次新开</button>
-                 </div>
-               </div>`
-            : ""
-        }
         <p class="modal-hint rm-hint" id="reminder-hint"></p>
         <div class="modal-actions">
           <button class="ghost" type="button" data-modal-cancel>取消</button>
@@ -1197,6 +1286,7 @@ function openScheduledTaskModal(spec = null, onDone = null) {
         scheduleUnlocked = true;
         body.querySelector("#reminder-lock")?.setAttribute("hidden", "");
         body.querySelector("#reminder-schedule")?.removeAttribute("hidden");
+        body.querySelector("#reminder-time")?.removeAttribute("hidden");
         renderDate();
         paintWheel();
         sync();
@@ -1260,7 +1350,18 @@ function openScheduledTaskModal(spec = null, onDone = null) {
       }
 
       body.querySelector("[data-modal-cancel]")?.addEventListener("click", closeModal);
-      textInput?.addEventListener("input", sync);
+      // 「做什么」随内容长高（2026-12-08）：先 height:auto 再按 scrollHeight 设高，
+      // 上限 46vh（CSS 的 max-height 兜底）；初始也走一次，已有长指令一打开就是全高。
+      const growText = () => {
+        if (!textInput) return;
+        textInput.style.height = "auto";
+        const max = Math.round(window.innerHeight * 0.46);
+        textInput.style.height = `${Math.min(textInput.scrollHeight, max)}px`;
+      };
+      textInput?.addEventListener("input", () => {
+        growText();
+        sync();
+      });
       // 多行指令：Enter 换行，Ctrl/⌘+Enter 才提交（旧单行输入框的 Enter 提交会误伤长指令）。
       textInput?.addEventListener("keydown", (event) => {
         if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
@@ -1416,6 +1517,7 @@ function openScheduledTaskModal(spec = null, onDone = null) {
       renderDate();
       paintWheel();
       sync();
+      growText();
       // 等一帧让滚轮列有高度，再滚到默认时间；scrollTop 按 36px 一行对齐。
       requestAnimationFrame(() => {
         for (const { name, column } of wheelColumns) {
