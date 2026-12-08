@@ -19,7 +19,7 @@ const KEY_ACCENT = "lifediary.accent";
 const KEY_ACCENT_CUSTOM = "lifediary.accentCustom";
 const KEY_SEND = "lifediary.sendKey";
 /** 自定义取色：没选过时色盘停在这里（与默认靛蓝同色） */
-const ACCENT_CUSTOM_FALLBACK = "#3e4a8c";
+const ACCENT_CUSTOM_FALLBACK = "#4f5fd8";
 const DARK_THEME_IDS = ["indigo", "black"];
 
 /* id 与 html[data-theme] 一一对应；预览色写死，不跟当前 token 走。
@@ -35,13 +35,13 @@ const THEMES = [
     id: "white", name: "暖白", tag: "素",
     bg: "#fafaf8", side: "#f3f3f0", card: "#f4f4f1", cardHigh: "#ededea",
     outline: "#d7d7d3", divider: "rgba(0,0,0,.10)", text: "#1a1a1e", text3: "#9b9ba4",
-    accent: "#3e4a8c",
+    accent: "#4f5fd8",
   },
   {
     id: "celadon", name: "青瓷", tag: "瓷",
     bg: "#f1f5f1", side: "#e8eee8", card: "#ebf1ea", cardHigh: "#e0e7df",
     outline: "#c2cec3", divider: "rgba(30,42,37,.12)", text: "#1e2a25", text3: "#8b9a90",
-    accent: "#3e4a8c",
+    accent: "#4f5fd8",
   },
   /* 2026-11-25 暖色纸（来源见 style-01-tokens.css）：accent 只是缩略图上那个点，
      取各款原配的强调色；页面实际强调色仍由「主题色」那一档决定，
@@ -181,7 +181,7 @@ function syncThemeControls() {
     ?.setAttribute("aria-checked", String(accent === "custom"));
   const chip = el.settingsInner.querySelector("[data-accent-pick] i");
   if (chip) {
-    chip.style.background = localStorage.getItem(KEY_ACCENT_CUSTOM) || "#3e4a8c";
+    chip.style.background = localStorage.getItem(KEY_ACCENT_CUSTOM) || ACCENT_CUSTOM_FALLBACK;
   }
 }
 
@@ -191,35 +191,101 @@ function syncThemeControls() {
    避免放大后横向溢出。纯前端 localStorage，无服务端契约。 */
 
 const KEY_FONTS = "lifediary.fonts";
+/* 每套字体的强调字重覆盖（2026-12-08）：键 = FONT_FAMILIES 的 id，值形如
+   { emphasis: 500, emphasisSm: 400 }（数字即 CSS font-weight）。
+   中文黑体多数没有半粗档，Regular → Medium 在 12–13px 就糊成一片，所以要按字体单独压。
+   当前全空：用户还没定方案，一律走 style-01-tokens.css 里的 CSS 默认（600 / 跟随 emphasis）。
+   有值才写 --fw-emphasis / --fw-emphasis-sm，没值就删掉覆盖回落 CSS。 */
+const FONT_WEIGHT_PRESETS = {};
+/* 汉字字体（2026-12-07 扩容）：前两项沿用系统字体，其余走本地 @font-face 资源。
+   `Lifediary *` 是 fonts.css 里的家族名，后面接真实家族名与系统回退；
+   资源缺失时自然落到系统字体，不影响起服务。
+   可选 `weights` 字段（2026-12-08）与 FONT_WEIGHT_PRESETS 同义，当前都没有写。 */
 const FONT_FAMILIES = {
   songti: {
     label: "宋体",
     stack: '"Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", "SimSun", "Microsoft YaHei", serif',
   },
-  kaiti: {
-    label: "楷体",
-    stack: '"Kaiti SC", "STKaiti", "KaiTi", "楷体", serif',
-  },
-  fangsong: {
-    label: "仿宋",
-    stack: '"FangSong", "STFangsong", "仿宋", serif',
-  },
   dengxian: {
     label: "等线",
     stack: '"DengXian", "等线", "Microsoft YaHei", sans-serif',
   },
-  yahei: {
-    label: "雅黑",
-    stack: '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif',
-  },
-  heiti: {
-    label: "黑体",
-    stack: '"SimHei", "Heiti SC", "STHeiti", "黑体", sans-serif',
-  },
-  sans: {
-    label: "无衬线",
+  misans: {
+    label: "MiSans",
     stack:
-      '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif',
+      '"Lifediary MiSans", "MiSans", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif',
+  },
+  harmonyos: {
+    label: "鸿蒙黑体",
+    stack:
+      '"Lifediary HarmonyOS", "HarmonyOS Sans SC", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif',
+  },
+  oppo: {
+    label: "OPPO Sans",
+    stack:
+      '"Lifediary OPPO Sans", "OPPO Sans", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif',
+  },
+  neoxihei: {
+    label: "霞鹜新晰黑",
+    stack:
+      '"Lifediary Neo XiHei", "LXGW Neo XiHei", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif',
+  },
+  glowsans: {
+    label: "未来荧黑",
+    stack:
+      '"Lifediary Glow Sans", "Glow Sans SC", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif',
+  },
+  puhuiti: {
+    label: "阿里巴巴普惠体",
+    stack:
+      '"Lifediary PuHuiTi", "Alibaba PuHuiTi 3.0", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif',
+  },
+  notosans: {
+    label: "思源黑体",
+    stack:
+      '"Lifediary Noto Sans SC", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif',
+  },
+  wenkai: {
+    label: "霞鹜文楷",
+    stack:
+      '"Lifediary WenKai", "LXGW WenKai", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif',
+  },
+};
+/* 代码字体（2026-12-07 新增，全局不分区）：system 沿用现有 --mono 系统栈。 */
+const CODE_FONT_FAMILIES = {
+  commit: {
+    label: "Commit Mono",
+    stack:
+      '"Lifediary Commit Mono", "Commit Mono", ui-monospace, "SF Mono", Consolas, "Microsoft YaHei", monospace',
+  },
+  openmono: {
+    label: "OpenMono",
+    stack:
+      '"Lifediary OpenMono", "OpenMono", ui-monospace, "SF Mono", Consolas, "Microsoft YaHei", monospace',
+  },
+  jetbrains: {
+    label: "JetBrains Mono",
+    stack:
+      '"Lifediary JetBrains Mono", "JetBrains Mono", ui-monospace, "SF Mono", Consolas, "Microsoft YaHei", monospace',
+  },
+  geist: {
+    label: "Geist Mono",
+    stack:
+      '"Lifediary Geist Mono", "Geist Mono", ui-monospace, "SF Mono", Consolas, "Microsoft YaHei", monospace',
+  },
+  monaspace: {
+    label: "Monaspace Argon",
+    stack:
+      '"Lifediary Monaspace Argon", "Monaspace Argon", ui-monospace, "SF Mono", Consolas, "Microsoft YaHei", monospace',
+  },
+  maple: {
+    label: "Maple Mono CN",
+    stack:
+      '"Lifediary Maple Mono CN", "Maple Mono CN", ui-monospace, "SF Mono", Consolas, "Microsoft YaHei", monospace',
+  },
+  system: {
+    label: "系统等宽",
+    stack: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
   },
 };
 const FONT_SIZES = {
@@ -234,7 +300,8 @@ const FONT_SCOPES = [
   { id: "other", label: "其他界面", hint: "任务中心、搜索、群组" },
 ];
 const DEFAULT_FONT_SETTINGS = {
-  base: "songti",
+  base: "dengxian",
+  code: "commit",
   chat: { font: "inherit", size: "md" },
   settings: { font: "inherit", size: "md" },
   other: { font: "inherit", size: "md" },
@@ -244,7 +311,8 @@ const DEFAULT_FONT_SETTINGS = {
 function normalizeFontSettings(raw) {
   const source = raw && typeof raw === "object" ? raw : {};
   const settings = {
-    base: Object.hasOwn(FONT_FAMILIES, source.base) ? source.base : "songti",
+    base: Object.hasOwn(FONT_FAMILIES, source.base) ? source.base : "dengxian",
+    code: Object.hasOwn(CODE_FONT_FAMILIES, source.code) ? source.code : "commit",
   };
   for (const scope of FONT_SCOPES) {
     const item = source[scope.id] && typeof source[scope.id] === "object" ? source[scope.id] : {};
@@ -273,16 +341,31 @@ function saveFontSettings(settings) {
   localStorage.setItem(KEY_FONTS, JSON.stringify(settings));
 }
 
-/** 把字体设置写到 :root 的 CSS 变量；不选分区的项删除覆盖，回落到全站 --font。 */
+/** 把字体设置写到 :root 的 CSS 变量；不选分区的项删除覆盖，回落到全站 --font。
+    强调字重同理：字体有 preset 才写，没有就删掉覆盖回落 CSS 默认。 */
 function applyFontSettings(settings = loadFontSettings()) {
   const next = normalizeFontSettings(settings);
   const root = document.documentElement;
   root.style.setProperty("--font", FONT_FAMILIES[next.base].stack);
+  root.style.setProperty("--mono", CODE_FONT_FAMILIES[next.code].stack);
+  applyFontWeights(root, FONT_WEIGHT_PRESETS[next.base] || FONT_FAMILIES[next.base].weights);
   for (const scope of FONT_SCOPES) {
     const item = next[scope.id];
     if (item.font === "inherit") root.style.removeProperty(`--font-${scope.id}`);
     else root.style.setProperty(`--font-${scope.id}`, FONT_FAMILIES[item.font].stack);
     root.style.setProperty(`--zoom-${scope.id}`, String(FONT_SIZES[item.size].scale));
+  }
+}
+
+/** preset = { emphasis, emphasisSm }（数字）；缺省/无值一律 removeProperty 回落到 tokens 里的默认。 */
+function applyFontWeights(root, preset) {
+  const pairs = [
+    ["--fw-emphasis", preset && preset.emphasis],
+    ["--fw-emphasis-sm", preset && preset.emphasisSm],
+  ];
+  for (const [name, value] of pairs) {
+    if (typeof value === "number" && Number.isFinite(value)) root.style.setProperty(name, String(value));
+    else root.style.removeProperty(name);
   }
 }
 
@@ -310,9 +393,19 @@ function fontSizeOptions(selected) {
     .join("");
 }
 
+function codeFontOptions(selected) {
+  return Object.entries(CODE_FONT_FAMILIES)
+    .map(
+      ([id, item]) =>
+        `<option value="${id}"${selected === id ? " selected" : ""}>${esc(item.label)}</option>`,
+    )
+    .join("");
+}
+
 function readFontForm(body) {
   const next = {
-    base: body.querySelector("[data-font-base]")?.value || "songti",
+    base: body.querySelector("[data-font-base]")?.value || "dengxian",
+    code: body.querySelector("[data-font-code]")?.value || "commit",
   };
   for (const scope of FONT_SCOPES) {
     next[scope.id] = {
@@ -338,6 +431,10 @@ function openFontModal() {
           <div class="font-row font-row-base">
             <div class="font-row-name"><span>全站默认</span></div>
             <select class="font-select" data-font-base aria-label="全站字体">${fontOptions(settings.base, false)}</select>
+          </div>
+          <div class="font-row font-row-base">
+            <div class="font-row-name"><span>代码字体</span></div>
+            <select class="font-select" data-font-code aria-label="代码字体">${codeFontOptions(settings.code)}</select>
           </div>
           <div class="font-divider"></div>
           <div class="font-row font-row-head" aria-hidden="true">
@@ -367,7 +464,7 @@ function openFontModal() {
         if (saved) saved.textContent = "已保存";
       };
       for (const select of body.querySelectorAll(
-        "select[data-font-base], select[data-font-scope]",
+        "select[data-font-base], select[data-font-code], select[data-font-scope]",
       )) {
         select.addEventListener("change", update);
       }
@@ -376,6 +473,8 @@ function openFontModal() {
         applyFontSettings(DEFAULT_FONT_SETTINGS);
         const base = body.querySelector("[data-font-base]");
         if (base) base.value = DEFAULT_FONT_SETTINGS.base;
+        const code = body.querySelector("[data-font-code]");
+        if (code) code.value = DEFAULT_FONT_SETTINGS.code;
         for (const scope of FONT_SCOPES) {
           const font = body.querySelector(
             `select[data-font-scope="${scope.id}"][data-font-kind="font"]`,
@@ -394,4 +493,4 @@ function openFontModal() {
   );
 }
 
-export { ACCENT_CUSTOM_FALLBACK, DEFAULT_FONT_SETTINGS, FONT_FAMILIES, FONT_SCOPES, FONT_SIZES, KEY_ACCENT, KEY_ACCENT_CUSTOM, KEY_FONTS, KEY_SEND, KEY_THEME, THEMES, THEME_IDS, applyAccentStyle, applyFontSettings, applyTheme, currentThemeChoice, fontOptions, fontSizeOptions, loadFontSettings, normalizeFontSettings, openFontModal, readFontForm, saveFontSettings, setAccent, setThemeChoice, storedAccent, syncThemeControls };
+export { ACCENT_CUSTOM_FALLBACK, CODE_FONT_FAMILIES, DEFAULT_FONT_SETTINGS, FONT_FAMILIES, FONT_SCOPES, FONT_SIZES, FONT_WEIGHT_PRESETS, KEY_ACCENT, KEY_ACCENT_CUSTOM, KEY_FONTS, KEY_SEND, KEY_THEME, THEMES, THEME_IDS, applyAccentStyle, applyFontSettings, applyFontWeights, applyTheme, codeFontOptions, currentThemeChoice, fontOptions, fontSizeOptions, loadFontSettings, normalizeFontSettings, openFontModal, readFontForm, saveFontSettings, setAccent, setThemeChoice, storedAccent, syncThemeControls };
