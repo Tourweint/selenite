@@ -76,14 +76,58 @@ export function resolveCarrierView({
   return foldUsable ? "fold" : "hold";
 }
 
-/** 元素这一刻有没有可依附的布局矩形（透明不算不可用；display/visibility 才算）。 */
+/**
+ * 容器当前的有效缩放：`getBoundingClientRect()` 是视觉坐标，`offsetWidth` 是布局 px。
+ * `#view-chat` 带 `zoom: var(--zoom-chat)`（style-04-chat-base.css），字号档位下两者
+ * 不相等。以前流光层直接把 rect 差值写成本地 px，渲染时被 zoom 又乘一次
+ * （2026-12-07 修）。同仓先例：settings-atoms.js 的胶囊定位（2026-11-26）。
+ * 取不到布局宽度（隐藏 / 未挂载）时按 1 处理，不让 0 去放大坐标。
+ */
+export function localScale(host) {
+  if (!host || typeof host.getBoundingClientRect !== "function") return 1;
+  const visual = host.getBoundingClientRect().width;
+  const layout = Number(host.offsetWidth) || 0;
+  if (!layout || !visual) return 1;
+  return visual / layout;
+}
+
+/**
+ * 屏幕坐标 → 容器本地 px（纯函数，只读 DOM）。
+ *
+ * `x/y` 以 host 的 padding box 为原点（`left/top` 绝对定位的原点），因此要减掉
+ * host 的 border（`clientLeft/clientTop`）；`w/h` 按同一缩放折回布局 px。
+ * 流光层、发牌位移、行宽比较统一走这里，避免各处各折一次。
+ */
+export function localRect(host, target) {
+  if (
+    !host ||
+    !target ||
+    typeof host.getBoundingClientRect !== "function" ||
+    typeof target.getBoundingClientRect !== "function"
+  ) {
+    return { x: 0, y: 0, w: 0, h: 0 };
+  }
+  const hostRect = host.getBoundingClientRect();
+  const targetRect = target.getBoundingClientRect();
+  const scale = localScale(host);
+  return {
+    x: (targetRect.left - hostRect.left) / scale - (Number(host.clientLeft) || 0),
+    y: (targetRect.top - hostRect.top) / scale - (Number(host.clientTop) || 0),
+    w: targetRect.width / scale,
+    h: targetRect.height / scale,
+  };
+}
+
+/** 元素这一刻有没有可依附的布局矩形（透明不算不可用；display/visibility 才算）。
+ *  2026-12-08 轻量化：这是每帧都会调的判型，原来走 getClientRects() + getComputedStyle()
+ *  两次强制布局读。`offsetParent === null` 一次就能排除 display:none / 脱离文档，
+ *  再用 offsetWidth/Height 判零尺寸——都是读缓存值，不触发布局。
+ *  visibility:hidden 仍有布局盒（offsetParent 不为 null），单独查一次 style。 */
 function hasLayout(node) {
-  if (!node || !node.isConnected || typeof node.getClientRects !== "function") return false;
-  const rects = node.getClientRects();
-  if (!rects.length) return false;
-  const style = getComputedStyle(node);
-  if (style.display === "none" || style.visibility === "hidden") return false;
-  return rects[0].width > 0 || rects[0].height > 0;
+  if (!node || !node.isConnected) return false;
+  if (node.offsetParent === null && getComputedStyle(node).position !== "fixed") return false;
+  if (!node.offsetWidth && !node.offsetHeight) return false;
+  return getComputedStyle(node).visibility !== "hidden";
 }
 
 /** 元素在不在聊天滚动容器的可视区（没有 .scroll 祖先就按窗口算）。 */
@@ -105,6 +149,10 @@ let glowEl = null;
 let glowHost = null;
 let raf = 0;
 let lastOpacity = 0;
+/** 上一帧写下去的几何：位置/尺寸没变就不再写（2026-12-08）。
+    每帧无条件写 left/top/width/height 会让浏览器每帧做一次样式重算 + 布局；
+    运行中的块位置其实整秒不动，绝大多数帧都是白写。 */
+let lastGeom = { x: 0, y: 0, w: 0, h: 0, host: null };
 /** 当前已打标的载体，换人时按这个摘旧标记。 */
 let marked = { chip: null, fold: null, group: null };
 /** 后台任务是不是还在跑（由 tasks-live.js 注入；避免本模块反向 import state）。 */
@@ -232,6 +280,8 @@ function unmountGlow() {
   glowEl?.remove();
   glowEl = null;
   lastOpacity = 0;
+  // 几何缓存一并清掉：下一个 host 的坐标系和上一个无关，留着会让第一帧不写 transform。
+  lastGeom = { x: 0, y: 0, w: 0, h: 0, host: null };
 }
 
 function clearMarks() {
@@ -279,12 +329,23 @@ function renderView(view) {
   const target = view.targetEl;
   if (!host || !target) return false;
   const glow = mountGlow(host);
-  const hostRect = host.getBoundingClientRect();
-  const rect = target.getBoundingClientRect();
-  glow.style.left = `${rect.left - hostRect.left}px`;
-  glow.style.top = `${rect.top - hostRect.top}px`;
-  glow.style.width = `${rect.width}px`;
-  glow.style.height = `${rect.height}px`;
+  // 屏幕坐标折回 host 本地 px（字号档位的 zoom 只该乘一次，2026-12-07）。
+  const rect = localRect(host, target);
+  // 写 transform 而不是 left/top：位置变化只走合成层，不触发布局。
+  // 尺寸（width/height）没变就不写；换 host 必须全写（坐标系变了）。
+  if (
+    lastGeom.host !== host ||
+    lastGeom.w !== rect.w ||
+    lastGeom.h !== rect.h
+  ) {
+    glow.style.width = `${rect.w}px`;
+    glow.style.height = `${rect.h}px`;
+    lastGeom = { ...lastGeom, w: rect.w, h: rect.h, host };
+  }
+  if (lastGeom.x !== rect.x || lastGeom.y !== rect.y || lastGeom.host !== host) {
+    glow.style.transform = `translate(${rect.x}px, ${rect.y}px)`;
+    lastGeom = { ...lastGeom, x: rect.x, y: rect.y, host };
+  }
   const opacity = Math.max(0.35, parseFloat(getComputedStyle(target).opacity) || 0);
   const appearing = glow.classList.contains("is-idle") || lastOpacity <= 0.01;
   glow.classList.remove("is-idle");
@@ -300,7 +361,20 @@ function hideGlow() {
 
 function startLoop() {
   if (raf || typeof requestAnimationFrame !== "function") return;
+  // 页面在后台 / 用户要求减少动态效果时不跑（2026-12-08）：
+  // 后者 CSS 已经把 .tchip-run-glow 整个 display:none 了，循环还跑就是纯浪费。
+  // 回到前台由 visibilitychange 重新拉起来。
+  if (typeof document !== "undefined" && document.hidden) return;
+  if (motionReduced()) return;
   raf = requestAnimationFrame(tick);
+}
+
+function motionReduced() {
+  try {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch {
+    return false;
+  }
 }
 
 function stopLoop() {
@@ -402,4 +476,12 @@ export function createRunGlow(host, turn) {
     },
   };
   return api;
+}
+
+/* 回到前台：把循环拉起来（startLoop 在 hidden / reduced 下会自己拒绝，这里只管重试）。
+   切走时不必显式停——rAF 在后台本来就被浏览器节流，下次 tick 会因 document.hidden 停住。 */
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && registry.length) syncAll();
+  });
 }

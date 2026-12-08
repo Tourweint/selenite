@@ -17,6 +17,23 @@ import { renderMarkdown } from "./markdown.js";
 import { createToolChips, createTurnWork } from "./tool-chips.js";
 import { TOOL_ICON_PATHS, shortDuration, toolKindOf } from "./tool-meta.js";
 
+/**
+ * 「等太久」的阈值（2026-12-08）。15 秒：正常首字远快于此，超过它才值得说一句。
+ * 宁可晚一点、少打扰，也不要在正常延迟里冒提示。
+ */
+const SLOW_HINT_MS = 15000;
+
+/**
+ * 消息类工具（2026-12-08 P1）：调用本身由 `agent_message` 事件画成消息行，
+ * 不再在「工作 N 步」里补一枚灰块。**`delegate` 不在此列**——旧路径还要 chip，
+ * 新路径由 composer-send 按 `event.messageId` 决定是否跳过。
+ */
+const AGENT_MESSAGE_TOOLS = new Set(["send_message", "reply"]);
+
+function isAgentMessageTool(name) {
+  return AGENT_MESSAGE_TOOLS.has(String(name || ""));
+}
+
 /** 工具图标的内联 SVG（灰块和详情标题共用一套） */
 function toolIconSvg(kind) {
   return (
@@ -40,6 +57,21 @@ function diffSummaryOf(diff) {
 }
 
 /**
+ * 消息该不该挂 `.body`（纯函数，2026-12-07 §2.6）。
+ *
+ * - 用户消息：有正文才挂（纯附件消息不挂空 body）；
+ * - 助手：有正文才挂；现场占位（streaming）必须挂——delta 要往这块里写。
+ * - 空正文 + 有 steps 的异常收尾轮：也不挂 body，消息根照建，步骤由
+ *   toolFlowFromSteps 直接挂进 `.flow`（见下）。
+ */
+export function shouldMountBody({ role, text, streaming = false }) {
+  if (streaming) return true;
+  // 用户消息沿用旧口径（有正文字符就挂）；助手按 trim 后的空白判空。
+  if (role === "user") return Boolean(text);
+  return Boolean(String(text ?? "").trim());
+}
+
+/**
  * 一轮里的工具流。调用方：
  * - `start(name, label, args)` 工具开始；
  * - `end(name, ok, output, diff)` 工具结束；
@@ -54,6 +86,8 @@ function createToolFlow(root, options = {}) {
   const groups = [];
   // 一轮一份开合/计数状态（2026-11-25）：组再多也只留一枚「工作 N 步」。
   const turn = createTurnWork();
+  // 刷新续看的兜底要能改整轮状态（2026-12-07 P2）：挂在 flow 根上。
+  root.__turnWork = turn;
   let stepCount = 0;
 
   const ensureGroup = () => {
@@ -67,6 +101,7 @@ function createToolFlow(root, options = {}) {
   return {
     root,
     start(name, label, args) {
+      if (isAgentMessageTool(name)) return null;
       const kind = toolKindOf(name);
       ensureGroup().push({
         id: name,
@@ -101,12 +136,38 @@ function createToolFlow(root, options = {}) {
       });
       const startedAt = performance.now();
       let text = "";
+      /**
+       * 等太久（2026-12-08）：发出去 15 秒还没有任何进展（没思考正文、没工具、
+       * 没第一个字），把这枚块上的动词从「思考」换成「等待响应」——就一句话，
+       * 不写秒数（主界面不写秒数，2026-11-21 口径）、不弹卡片、不加第二行。
+       * 一旦有进展就换回去：它只解释「这么久没动静」，不变成常驻信息。
+       */
+      let slowTimer = setTimeout(() => {
+        slowTimer = 0;
+        if (chip.dataset.state === "run") {
+          chip.dataset.slow = "1";
+          chip.__setVerb?.("等待响应");
+        }
+      }, SLOW_HINT_MS);
+      const clearSlow = () => {
+        if (slowTimer) {
+          clearTimeout(slowTimer);
+          slowTimer = 0;
+        }
+        if (chip.dataset.slow) {
+          delete chip.dataset.slow;
+          chip.__setVerb?.("思考");
+        }
+      };
       return {
         append(delta) {
           text += delta || "";
           chip.__streamText?.(text);
+          // 有思考正文了：不是「没响应」，是「在想」。
+          if (text.trim()) clearSlow();
         },
         finish() {
+          clearSlow();
           owner.settle(id, {
             state: "ok",
             output: text,
@@ -114,12 +175,13 @@ function createToolFlow(root, options = {}) {
           });
         },
         drop() {
+          clearSlow();
           owner.remove(id);
         },
       };
     },
     end(name, ok, output, diff) {
-      if (!group) return;
+      if (!group || isAgentMessageTool(name)) return;
       const duration = group.durationOf?.(name);
       group.settle(name, {
         state: ok ? "ok" : "err",
@@ -173,11 +235,24 @@ function createToolFlow(root, options = {}) {
         },
       };
     },
-    finish() {
+    finish(options = {}) {
       // 一轮真的结束：整轮所有组收成一枚「工作 N 步」（2026-11-25 合并口径）。
       // 用户手动摊开的整轮不强行收（2026-11-21），见 tool-chips.js 的 finish。
-      groups[0]?.finish({ collapse: true });
+      // phase 由收尾方判定（现场：composer-send；历史：toolFlowFromSteps）。
+      groups[0]?.finish({ collapse: true, phase: options.phase });
       group = null;
+    },
+    /** 收尾时还有没有没 settle 的步骤（composer-send 判定 aborted 用，2026-12-07）。 */
+    running() {
+      return turn.running();
+    },
+    /**
+     * 立即应用所有排队中的工具落定（2026-12-08 运行态最小可见时长）。
+     * 收尾判 aborted 之前必须调用：把「已拿到终态、只是还差几十毫秒可见时长」
+     * 的块先落定，否则 running() 会把成功当成没跑完。
+     */
+    flushSettles() {
+      turn.flushSettles();
     },
     get count() {
       return stepCount;
@@ -194,7 +269,10 @@ function toolFlowFromSteps(root, steps) {
   const flow = document.createElement("div");
   flow.className = "flow";
   const body = root.querySelector(":scope > .body");
-  if (body) root.insertBefore(flow, body);
+  // 空正文的异常收尾轮不挂 `.body`（2026-12-07 §2.6）：此时锚点退到脚注
+  // （复制 / 分支），工作流必须插在脚注**之前**，否则脚注会被追加到流程上面。
+  const anchor = body || root.querySelector(":scope > .msg-foot");
+  if (anchor) root.insertBefore(flow, anchor);
   else root.append(flow);
   root.classList.add("has-flow");
 
@@ -223,6 +301,8 @@ function toolFlowFromSteps(root, steps) {
       segment(step.output || "");
       continue;
     }
+    // 消息工具不画灰块（2026-12-08 P1）：消息本体走 agent_message 行。
+    if (isAgentMessageTool(step.name)) continue;
     if (!chips) {
       chips = createToolChips(flow, { live: false, turn });
       groups.push(chips);
@@ -246,10 +326,19 @@ function toolFlowFromSteps(root, steps) {
     });
   }
   // 回读的每一轮都已经是"跑完"的状态：整轮收起，别让旧会话一打开满屏块。
+  // 回合状态（2026-12-07 §2.2）：服务端对异常收尾轮刻意产出 assistant text="" + steps
+  // （撞工具回合上限 / 被停 / 崩在工具里）；这时正文段不存在（或为空）→ aborted。
+  // 有正常正文的轮次 → done。
+  turn.phase = body && String(body.textContent || "").trim() ? "done" : "aborted";
   groups[0]?.finish({ collapse: true });
-  // 最终回答那段 body 移到 flow 末尾，保持"话在块后"的顺序
-  if (body) flow.append(body);
+  // 最终回答那段 body 移到 flow 末尾，保持"话在块后"的顺序；
+  // 空正文段不再挪进来（异常收尾轮不挂空 body，2026-12-07 §2.6）。
+  if (body && body.textContent.trim()) flow.append(body);
+  // 刷新续看的 degraded 兜底要改「本轮还在跑」的折叠条状态（2026-12-07 P2）：
+  // 把整轮状态挂在消息根上，live-turn 才能改 phase 后走正式的 syncFold，
+  // 用户展开时不会被历史收尾态写回。只加一个内部引用，不改变渲染。
+  root.__turnWork = turn;
   return flow;
 }
 
-export { createToolFlow, diffSummaryOf, toolFlowFromSteps };
+export { createToolFlow, diffSummaryOf, isAgentMessageTool, toolFlowFromSteps };

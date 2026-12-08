@@ -46,7 +46,7 @@
   border-bottom: 1px solid var(--divider);
 }
 .top h1 {
-  margin: 0; font-size: 13px; font-weight: 500; color: var(--text-2);
+  margin: 0; font-size: 13px; font-weight: var(--fw-medium); color: var(--text-2);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   flex: 1; min-width: 0;
 }
@@ -200,7 +200,7 @@
   margin: 0;
   font-family: var(--font-display);
   font-size: inherit;
-  font-weight: 500; line-height: 1.25;
+  font-weight: var(--fw-medium); line-height: 1.25;
   letter-spacing: .03em;
   color: var(--text);
   /* 中文不需要靠断词换行，一句话要么整行，要么在标点处断 */
@@ -223,6 +223,32 @@
 }
 .hints button:hover { background: var(--card); color: var(--text); }
 
+/* 切会话的即时骨架（2026-12-08 用户报「点总管/执事要等一会儿才弹出来」）：
+   清线程后回读没回来之前先给屏幕一个形状，数据一到就整块换掉。 */
+.chat-skeleton {
+  display: flex; flex-direction: column; gap: 16px;
+  padding: 28px 18px;
+}
+.chat-skeleton-row {
+  height: 12px; width: var(--w, 70%);
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    var(--surface-low) 25%,
+    var(--card) 50%,
+    var(--surface-low) 75%
+  );
+  background-size: 200% 100%;
+  animation: chat-skeleton-shimmer 1.2s ease-in-out infinite;
+}
+@keyframes chat-skeleton-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-skeleton-row { animation: none; }
+}
+
 /* ── 消息 ─────────────────────────────────────────────── */
 
 .msg { display: flex; }
@@ -232,8 +258,24 @@
   gap: 6px;
 }
 /* 只有人刚发/刚回的那条带 .is-new（addMessage options.fresh）；历史回读不播，
-   否则打开一条 200 条的旧会话会整屏同时入场。260ms 上浮 8px，比横向滑入更安静。 */
-.msg.is-new { animation: msgIn var(--enter-duration) var(--enter-ease) both; }
+   否则打开一条 200 条的旧会话会整屏同时入场。
+
+   两条不同的入场（2026-12-08，抄 dsh-claude-style 的 chat-send/send-grow）：
+   - 人发的那条「从输入框那一侧原地长出来」：纯 transform scale，不动布局，
+     所以不会把上面的消息顶走；origin 在右下角，正好是输入框的方向。
+   - 模型回的那条保持上浮 8px：它没有「从某处发出」的物理直觉，淡入上浮更安静。
+   过冲 1.3 只在人的那条上，回弹一点才有「发出去」的实感。 */
+.msg.user.is-new {
+  transform-origin: 100% 100%;
+  /* 参考的 --ease-enter，比全局 --enter-ease 多 1.3 的过冲。不放进 tokens：
+     只有这一处用，放进去反而要解释为什么和 --enter-ease 不一样。 */
+  animation: msgGrow 320ms cubic-bezier(.34, 1.3, .64, 1) both;
+}
+.msg.assistant.is-new { animation: msgIn var(--enter-duration) var(--enter-ease) both; }
+@keyframes msgGrow {
+  from { transform: scale(0); }
+  to { transform: scale(1); }
+}
 @keyframes msgIn {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: none; }
@@ -436,3 +478,48 @@
 @media (prefers-reduced-motion: reduce) {
   .conn-banner .conn-banner-dot { animation: none; }
 }
+
+/* 断线横幅里的「重新连接」（2026-12-08）：跟横幅同一套 pill 皮，只在 down / retry
+   出现；恢复态（ok）不带按钮。 */
+.conn-banner-retry {
+  flex: none;
+  margin-left: 2px;
+  padding: 3px 10px;
+  border: 1px solid var(--chat-hairline);
+  border-radius: var(--r-full);
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.conn-banner-retry:hover { background: var(--card-high); }
+.conn-banner-retry:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.conn-banner-retry:disabled { cursor: default; opacity: .6; }
+.conn-banner-retry[hidden] { display: none; }
+
+/* 状态灯兼「重新连接」按钮（2026-12-08）：元素从 span 换成 button 后把 UA 皮肤清掉，
+   外观仍由 style-02 的 .side-foot .status / .status-text / .status i 决定。
+   回滚（localStorage lifediary.reconnectUi = "off"）时 net.js 把 disabled 设回去，
+   这里只给可点态加反馈，不动状态点本身。 */
+.side-foot .status {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.side-foot .status:not(:disabled) { cursor: pointer; }
+.side-foot .status:not(:disabled):hover .status-text { color: var(--text-2); }
+.side-foot .status:not(:disabled):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
+
+/* ☰ 菜单里的「重新连接」默认带 hidden（net.js 按回滚开关放开）。
+   .menu-pop button 的 display:flex 会盖掉 UA 的 [hidden]，这里补一条。 */
+.menu-pop button[hidden] { display: none; }

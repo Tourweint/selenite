@@ -48,12 +48,99 @@
 import { chevSvg } from "./icons.js";
 // 整轮运行动画不再挂载体元素的 ::after：每轮一个常驻流光层（2026-12-01，见
 // tool-chips-glow.js）。planCarrier 迁过去，这里转出旧路径给单测 / 老调用方。
-import { createRunGlow } from "./tool-chips-glow.js";
+import { createRunGlow, localRect, localScale } from "./tool-chips-glow.js";
 
 export { planCarrier } from "./tool-chips-glow.js";
 
 /** 详情面板最大高度（px）：超过就在面板里滚，不撑正文。 */
 const DETAIL_MAX_HEIGHT = 260;
+
+/**
+ * 运行态最小可见时长（2026-12-08）。
+ *
+ * read / browse 这类工具几十毫秒就跑完，`start` 与 `end` 两帧内就落定，
+ * 转圈动画根本来不及被看见（用户报「工具调用的方块没有动画」）。块必须至少以
+ * `data-state="run"` 待够这么久再落定成 ok/err。
+ * 只影响这一枚块的**落定时机**，不改「耗时」展示——耗时仍用服务端/调用方给的 ms。
+ */
+export const MIN_RUN_VISIBLE_MS = 420;
+
+/**
+ * 工具块落定调度器（纯逻辑，单测直接驱动，不碰 DOM）。
+ *
+ * 约定：
+ * - `settle(chip, startedAt, patch, apply)` 记一次最终 patch；同一枚块重复调用会
+ *   取消旧计时器、合并 patch（最后一次优先），并按 startedAt 重排剩余时长。
+ * - `flushChip` / `flushAll` 立即应用（收尾、封组、中断前必须调用，否则延迟中的块
+ *   会被当成仍在跑、或被 seal 误标成 err）。
+ * - `cancelChip` / `cancelAll` 只清计时器、不应用（块被移除 / 组被清空）。
+ * 计时器挂在调用方传进来的块对象上（`chip.__settleTimer`），便于 remove 清理。
+ */
+export function createSettleQueue({
+  minMs = MIN_RUN_VISIBLE_MS,
+  now = () => performance.now(),
+  setTimer = (fn, ms) => setTimeout(fn, ms),
+  clearTimer = (handle) => clearTimeout(handle),
+} = {}) {
+  /** chip -> {patch, timer, startedAt, apply} */
+  const entries = new Map();
+  const drop = (chip) => {
+    const entry = entries.get(chip);
+    if (!entry) return null;
+    entries.delete(chip);
+    if (entry.timer) clearTimer(entry.timer);
+    if (chip.__settleTimer === entry) chip.__settleTimer = 0;
+    return entry;
+  };
+  const queue = {
+    minMs,
+    /** 距 start 还差多少毫秒才满最小可见时长；startedAt 缺失按「已满」处理。 */
+    remaining(startedAt) {
+      if (!Number.isFinite(startedAt)) return 0;
+      return Math.max(0, minMs - (now() - startedAt));
+    },
+    has(chip) {
+      return entries.has(chip);
+    },
+    /** 提交一次落定：返回 true=已延迟，false=当场落定。 */
+    settle(chip, startedAt, patch, apply) {
+      const prev = drop(chip);
+      const merged = Object.assign({}, prev ? prev.patch : null, patch);
+      // 后一次只给 ok 不带 state 时，别让前一次的 state 压掉它（最后一次优先）。
+      if (patch && "ok" in patch && !("state" in patch)) delete merged.state;
+      const wait = queue.remaining(startedAt);
+      if (wait <= 0) {
+        apply(merged);
+        return false;
+      }
+      const entry = { patch: merged, timer: 0, startedAt, apply };
+      entry.timer = setTimer(() => {
+        if (entries.get(chip) !== entry) return;
+        entries.delete(chip);
+        if (chip.__settleTimer === entry) chip.__settleTimer = 0;
+        apply(entry.patch);
+      }, wait);
+      entries.set(chip, entry);
+      chip.__settleTimer = entry;
+      return true;
+    },
+    flushChip(chip) {
+      const entry = drop(chip);
+      if (entry) entry.apply(entry.patch);
+      return Boolean(entry);
+    },
+    flushAll() {
+      for (const chip of [...entries.keys()]) queue.flushChip(chip);
+    },
+    cancelChip(chip) {
+      drop(chip);
+    },
+    cancelAll() {
+      for (const chip of [...entries.keys()]) drop(chip);
+    },
+  };
+  return queue;
+}
 
 /**
  * 分页展开的固定长度（2026-11-24 用户拍板）：一次只铺 30 枚，行尾留一枚「+N」，
@@ -77,6 +164,29 @@ export function setChipPagingEnabled(value) {
     value === "0" ||
     value === "off"
   );
+}
+
+/**
+ * 折叠条文案（纯函数，2026-12-07 方案 §2.3）：running / done / aborted 三态。
+ * 用词与分隔符照设计，不要自创；`total` 是整轮总步数。
+ */
+export function foldPhaseLabel(phase, total) {
+  const steps = `工作 ${total} 步`;
+  if (phase === "aborted") return `${steps} · 已中止`;
+  if (phase === "running") return `${steps} · 进行中`;
+  return steps;
+}
+
+/**
+ * 折叠条状态标识的回滚开关（方案 §三）：`localStorage lifediary.turnPhase=off`
+ * 时只保留 data-phase（状态照算），不显示后缀文案与警示皮。
+ */
+function turnPhasePainted() {
+  try {
+    return localStorage.getItem("lifediary.turnPhase") !== "off";
+  } catch {
+    return true;
+  }
 }
 
 /**
@@ -340,6 +450,13 @@ export function createTurnWork() {
     collapsed: false,
     expanded: false,
     finished: false,
+    /**
+     * 回合状态（2026-12-07 工作块重设计 §2.2）：running | done | aborted。
+     * 现场回合从 running 起，正常收尾 done；收尾仍有未 settle 步骤 / 收到 error 帧
+     * 由 composer-send 收尾处改 aborted。历史回读由 tool-flow 判定后写进来。
+     * 折叠条文案与警示皮只从这里派生，不再用"有没有流光"反推。
+     */
+    phase: "running",
     total() {
       let total = 0;
       for (const group of groups) total += group.chipCount();
@@ -348,6 +465,14 @@ export function createTurnWork() {
     running() {
       for (const group of groups) if (group.hasRunning()) return true;
       return false;
+    },
+    /**
+     * 立即应用所有排队中的落定（2026-12-08 运行态最小可见时长）。
+     * 收尾 / seal / 用户中断之前必须先 flush：否则还差几十毫秒的块会被判成
+     * 「仍在跑」（aborted）或先被 seal 标成 err，而它其实已经成功了。
+     */
+    flushSettles() {
+      for (const group of groups) group.flushSettles?.();
     },
     relayout() {
       for (const group of groups) group.queueLayout();
@@ -450,6 +575,8 @@ export function createToolChips(host, options = {}) {
 
   const chips = [];
   const specs = new Map();
+  // 运行态最小可见时长的落定排队（2026-12-08）：不足 420ms 的 settle 延迟应用。
+  const settleQueue = createSettleQueue();
   // 分页展开（2026-11-24）：展开态一次只铺 CHIP_PAGE 枚，行尾留一枚「+N」。
   // 收起再展开从第一页重新开始；展开后新到的块一律压进「+N」，不自动铺开——
   // revealed 是每组自己的（分页按组翻），开合状态在 turn 上共享。
@@ -615,7 +742,9 @@ export function createToolChips(host, options = {}) {
     if (!rect.width) return null;
     // 挂进这条消息里（不是 body）：对话区滚动时克隆跟着内容走，不会浮在屏幕上。
     const host = wrap.closest(".msg") || wrap.parentElement || document.body;
-    const hostRect = host.getBoundingClientRect();
+    // 克隆是绝对定位在 .msg 里的：left/top 必须是本地 px（字号档位的 zoom 只乘一次），
+    // 否则高字号下克隆会浮到旧位置右下方（2026-12-07 几何统一）。
+    const local = localRect(host, tail);
     const ghost = tail.cloneNode(true);
     ghost.hidden = false;
     ghost.classList.add("tchip-tail-ghost");
@@ -627,7 +756,7 @@ export function createToolChips(host, options = {}) {
     for (const button of ghost.querySelectorAll("button")) button.tabIndex = -1;
     // 发牌期间先隐藏：旧数字不能留在旧位置干等；牌发完再把新数字滑过去。
     ghost.style.cssText =
-      `position:absolute;left:${rect.left - hostRect.left}px;top:${rect.top - hostRect.top}px;` +
+      `position:absolute;left:${local.x}px;top:${local.y}px;` +
       "margin:0;z-index:70;pointer-events:none;opacity:0;";
     host.append(ghost);
     tail.style.visibility = "hidden";
@@ -664,8 +793,10 @@ export function createToolChips(host, options = {}) {
       settle();
       return;
     }
-    const dx = target.left - from.left;
-    const dy = target.top - from.top;
+    // 克隆与真身都在 .msg 里：位移按本地 px 算（zoom 只乘一次），同 2026-12-07 几何统一。
+    const scale = localScale(ghost.parentElement || document.body);
+    const dx = (target.left - from.left) / scale;
+    const dy = (target.top - from.top) / scale;
     // 发牌完再把「+N」交给新位置：先淡入（避免旧数字留存），边淡入边滑过去。
     ghost
       .animate(
@@ -771,7 +902,13 @@ export function createToolChips(host, options = {}) {
   const syncFold = (isExpanded) => {
     if (!isMaster) return;
     const total = turn.total();
-    foldText.textContent = `工作 ${total} 步`;
+    const phase = turn.phase === "aborted" ? "aborted" : turn.phase === "done" ? "done" : "running";
+    // data-phase 永远写（2026-12-07 §2.3）：CSS 只管皮；回滚开关下只关文案与警示皮。
+    fold.dataset.phase = phase;
+    const painted = turnPhasePainted();
+    if (painted) delete fold.dataset.phaseOff;
+    else fold.dataset.phaseOff = "1";
+    foldText.textContent = painted ? foldPhaseLabel(phase, total) : `工作 ${total} 步`;
     fold.setAttribute("aria-expanded", isExpanded ? "true" : "false");
     fold.setAttribute(
       "aria-label",
@@ -815,10 +952,13 @@ export function createToolChips(host, options = {}) {
     openAnchorRect = null;
     line.classList.remove("expand-in");
     void line.offsetWidth; // 重置动画：再开再播
+    // --dx/--dy 是块在 zoom 容器里的位移：屏幕差值要折回本地 px，否则高字号档
+    // 牌会飞过头（2026-12-07）。锚点与块同处 #view-chat 的同一个 zoom 下。
+    const scale = localScale(line);
     for (const chip of chips.slice(0, Math.min(revealed, chips.length))) {
       const rect = chip.getBoundingClientRect();
-      chip.style.setProperty("--dx", `${anchor.left - rect.left}px`);
-      chip.style.setProperty("--dy", `${anchor.top - rect.top}px`);
+      chip.style.setProperty("--dx", `${(anchor.left - rect.left) / scale}px`);
+      chip.style.setProperty("--dy", `${(anchor.top - rect.top) / scale}px`);
     }
     startDeal();
     line.classList.add("expand-in");
@@ -872,10 +1012,12 @@ export function createToolChips(host, options = {}) {
       return;
     }
     void line.offsetWidth;
+    // 收牌位移同样折回本地 px（与 playDeal 同一口径，2026-12-07）。
+    const scale = localScale(line);
     for (const chip of shown) {
       const rect = chip.getBoundingClientRect();
-      chip.style.setProperty("--dx", `${anchor.left - rect.left}px`);
-      chip.style.setProperty("--dy", `${anchor.top - rect.top}px`);
+      chip.style.setProperty("--dx", `${(anchor.left - rect.left) / scale}px`);
+      chip.style.setProperty("--dy", `${(anchor.top - rect.top) / scale}px`);
     }
     row.classList.add("is-collapsing");
     line.classList.add("collapse-out");
@@ -905,7 +1047,8 @@ export function createToolChips(host, options = {}) {
     line.classList.remove("collapse-out");
     row.classList.remove("is-collapsing");
     // 先量还挂着牌时的高度，再藏（藏完自然高度就变了）。
-    const from = row.getBoundingClientRect().height;
+    // 高度动画的 keyframe 是 CSS 本地 px，rect 高度是视觉 px——同样要折回本地。
+    const from = localRect(row, row).h;
     for (const chip of chips) {
       chip.hidden = true;
       chip.style.removeProperty("animation");
@@ -931,7 +1074,7 @@ export function createToolChips(host, options = {}) {
         );
       }
     }
-    const to = isMaster ? fold.getBoundingClientRect().height : 0;
+    const to = isMaster ? localRect(row, fold).h : 0;
     rowAnim?.cancel();
     rowAnim = null;
     if (Math.abs(to - from) >= 1) {
@@ -945,11 +1088,12 @@ export function createToolChips(host, options = {}) {
 
   /** 收起/展开时给整条块行做高度过渡；行数会变，只能量真实高度（max-height 猜不准）。 */
   const animateRow = (mutate) => {
-    const from = row.getBoundingClientRect().height;
+    // 同上：动画 height 是本地 px，rect 高度是视觉 px（2026-12-07 几何统一）。
+    const from = localRect(row, row).h;
     rowAnim?.cancel();
     rowAnim = null;
     mutate();
-    const to = row.getBoundingClientRect().height;
+    const to = localRect(row, row).h;
     // from=0 也是真的变化：非首组收起时整条 wrap 是 hidden，展开那一下得从 0 长出来，
     // 否则后几组连同下面的正文一起闪出来（2026-11-25 用户口径）。
     if (Math.abs(to - from) < 1 || reduceMotion()) return;
@@ -1128,8 +1272,11 @@ export function createToolChips(host, options = {}) {
       tail.hidden = false;
       // 折叠条占掉行首一段宽：连同它与首块之间的一个 gap 一起让出来。
       // 非首组没有折叠条，不必让位。行尾操作块一样要占位（收起随组可达）。
+      // 行宽 `line.clientWidth` 是布局 px；各元素 rect 宽是视觉 px——必须按
+      // 有效缩放折回本地再比较，否则字号档位下会误收/误摊（2026-12-07 几何统一）。
       const gap = gapOf(line);
-      const foldReserved = isMaster ? fold.getBoundingClientRect().width + gap : 0;
+      const scale = localScale(line);
+      const foldReserved = isMaster ? fold.getBoundingClientRect().width / scale + gap : 0;
       // 行尾操作块按「最宽」（左格 +N + 右格箭头）和「最窄」（左格只写收起）两档量：
       // 不收起的行是「收起」一格；收起时才需要给 +N + 箭头让位。
       const measureTail = () => {
@@ -1138,21 +1285,21 @@ export function createToolChips(host, options = {}) {
         pager.dataset.mode = "more";
         pager.textContent = `+${chips.length}`;
         pager.setAttribute("aria-label", `还有 ${chips.length} 步，展开下一批`);
-        const wide = tail.getBoundingClientRect().width + gap;
+        const wide = tail.getBoundingClientRect().width / scale + gap;
         // 不收起的形态：左格写「收起」、右格箭头退场（整块一个入口）。
         collapse.hidden = true;
         pager.textContent = "收起";
         pager.setAttribute("aria-label", "收起这一轮");
-        const narrow = tail.getBoundingClientRect().width + gap;
+        const narrow = tail.getBoundingClientRect().width / scale + gap;
         return { wide, narrow };
       };
       // 分页关掉（TOOL_CHIP_PAGING=false）：旧形态没有「+N」，行尾就是一枚「收起」。
       if (!chipPagingEnabled) {
         setPagerCollapse();
         collapse.hidden = true;
-        const tailReserved = tail.getBoundingClientRect().width + gap;
+        const tailReserved = tail.getBoundingClientRect().width / scale + gap;
         const reserved = foldReserved + tailReserved;
-        const widths = chips.map((chip) => chip.getBoundingClientRect().width);
+        const widths = chips.map((chip) => chip.getBoundingClientRect().width / scale);
         const pinned = [];
         chips.forEach((chip, index) => {
           // 运行中的块优先保留（它是"现在在干嘛"），但装不下就让位，绝不折成两行。
@@ -1173,7 +1320,7 @@ export function createToolChips(host, options = {}) {
       }
       // 「+N」也要占一格：先按最大位数把宽度量出来，再和折叠条一起让位。
       const tailWidth = measureTail();
-      const widths = chips.map((chip) => chip.getBoundingClientRect().width);
+      const widths = chips.map((chip) => chip.getBoundingClientRect().width / scale);
       const pinned = [];
       chips.forEach((chip, index) => {
         // 运行中的块优先保留（它是"现在在干嘛"），但装不下就让位，绝不折成两行。
@@ -1287,6 +1434,9 @@ export function createToolChips(host, options = {}) {
    * 进度得看得见。整轮收尾走 finish()。
    */
   const seal = () => {
+    // 先 flush（2026-12-08）：段封口时还差几十毫秒就满最小可见时长的块，
+    // 已经拿到终态了，不能因为封组先到就被标成失败。
+    settleQueue.flushAll();
     for (const chip of chips) {
       // 派活是后台长任务：可能跨过这一组、跨过这一轮，不能因为封组就判失败；
       // 它的终态由 delegate 事件 / handoff 决定。
@@ -1296,6 +1446,18 @@ export function createToolChips(host, options = {}) {
         chip.__refresh?.();
       }
     }
+    turn.syncFold();
+    queueLayout();
+  };
+
+  /** 真正落定一枚块：定状态、补结果、刷新详情与载体（延迟 / 立即两条路共用）。 */
+  const applySettle = (chip, patch) => {
+    Object.assign(chip.__spec, patch);
+    chip.dataset.state = patch.state || (patch.ok === false ? "err" : "ok");
+    // 详情的状态文案读 spec.state：补回去，别让块上画着"失败"、面板里还写"运行中"。
+    chip.__spec.state = chip.dataset.state;
+    chip.__refresh?.();
+    // 不再是"运行中"了，pinned 名单与运行动画载体都要重算。
     turn.syncFold();
     queueLayout();
   };
@@ -1366,6 +1528,8 @@ export function createToolChips(host, options = {}) {
     },
     closeDetail,
     seal,
+    /** 立即应用本组排队中的落定（收尾 / 中断前调用；turn.flushSettles 逐组转调）。 */
+    flushSettles: () => settleQueue.flushAll(),
     /** 工具开始：加一枚运行中的灰块。 */
     push(spec) {
       // 上一次撤空了这组（见 remove）：再用时把容器放回来。
@@ -1376,6 +1540,13 @@ export function createToolChips(host, options = {}) {
       // 派活行要随进度帧改标签/状态：块自己带三个小口子，不把整个 spec 暴露给调用方。
       chip.__setTarget = (text) => {
         record.target = text;
+      };
+      // 改块上的动词（2026-12-08）：目前只有「等太久」用——把「思考」换成
+      // 「等待响应」，让那一枚块自己说清楚卡在哪，不加卡片、不加第二行。
+      chip.__setVerb = (text) => {
+        record.verb = text;
+        const node = chip.querySelector(".tchip-verb");
+        if (node) node.textContent = text;
       };
       chip.__setState = (state) => {
         record.state = state;
@@ -1438,29 +1609,30 @@ export function createToolChips(host, options = {}) {
       if (index < 0) return;
       const chip = chips[index];
       if (openChip === chip) closeDetail();
+      // 块要撤了：延迟中的落定没有意义，清掉计时器，别在 420ms 后去碰已摘掉的 DOM。
+      settleQueue.cancelChip(chip);
       chip.remove();
       chips.splice(index, 1);
       specs.delete(chip.__spec?.id || id);
       turn.syncFold();
       queueLayout();
     },
-    /** 工具结束：定状态、补结果。`patch` 可带 output / diff / diffSummary / duration / state。 */
+    /**
+     * 工具结束：定状态、补结果。`patch` 可带 output / diff / diffSummary / duration / state。
+     * 2026-12-08：不足 MIN_RUN_VISIBLE_MS 的块先保持 `data-state="run"`，到点再落定；
+     * 同一块重复 settle 取消旧计时器、最后一次 patch 生效。
+     */
     settle(id, patch = {}) {
       const chip = chips.find((item) => item.__spec && item.__spec.id === id && item.dataset.state === "run");
       if (!chip) return;
-      Object.assign(chip.__spec, patch);
-      chip.dataset.state = patch.state || (patch.ok === false ? "err" : "ok");
-      // 详情的状态文案读 spec.state：补回去，别让块上画着"失败"、面板里还写"运行中"。
-      chip.__spec.state = chip.dataset.state;
-      chip.__refresh?.();
-      // 不再是"运行中"了，pinned 名单与运行动画载体都要重算。
-      turn.syncFold();
-      queueLayout();
+      settleQueue.settle(chip, chip.__spec.startedAt, patch, (finalPatch) => applySettle(chip, finalPatch));
     },
     /** 中间话折走后清空：下一段重新开始排块。 */
     reset() {
       cleanupPagerGhost();
       closeDetail();
+      // 块都要扔掉：清掉排队中的落定计时器，不要再对已摘除的 DOM 应用终态。
+      settleQueue.cancelAll();
       chips.length = 0;
       specs.clear();
       // 折叠条钉在行首，清空时留在原地，否则整条行连同按钮一起没了。
@@ -1493,6 +1665,16 @@ export function createToolChips(host, options = {}) {
      */
     finish(options = {}) {
       const collapse = options.collapse !== false;
+      // 回合状态（2026-12-07 §2.2）：调用方显式传 done/aborted；没传就按正常收尾算。
+      // 历史回读会先写 turn.phase（无正文 + 有 steps → aborted），这里不覆盖已定的值。
+      if (options.phase === "running" || options.phase === "done" || options.phase === "aborted") {
+        turn.phase = options.phase;
+      } else if (turn.phase === "running") {
+        turn.phase = "done";
+      }
+      // 先应用排队中的落定（2026-12-08）：收尾这一刻还差几十毫秒的块其实已经成功，
+      // 不能因为延迟未到就被后面的 seal 标成失败。
+      turn.flushSettles();
       turn.closeDetails();
       for (const group of turn.groups) group.seal();
       turn.finished = true;

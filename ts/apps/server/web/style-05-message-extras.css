@@ -103,7 +103,7 @@
 .body > :first-child { margin-top: 0; }
 .body > :last-child { margin-bottom: 0; }
 .body p { margin: 0 0 12px; }
-.body h1, .body h2, .body h3, .body h4 { margin: 20px 0 10px; line-height: 1.4; font-weight: 600; color: var(--text); }
+.body h1, .body h2, .body h3, .body h4 { margin: 20px 0 10px; line-height: 1.4; font-weight: var(--fw-emphasis); color: var(--text); }
 .body h1 { font-size: 19px; }
 .body h2 { font-size: 17px; }
 .body h3 { font-size: 15.5px; }
@@ -119,7 +119,7 @@
 .body hr { border: 0; border-top: 1px solid var(--divider); margin: 18px 0; }
 .body a { color: var(--accent); text-decoration: none; }
 .body a:hover { text-decoration: underline; }
-.body strong { font-weight: 600; }
+.body strong { font-weight: var(--fw-emphasis); }
 
 /* 表格（2026-11-21 C 卡片版，方案 docs/设计方案/2026-11-21-表格渲染与交互消息/）：
    整表一张卡——hairline 外框 + 圆角 + 卡底；窄表随内容收、宽表卡内横滚
@@ -145,7 +145,7 @@
 .body th:last-child, .body td:last-child { padding-right: 16px; }
 .body th {
   background: var(--card-high);
-  font-size: 12px; font-weight: 600; color: var(--text-2);
+  font-size: 12px; font-weight: var(--fw-emphasis-sm); color: var(--text-2);
   white-space: nowrap;
 }
 .body tbody tr:last-child td { border-bottom: 0; }
@@ -229,7 +229,7 @@
   user-select: none;
 }
 .ctx-card-head { display: flex; align-items: baseline; gap: 12px; }
-.ctx-card-title { font-size: 13px; font-weight: 600; letter-spacing: .01em; }
+.ctx-card-title { font-size: 13px; font-weight: var(--fw-emphasis-sm); letter-spacing: .01em; }
 .ctx-card-usage {
   margin-left: auto;
   flex: none;
@@ -470,8 +470,9 @@
    名字、执行器、正文都不上墙；全文在整页弹层里。任务来信 / 工人汇报 / 总管收到的
    汇报共用这一套。 */
 .agent-msg {
-  align-items: center; gap: 9px;
-  min-height: 34px; padding: 3px 0;
+  /* 2026-12-08 P1 一行式：根是纵向容器（线程头 / 行 / 展开体），不再是横排一行。 */
+  flex-direction: column; align-items: stretch; gap: 2px;
+  min-height: 0; padding: 2px 0;
 }
 .agent-avatar-wrap { position: relative; display: inline-flex; flex: none; }
 .agent-avatar { width: 28px; height: 28px; }
@@ -500,13 +501,129 @@
 .agent-view:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .agent-body[hidden] { display: none; }
 
+/* ── 一行式 Agent 消息（2026-12-08 P1，用户拍板）────────────────
+   [头像] 派活 · 总管 → 工人·修登录超时   正文首行…   ›   14:32
+   整行可点，内联展开全文；线程头只在同一 threadId 的第一条上方出现一次。 */
+.agent-thread-head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 4px 8px 0 40px;
+  font-size: 11.5px; line-height: 1.5; color: var(--text-3);
+  min-width: 0;
+}
+.agent-thread-worker {
+  color: var(--text-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.agent-thread-status {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--r-full);
+  background: var(--surface-low);
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.7;
+}
+.agent-thread-status[data-state="failed"],
+.agent-thread-status[data-state="aborted"] { color: var(--c-error); }
+.agent-thread-status[data-state="done"] { color: var(--ok); }
+.agent-thread-link {
+  flex: none; margin-left: auto;
+  color: var(--text-3); font-size: 11px; text-decoration: none;
+}
+.agent-thread-link:hover { color: var(--accent); text-decoration: underline; }
+
+.agent-line {
+  display: flex; align-items: center; gap: 7px;
+  min-width: 0; padding: 6px 8px;
+  border-radius: var(--r-md);
+  cursor: pointer;
+  transition: background-color .15s ease;
+}
+.agent-line:hover { background: var(--surface-low); }
+.agent-line:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.agent-corner {
+  flex: none; display: grid; place-content: center;
+  width: 18px; height: 18px; color: var(--gold);
+}
+.agent-sender {
+  flex: none; font-size: 12.5px; font-weight: var(--fw-emphasis-sm); color: var(--text);
+}
+.agent-generic {
+  flex: 1 1 auto; min-width: 0;
+  font-size: 12.5px; color: var(--text-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.agent-status {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--r-full);
+  background: var(--surface-low);
+  color: var(--text-3);
+  font-size: 10.5px; line-height: 1.7;
+}
+.agent-status[data-state="failed"] { color: var(--c-error); }
+.agent-time {
+  flex: none;
+  font-size: 11px; color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transition: opacity .15s ease;
+}
+.agent-line:hover .agent-time,
+.agent-line:focus-visible .agent-time,
+.agent-msg[data-expanded="1"] .agent-time { opacity: 1; }
+.agent-chevron {
+  flex: none;
+  display: grid; place-content: center;
+  width: 18px; height: 18px;
+  color: var(--text-3);
+  transition: transform .16s ease;
+}
+.agent-msg[data-expanded="1"] .agent-chevron { transform: rotate(180deg); }
+
+/* 展开：Cindy 式左边框引文，无卡片底；grid 0fr→1fr + 淡入（用户要的动画）。 */
+.agent-expand {
+  display: grid; grid-template-rows: 0fr; opacity: 0;
+  margin: 0 8px 0 27px;
+  border-left: 2px solid var(--divider);
+  background: transparent;
+  transition:
+    grid-template-rows var(--dur) var(--ease),
+    opacity var(--dur) var(--ease);
+}
+.agent-expand > .agent-expand-inner {
+  overflow: hidden; min-height: 0;
+}
+.agent-expand-content {
+  padding: 1px 0 8px 11px;
+  max-height: 60vh; overflow-y: auto;
+}
+.agent-msg[data-expanded="1"] .agent-expand { grid-template-rows: 1fr; opacity: 1; }
+.agent-expand-meta {
+  display: flex; align-items: center; gap: 6px;
+  margin-bottom: 2px; font-size: 11px; color: var(--text-3);
+}
+.agent-expand-action { color: var(--gold); font-weight: var(--fw-emphasis-sm); }
+.agent-expand-body {
+  font-size: 13px; line-height: 1.7; color: var(--text-2);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.agent-full-page {
+  margin-top: 6px; padding: 2px 8px;
+  border: 0; border-radius: var(--r-sm);
+  background: transparent; color: var(--text-3);
+  font-size: 11.5px; cursor: pointer;
+}
+.agent-full-page:hover { color: var(--gold); }
+.agent-msg.is-new { animation: msgIn var(--enter-duration) var(--enter-ease) both; }
+
 /* 整页（openModal 的 modal-wide）：头像 + 徽章 + 名字 / 执行器 + 时间 + 全文；
    「内部注入」整段默认折叠，想读再点开。 */
 .agent-page { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .agent-page-head { display: flex; align-items: center; gap: 10px; }
 .agent-page-avatar { width: 30px; height: 30px; }
 .agent-page-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.agent-page-name { font-size: 13px; font-weight: 600; color: var(--text); }
+.agent-page-name { font-size: 13px; font-weight: var(--fw-emphasis-sm); color: var(--text); }
 .agent-page-worker { font-size: 11.5px; color: var(--text-3); }
 .agent-page-when { margin-left: auto; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .agent-page-body {
