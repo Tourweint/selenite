@@ -7,15 +7,28 @@
  * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
  */
 
+import { createAttachmentTray } from "./attachments.js";
 import { paintAvatar } from "./avatar.js";
 import { createComposerDraftController, groupDraftKey } from "./composer-drafts.js";
 import { el } from "./dom.js";
 import { groupMemberAvatar, groups, renderGroupPulse, renderGroupSidebar } from "./groups-base.js";
-import { appendGroupDayDivider, appendGroupMessageToThread, formatGroupTime, groupDayOf, groupMetaOf, insertGroupMention, renderGroupTimeline } from "./groups-thread.js";
+import { appendGroupDayDivider, appendGroupMessageToThread, formatGroupTime, groupDayOf, groupMetaOf, insertGroupMention, isGroupNoReplyLine, renderGroupTimeline } from "./groups-thread.js";
 import { request } from "./net.js";
 import { popAnimateIn, popAnimateOut } from "./pop-anim.js";
-import { toast } from "./ui-atoms.js";
+import { state } from "./state.js";
+import { closePopover, openPopover, popoverOpen, toast } from "./ui-atoms.js";
 
+
+/* 群 composer 绝对定位浮在时间线上（2026-12-08 对齐私聊），消息区的底部让位
+   吃 --composer-h。私聊那份写在 shell.js 的 el.viewChat 上；群侧独立一份，
+   观察器量入口卡高度写进 el.viewGroups，输入框长高 / 附件行出现时不压住最后一条。 */
+if (typeof ResizeObserver === "function" && el.groupComposer && el.viewGroups) {
+  const measureGroupComposer = () => {
+    const height = el.groupComposer.getBoundingClientRect().height;
+    if (height) el.viewGroups.style.setProperty("--composer-h", `${Math.round(height)}px`);
+  };
+  new ResizeObserver(measureGroupComposer).observe(el.groupComposer);
+}
 
 /* ── 群 composer：发送（SSE 回合）─────────────────────── */
 
@@ -49,7 +62,7 @@ groupDrafts.attach({
   },
 });
 window.addEventListener("hashchange", () => {
-  // 离开群会话（去群列表 / 对话 / 任务页）：先把最后几笔落盘。
+  // 离开群会话（回对话 / 任务页等）：先把最后几笔落盘。
   if (!location.hash.startsWith("#/group/")) flushGroupDraft();
 });
 
@@ -67,6 +80,19 @@ function saveGroupDraftNow() {
 function flushGroupDraft() {
   return groupDrafts.flush();
 }
+
+/* 群附件托盘（2026-12-07）：与主 composer 同一套渲染/上传，独立一份清单；
+   能力关着时加号隐藏、添加入口直接拒绝。 */
+const groupTray = createAttachmentTray({
+  host: el.groupAttachments,
+  fileInput: el.groupFile,
+  images: [],
+  files: [],
+  enabled: () => state.capabilities.groupAttachments !== false,
+  fileEnabled: () => state.capabilities.fileAttachments !== false,
+  disabledMessage: "群附件已在服务端关闭（GROUP_ATTACHMENTS_ENABLED=false）",
+  onChange: () => updateGroupSendState(),
+});
 
 /* 一轮的临时态：等待行 / 流式气泡 / 累计正文。start 前先有一行占位，
    任何一条终止路径（start / notice / done / finally）都必须把它收掉。 */
@@ -95,20 +121,42 @@ function resetGroupRoundState() {
 
 function updateGroupSendState() {
   if (!el.groupInput || !el.groupSend) return;
-  el.groupSend.disabled = groups.sending || !el.groupInput.value.trim();
-  el.groupStop.hidden = !groups.sending;
-  el.groupSend.hidden = groups.sending;
+  // 发/停同槽（2026-12-07）：发送中保持可点 = 停止；空闲时有文字或附件才可发。
+  const hasContent = Boolean(el.groupInput.value.trim()) || groupTray.count() > 0;
+  el.groupSend.disabled = !groups.sending && !hasContent;
+  el.groupSend.classList.toggle("streaming", groups.sending);
+  el.groupSend.setAttribute("aria-label", groups.sending ? "停止" : "发送");
   // 发/停的瞬间胶囊要跟上（轮询 5s，别让"正在发言"晚一拍）
   renderGroupPulse();
 }
 
+/** 待发 tray → 契约里的 GroupAttachment[]（纯附件消息也走这条） */
+function groupAttachmentPayload({ images, files }) {
+  return [
+    ...(images || []).map((image) => ({
+      type: "image",
+      mimeType: image.mimeType || "image/png",
+      data: image.data,
+    })),
+    ...(files || []).map((file) => ({
+      type: "file",
+      path: file.path,
+      name: file.name,
+      ...(file.mimeType ? { mimeType: file.mimeType } : {}),
+      ...(typeof file.bytes === "number" ? { bytes: file.bytes } : {}),
+    })),
+  ];
+}
+
 async function sendGroupMessage() {
   const text = el.groupInput.value.trim();
-  if (!text || groups.sending || !groups.current) return;
+  if ((!text && groupTray.count() === 0) || groups.sending || !groups.current) return;
   // 提交时记下群 key：发送期间切群也不会清错别人的草稿。
   const draftKey = groupDraftKey(groups.current.id);
   // 先落盘再清空，并取消待执行的防抖，避免定时器把刚发出的内容写成空串。
   groupDrafts.flush();
+  const pending = groupTray.take();
+  const attachments = groupAttachmentPayload(pending);
   el.groupInput.value = "";
   resizeGroupInput();
   closeGroupAtPop();
@@ -124,6 +172,7 @@ async function sendGroupMessage() {
     authorId: null,
     authorName: "主人",
     content: text,
+    ...(attachments.length ? { attachments } : {}),
     at: new Date().toISOString(),
   };
   groups.messages.push(localMessage);
@@ -137,11 +186,14 @@ async function sendGroupMessage() {
   try {
     const response = await request(`/api/v1/groups/${encodeURIComponent(groups.current.id)}/chat`, {
       method: "POST",
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({
+        ...(text ? { text } : {}),
+        ...(attachments.length ? { attachments } : {}),
+      }),
     });
     if (response.status === 409) {
       toast("这个群上一轮还在跑，等它说完（或点停止）");
-      rollbackLocalMessage(localMessage.id, text, localMessage.groupId);
+      rollbackLocalMessage(localMessage.id, text, localMessage.groupId, pending);
       return;
     }
     if (response.status === 400) {
@@ -149,12 +201,12 @@ async function sendGroupMessage() {
       toast(data.message || "发不出去");
       // 重名歧义：后端把候选（名字 + 领域）带回来，这里给一条可点的长标签提示条
       showGroupAtHint(data.candidates);
-      rollbackLocalMessage(localMessage.id, text, localMessage.groupId);
+      rollbackLocalMessage(localMessage.id, text, localMessage.groupId, pending);
       return;
     }
     if (!response.ok || !response.body) {
       toast(`请求失败：HTTP ${response.status}`);
-      rollbackLocalMessage(localMessage.id, text, localMessage.groupId);
+      rollbackLocalMessage(localMessage.id, text, localMessage.groupId, pending);
       return;
     }
 
@@ -199,7 +251,7 @@ async function sendGroupMessage() {
   }
 }
 
-function rollbackLocalMessage(localId, text, groupId = "") {
+function rollbackLocalMessage(localId, text, groupId = "", pending = null) {
   // 发送期间已经切到别的群：当前 messages/thread/输入框都不是这一群的了，
   // 不能回滚到别人身上（草稿仍在旧群 key 里，下次打开旧群会恢复）。
   if (groupId && groups.current?.id !== groupId) return;
@@ -210,6 +262,7 @@ function rollbackLocalMessage(localId, text, groupId = "") {
   const last = groups.messages[groups.messages.length - 1];
   groups.lastMeta = last ? groupMetaOf(last) : null;
   el.groupInput.value = text;
+  groupTray.restore(pending);
   resizeGroupInput();
   updateGroupSendState();
   // 回滚把原文放回输入框：草稿跟着回到这份原文，别留发送期间新打的那几笔。
@@ -344,6 +397,8 @@ function handleGroupStreamEvent(event) {
     if (groups.streamBubble) noteGroupTool(groups.streamBubble, event);
   } else if (event.type === "notice") {
     clearGroupWait();
+    // 「没接话」只隐藏展示（2026-12-07）：其余 notice（跳过 / 停止 / 无人回）照常显示。
+    if (isGroupNoReplyLine(event.text)) return;
     const line = document.createElement("div");
     line.className = "group-sys";
     line.textContent = event.text || "";
@@ -397,6 +452,71 @@ async function stopGroupRoundWeb() {
   await request(`/api/v1/groups/${encodeURIComponent(groups.current.id)}/stop`, { method: "POST" }).catch(() => undefined);
 }
 
+/* ── 群加号菜单（2026-12-07；2026-12-08 @ 点名收进加号）────────────
+   固定两项：@ 点名、添加图片或文件。附件能力关着时只隐藏文件项——@ 点名只改
+   输入框文本，不依赖附件能力，菜单本身不能整个拦住。 */
+const GROUP_PLUS_FILE_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></svg>';
+const GROUP_PLUS_AT_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></svg>';
+
+function groupPlusItem(icon, label, onClick) {
+  const item = document.createElement("button");
+  item.type = "button";
+  item.className = "plus-item";
+  item.setAttribute("role", "menuitem");
+  item.innerHTML = `${icon}<span></span>`;
+  item.querySelector("span").textContent = label;
+  item.addEventListener("click", onClick);
+  return item;
+}
+
+function closeGroupPlusMenu() {
+  if (el.groupPlusMenu) closePopover(el.groupPlusMenu, el.groupAdd);
+}
+
+function renderGroupPlusMenu() {
+  const menu = el.groupPlusMenu;
+  if (!menu) return;
+  menu.replaceChildren();
+  menu.append(
+    groupPlusItem(GROUP_PLUS_AT_ICON, "@ 点名", () => {
+      closeGroupPlusMenu();
+      insertGroupAtAndOpen();
+    }),
+  );
+  if (state.capabilities.groupAttachments !== false) {
+    menu.append(
+      groupPlusItem(GROUP_PLUS_FILE_ICON, "添加图片或文件", () => {
+        closeGroupPlusMenu();
+        void groupTray.pickFiles();
+      }),
+    );
+  }
+}
+
+function toggleGroupPlusMenu() {
+  if (!el.groupPlusMenu || !el.groupAdd) return;
+  if (popoverOpen(el.groupPlusMenu)) {
+    closeGroupPlusMenu();
+    return;
+  }
+  renderGroupPlusMenu();
+  openPopover(el.groupPlusMenu, el.groupAdd);
+}
+
+el.groupAdd?.addEventListener("click", toggleGroupPlusMenu);
+el.groupFile?.addEventListener("change", () => {
+  const files = el.groupFile.files ? [...el.groupFile.files] : [];
+  el.groupFile.value = "";
+  void groupTray.addBrowserFiles(files);
+});
+document.addEventListener("click", (event) => {
+  if (!event.target.closest("#group-add") && !event.target.closest("#group-plus-menu")) {
+    closeGroupPlusMenu();
+  }
+});
+
 /* ── @picker（cindy 同款：纯文本 + 发送时服务端重解析）────── */
 
 const groupAt = { open: false, items: [], index: 0, from: -1 };
@@ -405,9 +525,32 @@ const groupAt = { open: false, items: [], index: 0, from: -1 };
  * 不能拿它当"开没开"的判据（逻辑态用 groupAt.open + groupAtShown，代际号防旧回调晚到）。 */
 let seq = 0;
 let groupAtShown = false;
+/* 候选瞬时为空（2026-12-08）：不立刻关，保留空态 140ms，下一次匹配取消关闭。
+ * 输入法拼写期间（compositionstart→end）不按拼音过滤、不关闭，结束后补跑一次。 */
+let groupAtCloseTimer = 0;
+let groupAtComposing = false;
+const GROUP_AT_CLOSE_MS = 140;
+const GROUP_AT_ALL_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>';
+
+function cancelGroupAtClose() {
+  if (!groupAtCloseTimer) return;
+  clearTimeout(groupAtCloseTimer);
+  groupAtCloseTimer = 0;
+}
+
+function scheduleGroupAtClose() {
+  cancelGroupAtClose();
+  groupAtCloseTimer = setTimeout(() => {
+    groupAtCloseTimer = 0;
+    closeGroupAtPop();
+  }, GROUP_AT_CLOSE_MS);
+}
 
 function closeGroupAtPop() {
+  cancelGroupAtClose();
   groupAt.open = false;
+  el.groupInput?.removeAttribute("aria-activedescendant");
   const node = el.groupAtpop;
   // 已经关着、或收起动画正在跑：别起第二遍（每次按键都会进 updateGroupAtPop，重启动画会一直关不掉）
   if (!node || node.hidden || !groupAtShown) return;
@@ -419,8 +562,87 @@ function closeGroupAtPop() {
   });
 }
 
+/** 画候选（A 版紧凑列表）：所有人首行 + 分隔线，成员行 = 头像 + 名字 + 领域。 */
+function renderGroupAtRows() {
+  const pop = el.groupAtpop;
+  if (!pop) return;
+  const scroll = document.createElement("div");
+  scroll.className = "group-at-scroll";
+  if (!groupAt.items.length) {
+    const empty = document.createElement("div");
+    empty.className = "group-at-empty";
+    empty.textContent = "没有匹配的成员";
+    scroll.append(empty);
+    pop.replaceChildren(scroll);
+    el.groupInput?.removeAttribute("aria-activedescendant");
+    return;
+  }
+  const nodes = [];
+  groupAt.items.forEach((item, i) => {
+    const row = document.createElement("div");
+    row.className = `group-at-item${i === groupAt.index ? " current" : ""}`;
+    row.id = `group-at-opt-${i}`;
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", String(i === groupAt.index));
+    if (item.all) {
+      const icon = document.createElement("span");
+      icon.className = "group-at-all-ico";
+      icon.setAttribute("aria-hidden", "true");
+      icon.innerHTML = GROUP_AT_ALL_ICON;
+      row.append(icon);
+    } else {
+      const avatar = document.createElement("span");
+      avatar.className = "pt-avatar group-at-avatar";
+      avatar.setAttribute("aria-hidden", "true");
+      paintAvatar(avatar, groupMemberAvatar(item.member), item.label);
+      row.append(avatar);
+    }
+    const name = document.createElement("span");
+    name.className = "group-at-name";
+    name.textContent = item.label;
+    row.append(name);
+    const tagText = item.all ? "全员" : item.domain;
+    if (tagText) {
+      const tag = document.createElement("span");
+      tag.className = "group-at-tag";
+      tag.textContent = tagText;
+      row.append(tag);
+    }
+    row.addEventListener("mousedown", (mouseEvent) => {
+      mouseEvent.preventDefault();
+      pickGroupAt(i);
+    });
+    nodes.push(row);
+    if (item.all && i === 0 && groupAt.items.length > 1) {
+      const divider = document.createElement("div");
+      divider.className = "group-at-divider";
+      divider.setAttribute("role", "separator");
+      nodes.push(divider);
+    }
+  });
+  scroll.append(...nodes);
+  pop.replaceChildren(scroll);
+  el.groupInput?.setAttribute("aria-activedescendant", `group-at-opt-${groupAt.index}`);
+}
+
+/** 键盘上下只切当前项（2026-12-08）：不重跑筛选，index 不会被 updateGroupAtPop 归零。 */
+function moveGroupAt(delta) {
+  if (!groupAt.open || !groupAt.items.length) return;
+  groupAt.index = (groupAt.index + delta + groupAt.items.length) % groupAt.items.length;
+  const rows = el.groupAtpop?.querySelectorAll(".group-at-item") ?? [];
+  rows.forEach((row, i) => {
+    const current = i === groupAt.index;
+    row.classList.toggle("current", current);
+    row.setAttribute("aria-selected", String(current));
+    if (current) row.scrollIntoView({ block: "nearest" });
+  });
+  if (rows.length) el.groupInput?.setAttribute("aria-activedescendant", `group-at-opt-${groupAt.index}`);
+}
+
 function updateGroupAtPop() {
   if (!el.groupInput || !el.groupAtpop || !groups.current) return;
+  // 输入法拼写中：候选不跟着拼音串变，也不关闭；compositionend 会补跑一次
+  if (groupAtComposing) return;
   const caret = el.groupInput.selectionStart ?? el.groupInput.value.length;
   const before = el.groupInput.value.slice(0, caret);
   const match = /(^|\s)@([^\s@]*)$/.exec(before);
@@ -433,42 +655,43 @@ function updateGroupAtPop() {
   const [namePart = "", domainPart] = typed.split("·");
   const candidates = [];
   if (domainPart === undefined && (!typed || "所有人".startsWith(typed))) {
-    candidates.push({ label: "所有人", insert: "@所有人 " });
+    candidates.push({ label: "所有人", insert: "@所有人 ", all: true });
   }
   for (const member of groups.current.members) {
     const nameHit = !namePart || member.name.toLowerCase().includes(namePart);
     const domainHit =
       domainPart === undefined || (member.domain || "").toLowerCase().startsWith(domainPart);
     if (!nameHit || !domainHit) continue;
-    // 带领域的一律按长标签展示与插入：重名时短名会被后端拒绝，
+    // 带领域的一律按长标签插入：重名时短名会被后端拒绝，
     // 这里给的是"唯一能写对的形式"，而不是让用户先撞一次 400 再回来改。
-    candidates.push(
-      member.domain
-        ? { label: `${member.name}（${member.domain}）`, insert: `@${member.name}·${member.domain} ` }
-        : { label: member.name, insert: `@${member.name} ` },
-    );
+    candidates.push({
+      label: member.name,
+      insert: member.domain ? `@${member.name}·${member.domain} ` : `@${member.name} `,
+      domain: member.domain || "",
+      member,
+    });
   }
   if (!candidates.length) {
-    closeGroupAtPop();
+    cancelGroupAtClose();
+    groupAt.items = [];
+    groupAt.index = 0;
+    // 已经开着就保留面板显示空态，140ms 内没有新匹配再关；还没开就根本不弹
+    if (groupAtShown) {
+      renderGroupAtRows();
+      scheduleGroupAtClose();
+    } else {
+      closeGroupAtPop();
+    }
     return;
   }
+  cancelGroupAtClose();
+  const wasOpen = groupAt.open;
   groupAt.open = true;
   groupAt.items = candidates.slice(0, 8);
-  groupAt.index = 0;
+  // 不再无条件归零（上下键会走 moveGroupAt）：重开归零，已开着只裁剪到合法范围
+  groupAt.index = wasOpen ? Math.min(Math.max(groupAt.index, 0), groupAt.items.length - 1) : 0;
   groupAt.from = caret - match[2].length - 1;
-  el.groupAtpop.replaceChildren(
-    ...groupAt.items.map((item, i) => {
-      const row = document.createElement("div");
-      row.className = `group-at-item${i === groupAt.index ? " current" : ""}`;
-      row.setAttribute("role", "option");
-      row.textContent = item.label;
-      row.addEventListener("mousedown", (mouseEvent) => {
-        mouseEvent.preventDefault();
-        pickGroupAt(i);
-      });
-      return row;
-    }),
-  );
+  renderGroupAtRows();
   // 入场（2026-11-25，pop-anim.js）：只在「隐藏 → 显示」那一下播；已经开着时只换候选，
   // 输入每个字符都播一遍会让候选条一直在闪。
   seq += 1; // 让还在跑的关闭回调失效
@@ -478,6 +701,54 @@ function updateGroupAtPop() {
     popAnimateIn(el.groupAtpop);
   }
 }
+
+/** 加号菜单「@ 点名」：把 @ 打到光标处并弹候选；光标前不是行首/空白时先补空格。 */
+function insertGroupAtAndOpen() {
+  if (!el.groupInput) return;
+  const value = el.groupInput.value;
+  const caret = el.groupInput.selectionStart ?? value.length;
+  const before = value.slice(0, caret);
+  const after = value.slice(caret);
+  if (!/(^|\s)@([^\s@]*)$/.test(before)) {
+    if (/@$/.test(before) && before.length > 1 && !/\s@$/.test(before)) {
+      // 光标前已是贴字的「你好@」：空格补在 @ 前，不重复插第二个 @
+      el.groupInput.value = `${before.slice(0, -1)} @${after}`;
+      el.groupInput.setSelectionRange(caret + 1, caret + 1);
+    } else {
+      const pad = before && !/\s$/.test(before) ? " " : "";
+      el.groupInput.value = `${before}${pad}@${after}`;
+      const next = caret + pad.length + 1;
+      el.groupInput.setSelectionRange(next, next);
+    }
+  }
+  el.groupInput.focus();
+  updateGroupAtPop();
+}
+
+// 输入法守卫：拼写期间 input 事件不驱动候选；结束后按最终文本补跑一次
+el.groupInput?.addEventListener("compositionstart", () => {
+  groupAtComposing = true;
+});
+el.groupInput?.addEventListener("compositionend", () => {
+  groupAtComposing = false;
+  updateGroupAtPop();
+});
+
+// 点外关闭（2026-12-08）：输入框 / 加号 / 菜单 / 候选自身之外都收起；Esc 仍在 keydown 里
+document.addEventListener("click", (event) => {
+  if (!groupAt.open && !groupAtShown) return;
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  if (
+    target.closest("#group-atpop") ||
+    target.closest("#group-input") ||
+    target.closest("#group-add") ||
+    target.closest("#group-plus-menu")
+  ) {
+    return;
+  }
+  closeGroupAtPop();
+});
 
 function pickGroupAt(index) {
   const item = groupAt.items[index];
@@ -531,4 +802,4 @@ function showGroupAtHint(candidates) {
   el.groupAtHint.hidden = false;
 }
 
-export { clearGroupAtHint, closeGroupAtPop, flushGroupDraft, groupAt, handleGroupStreamEvent, pickGroupAt, refreshGroupSidebarQuiet, refreshGroupTimeline, resizeGroupInput, rollbackLocalMessage, saveGroupDraftNow, scrollGroupThread, sendGroupMessage, showGroupAtHint, stopGroupRoundWeb, switchGroupDraft, updateGroupAtPop, updateGroupSendState };
+export { clearGroupAtHint, closeGroupAtPop, flushGroupDraft, groupAt, handleGroupStreamEvent, moveGroupAt, pickGroupAt, refreshGroupSidebarQuiet, refreshGroupTimeline, resizeGroupInput, rollbackLocalMessage, saveGroupDraftNow, scrollGroupThread, sendGroupMessage, showGroupAtHint, stopGroupRoundWeb, switchGroupDraft, updateGroupAtPop, updateGroupSendState };

@@ -10,14 +10,14 @@
 import { paintAvatar } from "./avatar.js";
 import { el } from "./dom.js";
 import { groupMemberAvatar, groups, initGroups } from "./groups-base.js";
-import { clearGroupAtHint, closeGroupAtPop, groupAt, pickGroupAt, resizeGroupInput, sendGroupMessage, stopGroupRoundWeb, updateGroupAtPop, updateGroupSendState } from "./groups-composer.js";
+import { clearGroupAtHint, closeGroupAtPop, groupAt, moveGroupAt, pickGroupAt, resizeGroupInput, sendGroupMessage, stopGroupRoundWeb, updateGroupAtPop, updateGroupSendState } from "./groups-composer.js";
 import { openCreateGroupModal } from "./groups-create.js";
 import { closeGroupSettingsDrawer, groupSettingsOpen, gs, gsHead, openGroupSettingsDrawer, renderGroupSettings } from "./groups-settings.js";
 import { GROUP_MEMBER_MAX, GROUP_MEMBER_MIN } from "./groups-thread.js";
 import { openGroupChat } from "./groups-list.js";
 import { request } from "./net.js";
-import { go, groupRouteId } from "./route.js";
 import { openSecMenu } from "./sec-menu.js";
+import { mountSegmented, syncSegmented } from "./settings-atoms.js";
 import { openConfirm, toast } from "./ui-atoms.js";
 
 function renderGroupSettingsMembers(drawer) {
@@ -90,12 +90,14 @@ function renderGroupSettingsMembers(drawer) {
       body.append(row);
     }
 
-    const label = document.createElement("div");
-    label.className = "gs-section-label";
-    label.textContent = candidates.length ? "加人" : "可加的执事都已在这个群里";
-    body.append(label);
-
+    // 2026-12-08：「可加的执事都已在这个群里」删掉——没候选时整个「加人」分区不渲染。
+    // .gs-section-label 样式保留（「值日执事」分区共用），这里只是不挂节点。
     if (candidates.length) {
+      const label = document.createElement("div");
+      label.className = "gs-section-label";
+      label.textContent = "加人";
+      body.append(label);
+
       const list = document.createElement("div");
       list.className = "gs-add-list";
       const full = group.members.length >= GROUP_MEMBER_MAX;
@@ -128,7 +130,48 @@ function renderGroupSettingsMembers(drawer) {
   drawer.append(body);
 }
 
-/** 二级页：回应口径（三选一，写清代价） */
+/** 回应口径三档：改选中态 + 让胶囊滑过去（首帧/无选中由 syncSegmented 自己处理） */
+function selectReplyKind(seg, kind) {
+  for (const button of seg.querySelectorAll("button")) {
+    button.setAttribute("aria-checked", String(button.dataset.kind === kind));
+  }
+  syncSegmented(seg);
+}
+
+/** 切换回应口径：全员要二次确认；胶囊先乐观滑到新档，PATCH 失败再滑回来 */
+async function chooseReplyKind(seg, kind, event) {
+  const group = gs.group;
+  if (!group || group.responderKind === kind) return;
+  if (kind === "everyone") {
+    const ok = await openConfirm({
+      title: "改成全员回",
+      message: `「${group.name}」改成不 @ 就全员回？`,
+      detail: "每位成员都会各跑一次模型，账单和等待都会随人数增长。",
+      confirmText: "改成全员回",
+    });
+    if (!ok) return;
+  }
+  const payload = { responderKind: kind };
+  // 换成 member 而没有值日时，顺手把第一位设成值日（否则服务端 400）
+  if (kind === "member" && !group.responderPartnerId) {
+    const first = group.members[0];
+    if (first) payload.responderPartnerId = first.partnerId;
+  }
+  const previous = group.responderKind;
+  selectReplyKind(seg, kind);
+  const saved = await patchGroup(payload);
+  if (!saved) {
+    selectReplyKind(seg, previous);
+    return;
+  }
+  // 键盘切档：重渲染 + openGroupChat 会把焦点带去输入框，这里送回选中项，
+  // 否则方向键只生效一次。
+  if (event?.detail === 0) {
+    gs.node?.querySelector(`.gs-reply-mode button[data-kind="${kind}"]`)?.focus();
+  }
+}
+
+/** 二级页：回应口径（三段胶囊 + 值日名单；档名之外不加说明句） */
 function renderGroupSettingsReply(drawer) {
   drawer.append(gsHead("回应口径", { back: true }));
   const body = document.createElement("div");
@@ -150,57 +193,62 @@ function renderGroupSettingsReply(drawer) {
     },
   ];
 
+  const block = document.createElement("div");
+  block.className = "gs-reply-mode-block";
+  const label = document.createElement("div");
+  label.className = "gs-reply-mode-label";
+  label.textContent = "回应方式";
+  const seg = document.createElement("div");
+  seg.className = "segmented slide gs-reply-mode";
+  seg.setAttribute("role", "radiogroup");
+  seg.setAttribute("aria-label", "回应方式");
+  const plate = document.createElement("span");
+  plate.className = "segmented-plate";
+  plate.setAttribute("aria-hidden", "true");
+  seg.append(plate);
   for (const option of options) {
-    const row = document.createElement("button");
-    row.type = "button";
-    row.className = "gs-row";
-    row.setAttribute("aria-pressed", group.responderKind === option.kind ? "true" : "false");
-    const main = document.createElement("span");
-    main.className = "gs-row-main";
-    const title = document.createElement("span");
-    title.className = "gs-row-title";
-    title.textContent = option.title;
-    main.append(title);
-    row.append(main);
-    if (group.responderKind === option.kind) {
-      const check = document.createElement("span");
-      check.className = "gs-row-value";
-      check.textContent = "当前";
-      row.append(check);
-    }
-    row.addEventListener("click", async () => {
-      if (group.responderKind === option.kind) return;
-      if (option.kind === "everyone") {
-        const ok = await openConfirm({
-          title: "改成全员回",
-          message: `「${group.name}」改成不 @ 就全员回？`,
-          detail: "每位成员都会各跑一次模型，账单和等待都会随人数增长。",
-          confirmText: "改成全员回",
-        });
-        if (!ok) return;
-      }
-      const payload = { responderKind: option.kind };
-      // 换成 member 而没有值日时，顺手把第一位设成值日（否则服务端 400）
-      if (option.kind === "member" && !group.responderPartnerId) {
-        const first = group.members[0];
-        if (first) payload.responderPartnerId = first.partnerId;
-      }
-      void patchGroup(payload);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("role", "radio");
+    button.dataset.kind = option.kind;
+    button.setAttribute("aria-checked", group.responderKind === option.kind ? "true" : "false");
+    button.textContent = option.title;
+    button.addEventListener("click", (event) => {
+      void chooseReplyKind(seg, option.kind, event);
     });
-    body.append(row);
-    const divider = document.createElement("div");
-    divider.className = "gs-divider";
-    body.append(divider);
+    seg.append(button);
   }
+  // 标准单选组键盘：左右方向键换档并同步选中；Tab 落在按钮上即可聚焦
+  seg.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const buttons = Array.from(seg.querySelectorAll("button"));
+    const focused = buttons.indexOf(document.activeElement);
+    const index =
+      focused >= 0
+        ? focused
+        : buttons.findIndex((button) => button.getAttribute("aria-checked") === "true");
+    if (index < 0) return;
+    const step = event.key === "ArrowRight" ? 1 : -1;
+    const next = buttons[(index + step + buttons.length) % buttons.length];
+    event.preventDefault();
+    next.focus();
+    next.click();
+  });
+  block.append(label, seg);
+  body.append(block);
+
   if (group.responderKind === "member") {
-    const label = document.createElement("div");
-    label.className = "gs-section-label";
-    label.textContent = "值日执事";
-    body.append(label);
+    const duty = document.createElement("div");
+    duty.className = "gs-reply-duty";
+    const dutyLabel = document.createElement("div");
+    dutyLabel.className = "gs-section-label";
+    dutyLabel.textContent = "值日执事";
+    duty.append(dutyLabel);
     for (const member of group.members) {
       const row = document.createElement("button");
       row.type = "button";
       row.className = "gs-row";
+      row.setAttribute("aria-pressed", member.partnerId === group.responderPartnerId ? "true" : "false");
       const avatar = document.createElement("span");
       avatar.className = "pt-avatar";
       paintAvatar(avatar, groupMemberAvatar(member), member.name);
@@ -210,27 +258,27 @@ function renderGroupSettingsReply(drawer) {
       title.className = "gs-row-title";
       title.textContent = member.name;
       main.append(title);
-      row.append(avatar, main);
-      if (member.partnerId === group.responderPartnerId) {
-        const check = document.createElement("span");
-        check.className = "gs-row-value";
-        check.textContent = "值日";
-        row.append(check);
-      }
+      // 值日标记只留圆点（2026-12-08 稿 A）：选中填 accent，未选中空圆
+      const dot = document.createElement("span");
+      dot.className = "gs-duty-dot";
+      dot.setAttribute("aria-hidden", "true");
+      row.append(avatar, main, dot);
       row.addEventListener("click", () => {
         if (member.partnerId === group.responderPartnerId) return;
         void patchGroup({ responderPartnerId: member.partnerId });
       });
-      body.append(row);
+      duty.append(row);
     }
+    body.append(duty);
   }
   drawer.append(body);
+  mountSegmented(seg);
 }
 
-/** 统一的 PATCH：成功就把新群写回并重渲染当前页；失败只 toast，草稿不丢 */
+/** 统一的 PATCH：成功就把新群写回并重渲染当前页；失败只 toast，草稿不丢。返回是否保存成功。 */
 async function patchGroup(payload) {
   const group = gs.group;
-  if (!group) return;
+  if (!group) return false;
   const response = await request(`/api/v1/groups/${encodeURIComponent(group.id)}`, {
     method: "PATCH",
     body: JSON.stringify(payload),
@@ -238,14 +286,17 @@ async function patchGroup(payload) {
   const data = await response?.json().catch(() => ({}));
   if (!response?.ok) {
     toast(data?.message || "没保存成功");
-    return;
+    return false;
   }
   gs.group = data.group ?? gs.group;
   groups.current = gs.group;
   gs.draft = { name: gs.group.name, notice: gs.group.notice || "" };
+  gs.avatarDraft = gs.group.avatar || null;
+  gs.avatarTouched = false;
   await initGroups();
   await openGroupChat(gs.group.id);
   renderGroupSettings();
+  return true;
 }
 
 async function confirmDeleteGroup(group) {
@@ -265,7 +316,8 @@ async function confirmDeleteGroup(group) {
   closeGroupSettingsDrawer();
   toast("群已删除");
   await initGroups();
-  location.hash = "#/groups";
+  // 列表页已删（2026-12-07）：删群后回主对话，侧栏群行由 initGroups 同步消失。
+  location.hash = "#/";
 }
 
 /**
@@ -301,15 +353,18 @@ async function fetchPartnerOptions() {
 
 /* 群组事件接线 */
 el.groupsBack?.addEventListener("click", () => {
-  location.hash = groupRouteId() ? "#/groups" : "#/";
+  // 列表页已删（2026-12-07）：群会话的返回键直接回主对话。
+  location.hash = "#/";
 });
-el.groupCreate?.addEventListener("click", () => void openCreateGroupModal());
 el.groupSettingsBtn?.addEventListener("click", () => {
   if (groupSettingsOpen()) closeGroupSettingsDrawer();
   else openGroupSettingsDrawer();
 });
-el.groupSend?.addEventListener("click", () => void sendGroupMessage());
-el.groupStop?.addEventListener("click", () => void stopGroupRoundWeb());
+el.groupSend?.addEventListener("click", () => {
+  // 发/停同槽：发送中这颗钮就是停止。
+  if (groups.sending) void stopGroupRoundWeb();
+  else void sendGroupMessage();
+});
 el.groupInput?.addEventListener("input", () => {
   resizeGroupInput();
   updateGroupSendState();
@@ -318,20 +373,20 @@ el.groupInput?.addEventListener("input", () => {
   clearGroupAtHint();
 });
 el.groupInput?.addEventListener("keydown", (event) => {
+  // 输入法拼写中：上下键属于候选词，不能拿来走 @ 列表
+  if (event.isComposing || event.keyCode === 229) return;
   if (groupAt.open) {
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      groupAt.index = (groupAt.index + 1) % groupAt.items.length;
-      updateGroupAtPop();
+      moveGroupAt(1);
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
-      groupAt.index = (groupAt.index - 1 + groupAt.items.length) % groupAt.items.length;
-      updateGroupAtPop();
+      moveGroupAt(-1);
       return;
     }
-    if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.isComposing) {
+    if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey) {
       event.preventDefault();
       pickGroupAt(groupAt.index);
       return;
@@ -347,37 +402,21 @@ el.groupInput?.addEventListener("keydown", (event) => {
     void sendGroupMessage();
   }
 });
-// @ 按钮（2026-11-07 修接线）：把 @ 打到光标处并弹候选——与手输 @ 走同一条
-// updateGroupAtPop 路径；光标前已有半截 @（含空 @）就不重复插，直接把候选弹出来。
-el.groupAtBtn?.addEventListener("click", () => {
-  if (!el.groupInput) return;
-  const value = el.groupInput.value;
-  const caret = el.groupInput.selectionStart ?? value.length;
-  if (!/(^|\s)@([^\s@]*)$/.test(value.slice(0, caret))) {
-    el.groupInput.value = value.slice(0, caret) + "@" + value.slice(caret);
-    const next = caret + 1;
-    el.groupInput.setSelectionRange(next, next);
-  }
-  el.groupInput.focus();
-  updateGroupAtPop();
-});
+// @ 入口 2026-12-08 收进加号菜单（「@ 点名」），不再有独立按钮。
 // 群组轨道钮的点击改挂悬停卡开关（见轨道悬停浮卡段，2026-11-13）——
-// 原「点一下直接进群组列表页」退役，进列表的入口留在卡的「所有群聊 →」与展开态分区的 ⋯ 菜单。
+// 列表页 2026-12-07 已删，群会话从侧栏群行直接进；建群留在展开态分区的 ⋯ 菜单。
 // 分组头的折叠由上面 SIDE_SECTIONS 那个循环统一注册；**这里不要再绑一次**——
 // 同一元素上两个 toggleSection 会互相抵消（点一下收起、紧接着又展开），
 // 表现成"群组点了没反应、也没有动画"（2026-11-07 实测踩到）。
-// 群组 ⋯（2026-11-14 由 ＋ 改）：建群 + 进全部群聊（2026-11-23 由分区底部链接行收进来）。
-// 建群仍先落到群组页再建，与原路径一致；群组未启用时整颗按钮 disabled（见 groups-base 的可用性同步）。
+// 群组 ⋯（2026-11-14 由 ＋ 改）：只留建群（列表页 2026-12-07 已删）。
+// 建群直接开弹窗；群组未启用时整颗按钮 disabled（见 groups-base 的可用性同步）。
 el.secGroupsMore?.addEventListener("click", () => {
+  // 列表页已删（2026-12-07）：⋯ 只留建群；群会话从侧栏群行直接进。
   openSecMenu(el.secGroupsMore, [
     {
       label: "新建群组",
-      run: () => {
-        go("groups");
-        void openCreateGroupModal();
-      },
+      run: () => void openCreateGroupModal(),
     },
-    { label: "所有群聊", run: () => go("groups") },
   ]);
 });
 

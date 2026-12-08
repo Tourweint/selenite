@@ -4,8 +4,12 @@ import {
 	GROUP_MEMBER_MAX,
 	GROUP_MEMBER_MIN,
 	GROUP_MESSAGE_LIMIT,
+	GroupAttachmentSchema,
+	PartnerAvatarPatchSchema,
+	partnerAvatarProblem,
 	type ChatEvent,
 	type FinishReason,
+	type GroupAttachment,
 	type GroupSender,
 } from "@lifediary/shared";
 import { partnersStore } from "./partner-rows.ts";
@@ -13,7 +17,15 @@ import type { GroupRow } from "./partner-types.ts";
 import { readLlmConfig } from "@lifediary/llm";
 import { GroupRouteError, resolveGroupSpeakers } from "./group-routing.ts";
 import { groupRoundRunning, groupRoundStatus, startGroupRound, stopGroupRound, type GroupStreamEvent } from "./group-runtime.ts";
-import { stallWatchdog } from "@lifediary/core";
+import {
+	assembleGroupMessage,
+	flagEnabled,
+	groupAttachmentsEnabled,
+	groupAvatarEnabled,
+	groupFileAttachmentsEnabled,
+	stallWatchdog,
+} from "@lifediary/core";
+import type { GroupMessageRow } from "./partner-types.ts";
 // 建群校验与落库的唯一实现在 group-manage（模型侧 group_manage 工具共用同一份）。
 // 开关也从那里 re-export：工具装配要按同一个开关决定注不注册，不能再各写一份。
 import {
@@ -74,6 +86,7 @@ export function mountGroups(app: Hono): void {
 		const body = (await c.req.json().catch(() => null)) as
 			| {
 					name?: string;
+					avatar?: unknown;
 					notice?: string;
 					responderKind?: string;
 					responderPartnerId?: string | null;
@@ -89,6 +102,32 @@ export function mountGroups(app: Hono): void {
 		}
 		if (body?.notice !== undefined && body.notice.length > 500) {
 			return c.json({ error: "bad_request", message: "公告不超过 500 字" }, 400);
+		}
+		// 群头像（2026-12-07）：省略 = 不改 / null = 清除 / 字符串 = 设置。
+		// 与执事头像同一套校验；任何一项非法都在写入之前 400（不落半个 PATCH）。
+		let avatar: string | null | undefined;
+		if (body?.avatar !== undefined) {
+			if (!groupAvatarEnabled()) {
+				return c.json(
+					{ error: "bad_request", message: "群头像未启用（GROUP_AVATAR_ENABLED=false）" },
+					400,
+				);
+			}
+			const parsed = PartnerAvatarPatchSchema.safeParse(body.avatar);
+			if (!parsed.success) {
+				return c.json(
+					{
+						error: "bad_request",
+						message: parsed.error.issues[0]?.message ?? "avatar 不合法",
+					},
+					400,
+				);
+			}
+			avatar = parsed.data;
+			if (avatar !== null) {
+				const problem = partnerAvatarProblem(avatar);
+				if (problem) return c.json({ error: "bad_request", message: problem }, 400);
+			}
 		}
 		// 成员数校验看改后的最终名单：先在内存里演算一遍，不过就不落库
 		const after = new Set(existing.members.map((m) => m.partnerId));
@@ -133,6 +172,7 @@ export function mountGroups(app: Hono): void {
 		}
 		const updated = store().updateGroup(id, {
 			...(body?.name !== undefined ? { name: body.name } : {}),
+			...(avatar !== undefined ? { avatar } : {}),
 			...(body?.notice !== undefined ? { notice: body.notice } : {}),
 			...(body?.responderKind !== undefined ? { responderKind: kind } : {}),
 			...(duty !== undefined ? { responderPartnerId: duty } : {}),
@@ -156,10 +196,12 @@ export function mountGroups(app: Hono): void {
 		if (!group) return c.json({ ok: false, error: "not_found" }, 404);
 		const beforeSeq = numberQuery(c.req.query("beforeSeq"));
 		const limit = numberQuery(c.req.query("limit")) ?? 100;
-		const messages = store().listGroupMessages(group.id, {
-			...(beforeSeq !== undefined ? { beforeSeq } : {}),
-			limit,
-		});
+		const messages = store()
+			.listGroupMessages(group.id, {
+				...(beforeSeq !== undefined ? { beforeSeq } : {}),
+				limit,
+			})
+			.map(projectGroupMessage);
 		return c.json({ ok: true, messages, lastSeq: store().lastGroupSeq(group.id) });
 	});
 
@@ -167,11 +209,53 @@ export function mountGroups(app: Hono): void {
 	app.post("/api/v1/groups/:id/chat", async (c) => {
 		const group = store().getGroup(c.req.param("id"));
 		if (!group) return c.json({ ok: false, error: "not_found" }, 404);
-		const body = (await c.req.json().catch(() => null)) as { text?: string } | null;
-		const text = body?.text?.trim() ?? "";
-		if (!text) return c.json({ error: "bad_request", message: "需要 text" }, 400);
+		const body = (await c.req.json().catch(() => null)) as
+			| { text?: unknown; attachments?: unknown }
+			| null;
+		const rawText = typeof body?.text === "string" ? body.text : "";
+		let text = rawText.trim();
+		// 群附件（2026-12-07）：形状复用 shared 的 GroupAttachmentSchema，限制复用 core 的
+		// assembleGroupMessage（4 图 / 8 文件 / 8MB / 绝对路径 / stat）；不把整个端点改成
+		// GroupChatRequestSchema.safeParse（方案 §0.2③，后续另立小批收口）。
+		let attachments: GroupAttachment[] | undefined;
+		if (body?.attachments !== undefined) {
+			// 空数组 = 没附件：不触发开关，也不改变老 `{text}` 行为
+			if (!Array.isArray(body.attachments) || body.attachments.length > 0) {
+				if (!groupAttachmentsEnabled()) {
+					return c.json(
+						{
+							error: "bad_request",
+							message: flagEnabled("AGENT_ATTACHMENTS")
+								? "群附件未启用（GROUP_ATTACHMENTS_ENABLED=false）"
+								: "群附件未启用（AGENT_ATTACHMENTS=false）",
+						},
+						400,
+					);
+				}
+				const parsed = parseGroupAttachments(body.attachments);
+				if (!parsed.ok) return c.json({ error: "bad_request", message: parsed.message }, 400);
+				attachments = parsed.value;
+				if (attachments.some((item) => item.type === "file") && !groupFileAttachmentsEnabled()) {
+					return c.json(
+						{ error: "bad_request", message: "文件附件未启用（AGENT_FILE_ATTACHMENTS=false）" },
+						400,
+					);
+				}
+			}
+		}
+		if (!text && !attachments?.length) {
+			return c.json({ error: "bad_request", message: "需要 text 或附件" }, 400);
+		}
 		if (text.length > GROUP_MESSAGE_LIMIT) {
 			return c.json({ error: "bad_request", message: `消息不超过 ${GROUP_MESSAGE_LIMIT} 字` }, 400);
+		}
+		if (attachments?.length) {
+			const assembled = assembleGroupMessage(text, attachments);
+			if (!assembled.ok) {
+				return c.json({ error: "bad_request", message: assembled.message }, 400);
+			}
+			text = assembled.value.text;
+			attachments = assembled.value.attachments;
 		}
 		// @ 歧义在发消息时就 400 拒绝（不猜）；这里先解一次，回合内部还会解一次（幂等）
 		try {
@@ -205,7 +289,7 @@ export function mountGroups(app: Hono): void {
 			return c.json({ ok: false, reason: "llm_not_configured" }, 503);
 		}
 
-		const { roundId, channel } = startGroupRound(group, text);
+		const { roundId, channel } = startGroupRound(group, { text, attachments });
 		return streamSSE(c, async (stream) => {
 			// 看门狗（2026-11-12 扩面，watchdog.ts 头注释有清点口径）：成员轮走同一
 			// chatStream，回合卡住 = 这条 SSE 无帧。键用群 uuid（同群并发已被 409 闸住）。
@@ -242,6 +326,34 @@ function numberQuery(raw: string | undefined): number | undefined {
 	return Number.isFinite(value) && value >= 0 ? Math.floor(value) : undefined;
 }
 
+/** 群附件形状校验：逐项复用 shared 的 GroupAttachmentSchema；上限先按 4 图 + 8 文件口径拒。 */
+function parseGroupAttachments(
+	raw: unknown,
+): { ok: true; value: GroupAttachment[] } | { ok: false; message: string } {
+	if (!Array.isArray(raw) || raw.length === 0) {
+		return { ok: false, message: "attachments 必须是非空数组" };
+	}
+	if (raw.length > 12) {
+		return { ok: false, message: "一条消息最多 4 张图片 + 8 个文件" };
+	}
+	const attachments: GroupAttachment[] = [];
+	for (const item of raw) {
+		const parsed = GroupAttachmentSchema.safeParse(item);
+		if (!parsed.success) {
+			return { ok: false, message: parsed.error.issues[0]?.message ?? "attachments 不合法" };
+		}
+		attachments.push(parsed.data);
+	}
+	return { ok: true, value: attachments };
+}
+
+/** 附件开关关时回读不投影 attachments（历史值仍留在库里，重开即恢复）。 */
+function projectGroupMessage(message: GroupMessageRow): GroupMessageRow {
+	if (groupAttachmentsEnabled()) return message;
+	const { attachments: _attachments, ...rest } = message;
+	return rest;
+}
+
 /** 回合事件 → 共享契约的 ChatEvent（接口文档 §2.14：纯增量帧） */
 function toChatEvent(event: GroupStreamEvent, roundId: string): ChatEvent {
 	switch (event.type) {
@@ -276,6 +388,8 @@ function groupProjection(group: GroupRow) {
 	return {
 		id: group.id,
 		name: group.name,
+		// 群头像（2026-12-07，纯增量）：开关关时整个字段不输出（回到改动前投影）。
+		...(groupAvatarEnabled() ? { avatar: group.avatar ?? null } : {}),
 		notice: group.notice,
 		responderKind: group.responderKind,
 		responderPartnerId: group.responderPartnerId,

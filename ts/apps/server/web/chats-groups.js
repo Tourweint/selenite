@@ -125,10 +125,12 @@ function taskRow(task) {
 	const row = document.createElement("button");
 	row.type = "button";
 	row.className = "side-item task-row";
-	const tone = TASK_STATUS[task.status]?.[1] ?? "idle";
+	const [statusLabel, tone] = TASK_STATUS[task.status] ?? [task.status || "未知", "idle"];
 	const lamp = document.createElement("i");
 	lamp.className = "task-lamp";
-	lamp.dataset.lamp = tone === "done" ? "run" : tone;
+	lamp.dataset.lamp = tone;
+	lamp.title = statusLabel;
+	lamp.setAttribute("aria-label", statusLabel);
 	const name = document.createElement("span");
 	name.className = "side-item-label";
 	name.textContent = task.title || "（没有说明）";
@@ -138,9 +140,7 @@ function taskRow(task) {
 	// 派给谁（2026-11-30）：任务行不加深第二行（一行标签+灯+时间就是既有口径），
 	// 目标写进悬停提示；服务端没下发 worker 的老数据就只显示标题。
 	const workerText = String(task.worker?.text || "").trim();
-	row.title = workerText
-		? `${task.title || "（没有说明）"} · 派给 ${workerText}`
-		: String(task.title || "（没有说明）");
+	row.title = `${task.title || "（没有说明）"} · ${statusLabel}${workerText ? ` · 派给 ${workerText}` : ""}`;
 	row.append(lamp, name, time);
 	row.addEventListener("click", () => void openConversation(task.conversationId));
 	return row;
@@ -163,16 +163,26 @@ export function renderGroupedChats(rows) {
 	// 宿主 → 仍归总管（契约 dispatchedBy 不变，细分只在前端做）：
 	// chief 宿主清单取自 state.chats（近 50 条活跃会话）；更早 / 已归档的总管会话宿主
 	// 认不出来，会误归「其他」——已知边界，不在前端猜更多。
-	const chiefHostIds = new Set(
-		state.chats
+	// 2026-12-08：定时任务 / 自主轮派单的宿主是总管的后台 canonical 会话（对外 id 固定
+	// `partner-chief`，不在 state.chats 的普通会话清单里），视为总管宿主；
+	// 其他执事的 partner-<id> 不在此列，仍按 dispatchedBy 归各自执事。
+	const CHIEF_CANONICAL_HOST_IDS = ["partner-chief"];
+	const chiefHostIds = new Set([
+		...CHIEF_CANONICAL_HOST_IDS,
+		...state.chats
 			.filter((chat) => !String(chat.conversationId || "").startsWith("partner-"))
 			.filter((chat) => (chat.chatKind || "chief") === "chief")
 			.map((chat) => chat.conversationId),
-	);
+	]);
 	const tasks = Array.isArray(state.taskChats) ? state.taskChats : [];
 	const chiefTasks = [];
 	const ownTasks = [];
 	for (const task of tasks) {
+		// 直派单（2026-12-08）：用户自己从侧栏建的，归「其他」，不冒充总管也不建执事目录。
+		if (task.dispatchedBy === "direct") {
+			ownTasks.push(task);
+			continue;
+		}
 		if (task.dispatchedBy && task.dispatchedBy !== "chief") continue;
 		const host = task.hostConversationId;
 		if (host && !chiefHostIds.has(host)) ownTasks.push(task);
@@ -180,7 +190,7 @@ export function renderGroupedChats(rows) {
 	}
 	const byPartner = new Map();
 	for (const task of tasks) {
-		if (task.dispatchedBy === "chief" || !task.dispatchedBy) continue;
+		if (task.dispatchedBy === "chief" || task.dispatchedBy === "direct" || !task.dispatchedBy) continue;
 		if (!byPartner.has(task.dispatchedBy)) byPartner.set(task.dispatchedBy, []);
 		byPartner.get(task.dispatchedBy).push(task);
 	}

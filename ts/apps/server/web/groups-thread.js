@@ -7,6 +7,7 @@
  * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
  */
 
+import { mountMessageAttachments } from "./attachment-cards.js";
 import { paintAvatar } from "./avatar.js";
 import { el } from "./dom.js";
 import { groupMemberAvatar, groups } from "./groups-base.js";
@@ -21,9 +22,15 @@ import { toast } from "./ui-atoms.js";
  * 5 分钟内同作者合并（名字行只画一次）+ 跨天分割线。 */
 
 const GROUP_MERGE_MS = 5 * 60 * 1000;
+/** 「没接话」只隐藏展示（2026-12-07）：服务端仍落 system 行，回读/搜索保留事实。 */
+const GROUP_NO_REPLY_RE = /^「.+」没接话$/;
+
+function isGroupNoReplyLine(text) {
+  return GROUP_NO_REPLY_RE.test(String(text ?? ""));
+}
 /** 成员数上下限：与 shared 的 GROUP_MEMBER_MIN/MAX 同值（web 端无构建，不 import 包） */
 const GROUP_MEMBER_MIN = 2;
-const GROUP_MEMBER_MAX = 6;
+const GROUP_MEMBER_MAX = 20;
 
 
 function renderGroupTimeline() {
@@ -81,6 +88,15 @@ function groupMetaOf(message) {
   };
 }
 
+/** 群消息 attachments（ImagePart | FilePart）→ 共用附件卡需要的两份清单 */
+function groupAttachmentParts(attachments) {
+  const list = Array.isArray(attachments) ? attachments.filter(Boolean) : [];
+  return {
+    images: list.filter((item) => item.type === "image" && item.data),
+    files: list.filter((item) => item.type === "file" && item.name && item.path),
+  };
+}
+
 function appendGroupDayDivider(day) {
   const divider = document.createElement("div");
   divider.className = "group-day";
@@ -127,11 +143,13 @@ function appendGroupMessageToThread(message) {
     meta.at - (lastRendered.at || 0) < GROUP_MERGE_MS;
 
   if (message.kind === "system") {
+    // 游标先落：隐藏行也要保持合并 / 日界判断与回读游标一致。
+    groups.lastMeta = meta;
+    if (isGroupNoReplyLine(message.content)) return;
     const line = document.createElement("div");
     line.className = "group-sys";
     line.textContent = message.content;
     el.groupThread.append(line);
-    groups.lastMeta = meta;
     return;
   }
 
@@ -161,15 +179,20 @@ function appendGroupMessageToThread(message) {
     head.append(who, when);
     stack.append(head);
   }
-  const body = document.createElement("div");
-  body.className = "gmsg-body";
-  paintMentionText(body, message.content);
+  // 附件卡在正文上方（2026-12-07）：图片缩略图 + 文件卡；纯附件消息不画空正文。
+  const { images, files } = groupAttachmentParts(message.attachments);
+  if (images.length || files.length) mountMessageAttachments(stack, images, files);
   // 工具步数只在本次页面生命周期内回放：流式时记进 workLog，回读后从这里补上
   if (!mine && message.roundId) {
     const work = groups.workLog.get(`${message.roundId}:${message.authorId}`);
     if (work?.length) appendGroupWorkRow(stack, work);
   }
-  stack.append(body);
+  if (String(message.content ?? "").trim() !== "") {
+    const body = document.createElement("div");
+    body.className = "gmsg-body";
+    paintMentionText(body, message.content);
+    stack.append(body);
+  }
   bubble.append(stack);
   el.groupThread.append(bubble);
   groups.lastMeta = meta;
@@ -231,55 +254,6 @@ function paintMentionText(host, text) {
   }
   if (cursor < source.length) fragment.append(document.createTextNode(source.slice(cursor)));
   host.replaceChildren(fragment);
-}
-
-/**
- * 群成员条（2026-11-07）：头像 + 名字 + 值日标记。
- * 点 = 把 @名字 插进输入框（补全 @ 的发现性）；右键 = 同一个操作菜单（@他 / 复制名字）。
- */
-function renderGroupMembersBar() {
-  if (!el.groupMembers) return;
-  el.groupMembers.replaceChildren();
-  const group = groups.current;
-  if (!group) {
-    el.groupMembers.hidden = true;
-    return;
-  }
-  el.groupMembers.hidden = false;
-  for (const member of group.members) {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "group-member";
-    chip.dataset.memberId = member.partnerId;
-    const isDuty = member.partnerId === group.responderPartnerId && group.responderKind === "member";
-    chip.title = isDuty ? `${member.name} · 值日执事（不 @ 时他回）` : `${member.name} · 点一下 @ 他`;
-    chip.setAttribute("aria-label", chip.title);
-
-    const avatar = document.createElement("span");
-    avatar.className = "pt-avatar group-member-avatar";
-    paintAvatar(avatar, groupMemberAvatar(member), member.name);
-    const name = document.createElement("span");
-    name.className = "group-member-name";
-    name.textContent = member.name;
-    chip.append(avatar, name);
-    if (isDuty) {
-      const duty = document.createElement("span");
-      duty.className = "group-member-duty";
-      duty.textContent = "值日";
-      chip.append(duty);
-    }
-    if (member.status && member.status !== "active") {
-      chip.classList.add("is-off");
-      chip.title = `${member.name} · 当前不在服务（发言会被跳过）`;
-    }
-
-    chip.addEventListener("click", () => insertGroupMention(member));
-    chip.addEventListener("contextmenu", (event) => {
-      event.preventDefault();
-      openGroupMemberMenu(event, member, isDuty);
-    });
-    el.groupMembers.append(chip);
-  }
 }
 
 /**
@@ -448,4 +422,4 @@ function formatGroupTime(at) {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-export { GROUP_MEMBER_MAX, GROUP_MEMBER_MIN, GROUP_MERGE_MS, appendGroupDayDivider, appendGroupMessageToThread, closeGroupMemberMenu, dayKeyOfAt, dayLabelOf, formatGroupTime, groupAuthorKey, groupDayLabel, groupDayOf, groupMemberAvatarOf, groupMemberMenu, groupMetaOf, insertGroupBroadcastMention, insertGroupMention, openGroupMemberMenu, paintMentionText, renderGroupMembersBar, renderGroupTimeline };
+export { GROUP_MEMBER_MAX, GROUP_MEMBER_MIN, GROUP_MERGE_MS, appendGroupDayDivider, appendGroupMessageToThread, closeGroupMemberMenu, dayKeyOfAt, dayLabelOf, formatGroupTime, groupAuthorKey, groupDayLabel, groupDayOf, groupMemberAvatarOf, groupMemberMenu, groupMetaOf, insertGroupBroadcastMention, insertGroupMention, isGroupNoReplyLine, openGroupMemberMenu, paintMentionText, renderGroupTimeline };

@@ -10,15 +10,16 @@
 import { parseGroupMemberConversation } from "./approval-card.js";
 import { paintAvatar } from "./avatar.js";
 import { el } from "./dom.js";
+import { confirmDeleteGroup } from "./groups-settings-panels.js";
 import { groupMemberAvatarOf } from "./groups-thread.js";
 import { request } from "./net.js";
-import { currentRoute, go, groupRouteId } from "./route.js";
+import { currentRoute, groupRouteId } from "./route.js";
 import { openMenuAt } from "./sec-menu.js";
 import { inShell } from "./ui-atoms.js";
 
 
 /* ── 群组（2026-11-06 群组方案批二）────────────────────────
- * #/groups 列表 + #/group/:id 会话视图；时间线四形态 + @picker + 建群/群设置。
+ * #/group/:id 会话视图（#/groups 列表页 2026-12-07 已删）；时间线四形态 + @picker + 建群/群设置。
  * 数据面：GET /groups、GET /groups/:id/messages、POST /groups/:id/chat（SSE）、
  * POST /groups/:id/stop。发言顺序服务端定（@点名 > @所有人 > 值日），前端只渲染。
  * 端点未启用（404）= 按钮回占位态，一切入口保持禁用。 */
@@ -66,8 +67,8 @@ function applyGroupsAvailability() {
   const on = groups.available === true;
   // 侧栏「群组」分区（2026-11-07 统一批）：折叠头 + 行尾 ⋯（2026-11-14 由 ＋ 改）是两个独立按钮，
   // 旧的一体式 #side-group 已从 HTML 移除（折叠箭头随四改一并退役）。
-  // 入口一起跟可用性走：轨道圆钮（悬停/点开悬停卡，2026-11-13）/ 分区名（进群组页）/
-  // 行尾 ⋯（菜单里建群、进所有群聊，2026-11-23 由底部链接行收进来）。
+  // 入口一起跟可用性走：轨道圆钮（悬停卡列出群行，2026-11-13）/ 分区名（折叠）/
+  // 行尾 ⋯（菜单里建群；列表页 2026-12-07 已删）。
   // 2026-11-14 用户口径：分区头、⋯ 不再挂浮签——文字已经自解释。
   for (const button of [el.secGroupsToggle, el.secGroupsMore]) {
     if (!button) continue;
@@ -75,7 +76,6 @@ function applyGroupsAvailability() {
   }
   if (el.railGroups) el.railGroups.disabled = !on;
   if (el.groupList) el.groupList.hidden = !on;
-  if (el.groupCreate) el.groupCreate.hidden = !on;
 }
 
 /** 群成员头像：成员投影自带 avatar 就用它（2026-11-08 批三），老服务端回落到花名册缓存 */
@@ -85,15 +85,20 @@ function groupMemberAvatar(member) {
 }
 
 /**
- * 复合头像（2026-11-08 批三）：群不是一个人，头像就用成员头像拼。
+ * 群头像（2026-12-07 群头像批）：有自定义图就直接画，否则成员头像拼合。
  * 1 人直出（直接用其头像/首字）；2–4 人 2×2；>4 人取前 3 + 右下角 +N。
  * host 保留 .pt-avatar（圆形容器），.gavatar 只覆盖内部布局；不复用首字逻辑。
  */
-function paintGroupAvatar(host, members) {
+function paintGroupAvatar(host, group) {
   if (!host) return;
-  const all = (Array.isArray(members) ? members : []).filter(Boolean);
-  host.replaceChildren();
+  const all = (Array.isArray(group?.members) ? group.members : []).filter(Boolean);
+  const custom = group?.avatar || "";
   host.classList.remove("gavatar", "gavatar-n2", "gavatar-n3", "gavatar-n4");
+  if (custom) {
+    paintAvatar(host, custom, group.name);
+    return;
+  }
+  host.replaceChildren();
   if (!all.length) {
     host.textContent = "群";
     return;
@@ -150,17 +155,32 @@ function renderGroupRows(box, emptyText) {
     const avatar = document.createElement("span");
     avatar.className = "pt-avatar";
     avatar.setAttribute("aria-hidden", "true");
-    paintGroupAvatar(avatar, group.members);
+    paintGroupAvatar(avatar, group);
 
     const label = document.createElement("span");
     label.className = "roster-name";
     label.textContent = group.name;
 
-    const count = document.createElement("span");
-    count.className = "roster-idle";
-    count.textContent = `${group.members.length}人`;
+    // 删除（2026-12-07）：行尾垃圾桶，hover / focus 才出现；复用抽屉的确认与硬删。
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "group-del";
+    del.setAttribute("aria-label", `删除群「${group.name}」`);
+    del.innerHTML =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/>' +
+      '<path d="M8 6V4h8v2"/><path d="m19 6-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>';
+    del.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      void confirmDeleteGroup(group);
+    });
+    del.addEventListener("keydown", (event) => {
+      // 行本身也监听 Enter/Space：别让「按 Enter 删」同时把群打开。
+      event.stopPropagation();
+    });
 
-    row.append(avatar, label, count);
+    row.append(avatar, label, del);
     const open = () => {
       location.hash = `#/group/${group.id}`;
     };
@@ -171,17 +191,14 @@ function renderGroupRows(box, emptyText) {
         open();
       }
     });
-    // 右键（2026-11-16）：开这个群 / 去群列表。群设置仍在群会话顶栏的齿轮里。
+    // 右键（2026-11-16）：打开这个群。群设置仍在群会话顶栏的齿轮里。
     row.addEventListener("contextmenu", (event) => {
       if (!inShell()) return;
       event.preventDefault();
       openMenuAt(
         event.clientX,
         event.clientY,
-        [
-          { label: "打开群聊", run: open },
-          { label: "所有群聊", run: () => go("groups") },
-        ],
+        [{ label: "打开群聊", run: open }],
         group.name,
       );
     });

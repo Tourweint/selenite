@@ -7,6 +7,7 @@ import { createTools } from "./tools.ts";
 import { CHIEF_PARTNER_ID } from "@lifediary/agent/partner-contract.ts";
 import { PartnersStore } from "@lifediary/agent/partner-store.ts";
 import { createGroupChecked, resolvePartnersByName } from "@lifediary/agent/group-manage.ts";
+import { GROUP_MEMBER_MAX, GROUP_MEMBER_MIN } from "@lifediary/shared";
 
 /**
  * 群组管理 group_manage 工具单测（2026-11-07 群组入口统一）。
@@ -179,22 +180,39 @@ test("create：重名成员被拒（@ 会分不清人）", async () => {
 	}
 });
 
-test("create：少于 2 人 / 多于 6 人被拒（人数口径来自 shared）", async () => {
+test(`create：成员数边界 ${GROUP_MEMBER_MIN}–${GROUP_MEMBER_MAX}（人数口径来自 shared）`, async () => {
 	const env = tempRoot();
-	for (const name of ["甲", "乙", "丙", "丁", "戊", "己", "庚"]) env.store.create(name);
+	const names = Array.from({ length: GROUP_MEMBER_MAX + 1 }, (_, index) => `执事${index + 1}`);
+	for (const name of names) env.store.create(name);
+	const expectedRange = `${GROUP_MEMBER_MIN}–${GROUP_MEMBER_MAX}`;
 	try {
 		const tool = groupTool(env.store);
 		assert.ok(tool);
-		assert.match(await run(tool, { action: "create", name: "人不够", members: ["甲"] }), /2–6/);
+
+		// 下界前一位、上界内两个采样点、上界后一位都用同一条模板串文案校验。
+		assert.match(
+			await run(tool, { action: "create", name: "人不够", members: names.slice(0, GROUP_MEMBER_MIN - 1) }),
+			new RegExp(expectedRange),
+		);
+		for (const count of [GROUP_MEMBER_MIN, 6, GROUP_MEMBER_MAX]) {
+			const picked = names.slice(0, count);
+			const out = await runRaw(tool, {
+				action: "create",
+				name: `群${count}`,
+				members: picked,
+			});
+			assert.equal(out.ok, true, `${count} 人应建群成功：${JSON.stringify(out)}`);
+		}
 		assert.match(
 			await run(tool, {
 				action: "create",
 				name: "人太多",
-				members: ["甲", "乙", "丙", "丁", "戊", "己", "庚"],
+				members: names.slice(0, GROUP_MEMBER_MAX + 1),
 			}),
-			/2–6/,
+			new RegExp(expectedRange),
 		);
-		assert.equal(env.store.listGroups().length, 0);
+		// 成功建了 3 个群，越界的两次都没落库
+		assert.equal(env.store.listGroups().length, 3);
 	} finally {
 		env.cleanup();
 	}
@@ -362,6 +380,24 @@ test("resolvePartnersByName：去重、拒绝未知与重名", () => {
 		const ambiguous = resolvePartnersByName(["阅读助手", "记账助手"], env.store);
 		assert.equal(ambiguous.ok, false);
 		assert.match(ambiguous.ok === false ? ambiguous.error : "", /不止一位/);
+	} finally {
+		env.cleanup();
+	}
+});
+
+test(`resolvePartnersByName：成员数边界 ${GROUP_MEMBER_MIN}–${GROUP_MEMBER_MAX}（与建群同口径）`, () => {
+	const env = tempRoot();
+	const names = Array.from({ length: GROUP_MEMBER_MAX + 1 }, (_, index) => `执事${index + 1}`);
+	for (const name of names) env.store.create(name);
+	const expectedRange = `${GROUP_MEMBER_MIN}–${GROUP_MEMBER_MAX}`;
+	try {
+		const atMax = resolvePartnersByName(names.slice(0, GROUP_MEMBER_MAX), env.store);
+		assert.equal(atMax.ok, true);
+		assert.equal(atMax.ok && atMax.value.length, GROUP_MEMBER_MAX);
+
+		const overMax = resolvePartnersByName(names.slice(0, GROUP_MEMBER_MAX + 1), env.store);
+		assert.equal(overMax.ok, false);
+		assert.match(overMax.ok === false ? overMax.error : "", new RegExp(expectedRange));
 	} finally {
 		env.cleanup();
 	}

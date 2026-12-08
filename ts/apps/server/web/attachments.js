@@ -7,7 +7,7 @@
  * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
  */
 
-import { ATT_FILE_ICON, formatBytes } from "./chat-thread.js";
+import { ATT_FILE_ICON, formatBytes } from "./attachment-cards.js";
 import { syncSendEnabled } from "./composer-send.js";
 import { el } from "./dom.js";
 import { request } from "./net.js";
@@ -26,13 +26,13 @@ const MAX_PENDING_FILES = 8;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 
-function renderPendingAttachments() {
-  const host = el.composerAttachments;
+function renderTray(tray) {
+  const host = tray.host;
   if (!host) return;
   host.replaceChildren();
-  host.hidden = state.pendingImages.length === 0 && state.pendingFiles.length === 0;
+  host.hidden = tray.images.length === 0 && tray.files.length === 0;
 
-  state.pendingImages.forEach((image, index) => {
+  tray.images.forEach((image, index) => {
     const item = document.createElement("div");
     item.className = "composer-att";
     const img = document.createElement("img");
@@ -43,15 +43,14 @@ function renderPendingAttachments() {
     remove.setAttribute("aria-label", "移除这张图片");
     remove.textContent = "×";
     remove.addEventListener("click", () => {
-      state.pendingImages.splice(index, 1);
-      renderPendingAttachments();
-      syncSendEnabled();
+      tray.images.splice(index, 1);
+      tray.render();
     });
     item.append(img, remove);
     host.append(item);
   });
 
-  state.pendingFiles.forEach((file, index) => {
+  tray.files.forEach((file, index) => {
     const item = document.createElement("div");
     item.className = "composer-att is-file";
     const icon = document.createElement("span");
@@ -71,37 +70,174 @@ function renderPendingAttachments() {
     remove.setAttribute("aria-label", "移除这个文件");
     remove.textContent = "×";
     remove.addEventListener("click", () => {
-      state.pendingFiles.splice(index, 1);
-      renderPendingAttachments();
-      syncSendEnabled();
+      tray.files.splice(index, 1);
+      tray.render();
     });
     item.append(icon, main, remove);
     host.append(item);
   });
 }
 
-function clearPendingAttachments() {
-  state.pendingImages = [];
-  state.pendingFiles = [];
-  renderPendingAttachments();
-  syncSendEnabled();
+/**
+ * 待发附件托盘（2026-12-07 从全局 state 抽成实例）：
+ * 主 composer 一个，群 composer 一个；数组由调用方持有，渲染/增删/上传行为一致。
+ * `render()` 会同时调用 onChange（主 composer = syncSendEnabled，群 = updateGroupSendState）。
+ */
+function createAttachmentTray({
+  host,
+  fileInput,
+  images = [],
+  files = [],
+  enabled = () => true,
+  fileEnabled = () => true,
+  disabledMessage = "附件已在服务端关闭",
+  onChange = () => {},
+}) {
+  const tray = {
+    host,
+    fileInput,
+    images,
+    files,
+    render() {
+      renderTray(tray);
+      onChange();
+    },
+    count() {
+      return images.length + files.length;
+    },
+    clear() {
+      images.length = 0;
+      files.length = 0;
+      tray.render();
+    },
+    take() {
+      const snapshot = { images: images.splice(0), files: files.splice(0) };
+      tray.render();
+      return snapshot;
+    },
+    restore(snapshot) {
+      if (!snapshot) return;
+      images.unshift(...(snapshot.images || []));
+      files.unshift(...(snapshot.files || []));
+      tray.render();
+    },
+    /** 绝对路径 → 待发文件（壳里原生选择器的产物；name 取 basename，体积由服务端 stat 补） */
+    addPendingPaths(paths) {
+      for (const raw of paths || []) {
+        if (typeof raw !== "string" || !raw.trim()) continue;
+        if (files.length >= MAX_PENDING_FILES) {
+          toast(`一条消息最多 ${MAX_PENDING_FILES} 个文件`);
+          break;
+        }
+        const path = raw.trim();
+        if (files.some((file) => file.path === path)) continue;
+        const name = path.split(/[\\/]/).pop() || path;
+        files.push({ path, name });
+      }
+      tray.render();
+    },
+    async addImageFiles(list) {
+      const pending = [...(list || [])];
+      if (!pending.length) return;
+      if (!enabled()) {
+        toast(disabledMessage);
+        return;
+      }
+      for (const file of pending) {
+        if (images.length >= MAX_PENDING_IMAGES) {
+          toast(`一条消息最多 ${MAX_PENDING_IMAGES} 张图片`);
+          break;
+        }
+        const image = await readImageFile(file);
+        if (!image) {
+          toast("只支持图片文件");
+          continue;
+        }
+        if (image.error) {
+          toast(image.error);
+          continue;
+        }
+        images.push(image);
+      }
+      tray.render();
+    },
+    async addBrowserFiles(list) {
+      const pending = [...(list || [])];
+      if (!pending.length) return;
+      if (!enabled()) {
+        toast(disabledMessage);
+        return;
+      }
+      if (!fileEnabled()) {
+        void tray.addImageFiles(pending);
+        return;
+      }
+      for (const file of pending) {
+        if (files.length >= MAX_PENDING_FILES) {
+          toast(`一条消息最多 ${MAX_PENDING_FILES} 个文件`);
+          break;
+        }
+        try {
+          const saved = await uploadAttachment(file);
+          if (!saved || typeof saved.path !== "string") continue;
+          if (files.some((item) => item.path === saved.path)) continue;
+          files.push({
+            path: saved.path,
+            name: saved.name || file.name,
+            ...(saved.mimeType ? { mimeType: saved.mimeType } : {}),
+            ...(typeof saved.bytes === "number" ? { bytes: saved.bytes } : {}),
+          });
+        } catch (error) {
+          toast(`没上传成：${error.message}`);
+        }
+      }
+      tray.render();
+    },
+    async pickFiles() {
+      if (!enabled()) {
+        toast(disabledMessage);
+        return;
+      }
+      if (window.mygo?.call && fileEnabled()) {
+        try {
+          const paths = await shellCall("SelectFiles");
+          if (Array.isArray(paths)) {
+            if (paths.length) tray.addPendingPaths(paths);
+            return; // 用户取消 = 空数组，停在这里，不再弹浏览器选择器
+          }
+        } catch {
+          // 旧壳没这个方法 / Shell 绑定被关：退回浏览器上传
+        }
+      }
+      tray.fileInput?.click();
+    },
+  };
+  return tray;
 }
 
-/** 绝对路径 → 待发文件（壳里原生选择器的产物；name 取 basename，体积由服务端 stat 补） */
+/* 主 composer 托盘：数组仍就是 state.pendingImages / state.pendingFiles，
+   composer-send.js 与 plus-menu.js 对这两个数组的直读不受影响。 */
+const mainTray = createAttachmentTray({
+  host: el.composerAttachments,
+  fileInput: el.composerFile,
+  images: state.pendingImages,
+  files: state.pendingFiles,
+  enabled: () => Boolean(state.capabilities.attachments),
+  fileEnabled: () => Boolean(state.capabilities.fileAttachments),
+  disabledMessage: "附件已在服务端关闭（AGENT_ATTACHMENTS=false）",
+  onChange: syncSendEnabled,
+});
+
+function renderPendingAttachments() {
+  mainTray.render();
+}
+
+function clearPendingAttachments() {
+  mainTray.clear();
+}
+
 function addPendingPaths(paths) {
-  for (const raw of paths || []) {
-    if (typeof raw !== "string" || !raw.trim()) continue;
-    if (state.pendingFiles.length >= MAX_PENDING_FILES) {
-      toast(`一条消息最多 ${MAX_PENDING_FILES} 个文件`);
-      break;
-    }
-    const path = raw.trim();
-    if (state.pendingFiles.some((file) => file.path === path)) continue;
-    const name = path.split(/[\\/]/).pop() || path;
-    state.pendingFiles.push({ path, name });
-  }
-  renderPendingAttachments();
-  syncSendEnabled();
+  mainTray.addPendingPaths(paths);
 }
 
 /** File → 裸 base64；读不出返回 null */
@@ -132,30 +268,7 @@ async function readImageFile(file) {
 
 /** 粘贴截图：内联进待发条（没有路径，模型直接看最快） */
 async function addImageFiles(files) {
-  const list = [...(files || [])];
-  if (!list.length) return;
-  if (!state.capabilities.attachments) {
-    toast("附件已在服务端关闭（AGENT_ATTACHMENTS=false）");
-    return;
-  }
-  for (const file of list) {
-    if (state.pendingImages.length >= MAX_PENDING_IMAGES) {
-      toast(`一条消息最多 ${MAX_PENDING_IMAGES} 张图片`);
-      break;
-    }
-    const image = await readImageFile(file);
-    if (!image) {
-      toast("只支持图片文件");
-      continue;
-    }
-    if (image.error) {
-      toast(image.error);
-      continue;
-    }
-    state.pendingImages.push(image);
-  }
-  renderPendingAttachments();
-  syncSendEnabled();
+  return mainTray.addImageFiles(files);
 }
 
 /** 浏览器上传：把字节交给服务端落盘，拿回服务端绝对路径 */
@@ -182,57 +295,12 @@ async function uploadAttachment(file) {
 
 /** 选择器 / 拖入：文件附件开着就上传拿路径，关着退回老的内联图片 */
 async function addBrowserFiles(files) {
-  const list = [...(files || [])];
-  if (!list.length) return;
-  if (!state.capabilities.attachments) {
-    toast("附件已在服务端关闭（AGENT_ATTACHMENTS=false）");
-    return;
-  }
-  if (!state.capabilities.fileAttachments) {
-    void addImageFiles(list);
-    return;
-  }
-  for (const file of list) {
-    if (state.pendingFiles.length >= MAX_PENDING_FILES) {
-      toast(`一条消息最多 ${MAX_PENDING_FILES} 个文件`);
-      break;
-    }
-    try {
-      const saved = await uploadAttachment(file);
-      if (!saved || typeof saved.path !== "string") continue;
-      if (state.pendingFiles.some((item) => item.path === saved.path)) continue;
-      state.pendingFiles.push({
-        path: saved.path,
-        name: saved.name || file.name,
-        ...(saved.mimeType ? { mimeType: saved.mimeType } : {}),
-        ...(typeof saved.bytes === "number" ? { bytes: saved.bytes } : {}),
-      });
-    } catch (error) {
-      toast(`没上传成：${error.message}`);
-    }
-  }
-  renderPendingAttachments();
-  syncSendEnabled();
+  return mainTray.addBrowserFiles(files);
 }
 
 /** 加号 →「添加图片或文件」：壳里给路径，浏览器上传 */
-async function pickFiles() {
-  if (!state.capabilities.attachments) {
-    toast("附件已在服务端关闭（AGENT_ATTACHMENTS=false）");
-    return;
-  }
-  if (window.mygo?.call && state.capabilities.fileAttachments) {
-    try {
-      const paths = await shellCall("SelectFiles");
-      if (Array.isArray(paths)) {
-        if (paths.length) addPendingPaths(paths);
-        return; // 用户取消 = 空数组，停在这里，不再弹浏览器选择器
-      }
-    } catch {
-      // 旧壳没这个方法 / Shell 绑定被关：退回浏览器上传
-    }
-  }
-  el.composerFile?.click();
+async function pickFiles(tray = mainTray) {
+  return tray.pickFiles();
 }
 
 /** 加号 →「截图」（2026-11-25 起先试壳的原生截图工具）
@@ -321,4 +389,4 @@ function closeLightbox() {
 
 el.lightbox?.addEventListener("click", closeLightbox);
 
-export { MAX_IMAGE_BYTES, MAX_PENDING_FILES, MAX_PENDING_IMAGES, MAX_UPLOAD_BYTES, addBrowserFiles, addImageFiles, addPendingPaths, captureScreenshot, clearPendingAttachments, closeLightbox, openLightbox, pickFiles, readFileBase64, readImageFile, renderPendingAttachments, uploadAttachment };
+export { MAX_IMAGE_BYTES, MAX_PENDING_FILES, MAX_PENDING_IMAGES, MAX_UPLOAD_BYTES, addBrowserFiles, addImageFiles, addPendingPaths, captureScreenshot, clearPendingAttachments, closeLightbox, createAttachmentTray, openLightbox, pickFiles, readFileBase64, readImageFile, renderPendingAttachments, uploadAttachment };

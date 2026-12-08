@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { FinishReason, GroupSender, TurnPhase } from "@lifediary/shared";
+import { renderFileManifest, type FinishReason, type GroupAttachment, type GroupSender, type TurnPhase } from "@lifediary/shared";
+import type { OutgoingPart } from "@lifediary/core";
 import type { ResolvedChat } from "./agent/shared.ts";
 import { getPartnerAgentPort } from "./partner-agent-port.ts";
 import {
@@ -150,7 +151,7 @@ export async function stopGroupRound(groupId: string): Promise<void> {
  */
 export function startGroupRound(
 	group: GroupRow,
-	text: string,
+	message: { text: string; attachments?: GroupAttachment[] },
 ): { roundId: string; channel: RoundChannel } {
 	if (running.has(group.id)) {
 		throw new GroupRouteError("这个群上一轮还在跑，等它说完再发（或点停止）");
@@ -159,7 +160,7 @@ export function startGroupRound(
 	const channel = new RoundChannel();
 	running.add(group.id);
 	// 后台跑：不 await——端点拿 channel 订阅去推 SSE
-	void runRound(group, text, roundId, channel).finally(() => {
+	void runRound(group, message, roundId, channel).finally(() => {
 		running.delete(group.id);
 		abortedRounds.delete(group.id);
 		liveTurns.delete(group.id);
@@ -170,27 +171,28 @@ export function startGroupRound(
 
 async function runRound(
 	group: GroupRow,
-	text: string,
+	message: { text: string; attachments?: GroupAttachment[] },
 	roundId: string,
 	channel: RoundChannel,
 ): Promise<void> {
 	const store = partnersStore();
 	let finishReason: FinishReason = "stop";
 	try {
-		// 1. 用户消息先落时间线（作者快照 user）
-		store.appendGroupMessage({
+		// 1. 用户消息先落时间线（作者快照 user）；纯附件消息 content 为空串
+		const userMessage = store.appendGroupMessage({
 			groupId: group.id,
 			kind: "message",
 			authorKind: "user",
 			authorId: null,
 			authorName: "主人",
-			content: text,
+			content: message.text,
+			...(message.attachments?.length ? { attachments: message.attachments } : {}),
 			roundId,
 		});
 
-		// 2. 确定性路由：@点名 > @所有人 > 值日
+		// 2. 确定性路由：@点名 > @所有人 > 值日（只看 text；附件不参与路由）
 		const speakers = resolveGroupSpeakers(
-			text,
+			message.text,
 			{ responderKind: group.responderKind, responderPartnerId: group.responderPartnerId },
 			group.members,
 		);
@@ -242,7 +244,7 @@ async function runRound(
 				channel.push({ type: "notice", text: line });
 				continue;
 			}
-			const turn = await runMemberTurn(group, partner, roundId, channel, relayOn, spokenCounts);
+			const turn = await runMemberTurn(group, partner, roundId, channel, relayOn, spokenCounts, userMessage);
 			spokenCounts.set(partnerId, (spokenCounts.get(partnerId) ?? 0) + 1);
 			finishReason = turn.finishReason;
 			if (turn.finishReason === "aborted") break;
@@ -283,6 +285,7 @@ async function runMemberTurn(
 	channel: RoundChannel,
 	relayOn: boolean,
 	spokenCounts: ReadonlyMap<string, number>,
+	currentMessage: GroupMessageRow,
 ): Promise<{ finishReason: FinishReason; relayIds: string[] }> {
 	const store = partnersStore();
 	const chat = await ensureGroupMemberSession(partner.id, group.id);
@@ -302,7 +305,15 @@ async function runMemberTurn(
 	}
 	liveTurns.set(group.id, chat);
 
-	const body = buildMemberInput(group, partner, roundId, relayOn);
+	const input = buildMemberInput(
+		group,
+		partner,
+		roundId,
+		relayOn,
+		currentMessage,
+		// 本轮同一成员只带一次图片：接力第二次不重复发图（避免同一张图一轮重复计费）
+		(spokenCounts.get(partner.id) ?? 0) === 0,
+	);
 	activeSpeakers.set(group.id, { partnerId: partner.id, name: partner.name });
 	channel.push({
 		type: "start",
@@ -316,7 +327,8 @@ async function runMemberTurn(
 	try {
 		for await (const event of getPartnerAgentPort().chatStream({
 			conversation: chat.conversation,
-			text: body,
+			text: input.text,
+			...(input.parts ? { parts: input.parts } : {}),
 			requestId: randomUUID(),
 			onSettled: (record) => {
 				// 群会话不进记忆引擎（方案 §2.2）：这里刻意不做 ingestTurn，
@@ -449,7 +461,9 @@ function buildMemberInput(
 	partner: { id: string; name: string },
 	roundId: string,
 	relayOn: boolean,
-): string {
+	currentMessage: GroupMessageRow,
+	includeRoundImages: boolean,
+): { text: string; parts?: OutgoingPart[] } {
 	const store = partnersStore();
 	const lastSeq = store.lastSpokenSeq(group.id, partner.id);
 	const isNewSession = lastSeq === 0;
@@ -461,14 +475,32 @@ function buildMemberInput(
 
 	const lines = messages.map((message) => renderTimelineLine(message));
 	const roster = group.members.map((m) => `- ${m.name}${m.partnerId === group.responderPartnerId ? "（值日）" : ""}`).join("\n");
+	// 本轮用户消息：文件在每一轮成员输入里都给路径（不在增量窗口里也能拿到）；
+	// 图片只给本轮第一次发言的成员（接力第二次不重复发图，省 token / 费用）。
+	const currentFiles = (currentMessage.attachments ?? []).filter(
+		(attachment): attachment is Extract<GroupAttachment, { type: "file" }> =>
+			attachment.type === "file",
+	);
+	const currentImages: OutgoingPart[] = (includeRoundImages ? currentMessage.attachments ?? [] : [])
+		.filter(
+			(attachment): attachment is Extract<GroupAttachment, { type: "image" }> =>
+				attachment.type === "image",
+		)
+		.map((attachment) => ({
+			type: "image",
+			mimeType: attachment.mimeType,
+			data: attachment.data,
+		}));
 	const sections = [
 		`# 群「${group.name}」成员\n${roster}`,
 		...(group.notice.trim() ? [`# 群公告\n${group.notice.trim()}`] : []),
 		...(lines.length ? [`# 群里的新消息\n${lines.join("\n")}`] : []),
+		...(currentFiles.length ? [`# 本条附件\n${renderFileManifest(currentFiles)}`] : []),
 		[
 			"# 指令",
 			`你是「${partner.name}」。上面是群「${group.name}」里的消息，直接以「${partner.name}」的身份回话，`,
 			"像群聊那样说话：短、口语、就事论事，不重复别人的话，不复述这段指令。",
+			...(currentImages.length ? ["随本条输入附带的图片来自主人刚发的这条消息。"] : []),
 			...(relayOn
 				? [
 						"群里的其他成员能看到你说的话；确实需要谁接着做就直接 @他，不需要就正常收尾，不要客套来回。",
@@ -479,13 +511,27 @@ function buildMemberInput(
 	];
 	// roundId 目前只落时间线用；输入里带一下方便日志对轮次（不进模型语义）
 	void roundId;
-	return sections.join("\n\n");
+	const text = sections.join("\n\n");
+	return {
+		text,
+		...(currentImages.length ? { parts: [{ type: "text" as const, text }, ...currentImages] } : {}),
+	};
 }
 
 function renderTimelineLine(message: GroupMessageRow): string {
 	if (message.kind === "system") return `[群] ${message.content}`;
 	const name = message.authorKind === "user" ? "主人" : message.authorName;
-	return `${name}: ${message.content}`;
+	const attachments = message.attachments ?? [];
+	if (!attachments.length) return `${name}: ${message.content}`;
+	const imageCount = attachments.filter((attachment) => attachment.type === "image").length;
+	const fileNames = attachments
+		.filter((attachment): attachment is Extract<GroupAttachment, { type: "file" }> => attachment.type === "file")
+		.map((attachment) => attachment.name);
+	const summary = [
+		...(imageCount ? [`[图片 ${imageCount} 张]`] : []),
+		...(fileNames.length ? [`[附件：${fileNames.join("、")}]`] : []),
+	].join(" ");
+	return `${name}: ${message.content || "（无文字）"}${summary ? ` ${summary}` : ""}`;
 }
 
 /**

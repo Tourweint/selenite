@@ -4,43 +4,43 @@
  * 2026-11-13 从 web/style.css（7,373 行单文件）按分区切出；正文是原文搬运，未改一条规则。
  * 原区间 L5577–L5986。@import 顺序即层叠顺序，改样式只改对应分部。
  */
-/* ── 群组（2026-11-06 群组方案批二）────────────────────────
- * 列表态卡片 + 会话态时间线四形态 + @picker。只吃主题 token，四套色板自动适配。
- * 时间线形态：主人右对齐 / 成员左对齐（头像 28px + 名字行 + 时间）/ 系统行居中发丝线 /
+/* ── 群组（2026-11-06 群组方案批二；2026-12-07 02 版收敛）──────────────
+ * 会话态时间线四形态 + @picker（列表页已删）。只吃主题 token，四套色板自动适配。
+ * 时间线形态：主人右对齐 / 成员左对齐（头像 24px + 名字行 + 时间）/ 系统行居中 /
  * 5 分钟同作者合并（.gmsg-head 不画）+ 跨天 .group-day 分割。 */
 
-/* 侧栏「群组」节与列表（2026-11-07 统一：卡片网格 → 一行一群）
- * 原实现是 minmax(240px,1fr) 的自适应网格：只有 1–2 个群时卡片被撑到 300px+，
- * 右侧留一大片空白，像一张被拉宽的孤卡；而有 6 个群时又要横向扫格子。
- * 现在与项目列表 / 执事花名册同族：一行一群、行高固定、右侧只留人数，
- * 1 个群不空、N 个群向下长。 */
-.group-row { gap: 8px; }
-/* 整块一个描边容器（与设置页的列表卡、建群弹窗的 .gcf-list 同一形状）。
-   每行一个圆角卡片会让 1 个群时变成一张孤卡——那正是改版前的问题，只是换了个方向。 */
-.group-list {
-  display: flex; flex-direction: column;
-  max-width: 640px;
-  border: 1px solid var(--outline);
-  border-radius: var(--r-md);
-  background: var(--surface);
-  overflow: hidden;
+/* 侧栏「群组」节（2026-12-07 02 版）：一行一群，去掉人数与副行；
+ * 删除按钮只在 hover / focus 时浮现，避免每行挂一颗常驻危险动作。 */
+.group-row { gap: 8px; height: 36px; }
+.group-row .roster-name {
+  flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.group-item {
-  display: flex; align-items: center; gap: 10px;
-  width: 100%; padding: 11px 14px;
-  border: 0; border-bottom: 1px solid var(--divider);
-  border-radius: 0;
-  background: transparent; color: var(--text);
-  text-align: left;
-  transition: background-color .15s ease;
+.group-del {
+  flex: none; width: 26px; height: 26px;
+  display: grid; place-content: center;
+  padding: 0; border: 0; border-radius: var(--r-full);
+  background: transparent; color: var(--text-3);
+  opacity: 0; pointer-events: none;
+  transition: opacity .15s ease, color .15s ease, background-color .15s ease;
 }
-.group-list > .group-item:last-child { border-bottom: 0; }
-.group-item:hover { background: var(--card); }
-.group-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-/* 首字圆钮：用 accent-soft 而不是实心 accent——列表里实心色块会比群名先入眼 */
-.group-item-avatar { width: 30px; height: 30px; font-size: 13px; }
-/* 会话头复合头像（2026-11-08 批三）：与列表行同尺寸，排在标题左侧 */
+.group-row:hover .group-del,
+.group-row:focus-within .group-del { opacity: 1; pointer-events: auto; }
+.group-del:hover,
+.group-del:focus-visible { color: var(--c-error); background: color-mix(in srgb, var(--c-error) 9%, transparent); }
+.group-del svg { width: 15px; height: 15px; margin: 0; }
+/* 会话头群头像（2026-12-07）：自定义图优先，否则成员拼合；排在标题左侧 */
 .group-head-avatar { width: 30px; height: 30px; font-size: 12px; margin-right: 2px; }
+/* 会话头（02 版 → 2026-12-08 对齐私聊）：只为群头像与群名留位；
+   高度 / 内边距 / 分隔线回落到与私聊 .top 一致，右上角只留群设置齿轮。 */
+#view-groups .tasks-top {
+  height: 48px; padding: 0 22px;
+  border-bottom: 1px solid var(--divider);
+}
+#view-groups .tasks-title { gap: 8px; }
+#view-groups .tasks-title h1 {
+  font-size: 13px; font-weight: var(--fw-medium); color: var(--text-2);
+}
 
 /* 复合头像（2026-11-08 批三）：成员头像 2×2 拼图
  * 1 人直出（JS 走 paintAvatar）；2 人一行两格；3 人第三格横跨整行；4 人/多人 2×2，
@@ -62,33 +62,15 @@
   overflow: hidden;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 9px; font-weight: 600; line-height: 1;
+  font-size: 9px; font-weight: var(--fw-emphasis-sm); line-height: 1;
 }
 .gavatar-cell img { width: 100%; height: 100%; display: block; object-fit: cover; }
 .gavatar-more { background: var(--card-high); color: var(--text-2); font-size: 8.5px; }
-/* 名字与副行必须各占一行：两者都是 span，父级不显式 flex 就会并排成
-   「书房小事 阅读助手、记账助手 · 不 @ 阅读助手 回」一整行（实测就这样）。 */
-.group-item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.group-item-name {
-  font-size: 13.5px; font-weight: 500;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.group-item-sub {
-  margin-top: 1px;
-  font-size: 12px; color: var(--text-3);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.group-item-count { flex: none; font-size: 12px; color: var(--text-3); }
-.group-item-chevron { flex: none; display: inline-flex; color: var(--text-3); opacity: .55; }
-.group-item-chevron svg { width: 15px; height: 15px; }
-.group-item:hover .group-item-chevron { opacity: 1; color: var(--text-2); }
-
 /* 会话态
  * 2026-11-07 修：`.tasks-scroll` 是 `overflow:auto` 的块，`height:100%` 在里面没有
  * 可解析的基准，群会话实际是按内容高度铺开——结果整页跟着内容一起滚，
  * 时间线自己不滚、composer 也不吸底。这里把滚动容器改成「撑满 + 只让时间线滚」。 */
 #view-groups .tasks-scroll { display: flex; flex-direction: column; overflow: hidden; }
-#view-groups .tasks-body { flex: 1; min-height: 0; overflow-y: auto; }
 #view-groups .group-chat {
   flex: 1;
   display: flex; flex-direction: column;
@@ -96,72 +78,30 @@
   width: 100%;
   min-height: 0;
   height: auto;
-  padding: 0 24px 16px;
+  /* 与私聊 .thread 同款让位：底部 = 输入卡实测高 + 卡底距 14 + 尾缝 44，
+     输入卡绝对定位浮在上面，状态胶囊 / 候选条 / 最后一条消息都不被压住。 */
+  padding: 0 22px calc(var(--composer-h, 82px) + 14px + 44px);
 }
 
-/* 成员条（2026-11-07）：谁在群里、谁是值日，一眼看见；点一下 = @ 他。
-   没这条时「@」是纯文本技巧，用户只能靠记忆拼名字。 */
-.group-members {
-  flex: none;
-  display: flex; align-items: center; gap: 6px;
-  flex-wrap: wrap;
-  padding: 10px 0 8px;
-}
-.group-member {
-  display: inline-flex; align-items: center; gap: 6px;
-  height: 28px; padding: 0 10px 0 3px;
-  border: 1px solid var(--composer-border);
-  border-radius: var(--r-full);
-  background: var(--surface);
-  color: var(--text-2);
-  font-size: 12.5px;
-  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
-}
-.group-member:hover { background: var(--card); border-color: var(--outline); color: var(--text); }
-.group-member:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.group-member-avatar { width: 22px; height: 22px; font-size: 11px; }
-.group-member-name { max-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.group-member-duty {
-  padding: 0 5px;
-  border-radius: var(--r-full);
-  background: var(--accent-soft); color: var(--accent);
-  font-size: 10.5px; font-weight: 600; line-height: 1.6;
-}
-.group-member.is-off { opacity: .5; }
-
-.group-notice {
-  flex: none;
-  margin: 0 0 8px;
-  padding: 7px 12px;
-  border-radius: 10px;
-  background: var(--surface-low);
-  color: var(--text-2);
-  font-size: 12.5px;
-  line-height: 1.55;
-  border: 1px solid var(--divider);
-  border-left: 2px solid var(--accent-line);
-}
 .group-thread {
   flex: 1; min-height: 0;
-  overflow-y: auto; padding: 8px 2px 4px;
-  display: flex; flex-direction: column;
+  overflow-y: auto;
+  /* 上留白 / 横向内边距 / 消息间距对齐私聊 .thread；
+     底部让位由外层 .group-chat 统一承担（胶囊与候选条也在同一块让位区内）。 */
+  padding: 26px 0 0;
+  display: flex; flex-direction: column; gap: 18px;
 }
-/* 跨天分隔（2026-11-17 晚间与私聊 .msg-day 同步）：两截短线渐隐，日期缩小放宽字距，
-   靠留白分天，不拉一条贯通的横线。 */
+/* 跨天分隔（02 版）：不画直线，只留日期与上下留白。 */
 .group-day {
   display: flex; align-items: center; justify-content: center; gap: 10px;
-  margin: 20px 0 10px;
-  font-size: 11px; letter-spacing: .12em;
+  margin: 4px 0;
+  font-size: 10.5px; letter-spacing: .14em;
   color: var(--text-3);
 }
-.group-day::before, .group-day::after {
-  content: ""; flex: 0 0 56px; height: 1px;
-}
-.group-day::before { background: linear-gradient(90deg, transparent, var(--divider)); }
-.group-day::after { background: linear-gradient(90deg, var(--divider), transparent); }
+.group-day::before, .group-day::after { display: none; }
 .group-sys {
   text-align: center; font-size: 12.5px; color: var(--text-3);
-  margin: 6px 0;
+  margin: 0;
   display: flex; align-items: center; gap: 12px;
 }
 .group-sys::before, .group-sys::after {
@@ -170,34 +110,43 @@
 /* 发出后等首帧：一行占位，start/notice/done 都收掉，别留空泡 */
 .group-wait {
   text-align: center; font-size: 12.5px; color: var(--text-3);
-  margin: 6px 0;
+  margin: 0;
 }
 
-/* 气泡两形态：头像与名字行顶端对齐（旧版 margin-top:20px 是硬凑，长名字会错位） */
-.gmsg { display: flex; gap: 8px; margin: 6px 0; max-width: 78%; }
-.gmsg + .gmsg { margin-top: 3px; }
+/* 气泡两形态（2026-12-08 恢复气泡）：成员侧与主人侧都有底 + 描边，
+   口径与私聊 .msg.user .body / 助手侧一致；头像/名字/时间尺寸也对齐私聊。 */
+.gmsg { display: flex; gap: 8px; margin: 0; max-width: 84%; }
 .gmsg.me { margin-left: auto; flex-direction: row-reverse; }
-.gmsg-avatar { width: 28px; height: 28px; font-size: 13px; flex: none; }
+.gmsg.merged { margin-top: -8px; }
+.gmsg-avatar { width: 26px; height: 26px; font-size: 12px; flex: none; }
 .gmsg.merged .gmsg-avatar { visibility: hidden; }
-.gmsg-stack { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.gmsg-stack { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .gmsg.me .gmsg-stack { align-items: flex-end; }
-.gmsg-head { display: flex; align-items: baseline; gap: 8px; padding: 0 4px; min-height: 18px; }
-.gmsg-who { font-size: 12.5px; font-weight: 600; color: var(--text-2); }
-.gmsg-at { font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.gmsg-head { display: flex; align-items: baseline; gap: 8px; padding: 0 2px; min-height: 16px; }
+.gmsg-who { font-size: 12px; font-weight: var(--fw-medium); color: var(--text-2); }
+.gmsg-at { font-size: 10.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .gmsg-live { color: var(--accent); }
 .gmsg-body {
   padding: 10px 14px;
+  border: 1px solid var(--chat-hairline);
+  /* 成员侧（左对齐）圆角：左下收窄，和私聊 .msg.user .body 的右下收窄镜像 */
   border-radius: var(--r-lg) var(--r-lg) var(--r-lg) var(--r-sm);
   background: var(--chat-bubble);
   color: var(--text);
   white-space: pre-wrap; word-break: break-word;
-  font-size: 14.5px; line-height: 1.6;
-  border: 1px solid var(--chat-hairline);
+  font-size: 14.5px; line-height: 1.65;
 }
-.gmsg.me .gmsg-body { border-radius: var(--r-lg) var(--r-lg) var(--r-sm) var(--r-lg); }
+.gmsg.me .gmsg-body {
+  /* 主人侧圆角：右下收窄（对齐私聊 .msg.user .body） */
+  border-radius: var(--r-lg) var(--r-lg) var(--r-sm) var(--r-lg);
+}
 .gmsg.streaming .gmsg-body { opacity: .85; }
+/* 群里的附件卡（2026-12-07）：默认左对齐；自己的消息右对齐，与主会话同族。 */
+.gmsg .msg-images, .gmsg .msg-files { justify-content: flex-start; max-width: 100%; }
+.gmsg.me .msg-images, .gmsg.me .msg-files { justify-content: flex-end; }
+.gmsg .msg-images img { width: 132px; height: 132px; }
 /* 正文里的 @点名：只上色，不加底（cindy 口径：它不是链接，只是点名词） */
-.gmsg-mention { color: var(--accent); font-weight: 600; }
+.gmsg-mention { color: var(--accent); font-weight: var(--fw-emphasis); }
 /* 首帧前的占位字 */
 .gmsg-typing { color: var(--text-3); }
 /* 工具进度：可点的计数小条，展开看每一步 */
@@ -266,12 +215,17 @@
 .group-at-hint-chip:hover { border-color: var(--accent); color: var(--accent); }
 .group-at-hint-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-/* composer（独立一份 DOM，样式骨架与主对话同拍） */
+/* composer（2026-12-08 完全对齐私聊 .composer）：绝对定位贴主区底，
+   宽度 / 圆角 / 内边距 / 边框 / 发送钮配色都与私聊同款；DOM 独立一份，不引入模型 pill 等。 */
 .group-composer {
-  position: relative;
-  flex: none;
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 14px;
+  z-index: 2;
+  /* 与私聊 .thread 同宽，左右各留 16px */
+  width: min(920px, calc(100% - 32px));
   display: flex; flex-direction: column; gap: 5px;
-  margin-top: 8px;
   min-height: 82px; max-height: 300px;
   padding: 10px 11px 5px;
   background: var(--card);
@@ -284,9 +238,9 @@
 @supports (corner-shape: squircle) {
   .group-composer { corner-shape: squircle; border-radius: 32px; }
 }
-/* @ 入口（2026-11-07）：左侧图标按钮，点了直接把「@」打进输入框并弹候选。
+/* 加号入口（2026-12-08 @ 收进加号后只剩它）：与发送钮分列左右两组。
    光靠 placeholder 提示不够——用户不会先打一个 @ 才发现有补全。 */
-.group-at-btn {
+.group-add {
   flex: none;
   width: 26px; height: 26px;
   margin-left: -2px;
@@ -297,8 +251,10 @@
   color: color-mix(in srgb, var(--text-3) 82%, transparent);
   transition: background-color .15s ease, color .15s ease;
 }
-.group-at-btn:hover { background: var(--composer-pill-bg); color: var(--text); }
-.group-at-btn svg { width: 12.5px; height: 12.5px; }
+.group-add:hover { background: var(--composer-pill-bg); color: var(--text); }
+.group-add svg { width: 14px; height: 14px; }
+/* 群附件托盘（2026-12-07）：与主 composer 同一张卡，放在输入框上方。 */
+.group-attachments { padding: 0 8px 6px; }
 /* 不再被 flex 拉满：盒子只包住自己那行，长高由 JS 写 height（30–200）。 */
 .group-input {
   flex: 0 0 auto; resize: none;
@@ -311,42 +267,87 @@
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   min-height: 30px;
 }
-.group-composer-meta { display: flex; align-items: center; gap: 8px; }
+/* 左组（2026-12-08）：[+] [@] 与私聊 .composer-tools 同款，无 i 图标、无分隔线；
+   右组只留发送钮，仍在右下。 */
+.group-composer-meta { display: flex; align-items: center; }
+.group-composer .composer-tools { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
 .group-send {
   flex: none;
   width: 26px; height: 26px;
   margin-right: -2px;
   display: grid; place-content: center;
   border: 0; border-radius: var(--r-full);
+  /* 与私聊 .send 同款：accent-container 淡底 + on-accent-container 字 */
   background: var(--accent-container); color: var(--on-accent-container);
   transition: filter .15s ease, opacity .15s ease;
 }
 .group-send svg { width: 13px; height: 13px; }
+/* 发/停同槽：空闲上箭头，流式换方块（同一个按钮，不再有独立的停止钮）。 */
+.group-send .ico-stop { display: none; width: 15px; height: 15px; }
+.group-send.streaming .ico-send { display: none; }
+.group-send.streaming .ico-stop { display: block; }
 .group-send:not(:disabled):hover { filter: brightness(0.96); }
 .group-send:disabled { opacity: .4; cursor: default; }
-/* .group-send 的 display 会盖掉 UA 的 [hidden]，停止钮必须显式藏 */
-.group-send[hidden] { display: none; }
-.group-send.group-stop { background: var(--card-high); color: var(--text); }
-.group-send.group-stop svg { width: 15px; height: 15px; }
 
-/* @picker 浮层 */
+/* @picker 浮层（2026-12-08 A 版紧凑列表）：所有人首行 + 分隔线，
+   6 行封顶内部滚动，底部 12px 渐隐示意还有；滚动条全站隐藏（style-11）。 */
 .group-atpop {
   position: absolute;
   bottom: calc(100% + 6px); left: 8px;
-  min-width: 180px;
-  padding: 4px;
-  border-radius: 12px;
+  width: 352px;
+  max-width: calc(100vw - 48px);
+  padding: 5px;
+  border-radius: var(--r-md);
   border: 1px solid var(--composer-border);
   background: var(--surface);
   box-shadow: var(--shadow-menu);
+  overflow: hidden;
   z-index: 30;
 }
-.group-atitem {
-  padding: 6px 10px; border-radius: 8px;
-  font-size: 13px; cursor: pointer;
+.group-at-scroll {
+  max-height: 261px; /* 分隔线 9 + 6 × 42 */
+  overflow-y: auto;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 12px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 12px), transparent);
 }
-.group-atitem.current { background: var(--composer-pill-bg); }
-.group-atitem:hover { background: var(--composer-pill-bg); }
+.group-at-item {
+  display: flex; align-items: center; gap: 10px;
+  height: 42px; padding: 0 10px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.group-at-item:hover { background: var(--composer-pill-bg); }
+.group-at-item.current {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.group-at-avatar { flex: none; width: 24px; height: 24px; font-size: 11px; }
+.group-at-all-ico {
+  flex: none;
+  display: grid; place-content: center;
+  width: 24px; height: 24px;
+  border-radius: var(--r-full);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.group-at-all-ico svg { width: 13px; height: 13px; }
+.group-at-name {
+  flex: 1; min-width: 0;
+  font-size: 13px; line-height: 1.3;
+  color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.group-at-tag {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--divider);
+  border-radius: var(--r-full);
+  font-size: 10.5px; line-height: 1.5;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.group-at-divider { height: 1px; margin: 4px 6px; background: var(--divider); }
+.group-at-empty { padding: 10px; font-size: 13px; color: var(--text-3); }
 
 /* 成员右键菜单（2026-11-07）：贴光标、越界翻转，几何同 .proj-pop */
 .gmenu {
@@ -367,7 +368,7 @@
 .gmenu-avatar { width: 26px; height: 26px; font-size: 12px; }
 .gmenu-head-main { min-width: 0; }
 .gmenu-head-name {
-  font-size: 13px; font-weight: 600; color: var(--text);
+  font-size: 13px; font-weight: var(--fw-emphasis-sm); color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .gmenu-head-sub { font-size: 11.5px; color: var(--text-3); margin-top: 1px; }
@@ -449,7 +450,7 @@
   height: 26px; padding: 0 9px;
   border-radius: var(--r-full);
   background: var(--accent-soft); color: var(--accent);
-  font-size: 12px; font-weight: 600; white-space: nowrap;
+  font-size: 12px; font-weight: var(--fw-emphasis-sm); white-space: nowrap;
 }
 /* 「设为值日」在非当前值日的人身上：描边按钮。它不再是 aria-pressed 开关
    （值日只指向、不取消，当前值日那一行走 .gcf-duty 标记），所以按类名给形状。 */

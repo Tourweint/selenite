@@ -13,10 +13,13 @@ import {
 import {
 	MAX_IMAGE_BYTES,
 	MAX_IMAGES_PER_MESSAGE,
+	assembleGroupMessage,
 	assembleUserContent,
 	attachmentsEnabled,
 	base64Bytes,
 	editResendEnabled,
+	groupAttachmentsEnabled,
+	groupFileAttachmentsEnabled,
 } from "@lifediary/core";
 import { saveUploadedAttachment } from "@lifediary/core";
 import { conversationSeedOf, parseOpenAiMessages } from "./openai-compat-content.ts";
@@ -231,6 +234,89 @@ test("清单回读：往返一致；用户手打前缀解析失败就原样当�
 	// 用户手打同款前缀但后面不是 JSON：不猜，原样返回
 	const spoof = `${FILE_MANIFEST_PREFIX}${FILE_MANIFEST_HINT}不是 JSON`;
 	assert.deepEqual(parseFileManifest(spoof), { files: [], text: spoof });
+});
+
+/* ── 群附件（2026-12-07 群聊头像与附件）──────────────────── */
+
+test("群附件开关：默认开；群总闸 / 普通附件 / 文件附件任一关都算关", () => {
+	assert.equal(groupAttachmentsEnabled({}), true);
+	assert.equal(groupAttachmentsEnabled({ GROUP_ATTACHMENTS_ENABLED: "false" }), false);
+	assert.equal(groupAttachmentsEnabled({ AGENT_ATTACHMENTS: "false" }), false);
+	assert.equal(groupFileAttachmentsEnabled({}), true);
+	assert.equal(groupFileAttachmentsEnabled({ AGENT_FILE_ATTACHMENTS: "false" }), false);
+	assert.equal(groupFileAttachmentsEnabled({ GROUP_ATTACHMENTS_ENABLED: "off" }), false);
+});
+
+test("群附件校验：正文保持原话、文件清单不折进正文", () => {
+	const result = assembleGroupMessage(
+		"看看这两个",
+		[
+			{ type: "image", mimeType: "image/png", data: PNG_1X1 },
+			FILE_A,
+		],
+		{ statFile: fakeStat({ "D:\\docs\\报告.pdf": 1234 }) },
+	);
+	assert.equal(result.ok, true);
+	if (!result.ok) return;
+	assert.equal(result.value.text, "看看这两个");
+	assert.deepEqual(result.value.attachments, [
+		{ type: "image", mimeType: "image/png", data: PNG_1X1 },
+		{ type: "file", path: FILE_A.path, name: FILE_A.name, mimeType: FILE_A.mimeType, bytes: 1234 },
+	]);
+});
+
+test("群附件校验：纯图片允许，text 为空串", () => {
+	const result = assembleGroupMessage("", [{ type: "image", mimeType: "image/png", data: PNG_1X1 }]);
+	assert.equal(result.ok, true);
+	if (!result.ok) return;
+	assert.equal(result.value.text, "");
+	assert.equal(result.value.attachments.length, 1);
+	assert.equal(result.value.attachments[0]?.type, "image");
+});
+
+test("群附件校验：5 图 / 9 文件 / 单图超 8MB → 失败", () => {
+	const images = Array.from({ length: MAX_IMAGES_PER_MESSAGE + 1 }, () => ({
+		type: "image" as const,
+		mimeType: "image/png",
+		data: PNG_1X1,
+	}));
+	const fiveImages = assembleGroupMessage("", images);
+	assert.equal(fiveImages.ok, false);
+	assert.match(fiveImages.ok === false ? fiveImages.message : "", /最多 4 张/);
+
+	const files = Array.from({ length: MAX_FILES_PER_MESSAGE + 1 }, (_, index) => ({
+		type: "file" as const,
+		path: `D:\\docs\\${index}.txt`,
+		name: `${index}.txt`,
+	}));
+	const nineFiles = assembleGroupMessage("", files, { statFile: () => ({ ok: true, bytes: 1 }) });
+	assert.equal(nineFiles.ok, false);
+	assert.match(nineFiles.ok === false ? nineFiles.message : "", /最多 8 个文件/);
+
+	const chars = Math.ceil((MAX_IMAGE_BYTES + 1) / 3) * 4;
+	const huge = assembleGroupMessage("", [
+		{ type: "image", mimeType: "image/png", data: "A".repeat(chars) },
+	]);
+	assert.equal(huge.ok, false);
+	assert.match(huge.ok === false ? huge.message : "", /8MB/);
+});
+
+test("群附件校验：坏路径 / 目录 / 空 text + 空附件 → 失败", () => {
+	const relative = assembleGroupMessage("", [{ ...FILE_A, path: "docs/a.pdf" }], {
+		statFile: fakeStat({}),
+	});
+	assert.equal(relative.ok, false);
+	assert.match(relative.ok === false ? relative.message : "", /绝对路径/);
+
+	const dir = assembleGroupMessage("", [FILE_A], {
+		statFile: () => ({ ok: false, message: "不是普通文件" }),
+	});
+	assert.equal(dir.ok, false);
+	assert.match(dir.ok === false ? dir.message : "", /不是普通文件/);
+
+	const empty = assembleGroupMessage("", undefined);
+	assert.equal(empty.ok, false);
+	assert.equal(empty.ok === false && empty.message, "消息内容为空");
 });
 
 test("上传落盘：内容 hash 命名、同内容复用、开关关闭 404", () => {

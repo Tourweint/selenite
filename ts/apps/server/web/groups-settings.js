@@ -7,9 +7,9 @@
  * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
  */
 
-import { paintAvatar } from "./avatar.js";
+import { avatarDataProblem, fileToAvatarPng, paintAvatar } from "./avatar.js";
 import { el } from "./dom.js";
-import { groupMemberAvatar, groups, initGroups } from "./groups-base.js";
+import { groupMemberAvatar, groups, initGroups, paintGroupAvatar } from "./groups-base.js";
 import { confirmDeleteGroup, renderGroupSettingsMembers, renderGroupSettingsReply } from "./groups-settings-panels.js";
 import { openGroupChat } from "./groups-list.js";
 import { CS_ICONS } from "./icons.js";
@@ -38,6 +38,10 @@ const gs = {
   group: null, // 打开时的群快照（保存后由 openGroupChat 重拉覆盖）
   partners: [], // 可选执事（含已在群里的，成员页按 in/out 分组）
   draft: { name: "", notice: "" },
+  // 群头像草稿（2026-12-07）：打开抽屉 = groups.current.avatar；选图/恢复默认置 touched，
+  // 保存时只有 touched 才把 avatar 放进 PATCH（省略 = 不改）。
+  avatarDraft: null,
+  avatarTouched: false,
   timer: 0,
 };
 
@@ -55,6 +59,8 @@ function openGroupSettingsDrawer() {
   gs.group = groups.current;
   gs.page = "home";
   gs.draft = { name: gs.group.name, notice: gs.group.notice || "" };
+  gs.avatarDraft = gs.group.avatar || null;
+  gs.avatarTouched = false;
   // 执事清单：加成员要用；先吃花名册缓存，随后再拉一次全量（不拦抽屉）
   gs.partners = state.partners.filter((p) => p.status === "active");
   void loadGroupPartnerOptions();
@@ -194,20 +200,54 @@ function renderGroupSettingsHome(drawer) {
   identity.className = "gs-identity";
   const avatars = document.createElement("div");
   avatars.className = "gs-identity-avatars";
-  for (const member of group.members.slice(0, 5)) {
-    const avatar = document.createElement("span");
-    avatar.className = "pt-avatar";
-    paintAvatar(avatar, groupMemberAvatar(member), member.name);
-    avatar.title = member.name;
-    avatars.append(avatar);
+  if (state.capabilities.groupAvatar !== false) {
+    // 群头像可编辑（2026-12-07）：单张群头像，点它进群资料页换图。
+    const avatarButton = document.createElement("button");
+    avatarButton.type = "button";
+    avatarButton.className = "gs-identity-avatar";
+    avatarButton.setAttribute("aria-label", "更换群头像");
+    const preview = document.createElement("span");
+    preview.className = "pt-avatar";
+    paintGroupAvatar(preview, group);
+    avatarButton.append(preview);
+    avatarButton.addEventListener("click", () => {
+      gs.page = "basic";
+      renderGroupSettings();
+    });
+    avatars.append(avatarButton);
+  } else {
+    // 开关关着：保持原来的成员头像叠放，只是不可点。
+    for (const member of group.members.slice(0, 5)) {
+      const avatar = document.createElement("span");
+      avatar.className = "pt-avatar";
+      paintAvatar(avatar, groupMemberAvatar(member), member.name);
+      avatar.title = member.name;
+      avatars.append(avatar);
+    }
   }
+  const main = document.createElement("div");
+  main.className = "gs-identity-main";
   const name = document.createElement("div");
   name.className = "gs-identity-name";
   name.textContent = group.name;
   const meta = document.createElement("div");
   meta.className = "gs-identity-meta";
   meta.textContent = `${group.members.length} 名成员`;
-  identity.append(avatars, name, meta);
+  main.append(name, meta);
+  const noticeText = String(group.notice || "").trim();
+  if (noticeText) {
+    const notice = document.createElement("button");
+    notice.type = "button";
+    notice.className = "gs-identity-notice";
+    notice.title = noticeText;
+    notice.textContent = `公告：${noticeText}`;
+    notice.addEventListener("click", () => {
+      gs.page = "basic";
+      renderGroupSettings();
+    });
+    main.append(notice);
+  }
+  identity.append(avatars, main);
   body.append(identity);
 
   const row = (icon, title, sub, value, onClick) => {
@@ -294,6 +334,78 @@ function renderGroupSettingsBasic(drawer) {
   const form = document.createElement("div");
   form.className = "gs-form";
 
+  const hint = document.createElement("p");
+  hint.className = "set-hint";
+  let avatarField = null;
+
+  if (state.capabilities.groupAvatar !== false) {
+    // 群头像（2026-12-07）：预览 → 选图 → 恢复默认；保存走同一个 PATCH。
+    avatarField = document.createElement("div");
+    avatarField.className = "gs-field";
+    const avatarLabel = document.createElement("span");
+    avatarLabel.className = "gs-field-label";
+    avatarLabel.textContent = "群头像";
+    const row = document.createElement("div");
+    row.className = "gs-avatar-row";
+    const preview = document.createElement("span");
+    preview.className = "pt-avatar gs-avatar-preview";
+    const actions = document.createElement("div");
+    actions.className = "gs-avatar-actions";
+    const choose = document.createElement("button");
+    choose.type = "button";
+    choose.className = "gs-chip-btn";
+    choose.textContent = "选择图片";
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.className = "gs-chip-btn";
+    reset.textContent = "恢复默认";
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = "image/png,image/jpeg,image/webp";
+    fileInput.hidden = true;
+
+    const paintPreview = () => {
+      paintGroupAvatar(preview, {
+        members: gs.group?.members || [],
+        avatar: gs.avatarDraft,
+        name: gs.draft.name || gs.group?.name || "",
+      });
+      reset.disabled = !gs.avatarDraft;
+    };
+
+    choose.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", async () => {
+      const file = fileInput.files?.[0];
+      fileInput.value = "";
+      if (!file) return;
+      hint.textContent = "";
+      hint.classList.remove("is-error");
+      try {
+        const data = await fileToAvatarPng(file);
+        const problem = avatarDataProblem(data);
+        if (problem) throw new Error(problem);
+        gs.avatarDraft = data;
+        gs.avatarTouched = true;
+        paintPreview();
+      } catch (error) {
+        hint.textContent = error?.message || "这张图片不能用作头像";
+        hint.classList.add("is-error");
+      }
+    });
+    reset.addEventListener("click", () => {
+      gs.avatarDraft = null;
+      gs.avatarTouched = true;
+      paintPreview();
+      hint.textContent = "";
+      hint.classList.remove("is-error");
+    });
+
+    actions.append(choose, reset, fileInput);
+    row.append(preview, actions);
+    avatarField.append(avatarLabel, row);
+    paintPreview();
+  }
+
   const nameField = document.createElement("label");
   nameField.className = "gs-field";
   const nameLabel = document.createElement("span");
@@ -326,8 +438,6 @@ function renderGroupSettingsBasic(drawer) {
 
   const actions = document.createElement("div");
   actions.className = "gs-actions";
-  const hint = document.createElement("p");
-  hint.className = "set-hint";
   const save = document.createElement("button");
   save.type = "button";
   save.className = "btn-primary";
@@ -344,7 +454,11 @@ function renderGroupSettingsBasic(drawer) {
     hint.classList.remove("is-error");
     const response = await request(`/api/v1/groups/${encodeURIComponent(gs.group.id)}`, {
       method: "PATCH",
-      body: JSON.stringify({ name: nextName, notice: noticeInput.value }),
+      body: JSON.stringify({
+        name: nextName,
+        notice: noticeInput.value,
+        ...(gs.avatarTouched ? { avatar: gs.avatarDraft } : {}),
+      }),
     }).catch(() => null);
     const data = await response?.json().catch(() => ({}));
     save.disabled = false;
@@ -356,6 +470,8 @@ function renderGroupSettingsBasic(drawer) {
     gs.group = data.group ?? gs.group;
     groups.current = gs.group;
     gs.draft = { name: gs.group.name, notice: gs.group.notice || "" };
+    gs.avatarDraft = gs.group.avatar || null;
+    gs.avatarTouched = false;
     await initGroups();
     await openGroupChat(gs.group.id);
     gs.page = "home";
@@ -363,7 +479,7 @@ function renderGroupSettingsBasic(drawer) {
     toast("群资料已保存");
   });
   actions.append(hint, save);
-  form.append(nameField, noticeField, actions);
+  form.append(...(avatarField ? [avatarField] : []), nameField, noticeField, actions);
   body.append(form);
   drawer.append(body);
   nameInput.focus();

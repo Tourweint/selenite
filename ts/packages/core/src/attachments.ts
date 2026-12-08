@@ -3,6 +3,7 @@ import {
 	MAX_FILES_PER_MESSAGE,
 	renderFileManifest,
 	type ContentPart,
+	type GroupAttachment,
 	type TranscriptFile,
 } from "@lifediary/shared";
 import { flagEnabled } from "./flags.ts";
@@ -40,6 +41,16 @@ export function attachmentsEnabled(env: NodeJS.ProcessEnv = process.env): boolea
 /** `AGENT_FILE_ATTACHMENTS=false` → 上传端点 404、前端不渲染「任意文件」入口。 */
 export function fileAttachmentsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	return flagEnabled("AGENT_FILE_ATTACHMENTS", env);
+}
+
+/** 群附件可用 = `GROUP_ATTACHMENTS_ENABLED` ∧ `AGENT_ATTACHMENTS`（2026-12-07）。 */
+export function groupAttachmentsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return flagEnabled("GROUP_ATTACHMENTS_ENABLED", env) && attachmentsEnabled(env);
+}
+
+/** 群文件附件：在群附件总闸上再叠 `AGENT_FILE_ATTACHMENTS`（图片不受影响）。 */
+export function groupFileAttachmentsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return groupAttachmentsEnabled(env) && fileAttachmentsEnabled(env);
 }
 
 /** `AGENT_EDIT_RESEND=false` → 编辑重发端点 404、前端不渲染编辑入口。 */
@@ -204,6 +215,53 @@ export function assembleUserContent(
 			imageCount: images.length,
 			fileCount: files.length,
 			...(files.length ? { files } : {}),
+		},
+	};
+}
+
+export interface AssembledGroupMessage {
+	/** 用户原话（不含文件清单；纯附件消息为空串） */
+	text: string;
+	/** 归一化后的附件：图片 data 已 trim、文件名已清洗、文件 bytes 已按 stat 补齐 */
+	attachments: GroupAttachment[];
+}
+
+export type AssembleGroupResult =
+	| { ok: true; value: AssembledGroupMessage }
+	| { ok: false; message: string };
+
+/**
+ * 群消息附件校验与归一化（2026-12-07 群聊头像与附件方案 §2.2.1）。
+ *
+ * 复用 `assembleUserContent` 的 4 图 / 8 文件 / 单图 8MB / 绝对路径 / stat 校验，
+ * 但**不**把文件清单折进正文：群的清单由 group-runtime 单独放在「# 本条附件」段。
+ * 因此这里只取「文本 + 归一化附件」，正文保持用户原话。
+ */
+export function assembleGroupMessage(
+	text: string,
+	attachments: readonly GroupAttachment[] | undefined,
+	options: AssembleOptions = {},
+): AssembleGroupResult {
+	const content: ContentPart[] = [];
+	if (text.length > 0) content.push({ type: "text", text });
+	content.push(...(attachments ?? []));
+	const result = assembleUserContent(content, options);
+	if (!result.ok) return result;
+	const images: GroupAttachment[] = (result.value.parts ?? [])
+		.filter((part): part is Extract<OutgoingPart, { type: "image" }> => part.type === "image")
+		.map((part) => ({ type: "image", mimeType: part.mimeType, data: part.data }));
+	const files: GroupAttachment[] = (result.value.files ?? []).map((file) => ({
+		type: "file",
+		path: file.path,
+		name: file.name,
+		...(file.mimeType ? { mimeType: file.mimeType } : {}),
+		...(typeof file.bytes === "number" ? { bytes: file.bytes } : {}),
+	}));
+	return {
+		ok: true,
+		value: {
+			text: result.value.text,
+			attachments: [...images, ...files],
 		},
 	};
 }

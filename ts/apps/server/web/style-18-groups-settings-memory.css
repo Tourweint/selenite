@@ -5,27 +5,45 @@
  * 原区间 L5987–L6414。@import 顺序即层叠顺序，改样式只改对应分部。
  */
 /* ── 群设置抽屉（2026-11-07）───────────────────────────────
- * 首页：群身份（成员头像叠放 + 群名 + 人数/值日）+ 设置行 + 页尾删除。
+ * 首页：群身份（群头像 + 群名 + 人数 + 公告预览）+ 设置行 + 页尾删除。
  * 二级页复用 .cs-head / .cs-body 骨架，控件是设置页那套 set-input / segmented。
  * 行高 ≥52，行间 1px 分割 —— 与对话设置抽屉同一节奏。 */
 .gs-identity {
-  display: flex; flex-direction: column; align-items: center; gap: 9px;
-  padding: 22px 16px 18px;
+  display: flex; align-items: center; gap: 14px;
+  padding: 20px 16px 18px;
   border-bottom: 1px solid var(--divider);
 }
-.gs-identity-avatars { display: flex; align-items: center; }
+.gs-identity-avatars { display: flex; align-items: center; flex: none; }
 .gs-identity-avatars .pt-avatar {
   width: 34px; height: 34px; font-size: 13px;
   border: 2px solid var(--surface);
   margin-left: -10px;
 }
 .gs-identity-avatars .pt-avatar:first-child { margin-left: 0; }
+/* 群头像按钮（2026-12-07）：单张 48px；点它进群资料页换图。 */
+.gs-identity-avatar {
+  display: grid; place-content: center;
+  padding: 0; border: 0; border-radius: 50%;
+  background: transparent;
+}
+.gs-identity-avatar .pt-avatar { width: 48px; height: 48px; font-size: 18px; }
+.gs-identity-avatar:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gs-identity-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .gs-identity-name {
-  font-size: 16px; font-weight: 600; color: var(--text);
-  max-width: 100%; text-align: center;
+  font-size: 16px; font-weight: var(--fw-emphasis); color: var(--text);
+  max-width: 100%;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.gs-identity-meta { font-size: 12.5px; color: var(--text-3); text-align: center; }
+.gs-identity-meta { font-size: 12.5px; color: var(--text-3); }
+/* 公告预览：最多两行，点进群资料页编辑；空公告不占位（JS 不挂节点）。 */
+.gs-identity-notice {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  margin-top: 2px; padding: 0;
+  border: 0; background: transparent;
+  color: var(--text-3); font-size: 12px; line-height: 1.5; text-align: left;
+  overflow: hidden;
+}
+.gs-identity-notice:hover { color: var(--text-2); }
 
 .gs-row {
   display: flex; align-items: center; gap: 12px;
@@ -55,15 +73,62 @@
 .gs-row-chevron svg { width: 15px; height: 15px; }
 .gs-section-label {
   padding: 14px 16px 4px;
-  font-size: 12px; font-weight: 500; color: var(--text-3);
+  font-size: 12px; font-weight: var(--fw-medium); color: var(--text-3);
 }
 .gs-divider { height: 1px; margin: 0 16px; background: var(--divider); }
+/* 回应口径（2026-12-08 稿 A「弹簧分段」）：三档不再占三行，改成设置页同款三段胶囊。
+   结构/动画复用 .segmented.slide + settings-atoms 的 syncSegmented；这里只按抽屉放宽尺寸。 */
+.gs-reply-mode-block { padding: 14px 16px 0; }
+.gs-reply-mode-label {
+  margin: 0 0 8px 2px;
+  font-size: 12px; font-weight: var(--fw-medium); color: var(--text-2);
+}
+.segmented.gs-reply-mode {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+}
+.gs-reply-mode > button {
+  flex: 1;
+  height: 32px;
+  padding: 0 6px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+/* 未选中悬停只给一层很轻的墨，不与选中胶囊同色（设置页原版 hover = --card-high） */
+.segmented.gs-reply-mode > button:not([aria-checked="true"]):hover {
+  background: var(--composer-pill-bg);
+  color: var(--text);
+}
+.segmented.gs-reply-mode > button:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+}
+/* 值日名单：标题仍叫「值日执事」，右侧只留 16px 圆点 */
+.gs-reply-duty { margin-top: 14px; }
+.gs-reply-duty .gs-section-label { padding: 10px 16px 2px; }
+.gs-duty-dot {
+  flex: none;
+  box-sizing: border-box;
+  width: 16px; height: 16px;
+  border: 1px solid var(--outline);
+  border-radius: 50%;
+}
+.gs-reply-duty .gs-row[aria-pressed="true"] .gs-duty-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: inset 0 0 0 3px var(--surface);
+}
 .gs-footer { padding: 18px 16px 20px; display: flex; flex-direction: column; gap: 8px; }
 
 /* 二级页表单：字段 + 说明 + 底部动作条 */
 .gs-form { display: flex; flex-direction: column; gap: 14px; padding: 16px; }
 .gs-field { display: flex; flex-direction: column; gap: 6px; }
-.gs-field-label { font-size: 12px; font-weight: 500; color: var(--text-2); }
+.gs-field-label { font-size: 12px; font-weight: var(--fw-medium); color: var(--text-2); }
+/* 群头像字段（2026-12-07）：56px 预览 + 选图 / 恢复默认。 */
+.gs-avatar-row { display: flex; align-items: center; gap: 14px; }
+.gs-avatar-preview { width: 56px; height: 56px; font-size: 20px; flex: none; }
+.gs-avatar-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .gs-form .set-input,
 .gs-form textarea.set-input { width: 100%; box-sizing: border-box; }
 .gs-form textarea.set-input { min-height: 92px; resize: vertical; line-height: 1.55; }
@@ -119,11 +184,6 @@
 }
 .gs-danger:hover { background: color-mix(in srgb, var(--c-error) 10%, transparent); }
 
-/* 空状态（群组列表用；此前 tasks 段在用但一直没有样式，顺手补上） */
-.tasks-empty { padding: 40px 16px; text-align: center; color: var(--text-2); }
-.tasks-empty h2 { margin: 0 0 6px; font-size: 15px; color: var(--text); }
-.tasks-empty p { margin: 0 auto; max-width: 420px; font-size: 12.5px; line-height: 1.7; }
-
 /* 头像预设图库（.av-* 一族）随设置「头像」页一起退役（2026-11-07）：
    头像并进「人设」弹窗，选择面板改用 .pt-portrait-* 一族，旧的 av-target/av-grid/
    av-editor 已无引用。预设 PNG 本体与 /assets/preset/:file 路由保持不变。 */
@@ -138,13 +198,13 @@
 .mem-sec-head { display: flex; align-items: center; gap: 8px; }
 .mem-sec-title {
   margin: 0;
-  font-size: 12.5px; font-weight: 600; letter-spacing: .02em;
+  font-size: 12.5px; font-weight: var(--fw-emphasis-sm); letter-spacing: .02em;
   /* --text-3 在 --card-high 上只有 3:1 左右，12px 小字几乎看不清；
      标题要能一眼扫到，用 --text-2（与 .row-hint 同档）。 */
   color: var(--text-2);
 }
 .mem-count {
-  font-weight: 500; font-variant-numeric: tabular-nums;
+  font-weight: var(--fw-medium); font-variant-numeric: tabular-nums;
   font-size: 11px;
   padding: 1px 7px; border-radius: 999px;
   /* 徽章只需要"比标题淡一点"，不要自带底色：
@@ -192,7 +252,7 @@
   background: var(--surface); overflow: hidden;
 }
 .sk-loc-head { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 12px; }
-.sk-loc-title { font-size: 12px; font-weight: 500; color: var(--text-2); }
+.sk-loc-title { font-size: 12px; font-weight: var(--fw-medium); color: var(--text-2); }
 .sk-loc-spacer { flex: 1; }
 .sk-loc-add { height: 24px; padding: 0 10px; font-size: 12px; }
 .sk-loc-rows { border-top: 1px solid var(--divider); }
@@ -240,7 +300,7 @@
 .sk-item-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .sk-item-name {
   flex: 0 1 auto; min-width: 0;
-  font-family: var(--mono); font-size: 13px; font-weight: 500; color: var(--text);
+  font-family: var(--mono); font-size: 13px; font-weight: var(--fw-medium); color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 /* 外部链接技能（软链 → 目录外，如 ego-browser）：卡片头跟在名字后的小标，只读。
@@ -332,7 +392,7 @@
 .sk-select-item .sk-select-count { color: var(--text-3); font-variant-numeric: tabular-nums; }
 .sk-select-check { width: 13px; height: 13px; color: var(--accent); visibility: hidden; }
 .sk-select-item[aria-checked="true"] .sk-select-check { visibility: visible; }
-.sk-select-item[aria-checked="true"] { font-weight: 500; }
+.sk-select-item[aria-checked="true"] { font-weight: var(--fw-medium); }
 .sk-bulk { height: 28px; padding: 0 12px; font-size: 12px; }
 
 /* Agent 建议横幅（替代原来的「一键采纳」按钮）：只在还有没开的建议条目时出现 */
@@ -346,14 +406,14 @@
 .sk-banner-icon { flex: none; display: inline-flex; color: var(--accent); }
 .sk-banner-icon svg { width: 15px; height: 15px; }
 .sk-banner-text { flex: 1; min-width: 0; }
-.sk-banner-text b { font-weight: 600; color: var(--text); }
+.sk-banner-text b { font-weight: var(--fw-emphasis); color: var(--text); }
 .sk-advice-banner .ghost { flex: none; height: 24px; padding: 0 10px; font-size: 12px; }
 
 /* 两区（已开启 / 未开启）与分区标题 */
 .sk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
 .sk-section + .sk-section { margin-top: 20px; }
 .sk-section-head { display: flex; align-items: center; gap: 8px; margin: 0 0 9px; }
-.sk-section-title { font-size: 12px; font-weight: 500; color: var(--text-2); }
+.sk-section-title { font-size: 12px; font-weight: var(--fw-medium); color: var(--text-2); }
 .sk-section-count { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .sk-section-head::after { content: ""; flex: 1; height: 1px; background: var(--divider); }
 
@@ -377,7 +437,7 @@
 .sk-choice-icon svg { width: 16px; height: 16px; }
 .sk-choice-item:hover .sk-choice-icon { color: var(--accent); }
 .sk-choice-main { min-width: 0; }
-.sk-choice-title { display: block; font-size: 13px; font-weight: 500; }
+.sk-choice-title { display: block; font-size: 13px; font-weight: var(--fw-medium); }
 .sk-choice-hint { display: block; margin-top: 2px; font-size: 11.5px; line-height: 1.5; color: var(--text-3); }
 
 /* 斜杠命令面板（2026-12-01 从「技能补全」升级）：输入「/」贴着输入框上沿弹，
@@ -396,7 +456,7 @@
 /* 组标题不可选，只做视觉分区 */
 .skill-suggest-group {
   padding: 6px 9px 3px;
-  font-size: 11px; font-weight: 500; color: var(--text-3);
+  font-size: 11px; font-weight: var(--fw-medium); color: var(--text-3);
   letter-spacing: 0.04em;
 }
 .skill-suggest-item {
@@ -408,7 +468,7 @@
 .skill-suggest-item.is-active { background: var(--card-high); }
 .skill-suggest-item .s-name {
   flex: none; white-space: nowrap;
-  font-family: var(--mono); font-size: 12.5px; font-weight: 600;
+  font-family: var(--mono); font-size: 12.5px; font-weight: var(--fw-emphasis-sm);
 }
 /* 命令的参数提示：灰色、常规字重，跟在命令名后面 */
 .skill-suggest-item .s-arg { margin-left: 4px; font-weight: 400; color: var(--text-3); }
