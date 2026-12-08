@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -232,6 +233,23 @@ func shellBindingsEnabled() bool {
 	return !strings.EqualFold(strings.TrimSpace(os.Getenv("LIFEDIARY_SHELL_BINDINGS")), "off")
 }
 
+// HideWindow 把窗口藏到托盘，不经过 OnClose（因此不弹首次「仍在运行」提示）。
+//
+// 启动页/失败页的关闭键走这条（2026-12-08 用户拍板）：那两张是壳自绘的等待页，
+// 点 X 的意图是「收起它」，不是「第一次关窗要被告知服务还在跑」。业务页的关闭键
+// 仍走 window.close()，保留既有提示。
+func (Shell) HideWindow() {
+	if w := win; w != nil && !w.IsDestroyed() {
+		w.Hide()
+	}
+}
+
+// Reconnect 与托盘「重新连接」同一实现：拉起服务再把窗口指回去，异步执行、立即返回。
+// 返回 true 表示真的起了一轮；false = 已有一轮连接流程在跑，本次点击被忽略（防连点）。
+func (Shell) Reconnect() bool {
+	return reconnectService()
+}
+
 // ── 运行时起停（2026-11-07）────────────────────────────────
 //
 // 设置页「服务 → 运行时」那张卡用这四个方法。为什么必须走壳：
@@ -281,33 +299,74 @@ func (Shell) SetOpenAtLogin(enabled bool) (bool, error) {
 	return mygo.App.OpenAtLogin(), nil
 }
 
+// ── 连接流程的防重（2026-12-08）──────────────────────────
+//
+// 启动页/失败页有了「重新连接」按钮之后，连点不能起多条连接流程（每条都可能
+// runtime.Start 一次）。开窗的 loadService 与托盘/页面的「重新连接」共用一个闸：
+// 一轮流程从「换回启动页」跑到「指向业务页或失败页」为止，期间再来的请求忽略。
+var connectInFlight atomic.Bool
+
+func tryBeginConnect() bool { return connectInFlight.CompareAndSwap(false, true) }
+func endConnect()           { connectInFlight.Store(false) }
+
 // loadService 把窗口指向服务。业务全走 HTTP，桥接只用来补原生能力
 // （见 Shell，绑定在 main 里 App.Run 之前完成）。
 func loadService(w *mygo.Window) {
+	if !tryBeginConnect() {
+		return
+	}
+	go connectService(w, false)
+}
+
+// reconnectService 是托盘与页面「重新连接」共用的入口：人的明确要求 → 先拉起服务
+// （越过 runtime 里「用户主动停过」的闩，2026-11-07），再把窗口指回去。
+// 返回 false 表示已有一轮连接流程在跑，本次忽略。
+func reconnectService() bool {
+	w := win
+	if !tryBeginConnect() {
+		return false
+	}
+	go connectService(w, true)
+	return true
+}
+
+// connectService 是「把窗口指回服务」的完整流程，跑在自己的 goroutine 里。
+// startService=true 是「重新连接」的语义：先 LoadHTML 让页面立刻回到启动页
+// （失败页点重连时视觉上马上有反应），再真的去拉起服务；false 是开窗路径，
+// 服务可能已经被 pnpm dev 起着，探不到才由壳拉起。
+func connectService(w *mygo.Window, startService bool) {
+	defer endConnect()
+	if w == nil || w.IsDestroyed() {
+		return
+	}
 	base := baseURL()
 	w.Page().LoadHTML(connectingPage(base), "")
 
-	go func() {
-		// 自己拉起服务时要多等一会儿：node 起 tsx 再连库，几秒钟很正常
-		budget := probeTimeout
-		if !healthy(base) {
-			// 用户主动停过就别再拉（2026-11-07）：否则点了"停止"再点托盘"重新连接"，
-			// 服务又自己回来了，那个开关等于没有。runtime.Ensure 内部认这个闩。
-			//
-			// 启动页这段时间会干等，所以盯一眼端口：node listen() 成功那一刻，
-			// 是慢启动里唯一一个真能观测、又能说给人听的中间信号（2026-11-14）。
-			stopWatch := watchSplash(w, base)
-			defer stopWatch()
-			runtime.Ensure()
-			budget = 25 * time.Second
+	// 盯一眼端口：node listen() 成功那一刻，是慢启动里唯一一个真能观测、
+	// 又能说给人听的中间信号（2026-11-14）。重连路径更要这条：Start 可能要等十几秒。
+	stopWatch := watchSplash(w, base)
+	defer stopWatch()
+
+	if startService {
+		if _, err := runtime.Start(); err != nil {
+			log.Println("reconnect: 拉起服务失败:", err)
 		}
-		if err := waitHealthy(base, budget); err != nil {
-			// 页面 API 可以从任意 goroutine 调。
-			w.Page().LoadHTML(offlinePage(base, err), "")
-			return
-		}
-		w.Page().LoadURL(pageURL(base))
-	}()
+	}
+
+	// 自己拉起服务时要多等一会儿：node 起 tsx 再连库，几秒钟很正常
+	budget := probeTimeout
+	if !healthy(base) {
+		// 用户主动停过就别再拉（2026-11-07）：否则点了"停止"再点托盘"重新连接"，
+		// 服务又自己回来了，那个开关等于没有。runtime.Ensure 内部认这个闩。
+		runtime.Ensure()
+		budget = 25 * time.Second
+	}
+	if err := waitHealthy(base, budget); err != nil {
+		// 页面 API 可以从任意 goroutine 调。
+		w.Page().LoadHTML(offlinePage(base, err), "")
+		return
+	}
+	w.Page().LoadURL(pageURL(base))
 }
 
 // pageURL 带上令牌。
@@ -600,21 +659,12 @@ func main() {
 			ToolTip: "Selenite",
 			Menu: mygo.NewMenu([]*mygo.MenuItem{
 				{Label: "显示/隐藏", Click: func(*mygo.MenuItem, *mygo.Window) { toggleWindow() }},
-				{Label: "重新连接", Click: func(*mygo.MenuItem, *mygo.Window) {
-					if win == nil || win.IsDestroyed() {
-						return
-					}
-					// 托盘点「重新连接」是**人的明确要求**（2026-11-07）：
-					// 它要能越过"用户停过"那道闩，否则停完服务后托盘就再也救不回来，
-					// 只剩设置页一条路。自动路径（开窗、守护重拉）仍走 Ensure 认闩——
-					// 区分"人点的"和"系统自己撞见的"，是这次改动的分界线。
-					go func() {
-						if _, err := runtime.Start(); err != nil {
-							log.Println("tray: 重新连接失败:", err)
-						}
-						loadService(win)
-					}()
-				}},
+				// 托盘点「重新连接」是**人的明确要求**（2026-11-07）：它要能越过
+				// "用户停过"那道闩，否则停完服务后托盘就再也救不回来，只剩设置页一条路。
+				// 自动路径（开窗、守护重拉）仍走 Ensure 认闩——区分"人点的"和"系统自己
+				// 撞见的"，是这次改动的分界线。2026-12-08 起与启动页/失败页的按钮共用
+				// reconnectService（同一套防重）。
+				{Label: "重新连接", Click: func(*mygo.MenuItem, *mygo.Window) { reconnectService() }},
 				mygo.Separator(),
 				// 两个退出（2026-11-22 用户翻案）：补回「只退出壳」——服务继续跑，
 				// 想重编壳（exe 被运行中的进程占着）时不用先停服务。

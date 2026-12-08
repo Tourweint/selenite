@@ -69,6 +69,7 @@ func connectingPage(base string) string {
 		"{{CRYSTAL}}":  crystalDataURI(),
 		"{{PROBE_MS}}": strconv.Itoa(int(probeInterval / time.Millisecond)),
 		"{{SLOW_MS}}":  strconv.Itoa(int(slowAfter / time.Millisecond)),
+		"{{WIN_BTNS}}": windowBarButtons,
 	}
 	if themeIsDark(savedTheme()) {
 		return fill(nightPage, repl)
@@ -80,9 +81,10 @@ func connectingPage(base string) string {
 // 排版与启动页同一套（同一个标题栏、同一个字级），两张脸是一套东西。
 func offlinePage(base string, err error) string {
 	repl := map[string]string{
-		"{{BASE}}": html.EscapeString(base),
-		"{{ERR}}":  html.EscapeString(err.Error()),
-		"{{FACE}}": "day",
+		"{{BASE}}":     html.EscapeString(base),
+		"{{ERR}}":      html.EscapeString(err.Error()),
+		"{{FACE}}":     "day",
+		"{{WIN_BTNS}}": windowBarButtons,
 	}
 	if themeIsDark(savedTheme()) {
 		repl["{{FACE}}"] = "night"
@@ -132,6 +134,181 @@ func watchSplash(w *mygo.Window, base string) (stop func()) {
 // 差别只在中间那块（水晶怎么摆）与配色。
 
 const splashCaret = `<span class="caret" aria-hidden="true"></span>`
+
+// windowBarButtons 是自绘标题栏右侧的三键（2026-12-08）。
+//
+// 启动页/失败页是 LoadHTML 打开的 about: 文档，业务页的 shell-window.js 不在这里跑，
+// 但窗口级 user script 会在（about: 默认受信），所以 window.mygo.window 可用。
+// 这批按钮默认 hidden：浏览器里打开导出的 HTML 时没有桥，别留一排点了没反应的死按钮。
+// 图标路径与业务页 index.html 的 .window-controls 同一套（缩小后的 max/restore/close）。
+const windowBarButtons = `
+    <div class="win-btns" id="win-btns" hidden>
+      <button class="win-btn" id="win-min" type="button" aria-label="最小化窗口">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg>
+      </button>
+      <button class="win-btn" id="win-max" type="button" aria-label="最大化窗口">
+        <svg class="ico-max" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/></svg>
+        <svg class="ico-restore" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+      </button>
+      <button class="win-btn close" id="win-close" type="button" aria-label="关闭窗口">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>`
+
+// windowBarStyle 是三张页共用的三键与「重新连接」样式。
+//
+// 三键按 Windows 标题栏的命中区做（46×40，贴住窗口右缘），图标 15px 与业务页同档；
+// no-drag 是功能性的：整条 .bar 是拖动区，按钮不标 no-drag 时 WebView2 会把点击
+// 当拖动手势吃掉（MyGo 桥也会把 mousedown 当 drag 拦下）。
+// 「重新连接」默认是低存在感的小按钮（启动页不抢水晶），失败页用 .primary 当主操作。
+const windowBarStyle = `
+.win-btns {
+  display: flex; align-items: center;
+  margin-left: 12px; margin-right: -16px; /* .bar 有 16px 右内边距：负 margin 让按钮贴住窗口缘 */
+  -webkit-app-region: no-drag;
+}
+.win-btns[hidden], .win-btn[hidden], .win-btn svg[hidden], .reconnect[hidden] { display: none; }
+.win-btn {
+  display: grid; place-content: center;
+  width: 46px; height: 40px;
+  padding: 0; border: 0; border-radius: 0;
+  background: transparent; color: var(--text-2);
+  transition: background .12s ease, color .12s ease;
+  -webkit-app-region: no-drag;
+}
+.win-btn svg { width: 15px; height: 15px; }
+.win-btn:hover { background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); }
+.win-btn.close:hover { background: #e81123; color: #fff; }
+.win-btn:focus-visible { outline: 1px solid var(--primary); outline-offset: -3px; }
+
+.reconnect {
+  margin-top: 22px;
+  display: inline-grid; place-items: center;
+  padding: 7px 16px;
+  border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+  border-radius: 8px;
+  background: transparent; color: var(--text-2);
+  font-family: var(--serif); font-size: 12.5px; letter-spacing: .04em;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background .12s ease, color .12s ease, border-color .12s ease;
+}
+.reconnect:hover {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  border-color: color-mix(in srgb, var(--text) 24%, transparent);
+  color: var(--text);
+}
+.reconnect:disabled { opacity: .55; cursor: default; }
+.reconnect.primary {
+  border-color: transparent;
+  background: var(--primary); color: var(--bg);
+  font-size: 13px; padding: 9px 20px;
+}
+.reconnect.primary:hover { background: var(--primary); color: var(--bg); opacity: .9; }
+`
+
+// shellBarScript 给三键与「重新连接」接线，三张页共用。
+//
+// 只在桥在时显示按钮；方法可能同步返回也可能给 Promise，两种都吞掉失败——
+// 按钮不该变成报错源。关闭键走 Shell.HideWindow（壳里 win.Hide()，不经过 OnClose，
+// 因此不弹首次「仍在运行」提示，2026-12-08 用户拍板）；Shell 组被
+// LIFEDIARY_SHELL_BINDINGS=off 关掉时退回 MyGo 自带的 window.close()。
+const shellBarScript = `<script>
+(function () {
+  if (typeof window.mygo !== "object" || window.mygo === null) return;
+  var btns = document.getElementById("win-btns");
+  var reconnect = document.getElementById("win-reconnect");
+  if (!btns && !reconnect) return;
+  // 两个都在浏览器里默认 hidden：没有桥时点了没反应的按钮不如不出现。
+  if (btns) btns.hidden = false;
+  if (reconnect) reconnect.hidden = false;
+
+  var winCtl = window.mygo.window || {};
+  var minBtn = document.getElementById("win-min");
+  var maxBtn = document.getElementById("win-max");
+  var closeBtn = document.getElementById("win-close");
+  var maxIco = maxBtn && maxBtn.querySelector(".ico-max");
+  var restoreIco = maxBtn && maxBtn.querySelector(".ico-restore");
+
+  function settle(result) {
+    if (result && typeof result.then === "function") result.catch(function () {});
+  }
+  function windowCall(name) {
+    try { settle(winCtl[name] && winCtl[name]()); } catch (_) {}
+  }
+  function shellCall(name, fallback) {
+    // Shell 组被 LIFEDIARY_SHELL_BINDINGS=off 关掉时，call 返回的是 rejected Promise，
+    // 所以兜底必须挂到 catch 上，不能只接同步异常。
+    try {
+      var p = window.mygo.call(name);
+      if (p && typeof p.then === "function") {
+        p.catch(function () { if (fallback) fallback(); });
+        return;
+      }
+    } catch (_) {}
+    if (fallback) fallback();
+  }
+
+  function syncMaximized(max) {
+    if (!maxIco || !restoreIco || !maxBtn) return;
+    if (max) {
+      maxIco.setAttribute("hidden", "");
+      restoreIco.removeAttribute("hidden");
+    } else {
+      restoreIco.setAttribute("hidden", "");
+      maxIco.removeAttribute("hidden");
+    }
+    maxBtn.setAttribute("aria-label", max ? "还原窗口" : "最大化窗口");
+  }
+  function readMaximized() {
+    try {
+      var value = winCtl.isMaximized && winCtl.isMaximized();
+      if (value && typeof value.then === "function") {
+        value.then(syncMaximized).catch(function () {});
+      } else {
+        syncMaximized(Boolean(value));
+      }
+    } catch (_) {}
+  }
+
+  if (minBtn) minBtn.addEventListener("click", function () { windowCall("minimize"); });
+  if (maxBtn) maxBtn.addEventListener("click", function () {
+    windowCall("toggleMaximize");
+    setTimeout(readMaximized, 60); /* 拖动/贴靠/双击也会改尺寸，先探一次不必等 resize */
+  });
+  if (closeBtn) closeBtn.addEventListener("click", function () {
+    shellCall("Shell.HideWindow", function () { windowCall("close"); });
+  });
+  window.addEventListener("resize", readMaximized);
+  readMaximized();
+
+  if (reconnect) {
+    reconnect.addEventListener("click", function () {
+      if (reconnect.disabled) return;
+      reconnect.disabled = true;
+      reconnect.textContent = "正在连接…";
+      // 防重在壳里（atomic CAS）：连点只会起一条流程；false = 已有一轮在跑，恢复原样。
+      try {
+        var p = window.mygo.call("Shell.Reconnect");
+        if (p && typeof p.then === "function") {
+          p.then(function (started) {
+            if (started === false) {
+              reconnect.disabled = false;
+              reconnect.textContent = "重新连接";
+            }
+          }).catch(function () {
+            reconnect.disabled = false;
+            reconnect.textContent = "重新连接";
+          });
+        }
+      } catch (_) {
+        reconnect.disabled = false;
+        reconnect.textContent = "重新连接";
+      }
+    });
+  }
+})();
+</script>`
 
 // 两副脸共用的状态机。真实事件只有两件：页面自己数秒、壳推一句。
 // 其余文字都从这两件派出来，不编第三件。
@@ -324,7 +501,7 @@ body {
   transition: opacity .3s ease, transform .3s ease;
 }
 .slow.on { opacity: 1; transform: none; }
-
+` + windowBarStyle + `
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
   .halo, .sheen, .caret, .rule i { animation: none; }
@@ -335,7 +512,7 @@ body {
 <body>
   <div class="bar">
     <span class="brand">Selenite</span>
-    <span class="hint" id="hint">启动中</span>
+    <span class="hint" id="hint">启动中</span>{{WIN_BTNS}}
   </div>
 
   <div class="stage">
@@ -353,9 +530,10 @@ body {
       <div class="rule"><i></i></div>
       <div class="meta" id="meta">探测 <b>1</b> 次 · 已等 <b>0.0</b>s</div>
       <p class="slow" id="slow">第一次启动要先编译 TypeScript，会久一些；它还在工作，不用关窗口。</p>
+      <button class="reconnect" id="win-reconnect" type="button" hidden>重新连接</button>
     </div>
   </div>
-` + splashScript + `
+` + splashScript + shellBarScript + `
 </body>
 </html>`
 
@@ -506,7 +684,7 @@ body {
   transition: opacity .3s ease, transform .3s ease;
 }
 .slow.on { opacity: 1; transform: none; }
-
+` + windowBarStyle + `
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
   .ring, .arc circle, .bloom, .sheen { animation: none; }
@@ -517,7 +695,7 @@ body {
 <body>
   <div class="bar">
     <span class="brand">Selenite</span>
-    <span class="hint" id="hint">启动中</span>
+    <span class="hint" id="hint">启动中</span>{{WIN_BTNS}}
   </div>
 
   <div class="stage">
@@ -537,9 +715,10 @@ body {
       <p class="status"><span id="status-text">正在唤醒服务</span>` + splashCaret + `</p>
       <div class="meta" id="meta">探测 <b>1</b> 次 · 已等 <b>0.0</b>s</div>
       <p class="slow" id="slow">第一次启动要先编译 TypeScript，会久一些；它还在工作，不用关窗口。</p>
+      <button class="reconnect" id="win-reconnect" type="button" hidden>重新连接</button>
     </div>
   </div>
-` + splashScript + `
+` + splashScript + shellBarScript + `
 </body>
 </html>`
 
@@ -602,12 +781,13 @@ pre {
 }
 .muted { color: var(--text-3); }
 .step { margin-top: 18px; }
+` + windowBarStyle + `
 </style>
 </head>
 <body>
   <div class="bar">
     <span class="brand">Selenite</span>
-    <span class="hint">没连上</span>
+    <span class="hint">没连上</span>{{WIN_BTNS}}
   </div>
 
   <div class="stage">
@@ -616,12 +796,14 @@ pre {
       <p>壳只是客户端，Agent 跑在服务里。这台机器上的服务没起来。</p>
       <pre>{{BASE}}
 {{ERR}}</pre>
+      <button class="reconnect primary" id="win-reconnect" type="button" hidden>重新连接</button>
       <div class="step">
-        <p class="muted">在 ts/ 下起服务，然后从托盘菜单点「重新连接」：</p>
+        <p class="muted">在 ts/ 下起服务，然后点上面的「重新连接」（托盘菜单里也有）：</p>
         <pre>cd ts
 pnpm dev</pre>
       </div>
     </div>
   </div>
+` + shellBarScript + `
 </body>
 </html>`

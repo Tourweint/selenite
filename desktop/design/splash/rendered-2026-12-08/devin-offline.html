@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN" data-face="day">
+<head>
+<meta charset="utf-8">
+<title>Selenite</title>
+<style>
+:root {
+  --bg: #faf6ee; --backdrop: #f0e9dc;
+  --text: #2c2520; --text-2: #635b52; --text-3: #948c80;
+  --card: #f3ede2; --line: rgba(44, 37, 32, .14);
+  --primary: #3e4a8c;
+  color-scheme: light;
+}
+html[data-face="night"] {
+  --bg: #12141d; --backdrop: #0d0f16;
+  --text: #e7e9f2; --text-2: #a5a9ba; --text-3: #6d7183;
+  --card: #191c27; --line: rgba(255, 255, 255, .10);
+  --primary: #8b97ea;
+  color-scheme: dark;
+}
+:root {
+  --serif: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", "SimSun", "Microsoft YaHei", serif;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body {
+  background: var(--bg); color: var(--text);
+  font-family: var(--serif); overflow: auto;
+  -webkit-font-smoothing: antialiased;
+}
+.bar {
+  position: fixed; inset: 0 0 auto 0; height: 40px;
+  display: flex; align-items: center;
+  padding: 0 16px 0 14px;
+  background: var(--backdrop);
+  user-select: none; -webkit-app-region: drag;
+}
+.brand { font-size: 13px; font-weight: 600; }
+.hint { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+
+/* 顶对齐而不是居中：这段内容是给人读的说明，窗口矮的时候居中会把开头
+   推到可视区上面去，overflow 也滚不回来。 */
+.stage {
+  padding: clamp(48px, 9vh, 96px) 24px 48px;
+}
+.box { width: min(100%, 560px); margin: 0 auto; }
+h1 { font-size: 19px; font-weight: 600; margin-bottom: 10px; letter-spacing: .02em; }
+p { font-size: 13.5px; line-height: 1.8; color: var(--text-2); }
+pre {
+  margin: 14px 0 0; padding: 12px 14px;
+  font-family: var(--mono); font-size: 12.5px; line-height: 1.7;
+  color: var(--text); background: var(--card);
+  border: 1px solid var(--line); border-radius: 10px;
+  overflow-x: auto; white-space: pre-wrap;
+}
+.muted { color: var(--text-3); }
+.step { margin-top: 18px; }
+
+.win-btns {
+  display: flex; align-items: center;
+  margin-left: 12px; margin-right: -16px; /* .bar 有 16px 右内边距：负 margin 让按钮贴住窗口缘 */
+  -webkit-app-region: no-drag;
+}
+.win-btns[hidden], .win-btn[hidden], .win-btn svg[hidden], .reconnect[hidden] { display: none; }
+.win-btn {
+  display: grid; place-content: center;
+  width: 46px; height: 40px;
+  padding: 0; border: 0; border-radius: 0;
+  background: transparent; color: var(--text-2);
+  transition: background .12s ease, color .12s ease;
+  -webkit-app-region: no-drag;
+}
+.win-btn svg { width: 15px; height: 15px; }
+.win-btn:hover { background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); }
+.win-btn.close:hover { background: #e81123; color: #fff; }
+.win-btn:focus-visible { outline: 1px solid var(--primary); outline-offset: -3px; }
+
+.reconnect {
+  margin-top: 22px;
+  display: inline-grid; place-items: center;
+  padding: 7px 16px;
+  border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+  border-radius: 8px;
+  background: transparent; color: var(--text-2);
+  font-family: var(--serif); font-size: 12.5px; letter-spacing: .04em;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background .12s ease, color .12s ease, border-color .12s ease;
+}
+.reconnect:hover {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  border-color: color-mix(in srgb, var(--text) 24%, transparent);
+  color: var(--text);
+}
+.reconnect:disabled { opacity: .55; cursor: default; }
+.reconnect.primary {
+  border-color: transparent;
+  background: var(--primary); color: var(--bg);
+  font-size: 13px; padding: 9px 20px;
+}
+.reconnect.primary:hover { background: var(--primary); color: var(--bg); opacity: .9; }
+
+</style>
+</head>
+<body>
+  <div class="bar">
+    <span class="brand">Selenite</span>
+    <span class="hint">没连上</span>
+    <div class="win-btns" id="win-btns" hidden>
+      <button class="win-btn" id="win-min" type="button" aria-label="最小化窗口">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg>
+      </button>
+      <button class="win-btn" id="win-max" type="button" aria-label="最大化窗口">
+        <svg class="ico-max" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/></svg>
+        <svg class="ico-restore" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+      </button>
+      <button class="win-btn close" id="win-close" type="button" aria-label="关闭窗口">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="box">
+      <h1>连不上服务</h1>
+      <p>壳只是客户端，Agent 跑在服务里。这台机器上的服务没起来。</p>
+      <pre>http://127.0.0.1:39847
+probe timeout after 25s</pre>
+      <button class="reconnect primary" id="win-reconnect" type="button" hidden>重新连接</button>
+      <div class="step">
+        <p class="muted">在 ts/ 下起服务，然后从托盘菜单点「重新连接」：</p>
+        <pre>cd ts
+pnpm dev</pre>
+      </div>
+    </div>
+  </div>
+<script>
+(function () {
+  if (typeof window.mygo !== "object" || window.mygo === null) return;
+  var btns = document.getElementById("win-btns");
+  var reconnect = document.getElementById("win-reconnect");
+  if (!btns && !reconnect) return;
+  // 两个都在浏览器里默认 hidden：没有桥时点了没反应的按钮不如不出现。
+  if (btns) btns.hidden = false;
+  if (reconnect) reconnect.hidden = false;
+
+  var winCtl = window.mygo.window || {};
+  var minBtn = document.getElementById("win-min");
+  var maxBtn = document.getElementById("win-max");
+  var closeBtn = document.getElementById("win-close");
+  var maxIco = maxBtn && maxBtn.querySelector(".ico-max");
+  var restoreIco = maxBtn && maxBtn.querySelector(".ico-restore");
+
+  function settle(result) {
+    if (result && typeof result.then === "function") result.catch(function () {});
+  }
+  function windowCall(name) {
+    try { settle(winCtl[name] && winCtl[name]()); } catch (_) {}
+  }
+  function shellCall(name, fallback) {
+    // Shell 组被 LIFEDIARY_SHELL_BINDINGS=off 关掉时，call 返回的是 rejected Promise，
+    // 所以兜底必须挂到 catch 上，不能只接同步异常。
+    try {
+      var p = window.mygo.call(name);
+      if (p && typeof p.then === "function") {
+        p.catch(function () { if (fallback) fallback(); });
+        return;
+      }
+    } catch (_) {}
+    if (fallback) fallback();
+  }
+
+  function syncMaximized(max) {
+    if (!maxIco || !restoreIco || !maxBtn) return;
+    if (max) {
+      maxIco.setAttribute("hidden", "");
+      restoreIco.removeAttribute("hidden");
+    } else {
+      restoreIco.setAttribute("hidden", "");
+      maxIco.removeAttribute("hidden");
+    }
+    maxBtn.setAttribute("aria-label", max ? "还原窗口" : "最大化窗口");
+  }
+  function readMaximized() {
+    try {
+      var value = winCtl.isMaximized && winCtl.isMaximized();
+      if (value && typeof value.then === "function") {
+        value.then(syncMaximized).catch(function () {});
+      } else {
+        syncMaximized(Boolean(value));
+      }
+    } catch (_) {}
+  }
+
+  if (minBtn) minBtn.addEventListener("click", function () { windowCall("minimize"); });
+  if (maxBtn) maxBtn.addEventListener("click", function () {
+    windowCall("toggleMaximize");
+    setTimeout(readMaximized, 60); /* 拖动/贴靠/双击也会改尺寸，先探一次不必等 resize */
+  });
+  if (closeBtn) closeBtn.addEventListener("click", function () {
+    shellCall("Shell.HideWindow", function () { windowCall("close"); });
+  });
+  window.addEventListener("resize", readMaximized);
+  readMaximized();
+
+  if (reconnect) {
+    reconnect.addEventListener("click", function () {
+      if (reconnect.disabled) return;
+      reconnect.disabled = true;
+      reconnect.textContent = "正在连接…";
+      // 防重在壳里（atomic CAS）：连点只会起一条流程；false = 已有一轮在跑，恢复原样。
+      try {
+        var p = window.mygo.call("Shell.Reconnect");
+        if (p && typeof p.then === "function") {
+          p.then(function (started) {
+            if (started === false) {
+              reconnect.disabled = false;
+              reconnect.textContent = "重新连接";
+            }
+          }).catch(function () {
+            reconnect.disabled = false;
+            reconnect.textContent = "重新连接";
+          });
+        }
+      } catch (_) {
+        reconnect.disabled = false;
+        reconnect.textContent = "重新连接";
+      }
+    });
+  }
+})();
+</script>
+</body>
+</html>

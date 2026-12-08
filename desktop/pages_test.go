@@ -24,6 +24,35 @@ import (
 	"testing"
 )
 
+// assertWindowChrome 钉住三张页共有的壳零件（2026-12-08）：
+//   - 三个窗口按钮与「重新连接」按钮的 id 都在；
+//   - 按钮带 no-drag（否则 WebView2 把点击当拖动手势吃掉）；
+//   - 没有桥时整组默认 hidden，且脚本先判 typeof window.mygo；
+//   - 关闭与重连分别调 Shell.HideWindow / Shell.Reconnect（跳过首次隐藏提示 / 防重）。
+func assertWindowChrome(t *testing.T, html string) {
+	t.Helper()
+	for _, id := range []string{`id="win-min"`, `id="win-max"`, `id="win-close"`, `id="win-reconnect"`} {
+		if !strings.Contains(html, id) {
+			t.Fatalf("页面里找不到 %s", id)
+		}
+	}
+	for _, w := range []string{
+		`-webkit-app-region: no-drag`,
+		`typeof window.mygo !== "object"`,
+		`Shell.HideWindow`,
+		`Shell.Reconnect`,
+		`id="win-btns" hidden`,
+		`id="win-reconnect" type="button" hidden`,
+		`reconnect.hidden = false`,
+		`.win-btn svg[hidden]`,
+		`.reconnect[hidden]`,
+	} {
+		if !strings.Contains(html, w) {
+			t.Fatalf("页面里找不到 %q", w)
+		}
+	}
+}
+
 func TestSplashPages(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -69,6 +98,7 @@ func TestSplashPages(t *testing.T) {
 					t.Fatalf("主题 %s 的启动页里不该出现 %q", c.theme, d)
 				}
 			}
+			assertWindowChrome(t, html)
 		})
 	}
 
@@ -90,6 +120,7 @@ func TestSplashPages(t *testing.T) {
 			if !strings.Contains(html, "probe timeout after 25s") {
 				t.Fatalf("%s 脸的连不上页没带出错误原文", theme)
 			}
+			assertWindowChrome(t, html)
 		}
 	})
 
