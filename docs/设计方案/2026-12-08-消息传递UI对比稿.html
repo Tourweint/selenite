@@ -112,6 +112,7 @@ body{
 
 /* A：Cindy 胶囊 */
 .v-a .row{padding-left:2px}
+.v-a .generic{flex:1 1 auto; min-width:0; font-size:12.5px; color:var(--text-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .v-a .corner{flex:none; display:grid; place-content:center; width:18px; height:18px; color:var(--gold)}
 .v-a .corner svg{width:13px; height:13px}
 .v-a .expand-inner{padding:2px 8px 8px 27px}
@@ -208,8 +209,7 @@ body{
       <div class="row" role="button" tabindex="0" aria-expanded="false" data-toggle>
         <span class="corner"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-1"/></svg></span>
         <span class="sender">总管</span>
-        <span class="action">派活</span>
-        <span class="preview">把登录超时那件事修一下，超时改 30s，改完跑一遍 e2e…</span>
+        <span class="generic">发出去一条消息</span>
         <span class="time">14:32</span>
         <span class="chev">⌄</span>
       </div>
@@ -221,8 +221,7 @@ body{
       <div class="row" role="button" tabindex="0" aria-expanded="false" data-toggle>
         <span class="corner"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-1"/></svg></span>
         <span class="sender">工人</span>
-        <span class="action">进度</span>
-        <span class="preview">拆好了，正在改 session 超时。</span>
+        <span class="generic">发来了一条消息</span>
         <span class="time">14:36</span>
         <span class="chev">⌄</span>
       </div>
@@ -235,8 +234,7 @@ body{
       <div class="row" role="button" tabindex="0" aria-expanded="false" data-toggle>
         <span class="corner"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-1"/></svg></span>
         <span class="sender">工人</span>
-        <span class="action">提问</span>
-        <span class="preview">超时改 30s 还是 60s？</span>
+        <span class="generic">发来了一条消息</span>
         <span class="time">14:40</span>
         <span class="chev">⌄</span>
       </div>
@@ -247,8 +245,7 @@ body{
       <div class="row" role="button" tabindex="0" aria-expanded="false" data-toggle>
         <span class="corner"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-1"/></svg></span>
         <span class="sender">总管</span>
-        <span class="action">回话</span>
-        <span class="preview">30s。</span>
+        <span class="generic">发出去一条消息</span>
         <span class="time">14:41</span>
         <span class="chev">⌄</span>
       </div>
@@ -259,8 +256,7 @@ body{
       <div class="row" role="button" tabindex="0" aria-expanded="true" data-toggle>
         <span class="corner"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-1"/></svg></span>
         <span class="sender">工人</span>
-        <span class="action">汇报</span>
-        <span class="preview">改完了，e2e 12/12 通过，改了 auth/session.ts。</span>
+        <span class="generic">发来了一条消息</span>
         <span class="time">14:51</span>
         <span class="chev">⌄</span>
       </div>
