@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" spellcheck="false">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -34,8 +34,8 @@
     var accentChoice = localStorage.getItem("lifediary.accent") || "indigo";
     document.documentElement.dataset.accent = accentChoice;
     if (accentChoice === "custom") {
-      var customHex = localStorage.getItem("lifediary.accentCustom") || "#3e4a8c";
-      if (!/^#[0-9a-f]{6}$/i.test(customHex)) customHex = "#3e4a8c";
+      var customHex = localStorage.getItem("lifediary.accentCustom") || "#4f5fd8";
+      if (!/^#[0-9a-f]{6}$/i.test(customHex)) customHex = "#4f5fd8";
       var isDark = theme === "indigo" || theme === "black";
       var style = document.documentElement.style;
       if (isDark) {
@@ -132,6 +132,7 @@
       </button>
       <div class="menu-pop" id="menu-pop" role="menu" hidden>
         <button type="button" role="menuitem" data-action="new">新对话</button>
+        <button type="button" role="menuitem" data-action="reconnect" data-reconnect hidden>重新连接</button>
       </div>
     </div>
   </div>
@@ -179,7 +180,6 @@
       <button class="rail-btn rail-chief" id="rail-chief" type="button" aria-label="总管">
         <span class="pt-avatar" aria-hidden="true">总</span>
       </button>
-      <div class="rail-sep" aria-hidden="true"></div>
       <!-- 执事：悬停浮花名册卡（2026-11-13，与项目同一套）。 -->
       <button class="rail-btn rail-partners-hint" id="rail-partners" type="button"
               aria-label="执事" aria-haspopup="menu" aria-expanded="false">
@@ -337,9 +337,13 @@
             <circle cx="12" cy="12" r="3"/>
           </svg>
         </button>
-        <span class="status" id="status" data-state="waiting" role="status" aria-live="polite">
-          <span class="status-text" id="status-text">连接中</span><i aria-hidden="true"></i>
-        </span>
+        <!-- 状态灯兼「重新连接」入口（2026-12-08）：默认 disabled，net.js 在
+             localStorage["lifediary.reconnectUi"] !== "off" 时启用；文案区保留 role=status
+             作为在线状态播报，按钮本身仍按按钮语义被读屏认到。 -->
+        <button class="status" id="status" type="button" data-state="waiting" data-reconnect
+                aria-label="重新连接" title="重新连接" disabled>
+          <span class="status-text" id="status-text" role="status" aria-live="polite">连接中</span><i aria-hidden="true"></i>
+        </button>
       </div>
     </div>
   </aside>
@@ -375,7 +379,7 @@
           </svg>
         </button>
         <button class="top-gear" id="chat-settings-btn" type="button" aria-expanded="false"
-                aria-label="对话设置" data-tip="对话快捷设置：模型、权限、全部设置">
+                aria-label="对话设置" data-tip="对话设置：人设与注入上下文">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M20 7h-9"/>
             <path d="M14 17H5"/>
@@ -459,6 +463,19 @@
               <circle class="ctx-fill" id="ctx-fill" cx="10" cy="10" r="8.25"/>
             </svg>
           </span>
+
+          <!-- 新建任务选工人与模型（2026-12-08）：只在空白任务草稿态出现（CSS 按 data-draft-task 显隐），
+               点开可选执行器 + 模型；选中只作用于这一张单（写草稿 override），不改全局设置。
+               2026-12-08 第二轮：从左侧 .composer-tools 挪到发送键左侧（草稿态 #model-pill
+               隐藏后留出的位置），弹层改左右两栏。 -->
+          <div class="composer-wrap" id="draft-executor-chip">
+            <button class="composer-pill" id="draft-executor-trigger" type="button"
+                    aria-haspopup="menu" aria-expanded="false" aria-label="本次任务的执行器与模型">
+              <span class="draft-executor-label" id="draft-executor-label">跟随默认</span>
+              <svg class="chev-ud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="composer-pop draft-executor-menu" id="draft-executor-menu" role="menu" hidden></div>
+          </div>
 
           <!-- 模型快捷切换（2026-11-04 批次五）：每次打开现拉，一次只看一家供应商。
                2026-11-04 界面 v2：思考强度并入每行（原来独立的思考档 pill 已删）。
@@ -640,28 +657,24 @@
     </div>
   </main>
 
-  <!-- 群组（2026-11-06 群组方案批二）：#/groups 列表 + #/group/:id 会话视图共用一个容器。
+  <!-- 群组（2026-11-06 群组方案批二；2026-12-07 删「所有群组」列表页）：只剩会话视图。
        时间线四形态（主人右/成员左/系统行居中/同作者合并）见 style.css 群组段。 -->
   <main class="main tasks" id="view-groups" hidden>
     <header class="tasks-top">
       <div class="tasks-title">
-        <!-- 返回键文案按实际行为写（2026-11-07 修）：它的落点一直是「群会话 → 群列表、
-             列表 → 对话页」（见 groupsBack 的接线），原来 aria-label/title 写的是
-             「返回对话 (Esc)」——两个承诺都不对：没回对话，Esc 也没绑。 -->
+        <!-- 返回键（2026-12-07）：列表页已删，群会话直接回主对话。 -->
         <button class="set-back" id="groups-back" type="button" aria-label="返回">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m12 19-7-7 7-7"/>
             <path d="M19 12H5"/>
           </svg>
         </button>
-        <!-- 复合头像（2026-11-08 批三）：群成员头像 2×2，1 人直出、多人右下角 +N。
-             列表态隐藏，进群会话才显示（名称仍在 h1，头像只是快捷认出）。 -->
+        <!-- 群头像（2026-12-07）：自定义图优先，否则成员头像拼合。 -->
         <span class="pt-avatar group-head-avatar" id="group-head-avatar" aria-hidden="true" hidden></span>
-        <h1><span id="groups-title-text">群组</span><span class="tasks-title-sub" id="groups-title-sub"></span></h1>
+        <h1><span id="groups-title-text">群组</span></h1>
       </div>
       <div class="tasks-actions">
-        <!-- 群设置（2026-11-07）：纯图标入口，与右上角对话设置同款（.top-gear 几何）。
-             文字按钮在群会话顶栏里比标题还抢眼，图标 + title/aria-label 才是正解。 -->
+        <!-- 群设置（2026-11-07）：纯图标入口，与右上角对话设置同款（.top-gear 几何）。 -->
         <button class="top-gear" id="group-settings-btn" type="button" aria-label="群设置" hidden>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M20 7h-9"/>
@@ -670,19 +683,11 @@
             <circle cx="7" cy="7" r="3"/>
           </svg>
         </button>
-        <button class="btn-primary" id="group-create" type="button">新建群组</button>
       </div>
     </header>
     <div class="tasks-scroll" id="groups-scroll">
-      <div class="tasks-state" id="groups-state" hidden></div>
-      <!-- 列表态 -->
-      <div class="tasks-body" id="groups-body"></div>
       <!-- 会话态：时间线 + composer（复用主对话 composer 的样式骨架，独立一份 DOM） -->
       <div class="group-chat" id="group-chat" hidden>
-        <!-- 成员条（2026-11-07）：谁在群里一眼看见；点头像=把 @名字 插进输入框，
-             右键=同一份菜单（@他 / 复制名字）。@ 的发现性靠这条 + 输入框左侧 @ 按钮。 -->
-        <div class="group-members" id="group-members" role="group" aria-label="群成员"></div>
-        <div class="group-notice" id="group-notice" hidden></div>
         <div class="group-thread" id="group-thread"></div>
         <!-- 状态胶囊（2026-11-08 批三）：谁在忙 / 谁等审批。全都从既有端点轮询映射，
              映射不来就整行隐藏（如实不显示，不猜）。 -->
@@ -691,20 +696,27 @@
         <div class="group-at-hint" id="group-at-hint" hidden></div>
         <div class="group-composer">
           <div class="group-atpop" id="group-atpop" role="listbox" aria-label="点名候选" hidden></div>
-          <textarea class="group-input" id="group-input" rows="1" placeholder="说点什么…"></textarea>
+          <!-- 待发附件（2026-12-07）：与主 composer 同一套托盘，群独立实例 -->
+          <div class="composer-attachments group-attachments" id="group-attachments" hidden></div>
+          <textarea class="group-input" id="group-input" rows="1" placeholder="说点什么…" aria-controls="group-atpop"></textarea>
+          <input type="file" id="group-file" multiple hidden>
           <div class="group-composer-foot">
-            <button class="group-at-btn" id="group-at-btn" type="button" aria-label="点名（@）">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="4"/>
-                <path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>
-              </svg>
-            </button>
-            <div class="group-composer-meta">
+            <!-- 左组（2026-12-08 对齐私聊 .composer-tools）：只剩加号，@ 点名收进加号菜单；
+                 无 i 图标。私聊左组是 [+] [工作区 pill]，群侧不引入 model-pill / ctx-ring / project-pill。 -->
+            <div class="composer-tools">
+              <div class="composer-wrap">
+                <button class="group-add" id="group-add" type="button"
+                        aria-label="添加或点名" aria-haspopup="menu" aria-expanded="false">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+                </button>
+                <div class="composer-pop plus-menu" id="group-plus-menu" role="menu" aria-label="添加或点名" hidden></div>
+              </div>
+            </div>
+            <div class="composer-meta">
+              <!-- 发/停同槽（2026-12-07）：空闲上箭头，流式换方块；点击二选一 -->
               <button class="group-send" id="group-send" type="button" aria-label="发送" disabled>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 14 0"/><path d="m13 6 6 6-6 6"/></svg>
-              </button>
-              <button class="group-send group-stop" id="group-stop" type="button" aria-label="停止" hidden>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+                <svg class="ico-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>
+                <svg class="ico-stop" viewBox="0 0 24 24" aria-hidden="true"><rect width="12" height="12" x="6" y="6" rx="2" fill="currentColor"/></svg>
               </button>
             </div>
           </div>

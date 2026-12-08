@@ -1,0 +1,193 @@
+/*
+ * 界面可选字体（2026-12-07）：字体文件由 scripts/fetch-ui-fonts.mjs 拉到 web/fonts/，
+ * 不入 git（体积大、部分许可禁止再分发）。家族名统一 "Lifediary " 前缀，
+ * 避免与系统已安装的同名字体混淆；theme.js 侧引用同一串。
+ *
+ * 2026-12-08 补 600 face：界面 CSS 的 600/700 字重此前只能靠浏览器合成加粗，
+ * 鸿蒙/思源/MiSans 等底子重的字体发黑。下面每款汉字都补一个真实字重映射为 600
+ * （500 仍不声明，让它落回 400；700 自然落到 600 face）。各款选的档位见 fetch 脚本注释。
+ */
+
+@import url("./fonts/maple-mono-cn/result.css");
+
+/* 汉字 */
+@font-face {
+	font-family: "Lifediary MiSans";
+	src: url("./fonts/misans.otf") format("opentype");
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+}
+
+/* 600 → MiSans Medium（用户反馈 Semibold 仍偏粗） */
+@font-face {
+	font-family: "Lifediary MiSans";
+	src: url("./fonts/misans-600.otf") format("opentype");
+	font-style: normal;
+	font-weight: 600;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "Lifediary HarmonyOS";
+	src: url("./fonts/harmonyos.ttf") format("truetype");
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+}
+
+/* 600 → HarmonyOS Sans SC Medium（该家族无 Semibold） */
+@font-face {
+	font-family: "Lifediary HarmonyOS";
+	src: url("./fonts/harmonyos-600.ttf") format("truetype");
+	font-style: normal;
+	font-weight: 600;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "Lifediary OPPO Sans";
+	src: url("./fonts/oppo-sans.ttf") format("truetype");
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+}
+
+/* 600 → OPPO Sans 4.0 官方只发可变字体（无静态 Medium，且许可禁止实例化衍生文件），
+ * 故复用同一文件并用 font-variation-settings 锁到 wght=500（Medium 实例）。
+ * 2026-12-08 实测：wght500 黑像素 5405，比 wght600 的 6196 轻 12.8%，
+ * 与显式 Medium 实例像素完全一致。 */
+@font-face {
+	font-family: "Lifediary OPPO Sans";
+	src: url("./fonts/oppo-sans.ttf") format("truetype");
+	font-style: normal;
+	font-weight: 600;
+	font-variation-settings: "wght" 500;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "Lifediary Neo XiHei";
+	src: url("./fonts/neoxihei.ttf") format("truetype");
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+}
+
+/* 600 → 单字重字体：复用常规字形，避免浏览器合成加粗 */
+@font-face {
+	font-family: "Lifediary Neo XiHei";
+	src: url("./fonts/neoxihei.ttf") format("truetype");
+	font-style: normal;
+	font-weight: 600;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "Lifediary Glow Sans";
+	src: url("./fonts/glow-sans.otf") format("opentype");
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+}
+
+/* 600 → 未来荧黑 Normal Medium（该包无 Semibold） */
+@font-face {
+	font-family: "Lifediary Glow Sans";
+	src: url("./fonts/glow-sans-600.otf") format("opentype");
+	font-style: normal;
+	font-weight: 600;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "Lifediary PuHuiTi";
+	src: url("./fonts/puhuiti.ttf") format("truetype");
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+}
+
+/* 600 → 阿里巴巴普惠体 3.0 75 SemiBold */
+@font-face {
+	font-family: "Lifediary PuHuiTi";
+	src: url("./fonts/puhuiti-600.ttf") format("truetype");
+	font-style: normal;
+	font-weight: 600;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "Lifediary Noto Sans SC";
+	src: url("./fonts/noto-sans-sc.otf") format("opentype");
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+}
+
+/* 600 → 思源黑体 Medium（该家族无 600） */
+@font-face {
+	font-family: "Lifediary Noto Sans SC";
+	src: url("./fonts/noto-sans-sc-600.otf") format("opentype");
+	font-style: normal;
+	font-weight: 600;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "Lifediary WenKai";
+	src: url("./fonts/wenkai.ttf") format("truetype");
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+}
+
+/* 600 → 霞鹜文楷 Medium（该家族无 Bold，Medium 为最重） */
+@font-face {
+	font-family: "Lifediary WenKai";
+	src: url("./fonts/wenkai-600.ttf") format("truetype");
+	font-style: normal;
+	font-weight: 600;
+	font-display: swap;
+}
+
+/* 代码 */
+@font-face {
+	font-family: "Lifediary Commit Mono";
+	src: url("./fonts/commit-mono.woff2") format("woff2");
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "Lifediary OpenMono";
+	src: url("./fonts/openmono.woff2") format("woff2");
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "Lifediary JetBrains Mono";
+	src: url("./fonts/jetbrains-mono.woff2") format("woff2");
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "Lifediary Geist Mono";
+	src: url("./fonts/geist-mono.woff2") format("woff2");
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "Lifediary Monaspace Argon";
+	src: url("./fonts/monaspace-argon.woff2") format("woff2");
+	font-style: normal;
+	font-weight: 400;
+	font-display: swap;
+}
