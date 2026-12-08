@@ -18,8 +18,8 @@ import {
 	fauxAssistantMessage,
 	fauxProvider,
 	fauxToolCall,
-	Type,
 } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import {
 	createRegistry,
 	defineExtension,
@@ -171,7 +171,10 @@ const render = (value: ConversationView) => {
 	if (text.length > partialSeen.length) partialSeen = text;
 };
 render(view.value);
-view.start(async (value) => {
+// pi 1.8（chord 1.5 起）：listener 收 WatchCall，取 call.value；failed 是可恢复失败，跳过。
+view.start(async (call) => {
+	if (call.kind !== "value") return;
+	const value = call.value;
 	deliveries += 1;
 	if (process.env.DEBUG_LIVE) {
 		const live = value.docs["pi.live"];

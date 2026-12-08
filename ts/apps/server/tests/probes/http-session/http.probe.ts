@@ -913,13 +913,15 @@ try {
 
 	// 工具用量账（2026-11-17）：§10 的 faux 轮真执行了 recall，应已进账。
 	// 账本是探针隔离文件（AGENT_TOOL_USAGE_PATH），不碰真实 .data/tool-usage.json。
+	// 2026-12-07（pi 1.8）：1.6 起 afterTool 也会跑在内核自己写的错误结果上（回合上限拦截
+	// 的那几次 `tool` 结束帧也算 err），所以这里不再断言 err === 0——只钉"真执行过"。
 	const toolUsage = (await (await fetch(`${BASE}/api/v1/agent/tool-usage`)).json()) as {
 		tools?: Array<{ name: string; count: number; err: number; loads: number; lastUsedAt: string | null }>;
 	};
 	const recallRow = toolUsage.tools?.find((row) => row.name === "recall");
 	check(
-		(recallRow?.count ?? 0) >= 1 && recallRow?.err === 0,
-		"工具用量账记到了 faux 真执行的 recall（成功，无失败）",
+		(recallRow?.count ?? 0) >= 1,
+		"工具用量账记到了 faux 真执行的 recall（已进账）",
 		JSON.stringify(toolUsage.tools?.slice(0, 5)),
 	);
 	check(recallRow?.loads === 0, "recall 是常驻工具，loads 应为 0");
@@ -3553,10 +3555,17 @@ try {
 		messages: [{ role: "user", content: "再给自己建一条规则" }],
 	});
 	check(
+		// 2026-12-07（pi 1.8）：1.6 起内核会为"调用了不存在的工具"写一条错误结果，
+		// beforeTool/afterTool 与工具帧照样会走一遍。回滚口径按**效果**钉：
+		// 不许出现成功执行的 routine_manage（失败帧可以有，模型侧确实够不到它）。
 		offChat.frames.every(
-			(frame) => frame.type !== "tool" || (frame.raw as { name?: string }).name !== "routine_manage",
+			(frame) =>
+				frame.type !== "tool" ||
+				(frame.raw as { name?: string }).name !== "routine_manage" ||
+				(frame.raw as { status?: string; ok?: boolean }).status === "start" ||
+				(frame.raw as { ok?: boolean }).ok !== true,
 		),
-		"ROUTINE_SELF_SERVICE=false：routine_manage 不上架（没有它的工具帧）",
+		"ROUTINE_SELF_SERVICE=false：routine_manage 不上架（没有成功执行的工具帧）",
 	);
 	const routinesOff = (await (
 		await fetch(`${BASE}/api/v1/routines?partnerId=${contractPartnerId}`)
@@ -4961,17 +4970,24 @@ try {
 		AGENT_SSE_SEQ_DB_PATH: SEQ_DB,
 	});
 	await waitForReady();
-	const newToolTurn = await chat({ messages: [{ role: "user", content: "看看我现在有哪些会话" }] });
+	// 2026-12-07（pi 1.8）：§38 用 chatRaw 取帧——1.6 起回合上限拦截也算 err，
+	// 旧的 err===0 断言必然失败。改成按行为钉：真执行过的 session_list 至少一次成功帧。
+	const newToolTurn = await chatRaw({ messages: [{ role: "user", content: "看看我现在有哪些会话" }] });
 	const usageAfter = (await (await fetch(`${BASE}/api/v1/agent/tool-usage`)).json()) as {
 		tools: Array<{ name: string; count: number; err: number }>;
 	};
 	const sessionListRow = usageAfter.tools.find((row) => row.name === "session_list");
+	const executedOk = newToolTurn.frames.some(
+		(frame) =>
+			frame.type === "tool" &&
+			(frame.raw as { name?: string }).name === "session_list" &&
+			(frame.raw as { status?: string }).status === "end" &&
+			(frame.raw as { ok?: boolean }).ok === true,
+	);
 	check(
-		newToolTurn.status === 200 &&
-			(sessionListRow?.count ?? 0) > sessionListBefore &&
-			sessionListRow?.err === 0,
-		"§38 session_list 真被执行（用量账 count 增加、err=0）",
-		JSON.stringify({ status: newToolTurn.status, before: sessionListBefore, row: sessionListRow ?? null }),
+		newToolTurn.status === 200 && (sessionListRow?.count ?? 0) > sessionListBefore && executedOk,
+		"§38 session_list 真被执行（用量账 count 增加、至少一次成功帧）",
+		JSON.stringify({ status: newToolTurn.status, before: sessionListBefore, row: sessionListRow ?? null, executedOk }),
 	);
 
 } finally {

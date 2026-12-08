@@ -13,13 +13,14 @@ import {
   ChatRequestSchema,
   ThinkingLevelSchema,
   type ChatEvent,
+  type ChatKind,
   type DelegationPhase,
   type FinishReason,
   type ThinkingLevel,
   type TurnUsage,
 } from "@lifediary/shared";
 import { scopeKey } from "@lifediary/memory";
-import { addReminder, applyChatMode, archiveChatGuarded, cancelReminder, chatKindOf, chatMetaSummary, chatWorkdirOf, pruneChatMetaOrphans, chatStream, chatTitles, configureTaskChat, contextUsageOf, externalChatIds, truncateForEdit, listArchivedChats, listChats, listReminders, missingChats, openChat, openOrCreateChat, pinChat, readTranscript, reminderTaskById, renameChat, rescheduleReminder, restoreArchivedChats, sessionModelInfo, startChatCompaction, unarchiveChat, waitChatCompaction, searchTranscripts, stopChat, usageSummary } from "@lifediary/agent/agent/session.ts";
+import { addReminder, applyChatMode, archiveChatGuarded, cancelReminder, chatKindOf, chatLastErrorEnabled, chatMetaSummary, chatWorkdirOf, clearChatLastError, pruneChatMetaOrphans, chatStream, chatTitles, configureTaskChat, contextUsageOf, externalChatIds, readChatLastError, truncateForEdit, listArchivedChats, listChats, listReminders, missingChats, openChat, openOrCreateChat, pinChat, readTranscript, reminderTaskById, renameChat, rescheduleReminder, restoreArchivedChats, sessionModelInfo, startChatCompaction, unarchiveChat, waitChatCompaction, searchTranscripts, stopChat, usageSummary } from "@lifediary/agent/agent/session.ts";
 import { getHarness, lifediaryExt, rememberLevel, sayInChat, sayInConversation } from "@lifediary/agent/agent/lifecycle.ts";
 import { getPolicy, setPolicy } from "@lifediary/agent/agent/policy.ts";
 import { memoryEngine, preferenceScopeOf, refreshSkillStore, seedChiefPartner, workerChatEnabled } from "@lifediary/agent/agent/assist.ts";
@@ -616,7 +617,10 @@ app.post("/api/v1/agent/chat", async (c) => {
           event.type === "thinking" ||
           // 系统提示行（2026-11-07 消息即引导）：插话/排队的诚实回执。
           // 对外帧 shape 与群聊的 notice 一致，老客户端按 type 忽略即可。
-          event.type === "notice"
+          event.type === "notice" ||
+          // Agent 消息现场推送（2026-12-08 P1）：消息本体已落 transcript，
+          // 这一帧只负责立刻画出来；老客户端按 type 忽略。
+          event.type === "agent_message"
         ) {
           await send(event as unknown as ChatEvent);
           continue;
@@ -989,6 +993,9 @@ app.get("/api/v1/agent/chat/:conversationId/messages", async (c) => {
   // 这一轮是否还在后台跑（2026-11-25，纯增量）：刷新页面 / 切回会话时，前端据此
   // 显示「还在跑，完成后自动刷新」并轮询；否则客户端只看得到半截历史，像是卡住了。
   const running = await conversationIsBusy(chat.conversation).catch(() => false);
+  // 会话最后一次错误（2026-12-08 方案《会话错误持久化》）：刷新 / 重开会话时前端据此
+  // 恢复同一张错误卡，直到下一次正常回合成功或用户主动关掉。没有错误 / 开关关着 = 不带字段。
+  const lastError = await readChatLastError(chat.internalId).catch(() => undefined);
 
   const sinceRaw = c.req.query("sinceSeq");
   const eventStore = chatEventStoreOf();
@@ -998,6 +1005,7 @@ app.get("/api/v1/agent/chat/:conversationId/messages", async (c) => {
       messages,
       chatKind,
       running,
+      ...(lastError ? { lastError } : {}),
       ...pageFields,
       ...(origin ? { origin } : {}),
       ...(chatWorkdir ? { chatWorkdir } : {}),
@@ -1013,12 +1021,37 @@ app.get("/api/v1/agent/chat/:conversationId/messages", async (c) => {
     messages,
     chatKind,
     running,
+    ...(lastError ? { lastError } : {}),
     ...pageFields,
     ...(origin ? { origin } : {}),
     ...(chatWorkdir ? { chatWorkdir } : {}),
     fromSeq: from,
     events,
   });
+});
+
+/**
+ * 关闭错误卡（2026-12-08 方案《会话错误持久化》§2.3）。
+ *
+ * `DELETE /api/v1/agent/chat/:conversationId/last-error` → `{ ok: true }`。
+ * 用户点了 × 就是"这条错误我不看了"，服务端要跟着清——只在前端隐藏的话，
+ * 刷新后同一张卡又冒出来，等于没关。
+ *
+ * 幂等：本来没有错误也返回 `{ ok: true }`（前端不必先读一遍）。
+ * 会话不存在 → 404 `unknown_conversation`（与其它会话端点同口径）。
+ * `CHAT_LAST_ERROR=off` → 404 `chat_last_error_disabled`（一行回滚，与画板/分叉同款）。
+ */
+app.delete("/api/v1/agent/chat/:conversationId/last-error", async (c) => {
+  if (!chatLastErrorEnabled()) {
+    return c.json(
+      { error: "chat_last_error_disabled", message: "会话错误持久化已关闭（CHAT_LAST_ERROR=off）" },
+      404,
+    );
+  }
+  const chat = await openChat(c.req.param("conversationId"));
+  if (!chat) return c.json({ error: "unknown_conversation" }, 404);
+  await clearChatLastError(chat.internalId);
+  return c.json({ ok: true });
 });
 
 /**
@@ -1088,7 +1121,7 @@ app.get("/api/v1/agent/chat/:conversationId/injections", async (c) => {
   if (!injectionAuditEnabled()) return c.json({ error: "not_found" }, 404);
   const raw = c.req.param("conversationId");
   let conversationId: number | string = raw;
-  let chatKind: "chief" | "worker" | null = null;
+  let chatKind: ChatKind | null = null;
   let partnerId: string | null = null;
   let group = false;
   try {

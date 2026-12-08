@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -293,5 +293,86 @@ test("项目删除端点：只删登记 + 连带解除执事挂载（2026-11-15 
 		else process.env.PARTNERS_DB_PATH = savedPartners;
 		if (savedChancellor === undefined) delete process.env.CHANCELLOR_WORK_ROOT;
 		else process.env.CHANCELLOR_WORK_ROOT = savedChancellor;
+	}
+});
+
+test("归档项目：check-path 只读核对 + PATCH 改路径 200（真 HTTP）", async () => {
+	const projects = await import("@lifediary/agent/projects.ts");
+	const { Hono } = await import("hono");
+	const savedDb = process.env.PROJECTS_DB_PATH;
+	const savedCheck = process.env.PROJECT_RELOCATE_CHECK;
+	process.env.PROJECTS_DB_PATH = join(root, "projects-relocate.sqlite");
+	const workspace = join(root, "ws-relocate");
+	const mainDir = join(root, "relocate-main");
+	const movedDir = join(root, "relocate-moved");
+	let store: InstanceType<typeof projects.ProjectsStore> | null = null;
+	try {
+		// 上一条端点测试把单例关了：先重置，让本次按上面的临时库重开
+		projects.resetProjectsStoreForTest();
+		for (const dir of [workspace, mainDir, movedDir]) mkdirSync(dir, { recursive: true });
+		store = projects.projectsStore();
+		store.setWorkspace(workspace);
+		const project = store.confirmProposal(store.proposeProject("归档改路径", mainDir).id);
+		store.setArchived(project.id, true);
+		const rootId = project.roots[0].id;
+
+		const app = new Hono();
+		projects.mountProjects(app);
+		const checkPath = (path: unknown): Response | Promise<Response> =>
+			app.request(`/api/v1/projects/${project.id}/roots/${rootId}/check-path`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ path }),
+			});
+
+		// 归档项目也能核对：登记 vcs=none → no_git_record（不假装验证过）
+		const checked = await checkPath(movedDir);
+		assert.equal(checked.status, 200);
+		const checkBody = (await checked.json()) as {
+			ok: boolean;
+			check: { verdict: string; recorded: { vcs: string }; blocked: unknown };
+		};
+		assert.equal(checkBody.ok, true);
+		assert.equal(checkBody.check.verdict, "no_git_record");
+		assert.equal(checkBody.check.recorded.vcs, "none");
+		assert.equal(checkBody.check.blocked, null);
+
+		// body 形状不对 → 400
+		assert.equal((await checkPath(undefined)).status, 400);
+		assert.equal((await checkPath("   ")).status, 400);
+
+		// 归档项目 PATCH 改路径 → 200，归档位不变，路径变新值
+		const patched = await app.request(`/api/v1/projects/${project.id}/roots/${rootId}`, {
+			method: "PATCH",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ path: movedDir }),
+		});
+		assert.equal(patched.status, 200);
+		const patchedBody = (await patched.json()) as {
+			ok: boolean;
+			project: { archived: boolean; roots: { id: string; path: string }[] };
+		};
+		assert.equal(patchedBody.ok, true);
+		assert.equal(patchedBody.project.archived, true);
+		assert.equal(
+			patchedBody.project.roots.find((item) => item.id === rootId)?.path,
+			realpathSync(movedDir),
+		);
+
+		// 改完之后同一文件夹 → same_path
+		const again = (await (await checkPath(movedDir)).json()) as { check: { verdict: string } };
+		assert.equal(again.check.verdict, "same_path");
+
+		// 回滚开关：端点 404，PATCH 不受影响（上面已按旧行为改过）
+		process.env.PROJECT_RELOCATE_CHECK = "false";
+		const disabled = await checkPath(movedDir);
+		assert.equal(disabled.status, 404);
+		assert.equal(((await disabled.json()) as { error: string }).error, "relocate_check_disabled");
+	} finally {
+		projects.resetProjectsStoreForTest();
+		if (savedDb === undefined) delete process.env.PROJECTS_DB_PATH;
+		else process.env.PROJECTS_DB_PATH = savedDb;
+		if (savedCheck === undefined) delete process.env.PROJECT_RELOCATE_CHECK;
+		else process.env.PROJECT_RELOCATE_CHECK = savedCheck;
 	}
 });

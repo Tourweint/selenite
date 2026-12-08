@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { deflateSync } from "node:zlib";
 import { partnerAvatarProblem, PARTNER_AVATAR_PREFIX } from "@lifediary/shared";
+import type { ResolvedChat } from "@lifediary/agent/agent/shared.ts";
 
 /**
  * 头像定点返修（2026-11-06）：真挂 Hono + 临时 SQLite / 伙伴家目录，不碰 .data / .env。
@@ -20,6 +21,7 @@ const root = mkdtempSync(join(tmpdir(), "lifediary-partner-avatar-"));
 process.env.PARTNERS_DB_PATH = join(root, "partners.sqlite");
 process.env.PARTNER_HOMES_ROOT = join(root, "partner-homes");
 process.env.COMPANIONS_ENABLED = "true";
+process.env.PARTNER_SIDE_SESSIONS = "true";
 process.env.LLM_PROVIDER = "faux";
 process.env.MEMORY_ENABLED = "false";
 process.env.CHANCELLOR_ENABLED = "false";
@@ -1641,5 +1643,68 @@ test("worker-persona: GET 默认 / PUT 保存 / 空串恢复 / 非字符串与�
   } finally {
     if (saved === undefined) delete process.env.WORKER_PERSONA_EDIT;
     else process.env.WORKER_PERSONA_EDIT = saved;
+  }
+});
+
+// ── 总管副会话永久删除（2026-12-08）────────────────────────────
+test("chief 会话列表：非主会话 deletable=true、主会话 false 与回滚开关", async () => {
+  const session = await import("@lifediary/agent/agent/session.ts");
+  const { CTX } = await import("@lifediary/agent/agent/shared.ts");
+  const writeUserEntry = async (chat: ResolvedChat, text: string) => {
+    await chat.conversation.submit(
+      {
+        type: "write",
+        entry: {
+          kind: "pi.user",
+          model: [{ role: "user", content: [{ type: "text", text }], timestamp: Date.now() }],
+        },
+      },
+      CTX,
+    );
+  };
+
+  // 主对话 = lastAt 倒序第一条无来源会话：先建较旧的副会话，后建主会话。
+  const side = await session.openChat(undefined, undefined, "chief");
+  assert.ok(side);
+  await writeUserEntry(side, "较旧的副会话");
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const main = await session.openChat(undefined, undefined, "chief");
+  assert.ok(main);
+  await writeUserEntry(main, "较新的主会话");
+
+  const fetchSessions = async () => {
+    const res = await app.request("/api/v1/partners/chief/sessions");
+    assert.equal(res.status, 200);
+    return (await res.json()) as {
+      sessions: Array<{
+        conversationId: string;
+        role: string;
+        deletable: boolean;
+        archivable: boolean;
+      }>;
+    };
+  };
+
+  const data = await fetchSessions();
+  const sideRow = data.sessions.find((item) => item.conversationId === side.externalId);
+  const mainRow = data.sessions.find((item) => item.conversationId === main.externalId);
+  assert.ok(sideRow && mainRow, "两条会话都在列表里");
+  assert.equal(mainRow.deletable, false, "主会话不可永久删除");
+  assert.equal(sideRow.deletable, true, "非主会话（无来源）可永久删除");
+  assert.equal(mainRow.archivable, false, "主会话不可归档");
+  assert.equal(sideRow.archivable, true, "非主会话可归档");
+
+  const saved = process.env.CHIEF_SIDE_DELETE;
+  process.env.CHIEF_SIDE_DELETE = "off";
+  try {
+    const off = await fetchSessions();
+    assert.equal(
+      off.sessions.find((item) => item.conversationId === side.externalId)?.deletable,
+      false,
+      "回滚开关关掉后非主会话也不标 deletable",
+    );
+  } finally {
+    if (saved === undefined) delete process.env.CHIEF_SIDE_DELETE;
+    else process.env.CHIEF_SIDE_DELETE = saved;
   }
 });

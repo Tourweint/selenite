@@ -13,3 +13,7 @@ import { probeTempDir } from "../probe-temp.ts";
 
 export const HTTP_PROBE_TMP = probeTempDir("http");
 process.env.AGENT_DB_PATH = join(HTTP_PROBE_TMP, "probe-http.sqlite");
+// 2026-12-07（会话库冲突 D3）：本探针**故意**让父进程（§18 内→外 id 映射）和它拉起的
+// 子服务共用一个临时会话库；单写入者锁会把它当成两个进程争抢。探针不是生产进程，
+// 这里显式关锁（只影响这个临时库），生产默认仍开着。
+process.env.AGENT_DB_SINGLE_WRITER = "false";

@@ -151,7 +151,7 @@ test("dispatch-worker：池任务 profile 的九段 + 五件工具（2026-11-22�
   const payload = await contextDefaultPayload("dispatch-worker");
   assert.ok(payload, "dispatch-worker 默认页可读");
   assert.equal(payload!.role.kind, "dispatch");
-  assert.equal(payload!.role.label, "派活工人（池）");
+  assert.equal(payload!.role.label, "派活工人（进程外）");
   const keys = payload!.system.sections.map((section) => section.key);
   for (const key of [
     "worker_rules",
@@ -193,7 +193,7 @@ test("dispatch-worker-host：同一套九段，人设与工具各取 host 配置
     assert.ok(roles.some((role) => role.id === "dispatch-worker"), "池角色仍在");
     const hostRole = roles.find((role) => role.id === "dispatch-worker-host");
     assert.ok(hostRole, "角色目录新增宿主内派活工人");
-    assert.equal(hostRole!.label, "派活工人（宿主内）");
+    assert.equal(hostRole!.label, "派活工人（进程内）");
     assert.equal(hostRole!.kind, "dispatch");
 
     const pool = await contextDefaultPayload("dispatch-worker");

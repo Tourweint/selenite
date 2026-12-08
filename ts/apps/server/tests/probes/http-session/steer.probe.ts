@@ -6,7 +6,8 @@
  *   3. 插话之后模型看到的消息序列里有没有这句话
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, Type } from "@earendil-works/pi-ai";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import {
 	createRegistry, defineExtension, defineTool, Harness, LiveDoc, type LiveState,
 } from "@earendil-works/pi-durable";
@@ -72,7 +73,10 @@ const conversation = await harness.createConversation(
 const watch = await conversation.watch(CTX);
 const segments: string[] = [];
 let last = "";
-watch.start(async (value) => {
+// pi 1.8（chord 1.5 起）：listener 收 WatchCall，取 call.value；failed 是可恢复失败，跳过。
+watch.start(async (call) => {
+	if (call.kind !== "value") return;
+	const value = call.value;
 	const live = value.docs["pi.live"] as LiveState | undefined;
 	sawSecond = live?.generation?.message
 		? (live.generation.message as { content?: Array<{ type?: string; text?: string }> }).content

@@ -105,7 +105,9 @@ import type { OpenAiChatRequest, PlainMessage, TaskContext } from "./openai-comp
 					// （GET /agent/approvals 不带 conversationId），非流式响应不注入审批正文。
 					event.type === "approval" ||
 					// 决策上报（2026-11-19 批2）：OpenAI 兼容层没有上报卡，跳过（同 attention 口径）。
-					event.type === "escalation"
+					event.type === "escalation" ||
+					// Agent 消息（2026-12-08 P1）：OpenAI 协议没有对应位，跳过；手机版走 transcript。
+					event.type === "agent_message"
 				) {
 					continue;
 				}
@@ -182,8 +184,15 @@ import type { OpenAiChatRequest, PlainMessage, TaskContext } from "./openai-comp
 					continue;
 				}
 				// 思考增量 / 内部用量事件（2026-11-04 批次一）与系统提示行（2026-11-07）：
-				// OpenAI 协议没有对应位，跳过
-				if (event.type === "thinking" || event.type === "usage" || event.type === "notice") continue;
+				// OpenAI 协议没有对应位，跳过；Agent 消息（2026-12-08 P1）同理。
+				if (
+					event.type === "thinking" ||
+					event.type === "usage" ||
+					event.type === "notice" ||
+					event.type === "agent_message"
+				) {
+					continue;
+				}
 				// 工具起止：同样走非标准字段，让兼容层的客户端也能画"正在读 xxx"
 				if (event.type === "tool") {
 					await stream.writeSSE({

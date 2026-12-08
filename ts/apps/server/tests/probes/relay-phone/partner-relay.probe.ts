@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSseDecoder } from "@lifediary/shared";
@@ -191,7 +191,7 @@ async function main(): Promise<void> {
 			return stepOutputs(messages, "send_to_agent").some((out) => out.includes(CAP_HINT));
 		});
 		const aOuts = stepOutputs(await readMessages(`partner-${a}`), "send_to_agent");
-		const deliveredCount = aOuts.filter((out) => out.startsWith("已递给")).length;
+		const deliveredCount = aOuts.filter((out) => out.includes("已递给")).length;
 		check("④单 run 第 4 次递话被引导（合并成一条）", capped);
 		check("④放行的正好是 3 条（前 3 次成功、之后全是引导）", deliveredCount === 3, `已递=${deliveredCount}`);
 	});
@@ -325,6 +325,12 @@ async function startServer(extraEnv: Record<string, string>): Promise<ReturnType
 		.catch(() => false);
 	if (preexisting) throw new Error(`端口 ${PORT} 已被占用：先关掉占用的服务再跑探针`);
 
+	// 2026-12-08：`send_to_agent` 进了默认按需池（tool-pool.ts），faux 直接调它会被判
+	// tool_unavailable。探针要验的是递话链路本身，不是按需池，所以把池设成空数组
+	// （= 全部常驻），让工具面与按需池上线前一致。
+	mkdirSync(phaseRoot, { recursive: true });
+	writeFileSync(join(phaseRoot, "tool-pool.json"), '{"deferred":[]}', "utf8");
+
 	// 直接 `node --import tsx`：tsx 的 CLI 会再起一个子进程跑 app，kill 父进程会留下
 	// 占着端口的孤儿（实测：下一段探针全连到上一段的服务上，症状是"建执事 400 重名"）。
 	const proc = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
@@ -345,6 +351,7 @@ async function startServer(extraEnv: Record<string, string>): Promise<ReturnType
 			PARTNERS_DB_PATH: join(phaseRoot, "partners.sqlite"),
 			PARTNER_HOMES_ROOT: join(phaseRoot, "partner-homes"),
 			ROUTINES_STATE_PATH: join(phaseRoot, "routines.json"),
+			AGENT_TOOL_POOL_PATH: join(phaseRoot, "tool-pool.json"),
 			CHANCELLOR_ENABLED: "false",
 			LLM_PROVIDER: "faux",
 			// 首次问候要真生成（faux 下会跑一轮模型），与本批无关且白耗一轮；关掉只建会话。

@@ -799,6 +799,11 @@ function currentPort(): number {
 // 路由已外移：见对应 *-api.ts
 mountPairApi(app, { pairing, pairingClaims, foreignPeers, livePeers, LIVE_PEER_TTL_MS, redeemRateLimited });
 
+// 2026-12-07 修复 D 批拆分遗漏：会话索引（侧栏/手机历史列表）、check、archived/restore、pin/unpin。
+// 原位置在 pair 路由之后、mountDurableDelete 之前（84f5c38 拆分时只搬了函数、漏了这两行调用）。
+mountAgentChatsApi(app);
+mountAgentChatsPinApi(app);
+
 
 
 
@@ -926,9 +931,14 @@ mountUserProfileRoutes(app);
 // 本机 worker 工具面 GET/PUT（2026-11-17 批4）：普通助手页勾选，池按 run.tools 下发。
 mountWorkerToolsRoutes(app);
 
+// 2026-12-07 修复 D 批拆分遗漏：内容级跨会话搜索（原位置在 worker 工具面之后）。
+mountAgentSearchApi(app);
 
 // 路由已外移：见对应 *-api.ts
 mountAgentSessionsSearchApi(app);
+
+// 2026-12-07 修复 D 批拆分遗漏：提醒的列表/新建/改/立即跑/运行记录/删除。
+mountAgentReminderApi(app);
 
 
 

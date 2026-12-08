@@ -138,6 +138,8 @@ import type { Tx } from "@earendil-works/pi-durable";
 import { mountAppearanceWallpaper, wallpaperEnabled } from "@lifediary/core";
 import { mountDelegationApi } from "./delegation-api.ts";
 import { initEscalationRouting, mountEscalationApi } from "./escalation-api.ts";
+// 工人回话落点（2026-12-08 P2-A）：订阅 agent_message，写 owner 会话与任务专线，不唤醒。
+import { initWorkerMessageRouting } from "./worker-message.ts";
 // 执行器设置（2026-11-16 多 CLI 打手适配）：任务中心派活用哪个 CLI + 模型/权限。
 import { mountExecutorApi } from "./executor-mount.ts";
 // 内部质检（2026-11-16）：拆单/验收/目标核对用核心模型，不再借 Qoder CLI。
@@ -400,6 +402,9 @@ app.get("/api/v1/scheduler", (c) =>
 mountEscalationApi(app);
 // 上报路由订阅（watchAllDelegationEvents）：注册 / 限流 / 唤醒总管。幂等，启动调一次。
 initEscalationRouting();
+// 工人回话订阅（2026-12-08 P2-A）：progress / report 只落 owner 会话与任务专线，不唤醒。
+// 与上报订阅同一处初始化、同样幂等；question 仍走 escalation，终态 report 仍由 settle 唤醒。
+initWorkerMessageRouting();
 
 // 执行器设置（2026-11-16）：派活用哪个 CLI + 各 CLI 的模型/权限；落 .data/executor.json。
 mountExecutorApi(app);

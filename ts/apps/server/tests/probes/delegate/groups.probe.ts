@@ -9,7 +9,7 @@ import { createSseDecoder } from "@lifediary/shared";
  *
  * 场景：
  *   1. `GROUPS_ENABLED=false` / `COMPANIONS_ENABLED=false`：群端点 404（双开关口径）
- *   2. faux 全链路：建群校验（人数 2–6 / 值日必选 / 值日必须是成员 / 重名拒绝）
+ *   2. faux 全链路：建群校验（人数 2–20 / 值日必选 / 值日必须是成员 / 重名拒绝）
  *      → 发消息（值日回）→ @点名（按正文顺序串行）→ @所有人（全员按 position）
  *      → 改名撞重名后 @ → 400 歧义拒绝不猜 → 回读分页（beforeSeq）→ stop（幂等 200）
  *      → 成员暂停：跳过并落 system 行

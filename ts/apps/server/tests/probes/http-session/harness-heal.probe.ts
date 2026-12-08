@@ -48,12 +48,17 @@ function flaky(storage: Storage): Storage & { breakNext: () => void } {
 				};
 			}
 			if (prop === "commit") {
-				return (writes: Parameters<Storage["commit"]>[0], context: Parameters<Storage["commit"]>[1]) => {
+				// pi 1.8（1.5 起）：commit(batches, receive, context)，转发参数形状。
+				return (
+					batches: Parameters<Storage["commit"]>[0],
+					receive: Parameters<Storage["commit"]>[1],
+					context: Parameters<Storage["commit"]>[2],
+				) => {
 					if (broken) {
 						broken = false;
 						throw new Error("probe: disk I/O error");
 					}
-					return target.commit(writes, context);
+					return target.commit(batches, receive, context);
 				};
 			}
 			const value = Reflect.get(target, prop, target);

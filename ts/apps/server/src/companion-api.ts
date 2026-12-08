@@ -67,7 +67,11 @@ import { externalChatIds, listChats, openChat } from "@lifediary/agent/agent/ses
 import type { ResolvedChat } from "@lifediary/agent/agent/shared.ts";
 import { chatIndexEntriesOf } from "@lifediary/agent/agent/session-index.ts";
 import { renameChat, readChatMeta } from "@lifediary/agent/agent/session-meta.ts";
-import { sessionArchivable, sideSessionsEnabled } from "@lifediary/agent/partner-session-role.ts";
+import {
+	chiefSideDeleteEnabled,
+	sessionArchivable,
+	sideSessionsEnabled,
+} from "@lifediary/agent/partner-session-role.ts";
 import { deletePartnerSession } from "@lifediary/agent/agent/partner-session-delete.ts";
 import { CTX, ChatOrigins, Chats } from "@lifediary/agent/agent/shared.ts";
 import { chatContextInspectEnabled } from "@lifediary/agent/context-inspect.ts";
@@ -198,9 +202,10 @@ async function recordNewChiefSessionOrigin(chat: ResolvedChat): Promise<void> {
 /**
  * 选择器会话补派生字段：
  * - `origin`（2026-11-18）：分支副本的来源，前端据此缩进挂在母会话下面；
- * - `deletable`（2026-11-18）：旧口径，指这里能不能走 `/delete` 永久删除
- *   （执事 side / 总管带来源的副本，且没有**未归档**子分支）。选择器 2026-11-30 起不再用它，
- *   字段保留给旧客户端与永久删除端点。
+ * - `deletable`（2026-11-18，2026-12-08 扩充总管副会话）：这里能不能走 `/delete` 永久删除
+ *   （执事 side / 总管带来源的副本，且没有**未归档**子分支）。2026-12-08 起总管列表在
+ *   `CHIEF_SIDE_DELETE` 开启时，非主会话一律标 true（旧数据没有来源也能清掉）；
+ *   关掉该开关时总管行全部 false（选择器不出现删除按钮）。主对话恒 false。
  * - `archivable`（2026-11-30）：这里能不能移除（归档）——除主对话外全部可归档。
  *   主对话 = 执事 canonical / 总管第一条没有 `origin` 的会话；没有主对话时全部可归档。
  */
@@ -209,6 +214,7 @@ function decorateSessionBranchInfo<T extends { conversationId: string; role: str
 	origins: Record<string, SessionOriginView>,
 	archived: readonly string[] = [],
 	mainId?: string,
+	options: { chiefSideDelete?: boolean } = {},
 ): Array<T & { origin?: SessionOriginView; deletable: boolean; archivable: boolean }> {
 	const archivedSet = new Set(archived);
 	const childCount = new Map<string, number>();
@@ -219,11 +225,19 @@ function decorateSessionBranchInfo<T extends { conversationId: string; role: str
 	}
 	return sessions.map((session) => {
 		const origin = origins[session.conversationId];
+		const hasBranches = childCount.has(session.conversationId);
 		// 分支会话管理开关 2026-11-21 退役：缩进与删除标记恒生效。
+		// 2026-12-08：总管列表的 deletable 完全由 CHIEF_SIDE_DELETE 决定——开时非主会话 true，
+		// 主对话 / 有子分支 / 关开关一律 false（关 = 选择器不出现删除按钮）。
+		// 执事/其他角色维持既有语义：side 或带 origin 且无子分支。
 		const deletable =
-			session.role !== "canonical" &&
-			(session.role === "side" || Boolean(origin)) &&
-			!childCount.has(session.conversationId);
+			session.role === "chief"
+				? Boolean(options.chiefSideDelete) &&
+					session.conversationId !== mainId &&
+					!hasBranches
+				: session.role !== "canonical" &&
+					(session.role === "side" || Boolean(origin)) &&
+					!hasBranches;
 		const archivable = sessionArchivable(session, mainId);
 		return {
 			...session,
@@ -1209,6 +1223,7 @@ export function mountCompanions(app: Hono): void {
 	 * 用 chatIndexEntriesOf 一次取标题 / 时间 / 轮数，canonical 永远第一，其余按 lastAt 倒序；
 	 * 已归档的不返回。总管：没有链接，直接列 chatKind=chief 且非 partner- 前缀的会话。
 	 * 每行带 `archivable`（2026-11-30）：选择器里的移除动作是归档，除主对话外全部可归档。
+	 * 2026-12-08：总管非主会话在 `CHIEF_SIDE_DELETE` 开启时另标 `deletable`（选择器内永久删除）。
 	 * 开关关 → 400（不列、不建；已存在的仍可按 id 从 /agent/chat 续）。
 	 */
 	app.get("/api/v1/partners/:id/sessions", async (c) => {
@@ -1241,7 +1256,9 @@ export function mountCompanions(app: Hono): void {
 				kind: "chief",
 				// 分支会话管理开关 2026-11-21 退役：sessionManage 恒 true（字段留给旧客户端）。
 				sessionManage: true,
-				sessions: decorateSessionBranchInfo(sessions, origins, archived, chiefMainId),
+				sessions: decorateSessionBranchInfo(sessions, origins, archived, chiefMainId, {
+					chiefSideDelete: chiefSideDeleteEnabled(),
+				}),
 			});
 		}
 		const partner = store().get(id);
