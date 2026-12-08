@@ -4,7 +4,7 @@
  * remember / recall 从 tools.ts 原文逐字搬来，不改 schema / 描述 / 行为。
  * 两个工厂由 tools.ts 在初始数组位置调用——顺序是缓存前缀资产。
  */
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { scopeKey, type MemoryEngine, type MemoryKind, type MemoryScope } from "@lifediary/memory";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";

@@ -407,6 +407,35 @@ export function flagsUiEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 }
 
 /**
+ * 任务会话身份回滚开关（2026-12-08 任务会话不再冒充总管）：
+ * `CHAT_KIND_TASK=false` / `0` / `off` = 不写 `task` 种类、回读按旧规则回落 chief，
+ * `/agent/policy` 投影 false，前端空白任务页回到借总管壳。只读 env，默认开。
+ */
+export function chatKindTaskEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.CHAT_KIND_TASK ?? "").trim().toLowerCase();
+	return !(raw === "false" || raw === "0" || raw === "off");
+}
+
+/**
+ * 新建任务选工人与模型回滚开关（2026-12-08）：`TASK_EXECUTOR_PICKER=false` / `0` / `off`
+ * = 服务端忽略建单 body 的 executor / model / providerId、前端不渲染执行器 chip、
+ * `/agent/policy` 投影 false，完全回到按全局设置走的旧行为。只读 env，默认开。
+ */
+export function taskExecutorPickerEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.TASK_EXECUTOR_PICKER ?? "").trim().toLowerCase();
+	return !(raw === "false" || raw === "0" || raw === "off");
+}
+
+/**
+ * 群头像回滚开关（2026-12-07 群聊头像与附件方案）：`GROUP_AVATAR_ENABLED=false`
+ * → 投影不输出 avatar、PATCH 带 avatar 400；数据库里的值保留，重开即恢复。
+ * `hot:true`，消费点每次请求现读。
+ */
+export function groupAvatarEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return flagEnabled("GROUP_AVATAR_ENABLED", env);
+}
+
+/**
  * 会话工作归属标签（2026-11-18）。
  * 缺省开：worker 会话回读带 `chatWorkdir`，前端在输入框左下角常显只读标签；
  * 显式 false：服务端不下发该字段、policy 投影为 false，前端收起标签。

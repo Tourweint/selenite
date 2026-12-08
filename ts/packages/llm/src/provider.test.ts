@@ -809,6 +809,67 @@ test("自动探活落盘：元数据优先不补 off；无元数据保持旧行�
 	}
 });
 
+/**
+ * 2026-12-07：搜索专用 key 不得被模型 provider 当作 key。
+ * 写进 providers.json 后加载必须报错（fail-closed），错误明确点名「搜索专用 key」。
+ */
+test("providers.json 的 keyEnv 写成搜索专用 key → 加载报错且不采用该配置（2026-12-07）", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "lifediary-searchkey-provider-"));
+	const file = join(dir, "providers.json");
+	writeFileSync(
+		file,
+		`${JSON.stringify({
+			schemaVersion: 1,
+			providers: [
+				{
+					id: "leaky",
+					name: "Leaky",
+					baseUrl: "http://127.0.0.1:9/v1",
+					keyEnv: "DEEPSEEK_SEARCH_API_KEY",
+					models: ["m1"],
+					createdAt: "2026-12-07T00:00:00.000Z",
+				},
+			],
+		})}\n`,
+	);
+
+	const envKeys = [
+		"LLM_PROVIDER",
+		"LLM_API_KEY",
+		"PROVIDERS_CONFIG",
+		"PROVIDERS_PATH",
+		"MODEL_RUNTIME_PATH",
+	] as const;
+	const saved = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+	const errors: string[] = [];
+	const originalError = console.error;
+	console.error = (...args: unknown[]) => {
+		errors.push(args.map((item) => String(item)).join(" "));
+	};
+	try {
+		process.env.LLM_PROVIDER = "";
+		process.env.LLM_API_KEY = "";
+		process.env.PROVIDERS_CONFIG = "true";
+		process.env.PROVIDERS_PATH = file;
+		process.env.MODEL_RUNTIME_PATH = join(dir, "runtime.json");
+		const fresh = await import(`./provider.ts?searchkey=${Date.now()}`);
+		const catalog = fresh.providerCatalog();
+		assert.equal(catalog.providers.length, 0, "坏配置不被采用（回退 env-only，且无 LLM_API_KEY）");
+		const joined = errors.join("\n");
+		assert.match(joined, /搜索专用 key/, "加载错误要点明是搜索专用 key");
+		assert.match(joined, /DEEPSEEK_SEARCH_API_KEY/, "加载错误要带出变量名");
+		assert.match(joined, /leaky/, "加载错误要带出 provider id");
+	} finally {
+		console.error = originalError;
+		for (const key of envKeys) {
+			const value = saved[key];
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 after(() => {
 	rmSync(dir, { recursive: true, force: true });
 });

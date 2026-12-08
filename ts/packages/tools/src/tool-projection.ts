@@ -170,7 +170,7 @@ export interface ProjectionPartnerSlice {
 export interface ProjectionDeps {
 	partnerIdOfSession(sessionId: number): string | null;
 	getPartner(id: string): ProjectionPartnerSlice | null;
-	chatKindOf(sessionId: number): Promise<"chief" | "worker" | null>;
+	chatKindOf(sessionId: number): Promise<"chief" | "worker" | "task" | null>;
 }
 
 /** 回滚开关 `TOOL_PROJECTION=false`：判定恒 false，全部会话透传原结果（能力整体下线）。 */
@@ -203,7 +203,7 @@ export function projectionDecision(input: {
 	envEnabled: boolean;
 	partnerId: string | null;
 	partner: ProjectionPartnerSlice | null;
-	chatKind: "chief" | "worker" | null;
+	chatKind: "chief" | "worker" | "task" | null;
 	/** 打手会话的默认值（`toolProjectionWorkerEnabled()`）；仅 `chatKind === "worker"` 时生效。 */
 	workerDefault: boolean;
 }): boolean {
@@ -254,8 +254,20 @@ export function wrapShellTool(tool: ToolRegistration<any>): ToolRegistration<any
 		async execute(args, api, context) {
 			const enabled = await projectionEnabledFor(api);
 			try {
+				// pi 1.8（1.6 起）：execute 可以返回 ToolPark（sleep / wait）而不是结果。
+				// 包装器不投影 park，原样透传（内核对包装器冒出的非本体 park 会判 invalid_park，
+				// 这里只透传本体的 park，行为与 1.4 下"从不 park"一致）。
 				const result = await inner.execute(args, api, context);
-				return enabled ? projectShellResult(result, String((args as { command?: unknown }).command ?? "")) : result;
+				const isPark =
+					result !== null &&
+					typeof result === "object" &&
+					((result as { kind?: unknown }).kind === "sleep" || (result as { kind?: unknown }).kind === "wait");
+				if (isPark) return result;
+				// 收窄成 ToolExecutionResult 后再投影（TS 无法从 isPark 布尔收窄联合）。
+				const executed = result as ToolExecutionResult;
+				return enabled
+					? projectShellResult(executed, String((args as { command?: unknown }).command ?? ""))
+					: executed;
 			} catch (error) {
 				throw enabled ? projectShellError(error) : error;
 			}

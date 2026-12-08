@@ -110,10 +110,11 @@ function deps(memory: unknown): Parameters<typeof createTools>[0] {
 			searchKeyEnv: () => "DEEPSEEK_SEARCH_API_KEY" as const,
 			webSearch: async (query: string) =>
 				query === "空的"
-					? { ok: true as const, hits: [] }
+					? { ok: true as const, hits: [], attempts: [] }
 					: {
 							ok: true as const,
 							hits: [{ title: "标题", url: "https://example.com/a", summary: "摘要" }],
+							attempts: [],
 						},
 		},
 	};
@@ -179,6 +180,7 @@ test("web_search：上游错误走 err，code 用适配层的稳定枚举", asyn
 				ok: false as const,
 				error: "search_not_configured" as const,
 				message: "搜索还没配置：去 设置 → 服务页 填 DEEPSEEK_SEARCH_API_KEY（可在 .env 直接写）。",
+				attempts: [],
 			}),
 		},
 	});
@@ -307,10 +309,7 @@ function delegateDeps(run: unknown, projects: unknown = null) {
 	} as never;
 }
 
-const DELEGATE_TEXT =
-	"派活成功：已派发到 执行器池；任务单 T-9。它在后台执行，完成后我会汇报；不要等，也不要重复派。";
-
-test("delegate：成功外层是 ok，message 带执行器，ticketId 在 data", async () => {
+test("delegate：成功外层是 ok，message 带执行器与消息 id，ticketId 在 data", async () => {
 	const previous = process.env.DELEGATION_PROJECT_REQUIRED;
 	const previousFollow = process.env.EXECUTOR_NATIVE_FOLLOW_DEFAULT;
 	const previousEmployee = process.env.CHANCELLOR_EMPLOYEE;
@@ -329,13 +328,62 @@ test("delegate：成功外层是 ok，message 带执行器，ticketId 在 data",
 		);
 		const out = await runTool(toolNamed(tools, "delegate"), { requirement: "写一个文件" });
 		assert.equal(out.ok, true);
-		assert.equal(out.data.message, DELEGATE_TEXT);
+		// 2026-12-08 双向消息 P1：消息语气，但第一句仍是「派活成功」。
+		assert.match(
+			String(out.data.message),
+			/^派活成功：已发给「进程外运行时」：任务单 T-9（消息 [0-9a-f-]{36}，已送达）。它在后台执行/,
+		);
+		assert.equal(typeof out.data.messageId, "string", "工具结果带 messageId");
 		assert.equal(out.data.ticketId, "T-9");
 	} finally {
 		if (previous === undefined) delete process.env.DELEGATION_PROJECT_REQUIRED;
 		else process.env.DELEGATION_PROJECT_REQUIRED = previous;
 		if (previousFollow === undefined) delete process.env.EXECUTOR_NATIVE_FOLLOW_DEFAULT;
 		else process.env.EXECUTOR_NATIVE_FOLLOW_DEFAULT = previousFollow;
+		if (previousEmployee === undefined) delete process.env.CHANCELLOR_EMPLOYEE;
+		else process.env.CHANCELLOR_EMPLOYEE = previousEmployee;
+	}
+});
+
+test("delegate：body 与 requirement 至少给一个；空则 missing_body", async () => {
+	const previous = process.env.DELEGATION_PROJECT_REQUIRED;
+	process.env.DELEGATION_PROJECT_REQUIRED = "false";
+	try {
+		const tools = createTools(
+			delegateDeps(async () => {
+				throw new Error("不该跑到执行");
+			}),
+		);
+		const out = await runTool(toolNamed(tools, "delegate"), {});
+		assert.equal(out.ok, false, "没有正文是失败，不建单");
+		assert.equal(out.error?.code, "missing_body");
+		assert.match(out.error?.message ?? "", /派活失败/);
+	} finally {
+		if (previous === undefined) delete process.env.DELEGATION_PROJECT_REQUIRED;
+		else process.env.DELEGATION_PROJECT_REQUIRED = previous;
+	}
+});
+
+test("delegate：只给 body 也能派（body 优先于旧 requirement）", async () => {
+	const previous = process.env.DELEGATION_PROJECT_REQUIRED;
+	const previousEmployee = process.env.CHANCELLOR_EMPLOYEE;
+	process.env.DELEGATION_PROJECT_REQUIRED = "false";
+	process.env.CHANCELLOR_EMPLOYEE = "pool";
+	try {
+		let seen: { requirement?: string } | undefined;
+		const tools = createTools(
+			delegateDeps(async (request: { requirement?: string }, options: { onEvent?: (event: unknown) => void }) => {
+				seen = request;
+				options.onEvent?.({ type: "ticket", ticketId: "T-BODY", message: "已受理" });
+				return { ticketId: "T-BODY", status: "done", line: "完成", tasks: [] };
+			}),
+		);
+		const out = await runTool(toolNamed(tools, "delegate"), { body: "只给正文的活" });
+		assert.equal(out.ok, true);
+		assert.equal(seen?.requirement, "只给正文的活", "body 升格成执行要求");
+	} finally {
+		if (previous === undefined) delete process.env.DELEGATION_PROJECT_REQUIRED;
+		else process.env.DELEGATION_PROJECT_REQUIRED = previous;
 		if (previousEmployee === undefined) delete process.env.CHANCELLOR_EMPLOYEE;
 		else process.env.CHANCELLOR_EMPLOYEE = previousEmployee;
 	}

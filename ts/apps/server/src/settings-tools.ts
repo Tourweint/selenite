@@ -19,7 +19,7 @@
  * 依赖方向：本模块不 import tools.ts（避免环），也不 import agent/。需要装配期才知道的
  * 状态（MCP 已挂工具）通过 `mcpPayload()` 读取，它是 HTTP GET 的同一份投影。
  */
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import {
 	parseCustomExecutorInput,
@@ -362,7 +362,7 @@ export function createSettingsTools(deps: SettingsToolDeps = {}): ToolRegistrati
 				description:
 					"把一个执行器从「已加载」移除，或删除自定义 CLI 的定义。" +
 					"默认只卸载：profile（模型 / 权限 / 路径）保留，下次加回来不用重填；" +
-					"若它正是派活默认，自动回落到执行器池。自定义条目加 deleteCustom=true 才连定义一起删。" +
+						"若它正是派活默认，自动回落到进程外运行时。自定义条目加 deleteCustom=true 才连定义一起删。" +
 					"pool / host / phone / mcp 不能移除。会改派活设置，确认用户确实要删再调用。",
 				parameters: Type.Object({
 					id: Type.String({ description: "要移除的执行器 id" }),

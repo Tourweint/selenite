@@ -9,7 +9,7 @@
  * 需要 agent 侧实现的三处（会话列表 / 会话正文 / 提醒清单）在 execute 里**动态 import**，
  * 调用时模块早已加载，不存在顶层循环；项目 / 任务单直接用各自的核心模块。
  */
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { redactSecrets, scopeKey, type MemoryEngine, type MemoryKind, type MemoryScope } from "@lifediary/memory";
 import { listManagers } from "@lifediary/chancellor/manager/registry";

@@ -228,10 +228,11 @@ test("tool_usage：执行 count/err、加载 loads、lastUsedAt 跟随", () => {
 
 test("reminder_runs：按提醒归组、新的在前、全局上限 500", () => {
 	freshDb();
-	const base = (id: string, reminderId: string, at: number) => ({
+	const base = (id: string, reminderId: string, at: number, conversationId: string | null = null) => ({
 		id,
 		reminderId,
 		partnerId: null,
+		conversationId,
 		trigger: "scheduled" as const,
 		status: "success" as const,
 		at,
@@ -240,12 +241,14 @@ test("reminder_runs：按提醒归组、新的在前、全局上限 500", () => 
 	});
 	appendReminderRun(base("r1", "a", 1000));
 	appendReminderRun(base("r2", "b", 2000));
-	appendReminderRun(base("r3", "a", 3000));
+	appendReminderRun(base("r3", "a", 3000, "partner-chief"));
 	assert.deepEqual(
 		listReminderRuns("a").map((run) => run.id),
 		["r3", "r1"],
 		"新的在前",
 	);
+	assert.equal(listReminderRuns("a")[0]?.conversationId, "partner-chief", "落点按对外会话 id 存取");
+	assert.equal(listReminderRuns("a")[1]?.conversationId, null, "未给落点存 null");
 	assert.equal(listReminderRuns(undefined, 10).length, 3, "省略 reminderId = 全局");
 
 	for (let index = 0; index < 505; index += 1) {
@@ -311,6 +314,7 @@ test("消毒：未知字段丢弃、字符串截断、数值取整", () => {
 		id: "r",
 		reminderId: "m",
 		partnerId: null,
+		conversationId: null,
 		trigger: "manual",
 		status: "failed",
 		at: 1,
@@ -457,6 +461,7 @@ test("回填 reminder_runs：旧记录导入并保留 500 上限；条数不一�
 		["old-2", "old-1", "old-0"],
 		"新的在前",
 	);
+	assert.equal(listReminderRuns("m")[0]?.conversationId, null, "旧记录缺落点字段回填为 null");
 
 	freshDb();
 	const bad = tempFile(

@@ -114,6 +114,8 @@ const MAX_TIMELINE_NAME = 80;
 const MAX_SUMMARY = 200;
 const MAX_REMINDER_ID = 200;
 const MAX_PARTNER_ID = 200;
+/** 对外会话 id（如 partner-chief），不是 durable 内部自增 id。 */
+const MAX_CONVERSATION_ID = 200;
 const MAX_WAKE_TEXT = 4_000;
 const MAX_WAKE_TAIL = 400;
 const MAX_COMMAND_SUMMARY = 500;
@@ -650,6 +652,8 @@ export interface StoredReminderRun {
 	id: string;
 	reminderId: string;
 	partnerId: string | null;
+	/** 这一轮实际回复落在哪条会话（对外 id，如 partner-chief）；旧记录为 null。 */
+	conversationId: string | null;
 	trigger: StoredReminderTrigger;
 	status: StoredReminderStatus;
 	/** 计划触发时刻（epoch 毫秒） */
@@ -670,12 +674,17 @@ function sanitizeReminderRun(value: unknown): StoredReminderRun | null {
 	if (record.status !== "success" && record.status !== "failed") return null;
 	const id = text(record.id, MAX_REMINDER_ID) ?? "";
 	const partnerId = typeof record.partnerId === "string" ? record.partnerId.slice(0, MAX_PARTNER_ID) : null;
+	const conversationId =
+		typeof record.conversationId === "string" && record.conversationId.length > 0
+			? record.conversationId.slice(0, MAX_CONVERSATION_ID)
+			: null;
 	const endedAt = normalizeIso(record.endedAt, new Date().toISOString());
 	const summary = clampSummary(record.summary);
 	return {
 		id: id.length > 0 ? id : randomUUID(),
 		reminderId,
 		partnerId,
+		conversationId,
 		trigger: record.trigger,
 		status: record.status,
 		at,
@@ -696,11 +705,12 @@ export function appendReminderRun(record: StoredReminderRun): void {
 	db.exec("BEGIN IMMEDIATE");
 	try {
 		db.prepare(
-			"INSERT INTO reminder_runs (id, reminder_id, partner_id, trigger, status, at, finished_at, summary) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+			"INSERT INTO reminder_runs (id, reminder_id, partner_id, conversation_id, trigger, status, at, finished_at, summary) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		).run(
 			sanitized.id,
 			sanitized.reminderId,
 			sanitized.partnerId,
+			sanitized.conversationId,
 			sanitized.trigger,
 			sanitized.status,
 			sanitized.at,
@@ -725,7 +735,7 @@ export function listReminderRuns(reminderId?: string, limit = 20): StoredReminde
 	const rawLimit = finiteInt(limit);
 	const safeLimit = Math.max(1, Math.min(rawLimit === undefined ? 20 : rawLimit, 100));
 	const select =
-		"SELECT id, reminder_id, partner_id, trigger, status, at, finished_at, summary FROM reminder_runs";
+		"SELECT id, reminder_id, partner_id, conversation_id, trigger, status, at, finished_at, summary FROM reminder_runs";
 	const rows = (
 		reminderId === undefined
 			? db.prepare(`${select} ORDER BY rowid DESC LIMIT ?`).all(safeLimit)
@@ -736,6 +746,7 @@ export function listReminderRuns(reminderId?: string, limit = 20): StoredReminde
 		id: string;
 		reminder_id: string;
 		partner_id: string | null;
+		conversation_id: string | null;
 		trigger: string;
 		status: string;
 		at: number;
@@ -748,6 +759,7 @@ export function listReminderRuns(reminderId?: string, limit = 20): StoredReminde
 			id: row.id,
 			reminderId: row.reminder_id,
 			partnerId: row.partner_id,
+			conversationId: row.conversation_id,
 			trigger: row.trigger,
 			status: row.status,
 			at: row.at,
@@ -790,7 +802,7 @@ export function backfillReminderRuns(file: string): number {
 			return 0;
 		}
 		const insert = db.prepare(
-			"INSERT INTO reminder_runs (id, reminder_id, partner_id, trigger, status, at, finished_at, summary) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+			"INSERT INTO reminder_runs (id, reminder_id, partner_id, conversation_id, trigger, status, at, finished_at, summary) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		);
 		for (const run of rows) {
 			const finishedAt = Date.parse(run.endedAt);
@@ -798,6 +810,7 @@ export function backfillReminderRuns(file: string): number {
 				run.id,
 				run.reminderId,
 				run.partnerId,
+				run.conversationId,
 				run.trigger,
 				run.status,
 				run.at,

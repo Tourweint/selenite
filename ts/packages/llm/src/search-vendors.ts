@@ -142,7 +142,7 @@ export interface VendorCallInput {
 
 export type VendorCallResult =
 	| { ok: true; hits: SearchHit[] }
-	| { ok: false; error: SearchErrorCode; message: string };
+	| { ok: false; error: SearchErrorCode; message: string; retryable?: boolean };
 
 const TIMEOUT_MS = 20_000;
 
@@ -155,7 +155,7 @@ const TIMEOUT_MS = 20_000;
 export async function callSearchVendor(input: VendorCallInput): Promise<VendorCallResult> {
 	const { vendor, baseUrl, key, count } = input;
 	const query = clipRunes(input.query.trim(), vendor.queryLimit);
-	if (!query) return { ok: false, error: "bad_response", message: "query 不能为空" };
+	if (!query) return { ok: false, error: "bad_response", message: "query 不能为空", retryable: false };
 
 	// 单源上限恒为 20s；编排层给了整次预算时再取 min(预算剩余, 20s)。
 	const budgeted = input.timeoutMs !== undefined;
@@ -171,7 +171,7 @@ export async function callSearchVendor(input: VendorCallInput): Promise<VendorCa
 	if (cloudError) return cloudError;
 
 	const parsed = parseHits(vendor.id, fetched.data);
-	if (!parsed) return { ok: false, error: "bad_response", message: "搜索服务返回格式异常" };
+	if (!parsed) return { ok: false, error: "bad_response", message: "搜索服务返回格式异常", retryable: false };
 	return { ok: true, hits: parsed.slice(0, count) };
 }
 
@@ -277,7 +277,7 @@ function setAuth(headers: Record<string, string>, vendor: SearchVendor, key: str
 
 type FetchResult =
 	| { ok: true; data: unknown }
-	| { ok: false; error: SearchErrorCode; message: string };
+	| { ok: false; error: SearchErrorCode; message: string; retryable?: boolean };
 
 async function fetchJson(
 	url: string,
@@ -295,20 +295,33 @@ async function fetchJson(
 		});
 	} catch (error) {
 		// 只有「整次调用预算」路径才把超时报成 timeout（旧路径保持 upstream_error，行为不变）。
+		// 超时 / 网络不可达都是暂时性的：允许编排层同源重试一次。
 		if (reportTimeout && isTimeoutError(error)) {
-			return { ok: false, error: "timeout", message: `搜索超时（${Math.round(timeoutMs / 1000)}s）` };
+			return {
+				ok: false,
+				error: "timeout",
+				message: `搜索超时（${Math.round(timeoutMs / 1000)}s）`,
+				retryable: true,
+			};
 		}
-		return { ok: false, error: "upstream_error", message: "搜索服务不可达" };
+		return { ok: false, error: "upstream_error", message: "搜索服务不可达", retryable: true };
 	}
 	if (response.status >= 300 && response.status < 400) {
-		return { ok: false, error: "upstream_error", message: "搜索服务返回重定向" };
+		// 重定向不跟随（key 会被带去别处）；重试也不会改变结果。
+		return { ok: false, error: "upstream_error", message: "搜索服务返回重定向", retryable: false };
 	}
 	if (!response.ok) {
-		return { ok: false, error: "upstream_error", message: `搜索服务返回 ${response.status}` };
+		// 5xx 视为暂时性故障可重试；4xx 是请求 / 鉴权问题，重试无意义。
+		return {
+			ok: false,
+			error: "upstream_error",
+			message: `搜索服务返回 ${response.status}`,
+			retryable: response.status >= 500,
+		};
 	}
 	const data = (await response.json().catch(() => null)) as unknown;
 	if (!data || typeof data !== "object") {
-		return { ok: false, error: "bad_response", message: "搜索服务返回格式异常" };
+		return { ok: false, error: "bad_response", message: "搜索服务返回格式异常", retryable: false };
 	}
 	return { ok: true, data };
 }
@@ -422,7 +435,7 @@ function yuanbaoError(data: unknown): Extract<VendorCallResult, { ok: false }> |
 	} else if (kind === "RequestLimitExceeded") {
 		message = "搜索太频繁，稍后再试";
 	}
-	return { ok: false, error: "upstream_error", message };
+	return { ok: false, error: "upstream_error", message, retryable: false };
 }
 
 function doubaoError(data: unknown): Extract<VendorCallResult, { ok: false }> | null {
@@ -440,7 +453,7 @@ function doubaoError(data: unknown): Extract<VendorCallResult, { ok: false }> | 
 	} else if (code === 700429 || /Limit/i.test(codeText)) {
 		message = "搜索太频繁，稍后再试";
 	}
-	return { ok: false, error: "upstream_error", message };
+	return { ok: false, error: "upstream_error", message, retryable: false };
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {

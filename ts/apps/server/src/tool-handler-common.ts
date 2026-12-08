@@ -5,7 +5,7 @@
  * 从这里 import，避免同一 helper 定义两份。
  */
 import { encodeToolResult, ok, type ToolResult } from "@lifediary/tools";
-import { COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
+import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
 import { DelegationReceipts } from "./delegation-receipts.ts";
 import type { DelegationReceipts as _DR } from "./delegation-receipts.ts";
@@ -22,16 +22,18 @@ interface ReceiptsCarrier { receipts?: _DR | null; }
  * 为什么不在派单里现查：这里把"身份"和"领域"分开——领域是路由，
  * 身份是"这句话谁说的"，两件事不该共用一次查询。
  */
-function senderOf(conversationId: number): { kind: "chief" | "partner"; name: string } | null {
-	if (!COMPANIONS_ENABLED) return { kind: "chief", name: "总管" };
+function senderOf(
+	conversationId: number,
+): { kind: "chief" | "partner"; name: string; id: string } | null {
+	if (!COMPANIONS_ENABLED) return { kind: "chief", name: "总管", id: CHIEF_PARTNER_ID };
 	try {
 		const store = partnersStore();
 		const partnerId = store.partnerIdOfSession(conversationId);
-		if (!partnerId) return { kind: "chief", name: "总管" };
+		if (!partnerId) return { kind: "chief", name: "总管", id: CHIEF_PARTNER_ID };
 		const name = store.get(partnerId)?.name?.trim();
-		return name ? { kind: "partner", name } : null;
+		return name ? { kind: "partner", name, id: partnerId } : null;
 	} catch {
-		return { kind: "chief", name: "总管" };
+		return { kind: "chief", name: "总管", id: CHIEF_PARTNER_ID };
 	}
 }
 

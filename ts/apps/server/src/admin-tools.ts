@@ -13,7 +13,7 @@
  * 注册顺序与能力声明是缓存前缀资产：能力声明（WRITE_TOOLS / 关键清单）由 tools.ts
  * 统一维护，本文件只负责工具本身。
  */
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { bashJobsDir, killBgJob } from "./bash-background.ts";
 import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
@@ -446,6 +446,7 @@ export function createAdminTools(): ToolRegistration[] {
 			recordReminderRun({
 				reminderId: task.reminderId,
 				partnerId: task.partnerId,
+				conversationId: result.conversationId ?? null,
 				trigger: "manual",
 				status: result.ok ? "success" : "failed",
 				at: task.at,

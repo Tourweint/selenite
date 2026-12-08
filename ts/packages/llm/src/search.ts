@@ -13,6 +13,8 @@
  *   - 上游报错的 message 只写状态码或稳定说明，不带上游返回原文。
  */
 
+import { appendFileSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import {
 	callSearchVendor,
 	type SearchErrorCode,
@@ -21,6 +23,7 @@ import {
 	type VendorCallResult,
 } from "./search-vendors.ts";
 import {
+	searchConfigPath,
 	searchSourceStates,
 	usableSearchSources,
 	type SearchSourceState,
@@ -29,16 +32,36 @@ import {
 export type { SearchHit } from "./search-vendors.ts";
 export { SEARCH_VENDORS, searchVendorOf } from "./search-vendors.ts";
 
+/**
+ * 单次源调用记录（审计用，additive）。
+ *
+ * `retried=true` 表示**同一个源**因暂时性故障被重试过一次（本记录聚合两跳的结果与耗时）；
+ * `ok` / `hits` / `error` 是重试后**最终**那一跳的结论。
+ */
+export interface SearchAttempt {
+	vendor: string;
+	ok: boolean;
+	hits: number;
+	error?: string;
+	retried: boolean;
+	elapsed_ms: number;
+}
+
 export type SearchResult =
-	| { ok: true; hits: SearchHit[] }
+	| { ok: true; hits: SearchHit[]; attempts: SearchAttempt[]; vendor?: string }
 	| {
 			ok: false;
 			error: "search_not_configured" | SearchErrorCode;
 			message: string;
+			attempts: SearchAttempt[];
 	  };
 
 const DEFAULT_COUNT = 5;
 const MAX_COUNT = 10;
+/** 暂时性故障（超时 / 网络 / 5xx）同源重试前的等待 */
+const RETRY_DELAY_MS = 300;
+/** 有整次预算时，剩余不足这个数就不重试，避免把预算耗光 */
+const RETRY_MIN_BUDGET_MS = 500;
 
 export const NOT_CONFIGURED_MESSAGE =
 	"搜索还没配置：去 设置 → 模型 → 搜索 添加一个搜索源。";
@@ -81,6 +104,107 @@ export interface WebSearchOptions {
 	timeoutMs?: number;
 }
 
+function sleep(ms: number): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+interface SourceRun {
+	vendor: string;
+	result: VendorCallResult;
+	retried: boolean;
+	elapsedMs: number;
+}
+
+/**
+ * 问一个源：暂时性故障（`retryable === true`）时**同源重试一次**再交给编排层决定是否换源。
+ *
+ * 有整次预算时，重试前剩余不足 `RETRY_MIN_BUDGET_MS` 就放弃重试；即使已经开始等 300ms，
+ * 等待期间预算耗尽也不再发第二跳。永久性错误（4xx / 形状异常 / 云厂商 200 内错误）不重试。
+ */
+async function runSource(
+	source: SearchSourceState,
+	query: string,
+	count: number,
+	remainingMs: number | undefined,
+	deadlineAt: number | null,
+): Promise<SourceRun> {
+	const startedAt = Date.now();
+	let result = await askSource(source, query, count, remainingMs);
+	let retried = false;
+	if (!result.ok && result.retryable === true) {
+		const budgetLeft = deadlineAt === null ? null : deadlineAt - Date.now();
+		if (budgetLeft === null || budgetLeft >= RETRY_MIN_BUDGET_MS) {
+			await sleep(RETRY_DELAY_MS);
+			const retryRemaining = deadlineAt === null ? undefined : deadlineAt - Date.now();
+			if (deadlineAt === null || (retryRemaining !== undefined && retryRemaining > 0)) {
+				retried = true;
+				result = await askSource(source, query, count, retryRemaining);
+			}
+		}
+	}
+	return { vendor: source.vendor, result, retried, elapsedMs: Date.now() - startedAt };
+}
+
+function attemptOf(run: SourceRun): SearchAttempt {
+	const { result } = run;
+	return {
+		vendor: run.vendor,
+		ok: result.ok,
+		hits: result.ok ? result.hits.length : 0,
+		...(result.ok ? {} : { error: result.error }),
+		retried: run.retried,
+		elapsed_ms: run.elapsedMs,
+	};
+}
+
+/** 审计关掉时不算路径；`SEARCH_AUDIT=off`（大小写不敏感） */
+function auditDisabled(): boolean {
+	return (process.env.SEARCH_AUDIT ?? "").trim().toLowerCase() === "off";
+}
+
+function auditPath(): string {
+	const override = process.env.SEARCH_AUDIT_PATH?.trim();
+	return override || `${searchConfigPath()}.audit.jsonl`;
+}
+
+let auditWarned = false;
+
+/**
+ * 每次搜索结束写一行 JSONL 审计：只记时间、结论、源、条数、错误枚举与逐源尝试。
+ * **绝不写 query / URL / key / 正文**（与日志纪律一致）。写失败只告警一次，不影响搜索。
+ */
+function writeAudit(result: SearchResult): void {
+	if (auditDisabled()) return;
+	const record: Record<string, unknown> = {
+		at: new Date().toISOString(),
+		ok: result.ok,
+		hits: result.ok ? result.hits.length : 0,
+		attempts: result.attempts,
+	};
+	if (result.ok) {
+		if (result.vendor) record.vendor = result.vendor;
+	} else {
+		record.error = result.error;
+	}
+	try {
+		const path = auditPath();
+		mkdirSync(dirname(path), { recursive: true });
+		appendFileSync(path, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+	} catch (error) {
+		if (!auditWarned) {
+			auditWarned = true;
+			console.warn(
+				`[search] 审计写入失败（不影响搜索）: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+	}
+}
+
+function complete(result: SearchResult): SearchResult {
+	writeAudit(result);
+	return result;
+}
+
 /**
  * 查一次公开网络资料：按配置顺序试源。
  *
@@ -96,14 +220,20 @@ export async function webSearch(
 	count?: number,
 	options: WebSearchOptions = {},
 ): Promise<SearchResult> {
+	const attempts: SearchAttempt[] = [];
 	const keyword = query.trim();
 	if (!keyword) {
-		return { ok: false, error: "bad_response", message: "query 不能为空" };
+		return complete({ ok: false, error: "bad_response", message: "query 不能为空", attempts });
 	}
 	const limit = normalizeCount(count);
 	const sources = usableSearchSources();
 	if (!sources.length) {
-		return { ok: false, error: "search_not_configured", message: NOT_CONFIGURED_MESSAGE };
+		return complete({
+			ok: false,
+			error: "search_not_configured",
+			message: NOT_CONFIGURED_MESSAGE,
+			attempts,
+		});
 	}
 
 	const budgetMs =
@@ -124,29 +254,40 @@ export async function webSearch(
 				break;
 			}
 		}
-		const result = await askSource(source, keyword, limit, remainingMs);
+		const run = await runSource(source, keyword, limit, remainingMs, deadlineAt);
+		attempts.push(attemptOf(run));
+		const result = run.result;
 		if (result.ok) {
 			// 只记条数 / 字数 / 源 id，不记 query 原文与 URL（2026-11-07 日志纪律）。
 			console.log(`[search] vendor=${source.vendor} q=${keyword.length}字 hits=${result.hits.length}`);
-			if (result.hits.length > 0) return result;
+			if (result.hits.length > 0) {
+				return complete({ ok: true, hits: result.hits, attempts, vendor: source.vendor });
+			}
 			sawEmpty = true;
 			continue;
 		}
 		if (result.error === "timeout") timedOut = true;
 		lastFailure = result;
-		console.warn(`[search] vendor=${source.vendor} error=${result.error}`);
+		console.warn(
+			`[search] vendor=${source.vendor} error=${result.error}${run.retried ? " retried" : ""}`,
+		);
 	}
 	// 有一次真超时就不再把它当「合法空结果」：很可能只是没等够。
 	if (timedOut) {
-		return {
+		return complete({
 			ok: false,
 			error: "timeout",
 			message: `搜索超时（${Math.round((budgetMs ?? 0) / 1000)}s）：没有拿到结果，可以换更短的关键词再试一次。`,
-		};
+			attempts,
+		});
 	}
 	// 所有源都合法答了但都没命中：这不是错误，如实回空。
-	if (sawEmpty) return { ok: true, hits: [] };
-	return lastFailure ?? { ok: false, error: "search_not_configured", message: NOT_CONFIGURED_MESSAGE };
+	if (sawEmpty) return complete({ ok: true, hits: [], attempts });
+	return complete(
+		lastFailure
+			? { ok: false, error: lastFailure.error, message: lastFailure.message, attempts }
+			: { ok: false, error: "search_not_configured", message: NOT_CONFIGURED_MESSAGE, attempts },
+	);
 }
 
 /**
@@ -159,7 +300,12 @@ export async function testSearchVendor(vendorId?: string): Promise<SearchResult>
 		? states.find((state) => state.vendor === vendorId) ?? null
 		: states.find((state) => state.usable) ?? null;
 	if (!source) {
-		return { ok: false, error: "search_not_configured", message: NOT_CONFIGURED_MESSAGE };
+		return {
+			ok: false,
+			error: "search_not_configured",
+			message: NOT_CONFIGURED_MESSAGE,
+			attempts: [],
+		};
 	}
 	if (!source.usable) {
 		const missing = source.vendorInfo.needsUrl && !source.baseUrl ? "地址" : "Key";
@@ -167,9 +313,19 @@ export async function testSearchVendor(vendorId?: string): Promise<SearchResult>
 			ok: false,
 			error: "search_not_configured",
 			message: `${source.vendorInfo.name} 还缺${missing}。`,
+			attempts: [],
 		};
 	}
-	return askSource(source, "连接测试", 1);
+	const startedAt = Date.now();
+	const result = await askSource(source, "连接测试", 1);
+	const attempt = attemptOf({
+		vendor: source.vendor,
+		result,
+		retried: false,
+		elapsedMs: Date.now() - startedAt,
+	});
+	if (result.ok) return { ok: true, hits: result.hits, attempts: [attempt] };
+	return { ok: false, error: result.error, message: result.message, attempts: [attempt] };
 }
 
 /** 工具层注入的形状：测试可替换实现，生产用上面的真函数。 */

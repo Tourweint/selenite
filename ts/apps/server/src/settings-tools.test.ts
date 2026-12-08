@@ -261,7 +261,7 @@ test("executor_remove：卸载保留 profile、删除自定义、默认回 pool�
 	const unloaded = await run(remove, { id: "mine" });
 	assert.equal(unloaded.ok, true);
 	config = readExecutorConfig();
-	assert.equal(config.employee, "pool", "默认是它则回执行器池");
+	assert.equal(config.employee, "pool", "默认是它则回进程外运行时");
 	assert.ok(!config.loaded.includes("mine"));
 	assert.ok(config.custom.some((entry) => entry.id === "mine"), "默认只卸载，定义保留");
 	assert.ok(config.profiles.mine, "profile 保留");

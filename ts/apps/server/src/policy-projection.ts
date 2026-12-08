@@ -4,8 +4,12 @@ import {
   editResendEnabled,
   fileAttachmentsEnabled,
   chatProjectLabelEnabled,
+  chatKindTaskEnabled,
+  taskExecutorPickerEnabled,
   flagCascadeEnabled,
   flagsUiEnabled,
+  groupAttachmentsEnabled,
+  groupAvatarEnabled,
 } from "@lifediary/core";
 import { chatMapEnabled } from "@lifediary/agent/agent/chat-map.ts";
 import { chatBranchEnabled } from "@lifediary/agent/agent/branch-copy.ts";
@@ -25,6 +29,10 @@ export function policyProjection() {
     ...getPolicy(),
     attachments: attachmentsEnabled(),
     fileAttachments: fileAttachmentsEnabled(),
+    // 群头像 / 群附件（2026-12-07）：前端据此决定画不画群头像编辑与群加号。
+    // groupAttachments 是 GROUP_ATTACHMENTS_ENABLED ∧ AGENT_ATTACHMENTS 的合取。
+    groupAvatar: groupAvatarEnabled(),
+    groupAttachments: groupAttachmentsEnabled(),
     editResend: editResendEnabled(),
     // 会话画板（2026-11-17）：前端据此决定会话顶栏要不要挂「会话地图」。
     chatMap: chatMapEnabled(),
@@ -32,6 +40,10 @@ export function policyProjection() {
     chatBranch: chatBranchEnabled(),
     // 会话工作归属标签（2026-11-18）：前端据此决定输入框左下角要不要显示只读项目/工作区。
     chatProjectLabel: chatProjectLabelEnabled(),
+    // 任务会话身份（2026-12-08）：false = 前端空白任务页回到借总管壳（服务端也不写 task）。
+    chatKindTask: chatKindTaskEnabled(),
+    // 新建任务选工人与模型（2026-12-08）：false = 不渲染执行器 chip、建单忽略 override。
+    taskExecutorPicker: taskExecutorPickerEnabled(),
     // 前置连开 / 父项连带关的总闸（2026-11-25）：前端据此决定画不画「打开这些前置」/「确认关闭」。
     // AGENT_FLAGS_UI=false 时插件页整组不挂，这两个门也不该报 true（契约字段不能撒谎）。
     flagCascade: flagsUiEnabled() && flagCascadeEnabled(),

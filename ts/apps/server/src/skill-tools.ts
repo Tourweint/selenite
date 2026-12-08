@@ -2,7 +2,7 @@
  * 技能类工具工厂（2026-12-07 C 批：tools.ts 拆分 / agent::skill 域）。
  * skill / save_skill_advice 原文逐字搬来；由 tools.ts 在原注册位置调用。
  */
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { err, ok } from "@lifediary/tools";
 import { textToolResult } from "./tool-handler-common.ts";

@@ -2,7 +2,7 @@
  * 会话考古工具工厂（2026-12-07 C 批：tools.ts 拆分 / agent::session 域）。
  * recall_sessions 原文逐字搬来；由 tools.ts 在原注册位置调用。
  */
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { err, ok } from "@lifediary/tools";
 import { textToolResult } from "./tool-handler-common.ts";

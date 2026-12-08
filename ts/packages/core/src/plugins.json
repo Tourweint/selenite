@@ -69,6 +69,8 @@
 				"DEVICE_AUTO_DISPATCH",
 				"COMPANIONS_ENABLED",
 				"GROUPS_ENABLED",
+				"GROUP_AVATAR_ENABLED",
+				"GROUP_ATTACHMENTS_ENABLED",
 				"PARTNER_SIDE_SESSIONS",
 				"PARTNER_SELF_SESSION_ENABLED",
 				"PARTNER_PERSONA_MODULES",
@@ -452,9 +454,46 @@
 			"scene": "scene-persona"
 		},
 		{
+			"key": "GROUP_AVATAR_ENABLED",
+			"label": "群头像",
+			"summary": "群可以有一张自定义头像；关掉后回到成员头像拼合，重启不需要。默认开，即时生效。",
+			"group": "autonomy",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"defaultValue": "true",
+			"hot": true,
+			"requires": [
+				"GROUPS_ENABLED"
+			],
+			"freq": "偶尔",
+			"scene": "scene-persona"
+		},
+		{
+			"key": "GROUP_ATTACHMENTS_ENABLED",
+			"label": "群附件",
+			"summary": "群里能发图片和文件附件；关掉后带附件的群消息会被拒，历史附件也不再回读。默认开，即时生效。",
+			"group": "autonomy",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"defaultValue": "true",
+			"hot": true,
+			"requires": [
+				"GROUPS_ENABLED",
+				"AGENT_ATTACHMENTS"
+			],
+			"freq": "偶尔",
+			"scene": "scene-persona"
+		},
+		{
 			"key": "WORKER_RUNTIME",
 			"label": "派活运行时",
-			"summary": "派活交给哪个本机运行时：只池 = 执行器池（默认）；只宿主 = 宿主内运行时（与宿主同进程，工人崩会带走全部对话）；都开 = 两个都可用，delegate 用 runtime 参数选；关 = 派活工具整体消失（delegate / propose_project 不注册），需要重启服务。改完重启服务后生效。",
+			"summary": "派活交给哪个本机运行时：只进程外 = 进程外运行时（默认）；只进程内 = 进程内运行时（与宿主同进程，工人崩会带走全部对话）；都开 = 两个都可用，delegate 用 runtime 参数选；关 = 派活工具整体消失（delegate / propose_project 不注册），需要重启服务。改完重启服务后生效。",
 			"group": "autonomy",
 			"scope": "core",
 			"type": "enum",
@@ -467,11 +506,11 @@
 			"choices": [
 				{
 					"value": "pool",
-					"label": "只池"
+					"label": "只进程外"
 				},
 				{
 					"value": "host",
-					"label": "只宿主"
+					"label": "只进程内"
 				},
 				{
 					"value": "both",
@@ -1978,6 +2017,8 @@
 				"ROUTINE_SELF_SERVICE",
 				"COMPANIONS_ENABLED",
 				"GROUPS_ENABLED",
+				"GROUP_AVATAR_ENABLED",
+				"GROUP_ATTACHMENTS_ENABLED",
 				"PARTNER_SIDE_SESSIONS",
 				"PARTNER_SELF_SESSION_ENABLED",
 				"PARTNER_PERSONA_MODULES",

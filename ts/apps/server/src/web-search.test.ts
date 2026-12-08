@@ -31,7 +31,7 @@ function fakeSearch(hits: SearchHit[]): SearchModule {
 	return {
 		searchConfigured: () => true,
 		searchKeyEnv: () => "FAKE_SEARCH_KEY",
-		webSearch: async () => ({ ok: true, hits }),
+		webSearch: async () => ({ ok: true, hits, attempts: [] }),
 	};
 }
 

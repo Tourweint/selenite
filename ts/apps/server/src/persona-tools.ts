@@ -11,7 +11,7 @@
  * 依赖方向：本模块不 import tools.ts（会绕成 tools → persona-tools → tools 的环），
  * 工具结果编码用 tool-result.ts 的同一份契约，`textToolResult` 三行自写。
  */
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { CHIEF_PARTNER_ID, PARTNER_SLOT_LIMIT, partnerContractEnabled, partnerDisciplineEditEnabled } from "@lifediary/agent/partner-contract.ts";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";

@@ -5,7 +5,7 @@
  * 这里只做「按固定顺序拼 handler 列表」：领域 handler 各自在 createXxxTools 工厂里，
  * 工具名 / 描述 / schema / **注册顺序**都是缓存前缀资产，一字不改。
  */
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
 import { askUserEnabled, createAskUserTool } from "@lifediary/agent/ask-user.ts";

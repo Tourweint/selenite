@@ -19,7 +19,7 @@
  * 权限（destructive / critical / WRITE_TOOLS / DEFAULT_CRITICAL_TOOLS）由装配层的
  * `tool-capability.ts` 声明，本模块只管工具定义与执行。
  */
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { scopeKey, type MemoryEngine, type MemoryScope } from "@lifediary/memory";
 import { encodeToolResult, err, ok, type ToolResult } from "@lifediary/tools";

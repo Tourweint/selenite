@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,7 +21,10 @@ function clearSearchEnv() {
 	for (const vendor of SEARCH_VENDORS) delete process.env[vendor.keyEnv];
 	delete process.env.SEARXNG_URL;
 	delete process.env.SEARCH_BASE_URL;
+	delete process.env.SEARCH_AUDIT_PATH;
+	delete process.env.SEARCH_AUDIT;
 	rmSync(CONFIG_PATH, { force: true });
+	rmSync(`${CONFIG_PATH}.audit.jsonl`, { force: true });
 }
 
 function writeConfig(sources: Array<{ vendor: string; baseUrl?: string }>) {
@@ -441,6 +444,136 @@ test("search：不传预算时保持旧行为（每源 20s / 无整次预算）�
 		assert.equal(result.ok, false);
 		if (result.ok) return;
 		assert.equal(result.error, "upstream_error", "旧路径的失败枚举不变");
+	} finally {
+		await stub.close();
+	}
+});
+
+// ── 暂时性故障同源重试 + 审计（2026-12-07）──────────────────────────────
+
+test("search：第一个源 500 一次 → 同源重试成功，该源收到 2 次请求，attempts[0].retried=true", async () => {
+	process.env.DEEPSEEK_SEARCH_API_KEY = KEY;
+	let calls = 0;
+	const stub = await startStub((_req, res) => {
+		calls += 1;
+		res.setHeader("Content-Type", "application/json");
+		if (calls === 1) {
+			res.statusCode = 500;
+			res.end("boom");
+			return;
+		}
+		res.end(
+			JSON.stringify({
+				results: [{ title: "重试命中", url: "https://example.com/retry", summary: "第二次成功" }],
+			}),
+		);
+	});
+	process.env.SEARCH_BASE_URL = stub.url;
+	try {
+		const result = await webSearch("x", 1);
+		assert.equal(result.ok, true);
+		if (!result.ok) return;
+		assert.equal(result.hits[0]?.title, "重试命中");
+		assert.equal(result.vendor, "deepseek");
+		assert.equal(stub.requests.length, 2, "500 是暂时性故障：同源重试一次");
+		assert.equal(result.attempts.length, 1);
+		assert.equal(result.attempts[0]?.vendor, "deepseek");
+		assert.equal(result.attempts[0]?.ok, true);
+		assert.equal(result.attempts[0]?.retried, true);
+	} finally {
+		await stub.close();
+	}
+});
+
+test("search：第一个源 500 两次（重试仍失败）→ 回退第二个源，attempts 记录失败与成功", async () => {
+	process.env.TAVILY_API_KEY = "tavily-key";
+	process.env.DEEPSEEK_SEARCH_API_KEY = "deepseek-key";
+	const stub = await startStub((req, res) => {
+		res.setHeader("Content-Type", "application/json");
+		if ((req.url ?? "").startsWith("/search")) {
+			res.statusCode = 500;
+			res.end("boom");
+			return;
+		}
+		res.end(
+			JSON.stringify({
+				results: [{ title: "第二源命中", url: "https://example.com/second", summary: "" }],
+			}),
+		);
+	});
+	writeConfig([
+		{ vendor: "tavily", baseUrl: stub.url },
+		{ vendor: "deepseek", baseUrl: stub.url },
+	]);
+	try {
+		const result = await webSearch("x", 1);
+		assert.equal(result.ok, true);
+		if (!result.ok) return;
+		assert.equal(result.hits[0]?.title, "第二源命中");
+		assert.equal(result.vendor, "deepseek");
+		// tavily 初跳 + 重试 = 2 次；deepseek = 1 次
+		assert.equal(stub.requests.length, 3);
+		assert.equal(stub.requests.filter((request) => request.path === "/search").length, 2);
+		assert.equal(result.attempts.length, 2);
+		assert.deepEqual(
+			{
+				vendor: result.attempts[0]?.vendor,
+				ok: result.attempts[0]?.ok,
+				hits: result.attempts[0]?.hits,
+				error: result.attempts[0]?.error,
+				retried: result.attempts[0]?.retried,
+			},
+			{ vendor: "tavily", ok: false, hits: 0, error: "upstream_error", retried: true },
+		);
+		assert.deepEqual(
+			{
+				vendor: result.attempts[1]?.vendor,
+				ok: result.attempts[1]?.ok,
+				hits: result.attempts[1]?.hits,
+				retried: result.attempts[1]?.retried,
+			},
+			{ vendor: "deepseek", ok: true, hits: 1, retried: false },
+		);
+	} finally {
+		await stub.close();
+	}
+});
+
+test("search：每次结束写一行审计，且不含 query 文本", async () => {
+	process.env.DEEPSEEK_SEARCH_API_KEY = KEY;
+	const auditPath = join(tmpdir(), `lifediary-search-audit-${randomUUID()}.jsonl`);
+	process.env.SEARCH_AUDIT_PATH = auditPath;
+	const query = "审计不应出现的机密关键词";
+	const stub = await startStub((_req, res) => {
+		res.setHeader("Content-Type", "application/json");
+		res.end(
+			JSON.stringify({
+				results: [{ title: "命中", url: "https://example.com/audit", summary: "" }],
+			}),
+		);
+	});
+	process.env.SEARCH_BASE_URL = stub.url;
+	try {
+		const result = await webSearch(query, 1);
+		assert.equal(result.ok, true);
+		const raw = readFileSync(auditPath, "utf8");
+		const lines = raw.trim().split("\n");
+		assert.equal(lines.length, 1, "每次搜索恰好一行审计");
+		assert.ok(!raw.includes(query), "审计不得包含 query 原文");
+		assert.ok(!raw.includes(stub.url), "审计不得包含请求 URL");
+		const record = JSON.parse(lines[0] ?? "{}") as {
+			at?: string;
+			ok?: boolean;
+			vendor?: string;
+			hits?: number;
+			attempts?: unknown[];
+		};
+		assert.equal(typeof record.at, "string");
+		assert.equal(record.ok, true);
+		assert.equal(record.vendor, "deepseek");
+		assert.equal(record.hits, 1);
+		assert.equal(record.attempts?.length, 1);
+		rmSync(auditPath, { force: true });
 	} finally {
 		await stub.close();
 	}

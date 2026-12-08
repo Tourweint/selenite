@@ -18,6 +18,7 @@ import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.l
 import { ThinkingLevelSchema, type ThinkingLevel } from "@lifediary/shared";
 import { z } from "zod";
 import { KEY_ENV_PATTERN, removeProviderKeys, writeProviderKey } from "./provider-secrets.ts";
+import { SEARCH_VENDORS } from "./search-vendors.ts";
 import { swapWebSearchTool } from "./server-tool-support.ts";
 
 /**
@@ -52,6 +53,24 @@ const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 const RESERVED_PROVIDER_IDS = new Set(["faux", "mock"]);
 /** 这些字段写进 providers.json 就整份拒绝：密钥值只能待在 .env */
 const FORBIDDEN_FIELDS = new Set(["apiKey", "key", "headers"]);
+
+/**
+ * 搜索专用 key（`SEARCH_VENDORS` 的 `keyEnv`）：**绝不允许**被模型 provider 拿来当 key。
+ * 否则一次误配就会让搜索 key 去调 chat/completions，账单和权限都说不清（2026-12-07）。
+ * 注意普通模型 key（如 `DEEPSEEK_API_KEY`）不在这里，仍可正常用作模型 key。
+ */
+const SEARCH_KEY_ENVS = new Set(SEARCH_VENDORS.map((vendor) => vendor.keyEnv));
+
+function searchKeyAsModelKeyMessage(id: string, keyEnv: string): string {
+	return `搜索专用 key 不能用作模型 key：provider ${id} 的 keyEnv=${keyEnv}`;
+}
+
+/** fail-closed：命中就抛，宁可加载失败也不让搜索 key 进入模型 auth */
+function assertNoSearchKey(entry: { id: string; keyEnv: string }): void {
+	if (SEARCH_KEY_ENVS.has(entry.keyEnv)) {
+		throw new Error(searchKeyAsModelKeyMessage(entry.id, entry.keyEnv));
+	}
+}
 
 /**
  * 逐模型线协议（2026-11-27 Responses 路线方案 §2.1）。
@@ -239,6 +258,7 @@ function parseProvidersFile(text: string): ProvidersDocument {
 		schemaVersion: 1,
 		providers: parsed.data.providers.map(({ modelMeta, modelThinkingLevels, modelApis, ...entry }) => {
 			const models = dedupe(entry.models);
+			assertNoSearchKey(entry);
 			const levels = modelThinkingLevels ? normalizeThinkingLevels(modelThinkingLevels, models) : {};
 			const meta = modelMeta ? normalizeModelMeta(modelMeta, models) : {};
 			const apis = modelApis ? normalizeModelApis(modelApis, models) : {};
@@ -2303,6 +2323,11 @@ export async function saveProvider(input: ProviderInput): Promise<ProviderResult
 	} else {
 		const existing = input.previousId?.trim();
 		id = existing ?? generatedId(name, taken);
+	}
+
+	// 搜索专用 key 不能拿来当模型 key（2026-12-07）：写盘前就拒绝，避免坏配置落盘到下次启动
+	if (SEARCH_KEY_ENVS.has(keyEnv)) {
+		return bad("search_key_as_model_key", searchKeyAsModelKeyMessage(id, keyEnv));
 	}
 
 	const existing = doc.providers.find((entry) => entry.id === id);
