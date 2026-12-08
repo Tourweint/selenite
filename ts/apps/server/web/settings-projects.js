@@ -33,6 +33,7 @@ const PROJECT_ERROR_TEXT = {
   inside_existing_project: "这个路径已经在某个已登记项目里了，不用重复登记。",
   contains_project: "这个目录包含已登记项目，请选更具体的目录。",
   duplicate_project: "同名或同路径的项目已存在。",
+  duplicate_root: "这个路径已经被另一个文件夹登记占用了。",
   project_in_flight: "这个项目还有没跑完的任务，先取消或等任务完结，再归档或删除登记。",
   unknown_project: "找不到这个项目，刷新后再试。",
   already_decided: "这条请求已经处理过了。",
@@ -40,8 +41,12 @@ const PROJECT_ERROR_TEXT = {
 };
 
 function projectErrorText(data, status) {
-  // bad_path 的服务端文案更具体（盘符根 / 主目录 / 不可写），别用笼统那句盖掉
-  if (data?.error === "bad_path" && typeof data.message === "string" && data.message.trim()) {
+  // bad_path / duplicate_root 的服务端文案更具体（盘符根 / 主目录 / 不可写 / 被谁占着），别用笼统那句盖掉
+  if (
+    (data?.error === "bad_path" || data?.error === "duplicate_root") &&
+    typeof data.message === "string" &&
+    data.message.trim()
+  ) {
     return data.message;
   }
   return PROJECT_ERROR_TEXT[data?.error] || data?.message || `没成功：HTTP ${status}`;
@@ -215,12 +220,13 @@ function rootRowMarkup(projectId, root, archived, rootCount = 1) {
       : `<button class="btn-primary is-quiet" type="button" data-root-promote
                  data-project-id="${projectId}" data-root-id="${rid}" data-root-label="${attr(root.label)}"
                  title="之后新建的会话在这个文件夹里干活">设为主</button>`;
-  const more = archived
-    ? ""
-    : `<button class="proj-row-more" type="button" aria-haspopup="menu" aria-expanded="false"
+  // 归档态也留 ⋯（2026-12-08 项目重新定位）：归档页是找回项目的入口，
+  // 只把菜单收成「改路径」一项，不给「从项目移除」；「设为主」仍不给（归档项目没有主次之分）。
+  const more = `<button class="proj-row-more" type="button" aria-haspopup="menu" aria-expanded="false"
                aria-label="文件夹动作"
                data-root-menu data-project-id="${projectId}" data-root-id="${rid}" data-root-label="${attr(root.label)}"
-               data-root-primary="${primary ? "1" : "0"}" data-root-count="${rootCount}">⋯</button>`;
+               data-root-primary="${primary ? "1" : "0"}" data-root-count="${rootCount}"
+               data-root-archived="${archived ? "1" : "0"}">⋯</button>`;
   return `<div class="proj-root-row${primary ? " is-primary" : ""}" data-root-row="${rid}">
     <span class="proj-root-label">
       <span class="proj-root-name" title="${attr(root.label)}">${esc(root.label)}</span>
@@ -333,7 +339,7 @@ function openProjMenu(anchor, items, onPick) {
 /** 项目卡片动作接线（项目页与归档页共用）：每次 innerHTML 重建后重新挂即可。
  *  `[data-project-action]` 是直接按钮（添加文件夹 / 恢复），
  *  `[data-project-menu]` 与 `[data-root-menu]` 是 ⋯ 菜单的入口，
- *  `[data-root-action]` 只剩编辑态的两个按钮（保存 / 取消）。 */
+ *  `[data-root-action]` 是编辑态的按钮（选择 / 核对 / 保存 / 取消）。 */
 function wireProjectActions(box) {
   for (const button of box.querySelectorAll("[data-project-action]")) {
     button.addEventListener("click", () => {
@@ -396,9 +402,10 @@ function wireProjectActions(box) {
       const label = button.dataset.rootLabel || "";
       const primary = button.dataset.rootPrimary === "1";
       const count = Number(button.dataset.rootCount) || 1;
+      const archived = button.dataset.rootArchived === "1";
       const items = [{ label: "改路径", action: "path", kbd: "⏎" }];
-      // 只剩一个文件夹时不给「移除」：移完这个项目就没有主文件夹了
-      if (!primary && count > 1) {
+      // 归档态菜单只留「改路径」：项目已归档，没有主次可切，也不该从这里移除文件夹
+      if (!archived && !primary && count > 1) {
         items.push({ label: "从项目移除", action: "remove", separator: true, danger: true });
       }
       openProjMenu(button, items, (action) => {
@@ -421,13 +428,21 @@ function wireProjectActions(box) {
     });
   }
   for (const button of box.querySelectorAll("[data-root-action]")) {
-    button.addEventListener("click", () => {
+    button.addEventListener("click", async () => {
       const projectId = button.dataset.projectId || "";
       const rootId = button.dataset.rootId || "";
       const row = button.closest(".proj-root-row");
       switch (button.dataset.rootAction) {
         case "cancel-path":
-          void loadProjectsSettings();
+          // 归档页（设置「会话」子页）恢复的是归档列表，不能只刷项目页
+          if (currentSettingsPage() === "chats") await loadArchivePage();
+          else await loadProjectsSettings();
+          break;
+        case "pick-path":
+          if (row) void pickRootPath(projectId, rootId, row);
+          break;
+        case "check-path":
+          if (row) requestRootCheck(projectId, rootId, row);
           break;
         case "save-path":
           if (row) void saveRootPath(projectId, rootId, row);
@@ -446,27 +461,183 @@ function projectCardHint(projectId, text) {
   node.hidden = !text;
 }
 
-/** 「改路径」：把这一行的路径换成输入框，并把行尾的 ⋯ 换成「保存 / 取消」两个按钮。
+/* ── 改路径的行内核对（2026-12-08 项目重新定位）──────────────
+   保存前用登记时的 vcs/head 问服务端「新文件夹还是不是原来那个仓库」。
+   核对只提示、不硬拦：只有 blocked（路径不存在 / 不可写 / 重叠）才禁用保存；
+   端点关掉 / 网络失败 / Git 对不上都照常允许保存（方案决策 4、7）。 */
+const ROOT_CHECK_TEXT = {
+  same_repo: "已核对：同一 Git 仓库（登记时的提交仍在）",
+  git_mismatch: "Git 历史对不上：找不到登记时的提交，请确认没选错项目",
+  not_git: "这个文件夹不是 Git 仓库，无法核对，请自行确认",
+  no_git_record: "登记时没有 Git 提交可核对，请自行确认",
+  same_path: "路径没有变化",
+};
+
+/** 每个编辑行的核对状态只挂在这个行节点上（WeakMap），不进全局 state；重渲染即回收。 */
+const rootPathChecks = new WeakMap();
+
+function rootPathCheckState(row) {
+  let state = rootPathChecks.get(row);
+  if (!state) {
+    state = {
+      seq: 0, // 只认最后一次请求，旧响应直接丢
+      requestedPath: "", // 正在查 / 已查过的路径，同一路径不重复请求
+      checkedPath: "", // 已出结果的路径
+      verdict: "",
+      blockedMessage: "",
+      pending: null, // 保存前要等的那次核对
+    };
+    rootPathChecks.set(row, state);
+  }
+  return state;
+}
+
+/** 编辑框下面那一行小字：普通结果走 .is-info，blocked 用默认错误色并禁用保存。 */
+function rootPathCheckHint(row, text, blocked = false) {
+  const node = row.querySelector("[data-root-check]");
+  if (node) {
+    node.textContent = text;
+    node.classList.toggle("is-info", Boolean(text) && !blocked);
+    node.hidden = !text;
+  }
+  const save = row.querySelector('[data-root-action="save-path"]');
+  if (save) save.disabled = blocked;
+}
+
+/** 调 check-path 核对当前输入；只读端点，不落库、不动磁盘。 */
+async function checkRootPath(projectId, rootId, row, options = {}) {
+  if (!row.isConnected) return;
+  const input = row.querySelector("input");
+  const value = String(input?.value || "").trim();
+  const state = rootPathCheckState(row);
+  if (!value) {
+    state.seq += 1;
+    state.requestedPath = "";
+    state.checkedPath = "";
+    state.verdict = "";
+    state.blockedMessage = "";
+    state.pending = null;
+    rootPathCheckHint(row, "");
+    return;
+  }
+  // 同一路径已经查过 / 正在查就不再发第二次（选目录后的强制核对除外）
+  if (!options.force && state.requestedPath === value) return;
+
+  const seq = ++state.seq;
+  state.requestedPath = value;
+  state.checkedPath = "";
+  state.verdict = "";
+  state.blockedMessage = "";
+  rootPathCheckHint(row, "");
+
+  const task = (async () => {
+    try {
+      const response = await request(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/roots/${encodeURIComponent(rootId)}/check-path`,
+        { method: "POST", body: JSON.stringify({ path: value }) },
+      );
+      const data = await response.json().catch(() => ({}));
+      if (seq !== state.seq || !row.isConnected) return;
+      if (!response.ok) {
+        // 开关关掉（404）/ 端点异常：核对降级，不显示结果，保存照常可用
+        state.requestedPath = "";
+        return;
+      }
+      const check = data?.check || {};
+      const verdict = typeof check.verdict === "string" ? check.verdict : "";
+      state.checkedPath = value;
+      state.verdict = verdict;
+      if (verdict === "blocked") {
+        state.blockedMessage = String(check.blocked?.message || "").trim();
+        rootPathCheckHint(row, state.blockedMessage, true);
+        return;
+      }
+      rootPathCheckHint(row, ROOT_CHECK_TEXT[verdict] || "");
+    } catch (error) {
+      if (seq !== state.seq) return;
+      // 网络失败 / 令牌被拒同样降级：不显示核对结果，保存照常可用（下次还能重查）
+      state.requestedPath = "";
+      if (error.message === "forbidden") return;
+    }
+  })();
+  state.pending = task;
+  await task;
+  if (state.pending === task) state.pending = null;
+}
+
+/** 点「核对」：强制重查当前路径，但不跟失焦刚发起的那次抢跑（同路径有在途请求就等它）。 */
+function requestRootCheck(projectId, rootId, row) {
+  const input = row.querySelector("input");
+  const value = String(input?.value || "").trim();
+  const state = rootPathCheckState(row);
+  if (state.pending && state.requestedPath === value) return;
+  void checkRootPath(projectId, rootId, row, { force: true });
+}
+
+/** 桌面壳里选目录：选完填进输入框，立刻核对（没壳时按钮不渲染）。 */
+async function pickRootPath(projectId, rootId, row) {
+  const input = row.querySelector("input");
+  const chosen = await selectDirectory();
+  if (!chosen) {
+    input?.focus();
+    return;
+  }
+  if (input) {
+    input.value = chosen;
+    input.focus();
+  }
+  await checkRootPath(projectId, rootId, row, { force: true });
+}
+
+/** 「改路径」：把这一行的路径换成输入框，并把行尾的 ⋯ 换成「选择 / 核对 / 保存 / 取消」。
  *  平时不摆一堆输入框——路径只是只读文本，改的时候才切换到编辑态（2026-11-13 定稿）。
- *  2026-11-14：编辑态那一列要装两个按钮，所以给行加 `is-editing`（列宽交给 CSS 改）。 */
+ *  2026-11-14：编辑态那一列要装按钮，所以给行加 `is-editing`（列宽交给 CSS 改）。
+ *  2026-12-08：加「选择」与核对结果行；结果放在输入框正下方，不另起卡片。 */
 function beginRootPathEdit(projectId, rootId, row) {
   closeProjMenu();
   const cell = row.querySelector(".proj-root-path");
   if (!cell) return;
+  const editor = document.createElement("div");
   const input = document.createElement("input");
   input.className = "set-input is-mono proj-path-input is-inline";
   input.type = "text";
   input.spellcheck = false;
-  input.value = cell.getAttribute("title") || "";
+  // hover-tip.js 启动后会把原生 title 收编成 data-tip 并删掉 title（2026-11-14 口径）；
+  // 两个都读，保证「改路径」在任何收编时序下都能拿到当前路径。
+  input.value = cell.getAttribute("data-tip") || cell.getAttribute("title") || "";
   input.setAttribute("aria-label", "文件夹路径");
-  cell.replaceWith(input);
+  const checkLine = document.createElement("div");
+  checkLine.className = "proj-card-hint";
+  checkLine.setAttribute("data-root-check", "");
+  checkLine.hidden = true;
+  editor.append(input, checkLine);
+  cell.replaceWith(editor);
   const acts = row.querySelector(".proj-root-acts");
   if (acts) {
-    acts.innerHTML = `<button class="btn-primary is-quiet" type="button" data-root-action="save-path" data-project-id="${attr(projectId)}" data-root-id="${attr(rootId)}">保存</button>
+    acts.innerHTML = `${inShell() ? `<button class="ghost is-mini" type="button" data-root-action="pick-path" data-project-id="${attr(projectId)}" data-root-id="${attr(rootId)}">选择</button>` : ""}
+      <button class="ghost is-mini" type="button" data-root-action="check-path" data-project-id="${attr(projectId)}" data-root-id="${attr(rootId)}">核对</button>
+      <button class="btn-primary is-quiet" type="button" data-root-action="save-path" data-project-id="${attr(projectId)}" data-root-id="${attr(rootId)}">保存</button>
       <button class="ghost" type="button" data-root-action="cancel-path">取消</button>`;
     wireProjectActions(acts);
   }
   row.classList.add("is-editing");
+  const state = rootPathCheckState(row);
+  // 改一个字就作废旧结果：保存恢复可用，等下一次失焦 / 选择后再核对
+  input.addEventListener("input", () => {
+    state.seq += 1;
+    state.requestedPath = "";
+    state.checkedPath = "";
+    state.verdict = "";
+    state.blockedMessage = "";
+    state.pending = null;
+    rootPathCheckHint(row, "");
+  });
+  // 失焦核对；点「选择」「取消」造成的失焦不算（选完会强制核对，取消无需核对）
+  input.addEventListener("blur", (event) => {
+    const action = event.relatedTarget?.dataset?.rootAction;
+    if (action === "pick-path" || action === "cancel-path") return;
+    void checkRootPath(projectId, rootId, row);
+  });
   input.focus();
   input.select();
 }
@@ -477,6 +648,14 @@ async function saveRootPath(projectId, rootId, row) {
   const value = String(input?.value || "").trim();
   if (!value) {
     projectCardHint(projectId, "填一个绝对路径。");
+    input?.focus();
+    return;
+  }
+  const state = rootPathCheckState(row);
+  // 失焦触发的核对还没回来：等它（不重复发请求），blocked 才拦
+  if (state.pending) await state.pending;
+  if (state.verdict === "blocked" && state.checkedPath === value) {
+    rootPathCheckHint(row, state.blockedMessage, true);
     input?.focus();
     return;
   }
@@ -492,7 +671,9 @@ async function saveRootPath(projectId, rootId, row) {
       return;
     }
     toast("文件夹路径已更新");
-    await loadProjectsSettings();
+    // 归档页（设置「会话」子页）刷新的是归档卡片，活跃项目页刷新项目列表
+    if (currentSettingsPage() === "chats") await loadArchivePage();
+    else await loadProjectsSettings();
   } catch (error) {
     if (error.message !== "forbidden") projectCardHint(projectId, `没存成：${error.message}`);
   }

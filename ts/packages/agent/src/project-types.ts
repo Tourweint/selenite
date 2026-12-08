@@ -40,6 +40,16 @@ export function projectRestoreOverlapCheckEnabled(env: NodeJS.ProcessEnv = proce
 	return !(raw === "0" || raw === "false" || raw === "off");
 }
 
+/**
+ * 改路径前的 Git 核对开关（2026-12-08 项目重新定位）：默认开；
+ * `PROJECT_RELOCATE_CHECK=false/0/off` → `check-path` 端点 404，保存仍走既有 PATCH。
+ * 刻意不走 flagEnabled：这是回滚微开关，不进插件页（与 PROJECT_RESTORE_OVERLAP_CHECK 同口径）。
+ */
+export function projectRelocateCheckEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = env.PROJECT_RELOCATE_CHECK?.trim().toLowerCase();
+	return !(raw === "0" || raw === "false" || raw === "off");
+}
+
 export type Vcs = "git" | "none";
 
 export interface Workspace {

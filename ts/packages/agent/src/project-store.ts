@@ -5,12 +5,28 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, normalize, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { CURRENT_PROJECT_KEY, DEFAULT_DB_PATH, ProjectError, SCHEMA, assertProjectRootAllowed, assertWritableDir, currentProjectEnabled, defaultLabel, isAbsolutePathInput, isInside, normPathKey, projectOutsideWorkspaceEnabled, projectRestoreOverlapCheckEnabled, realTargetForCreate, realpathOr, sameName, samePath, text, validateProjectRoot, validateWorkspaceRoot } from "./project-types.ts";
 import type { Project, ProjectProposal, ProjectRef, ProjectRoot, ProposalStatus, Row, Vcs, Workspace } from "./project-types.ts";
-import { detectVcs, projectFromRow, proposalFromRow, resolveProjectPath, rootFromRow } from "./project-rows.ts";
+import { detectVcs, inspectGitPath, projectFromRow, proposalFromRow, resolveProjectPath, rootFromRow } from "./project-rows.ts";
+
+/** 改路径前核对的结果（2026-12-08 项目重新定位）；只读，不落库。 */
+export interface RootPathCheck {
+	/** 输入原样（trim） */
+	path: string;
+	/** realpath 成功时的绝对路径；路径不存在为 null */
+	realPath: string | null;
+	exists: boolean;
+	isDir: boolean;
+	writable: boolean;
+	samePath: boolean;
+	recorded: { path: string; label: string; vcs: Vcs; head: string | null };
+	git: { isRepo: boolean; head: string | null; recordedHeadFound: boolean | null };
+	verdict: "blocked" | "same_path" | "same_repo" | "git_mismatch" | "not_git" | "no_git_record";
+	blocked: { code: string; message: string } | null;
+}
 
 export class ProjectsStore {
 	private readonly db: DatabaseSync;
@@ -98,6 +114,24 @@ export class ProjectsStore {
 			const detail = error instanceof Error ? error.message : String(error);
 			if (/UNIQUE/i.test(detail)) {
 				throw new ProjectError("duplicate_root", "这个文件夹已经登记过了", 409);
+			}
+			throw error;
+		}
+	}
+
+	/**
+	 * 改一条根的登记路径（2026-12-08）：目标被**归档项目**等占着时，
+	 * `assertRootPathAllowed` 看不见（它只比活跃项目），由 `path_norm` 唯一索引兜底 → 409。
+	 */
+	private writeRootPath(rootId: string, path: string, vcs: Vcs, head: string | null): void {
+		try {
+			this.db
+				.prepare("UPDATE project_roots SET path = ?, path_norm = ?, vcs = ?, head = ? WHERE id = ?")
+				.run(path, normPathKey(path), vcs, head, rootId);
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : String(error);
+			if (/UNIQUE/i.test(detail)) {
+				throw new ProjectError("duplicate_root", "这个路径已经被另一个项目/文件夹登记了", 409);
 			}
 			throw error;
 		}
@@ -203,9 +237,7 @@ export class ProjectsStore {
 		const realRoot = validateProjectRoot(rootPath);
 		this.assertRootPathAllowed(realRoot, id, primary.id);
 		const { vcs, head } = detectVcs(realRoot);
-		this.db
-			.prepare("UPDATE project_roots SET path = ?, path_norm = ?, vcs = ?, head = ? WHERE id = ?")
-			.run(realRoot, normPathKey(realRoot), vcs, head, primary.id);
+		this.writeRootPath(primary.id, realRoot, vcs, head);
 		this.db
 			.prepare("UPDATE projects SET root_path = ?, vcs = ?, head = ? WHERE id = ?")
 			.run(realRoot, vcs, head, id);
@@ -254,11 +286,88 @@ export class ProjectsStore {
 		const realPath = validateProjectRoot(path);
 		this.assertRootPathAllowed(realPath, projectId, rootId);
 		const { vcs, head } = detectVcs(realPath);
-		this.db
-			.prepare("UPDATE project_roots SET path = ?, path_norm = ?, vcs = ?, head = ? WHERE id = ?")
-			.run(realPath, normPathKey(realPath), vcs, head, rootId);
+		this.writeRootPath(rootId, realPath, vcs, head);
 		if (root.role === "primary") this.writePrimaryCache(projectId, realPath, vcs, head);
 		return this.toProject(this.projectRow(projectId));
+	}
+
+	/**
+	 * 改路径前的只读核对（2026-12-08 项目重新定位）：**不写库、不写磁盘**。
+	 *
+	 * 用**登记时**的 `vcs`/`head` 判断新文件夹是不是原来那个仓库；`blocked` 只表示
+	 * 新路径本身不可用（不存在 / 不是目录 / 不可写 / 与活跃根重叠），仍走
+	 * `validateProjectRoot` + `assertRootPathAllowed` 的既有口径。
+	 * 项目/文件夹按 id 查（不过滤 archived），所以归档项目也能核对。
+	 */
+	inspectRootPath(projectId: string, rootId: string, path: string): RootPathCheck {
+		this.projectRow(projectId);
+		const root = this.rootsOf(projectId).find((item) => item.id === rootId);
+		if (!root) throw new ProjectError("root_not_found", "找不到这个文件夹", 404);
+
+		const rawPath = path.trim();
+		const candidate = resolve(rawPath);
+		let realPath: string | null = null;
+		try {
+			realPath = realpathSync(candidate);
+		} catch {
+			// 不存在 / 不可达：realPath 留 null，由 validateProjectRoot 收成 blocked。
+		}
+		let isDir = false;
+		let writable = false;
+		if (realPath) {
+			try {
+				isDir = statSync(realPath).isDirectory();
+			} catch {
+				isDir = false;
+			}
+			if (isDir) {
+				try {
+					accessSync(realPath, constants.W_OK);
+					writable = true;
+				} catch {
+					writable = false;
+				}
+			}
+		}
+
+		const probe = realPath ?? candidate;
+		const same = samePath(root.path, probe) || normPathKey(root.path) === normPathKey(probe);
+		const git = inspectGitPath(probe, root.head);
+
+		let blocked: RootPathCheck["blocked"] = null;
+		try {
+			const realRoot = validateProjectRoot(rawPath);
+			this.assertRootPathAllowed(realRoot, projectId, rootId);
+		} catch (error) {
+			if (!(error instanceof ProjectError)) throw error;
+			blocked = { code: error.code, message: error.message };
+		}
+
+		// 判定顺序固定（方案 §核对口径）：blocked → same_path → Git 三态 → no_git_record。
+		const verdict: RootPathCheck["verdict"] = blocked
+			? "blocked"
+			: same
+				? "same_path"
+				: root.vcs === "git" && root.head
+					? git.isRepo
+						? git.recordedHeadFound === true
+							? "same_repo"
+							: "git_mismatch"
+						: "not_git"
+					: "no_git_record";
+
+		return {
+			path: rawPath,
+			realPath,
+			exists: realPath !== null,
+			isDir,
+			writable,
+			samePath: same,
+			recorded: { path: root.path, label: root.label, vcs: root.vcs, head: root.head },
+			git,
+			verdict,
+			blocked,
+		};
 	}
 
 	/** 改某个文件夹的显示名（项目内唯一）。 */

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
@@ -694,6 +695,158 @@ test("恢复归档前逐根复核重叠：多根任一冲突整单 409，回滚�
 			}
 		} finally {
 			rmSync(root, { recursive: true, force: true });
+		}
+	});
+});
+
+// ── 项目重新定位（2026-12-08）：归档项目改路径 · 改路径前 Git 核对 ──────────────
+
+function gitAvailable(): boolean {
+	try {
+		execFileSync("git", ["--version"], { stdio: "ignore" });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** 临时目录建一个真 Git 仓库，返回 HEAD sha（不依赖全局 user/gpg 配置）。 */
+function seedGitRepo(dir: string, message = "seed"): string {
+	const run = (...args: string[]): string =>
+		execFileSync("git", ["-C", dir, ...args], {
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "pipe"],
+		}).trim();
+	run("init", "-q");
+	run(
+		"-c",
+		"user.email=lifediary@example.com",
+		"-c",
+		"user.name=lifediary",
+		"-c",
+		"commit.gpgsign=false",
+		"commit",
+		"--allow-empty",
+		"-m",
+		message,
+	);
+	return run("rev-parse", "HEAD");
+}
+
+test("归档项目可改文件夹路径；目标被其他登记（含归档项目）占用 → 409 duplicate_root", () => {
+	withStore((store) => {
+		const root = tempDir("relocate");
+		try {
+			const workspace = join(root, "ws");
+			const mainDir = join(root, "main");
+			const movedDir = join(root, "moved");
+			const archivedDir = join(root, "archived-holder");
+			for (const dir of [workspace, mainDir, movedDir, archivedDir]) {
+				mkdirSync(dir, { recursive: true });
+			}
+			store.setWorkspace(workspace);
+			const project = store.confirmProposal(store.proposeProject("改路径项目", mainDir).id);
+			store.setArchived(project.id, true);
+			const rootId = project.roots[0].id;
+
+			// 归档项目照样能改路径；只改登记，旧目录磁盘不动
+			const updated = store.updateRootPath(project.id, rootId, movedDir);
+			assert.equal(updated.archived, true);
+			assert.equal(updated.roots.find((item) => item.id === rootId)?.path, realpathSync(movedDir));
+			assert.equal(existsSync(mainDir), true);
+
+			// 另一个已归档项目占着目标：活跃重叠校验看不见归档根，由 path_norm 唯一索引兜底
+			const holder = store.confirmProposal(store.proposeProject("占位项目", archivedDir).id);
+			store.setArchived(holder.id, true);
+			const conflicts = (error: unknown): boolean =>
+				error instanceof ProjectError && error.code === "duplicate_root" && error.status === 409;
+			assert.throws(() => store.updateRootPath(project.id, rootId, archivedDir), conflicts);
+			assert.throws(() => store.updateProjectRoot(project.id, archivedDir), conflicts);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+});
+
+test("改路径核对：same_repo / git_mismatch / not_git / no_git_record / blocked 五种 verdict", (t) => {
+	if (!gitAvailable()) {
+		t.skip("当前环境没有 git，跳过 Git 核对用例");
+		return;
+	}
+	withStore((store) => {
+		const workspace = tempDir("ws");
+		const repo = tempDir("repo");
+		const cloned = tempDir("clone");
+		const otherRepo = tempDir("other-git");
+		const plain = tempDir("plain");
+		const noGitRoot = tempDir("no-git");
+		try {
+			const head = seedGitRepo(repo);
+			seedGitRepo(otherRepo, "unrelated history");
+			execFileSync("git", ["clone", "-q", repo, cloned], { stdio: "ignore" });
+			store.setWorkspace(workspace);
+
+			const project = store.confirmProposal(store.proposeProject("Git项目", repo).id);
+			assert.equal(project.roots[0].vcs, "git");
+			assert.equal(project.roots[0].head, head);
+			const rootId = project.roots[0].id;
+
+			// same_repo：另一个目录（clone）仍含登记时的提交
+			const sameRepo = store.inspectRootPath(project.id, rootId, cloned);
+			assert.equal(sameRepo.verdict, "same_repo");
+			assert.equal(sameRepo.exists, true);
+			assert.equal(sameRepo.isDir, true);
+			assert.equal(sameRepo.writable, true);
+			assert.equal(sameRepo.samePath, false);
+			assert.equal(sameRepo.git.isRepo, true);
+			assert.equal(sameRepo.git.head, head);
+			assert.equal(sameRepo.git.recordedHeadFound, true);
+			assert.equal(sameRepo.recorded.vcs, "git");
+			assert.equal(sameRepo.recorded.head, head);
+			assert.equal(sameRepo.blocked, null);
+
+			// same_path：路径没变
+			const samePathCheck = store.inspectRootPath(project.id, rootId, repo);
+			assert.equal(samePathCheck.verdict, "same_path");
+			assert.equal(samePathCheck.samePath, true);
+
+			// git_mismatch：另一个 Git 仓库，找不到登记的提交
+			const mismatch = store.inspectRootPath(project.id, rootId, otherRepo);
+			assert.equal(mismatch.verdict, "git_mismatch");
+			assert.equal(mismatch.git.isRepo, true);
+			assert.equal(mismatch.git.recordedHeadFound, false);
+
+			// not_git：普通目录
+			const notGit = store.inspectRootPath(project.id, rootId, plain);
+			assert.equal(notGit.verdict, "not_git");
+			assert.equal(notGit.git.isRepo, false);
+			assert.equal(notGit.git.head, null);
+
+			// blocked：路径不存在
+			const missing = store.inspectRootPath(project.id, rootId, join(plain, "not-here-8f7a"));
+			assert.equal(missing.verdict, "blocked");
+			assert.equal(missing.exists, false);
+			assert.equal(missing.realPath, null);
+			assert.equal(missing.blocked?.code, "bad_path");
+
+			// no_git_record：登记时 vcs=none 的项目，无材料可核对
+			const noGit = store.confirmProposal(store.proposeProject("非Git项目", noGitRoot).id);
+			const noRecord = store.inspectRootPath(noGit.id, noGit.roots[0].id, plain);
+			assert.equal(noRecord.verdict, "no_git_record");
+			assert.equal(noRecord.recorded.vcs, "none");
+			assert.equal(noRecord.git.recordedHeadFound, null);
+
+			// blocked：与另一条已登记根重叠（落在它的子目录里）
+			const nested = join(noGitRoot, "nested");
+			mkdirSync(nested, { recursive: true });
+			const overlap = store.inspectRootPath(project.id, rootId, nested);
+			assert.equal(overlap.verdict, "blocked");
+			assert.equal(overlap.exists, true);
+			assert.equal(overlap.blocked?.code, "inside_existing_project");
+		} finally {
+			for (const dir of [workspace, repo, cloned, otherRepo, plain, noGitRoot]) {
+				rmSync(dir, { recursive: true, force: true });
+			}
 		}
 	});
 });

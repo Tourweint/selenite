@@ -41,6 +41,43 @@ function detectVcs(rootPath: string): { vcs: Vcs; head: string | null } {
 	}
 }
 
+export interface GitPathInspection {
+	isRepo: boolean;
+	head: string | null;
+	/** 传入非空 recordedHead 时才有 boolean；没传 / 空串为 null（无材料可核对）。 */
+	recordedHeadFound: boolean | null;
+}
+
+/** 只读跑一条 git 命令：5s 超时、不把 stderr 带进日志；失败（非仓库 / 没装 git / 超时）一律 null。 */
+function gitOutput(path: string, args: string[]): string | null {
+	try {
+		return execFileSync("git", ["-C", path, ...args], {
+			timeout: 5000,
+			stdio: ["ignore", "pipe", "ignore"],
+			encoding: "utf8",
+		});
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * 核对某路径与登记时的 Git 记录（2026-12-08 项目重新定位）：
+ * - 仓库探测：`rev-parse --show-toplevel` 成功即仓库内（子目录也算）；
+ * - 当前 HEAD：`rev-parse HEAD`，读不到（空仓库 / 非仓库）为 null；
+ * - `recordedHeadFound`：`cat-file -e <sha>^{commit}` 成功说明登记的提交仍在历史里。
+ * 非 git 目录、命令不存在、路径不存在都吞成 false/null，不抛。
+ */
+export function inspectGitPath(path: string, recordedHead: string | null): GitPathInspection {
+	const isRepo = gitOutput(path, ["rev-parse", "--show-toplevel"]) !== null;
+	const head = isRepo ? gitOutput(path, ["rev-parse", "HEAD"])?.trim() || null : null;
+	const recorded = recordedHead?.trim() ?? "";
+	const recordedHeadFound = recorded
+		? gitOutput(path, ["cat-file", "-e", `${recorded}^{commit}`]) !== null
+		: null;
+	return { isRepo, head, recordedHeadFound };
+}
+
 function proposalFromRow(row: Row): ProjectProposal {
 	return {
 		id: text(row.id),

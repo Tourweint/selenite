@@ -36,7 +36,7 @@
 .proj-ws:hover { background: var(--card-high); }
 .proj-ws:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
 .proj-ws-tag { flex: none; font-size: 10.5px; color: var(--text-3); }
-.proj-ws-title { flex: none; font-size: 13px; font-weight: 600; }
+.proj-ws-title { flex: none; font-size: 13px; font-weight: var(--fw-emphasis-sm); }
 .proj-ws[aria-current="true"] .proj-ws-title { color: var(--accent); }
 .proj-ws-dir {
   flex: 1; min-width: 0; font-size: 11px; color: var(--text-3);
@@ -308,7 +308,7 @@
 }
 .modal-title {
   margin: 0;
-  font-size: 15px; font-weight: 600; line-height: 1.4; color: var(--text);
+  font-size: 15px; font-weight: var(--fw-emphasis); line-height: 1.4; color: var(--text);
 }
 .modal-x {
   flex: none;
@@ -337,7 +337,7 @@
   width: 34px; height: 34px;
   display: grid; place-content: center;
   border-radius: 11px;
-  font-size: 15px; font-weight: 600; line-height: 1;
+  font-size: 15px; font-weight: var(--fw-emphasis); line-height: 1;
   user-select: none;
 }
 .modal-confirm-icon.is-accent {
@@ -399,7 +399,7 @@
 .modal-primary {
   border: 0;
   background: var(--accent); color: var(--on-accent);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
 }
 .modal-primary:hover { filter: brightness(1.05); }
 .modal-primary:disabled { opacity: .5; cursor: default; filter: none; }
@@ -416,7 +416,7 @@
 .font-row-name { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .font-row-name span { font-size: 13px; color: var(--text); }
 .font-row-name small { font-size: 11.5px; line-height: 1.4; color: var(--text-3); }
-.font-row-base .font-row-name span { font-weight: 500; }
+.font-row-base .font-row-name span { font-weight: var(--fw-medium); }
 .font-row-note { font-size: 11.5px; color: var(--text-3); }
 .font-select {
   width: 100%; height: 32px; padding: 0 8px;
@@ -494,7 +494,7 @@
 .pill-tag {
   display: inline-block; margin-left: 6px; padding: 1px 6px;
   border: 1px solid var(--divider); border-radius: var(--r-full);
-  font-size: 10.5px; font-weight: 500; color: var(--text-3);
+  font-size: 10.5px; font-weight: var(--fw-medium); color: var(--text-3);
   vertical-align: 1px;
 }
 .pill-tag.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 38%, transparent); }
@@ -505,7 +505,7 @@
 .provider-form-inner { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; }
 .provider-form-title {
   display: flex; align-items: baseline; gap: 10px;
-  font-size: 13px; font-weight: 600; color: var(--text);
+  font-size: 13px; font-weight: var(--fw-emphasis-sm); color: var(--text);
 }
 .provider-id { font-size: 11.5px; font-weight: 400; color: var(--text-3); }
 .field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--text-3); }

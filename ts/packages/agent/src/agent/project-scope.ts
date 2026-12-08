@@ -27,8 +27,8 @@ import type { PartnersStore } from "../partner-store.ts";
  */
 
 type ProjectBindingsSource = () => Promise<Array<readonly [number, string]>>;
-/** ChatKinds 快照源（2026-11-15 人格挂载）：internalId → "chief" | "worker"。 */
-type ChatKindsSource = () => Promise<Record<string, "chief" | "worker">>;
+/** ChatKinds 快照源（2026-11-15 人格挂载）：internalId → "chief" | "worker" | "task"。 */
+type ChatKindsSource = () => Promise<Record<string, "chief" | "worker" | "task">>;
 
 let projectBindingsSource: ProjectBindingsSource | null = null;
 let projectScopeCache: { byConversation: Map<number, string>; at: number } | null = null;
@@ -255,7 +255,7 @@ export async function projectIdOfConversation(conversationId: number): Promise<s
 export function personaProjectIdsOfSession(
 	store: PartnersStore,
 	sessionId: number,
-	kind: "chief" | "worker" | null,
+	kind: "chief" | "worker" | "task" | null,
 ): string[] {
 	const linked = store.partnerIdOfSession(sessionId);
 	if (linked) return store.get(linked)?.projectIds ?? [];
@@ -272,7 +272,7 @@ export function personaProjectIdsOfSession(
  * - 总管主对话（未链接 + kind=chief）→ 总管档案的 projectIds；
  * - worker / 未接线 / 开关关 → 空数组。
  *
- * kind 判定与 session-open 的 chatKindOfInternal 同语义：**不是显式 worker 就算 chief**
+ * kind 判定与 session-open 的 chatKindOfInternal 同语义：显式 worker / task 都不是 chief
  * （缺缓存时同口径，30 秒自愈，与项目 scope 缓存的降级一致）。
  * 每轮注入同步用；查失败一律空数组，记忆永远不能把对话卡住。
  */
@@ -285,7 +285,8 @@ export function personaProjectIdsOfConversation(conversationId: number): string[
 			chatKindsCache.at = now;
 			void refreshChatKindsCache();
 		}
-		const kind = chatKindsCache.byInternal.get(conversationId) === "worker" ? "worker" : "chief";
+		const stored = chatKindsCache.byInternal.get(conversationId);
+		const kind = stored === "worker" || stored === "task" ? stored : "chief";
 		return personaProjectIdsOfSession(partnersStore(), conversationId, kind);
 	} catch {
 		return [];
@@ -302,7 +303,8 @@ export async function personaProjectIdsOfConversationAsync(
 		if (linked) return store.get(linked)?.projectIds ?? [];
 		if (!chatKindsSource) return [];
 		const byInternal = await chatKindsSource();
-		if (byInternal?.[String(conversationId)] === "worker") return [];
+		const stored = byInternal?.[String(conversationId)];
+		if (stored === "worker" || stored === "task") return [];
 		return store.get(CHIEF_PARTNER_ID)?.projectIds ?? [];
 	} catch {
 		return [];

@@ -9,7 +9,7 @@ import { Context, Hono } from "hono";
 import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
-import { DEFAULT_DB_PATH, ProjectError, currentProjectEnabled, isInside, projectArchiveChatsEnabled, projectMergeEnabled, projectOutsideWorkspaceEnabled, realpathOr, samePath, text } from "./project-types.ts";
+import { DEFAULT_DB_PATH, ProjectError, currentProjectEnabled, isInside, projectArchiveChatsEnabled, projectMergeEnabled, projectOutsideWorkspaceEnabled, projectRelocateCheckEnabled, realpathOr, samePath, text } from "./project-types.ts";
 import type { ProjectRef, ProposalStatus, Workspace } from "./project-types.ts";
 import { ProjectsStore } from "./project-store.ts";
 
@@ -360,6 +360,32 @@ export function mountProjects(app: Hono): void {
 				: null;
 			if (hasLabel) project = store.renameRoot(projectId, rootId, body!.label as string);
 			return c.json({ ok: true, project: project ?? store.findProject(projectId) });
+		} catch (error) {
+			return projectError(c, error);
+		}
+	});
+
+	/**
+	 * 改路径前核对（2026-12-08 项目重新定位）：只读，用登记时的 vcs/head 判断新文件夹
+	 * 是不是原仓库；不写库、不动磁盘。目标路径本身不可用 → 200 且 `check.verdict="blocked"`
+	 * （界面据此禁用保存），不是 HTTP 错误。归档项目同样可用。
+	 * `PROJECT_RELOCATE_CHECK=false` → 端点整体 404，保存仍走既有 PATCH。
+	 */
+	app.post("/api/v1/projects/:id/roots/:rootId/check-path", async (c) => {
+		if (!projectRelocateCheckEnabled()) {
+			return c.json({ error: "relocate_check_disabled" }, 404);
+		}
+		const body = (await c.req.json().catch(() => null)) as { path?: unknown } | null;
+		if (typeof body?.path !== "string" || !body.path.trim()) {
+			return c.json({ error: "bad_request", message: "path 必填（绝对路径）" }, 400);
+		}
+		try {
+			const check = projectsStore().inspectRootPath(
+				c.req.param("id"),
+				c.req.param("rootId"),
+				body.path,
+			);
+			return c.json({ ok: true, check });
 		} catch (error) {
 			return projectError(c, error);
 		}
