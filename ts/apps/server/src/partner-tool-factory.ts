@@ -4,7 +4,7 @@
  * 四个 handler 从 tools.ts 原文逐字搬来，不改 schema / 描述 / 行为。
  * 各自导出独立工厂，由 tools.ts 在原注册位置调用——顺序是缓存前缀资产。
  */
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { join } from "node:path";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { CHIEF_PARTNER_ID } from "@lifediary/agent/partner-contract.ts";
@@ -266,7 +266,7 @@ export function createGroupManageTool(deps: PartnerToolDeps): ToolRegistration {
 						name: Type.Optional(Type.String({ description: "create 必填，群名，≤40 字" })),
 						members: Type.Optional(
 							Type.Array(Type.String(), {
-								description: "create 必填，2–6 位执事的名字（不是 id）",
+								description: "create 必填，2–20 位执事的名字（不是 id）",
 							}),
 						),
 						responder: Type.Optional(

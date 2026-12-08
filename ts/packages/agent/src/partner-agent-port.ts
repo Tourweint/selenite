@@ -15,6 +15,7 @@ import type {
 	SettledSubmissionRecord,
 } from "@earendil-works/pi-durable";
 import type { MemoryEngine } from "@lifediary/memory";
+import type { OutgoingPart } from "@lifediary/core";
 import type { ChatStreamEvent } from "./agent/session-stream.ts";
 
 /** 与 agent/shared.ts 的 ResolvedChat 结构一致；此处声明为消费侧结构类型。 */
@@ -30,6 +31,11 @@ export interface PartnerChat {
 export interface PartnerChatStreamInput {
 	conversation: Conversation;
 	text: string;
+	/**
+	 * 带图消息的分段（2026-12-07 群聊附件）：有值就按 `parts` 提交，没有仍提交 `text`。
+	 * `text` 始终是完整纯文本口径（日志 / 回读 / 记忆判定用）。
+	 */
+	parts?: OutgoingPart[];
 	requestId?: string;
 	onSettled?: (record: SettledSubmissionRecord, replyText?: () => Promise<string>) => void;
 }

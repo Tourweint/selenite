@@ -31,11 +31,14 @@
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
+import type { AgentMessage, AgentParty } from "@lifediary/shared";
+import { agentMessageEnabled, writeAgentMessageInConversation } from "@lifediary/agent/agent-message-write.ts";
 import { watchAllDelegationEvents } from "./delegation-delegation-kickoff.ts";
-import type { DelegationEvent } from "./delegation-delegation-kickoff.ts";
+import type { DelegationEvent, DelegationMirrorEntry } from "./delegation-delegation-kickoff.ts";
 import { delegationMessages } from "./delegation-messages.ts";
-import { COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
+import { taskConversationMirror, taskTicketIdOfConversation } from "./task-conversation.ts";
+import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
 import { approvalStore } from "./approvals.ts";
 import { approvalTimeoutSeconds } from "@lifediary/tools";
@@ -115,6 +118,8 @@ export interface EscalationRoutingDeps {
 	companionsEnabled(): boolean;
 	canonicalPartnerIdOfSession(conversationId: number): string | null;
 	partnerStatus(partnerId: string): string | null;
+	/** 执事档案（owner 解析用；拿不到就按总管）。 */
+	partnerOf(partnerId: string): { id: string; name: string; domain: string | null } | null;
 	/** 每张单的上报上限（缺省读 ESCALATION_MAX_PER_TASK）；注入是为单测隔离 env。 */
 	maxPerTask(): number;
 	/** 批3 信封唤醒（执事派单方）；实现方懒加载 delegation-wake。 */
@@ -132,6 +137,16 @@ export interface EscalationRoutingDeps {
 		ticketId: string,
 		text: string,
 	): Promise<{ ok: boolean; error?: string; message?: string }>;
+	/**
+	 * 消息投影写入（2026-12-08 P2-B）：把 question / answer 写成 `agent.message`
+	 * 进 owner 会话。会话不存在返回 false；失败只记日志，不影响上报主流程。
+	 */
+	writeAgentMessage(
+		conversationId: number,
+		input: { agent: AgentMessage; direction: "in" | "out" },
+	): Promise<boolean>;
+	/** 消息投影进任务专线（工人视角的线程）。 */
+	mirrorTaskConversation(ticketId: string, entry: DelegationMirrorEntry): void;
 	log(line: string): void;
 }
 
@@ -148,6 +163,15 @@ export const defaultEscalationDeps: EscalationRoutingDeps = {
 	partnerStatus: (partnerId) => {
 		try {
 			return partnersStore().get(partnerId)?.status ?? null;
+		} catch {
+			return null;
+		}
+	},
+	partnerOf: (partnerId) => {
+		try {
+			const partner = partnersStore().get(partnerId);
+			if (!partner) return null;
+			return { id: partner.id, name: partner.name, domain: partner.domain ?? null };
 		} catch {
 			return null;
 		}
@@ -176,6 +200,8 @@ export const defaultEscalationDeps: EscalationRoutingDeps = {
 				const body = result.body as { ok?: boolean; error?: string; message?: string };
 				return { ok: body.ok === true, error: body.error, message: body.message };
 			}),
+	writeAgentMessage: (conversationId, input) => writeAgentMessageInConversation(conversationId, input),
+	mirrorTaskConversation: (ticketId, entry) => taskConversationMirror(ticketId, entry),
 	log: (line) => console.log(line),
 };
 
@@ -270,12 +296,12 @@ export function onEscalationEvent(
 		deps.log(
 			`[escalation] 上报超限 ticket=${event.ticketId.slice(0, 12)} count=${count + 1}/${max}，直达用户`,
 		);
-		register(event, conversationId);
+		register(event, conversationId, deps);
 		escalateToUser(event.ticketId, deps);
 		return;
 	}
 
-	register(event, conversationId);
+	register(event, conversationId, deps);
 	countsByTicket.set(event.ticketId, count + 1);
 	// 自动总管代答轮：派活方是执事 → 批3 信封；是总管主对话 → 直接续跑一轮。
 	const partnerId = deps.canonicalPartnerIdOfSession(conversationId);
@@ -292,9 +318,105 @@ export function onEscalationEvent(
 	);
 }
 
+/**
+ * 消息投影的收件方（2026-12-08 P2-B）。
+ *
+ * owner = 派活方会话所属执事；拿不到执事档案就总管。不新造身份表：
+ * 执事 id 与档案全部来自现有 partner store，展示名 / 领域随档案。
+ */
+function ownerPartyOf(conversationId: number, deps: EscalationRoutingDeps): AgentParty {
+	let partnerId: string | null = null;
+	try {
+		partnerId = deps.canonicalPartnerIdOfSession(conversationId);
+	} catch {
+		partnerId = null;
+	}
+	if (partnerId) {
+		try {
+			const partner = deps.partnerOf(partnerId);
+			if (partner) {
+				return {
+					kind: "partner",
+					id: partner.id,
+					name: partner.name,
+					...(partner.domain ? { domain: partner.domain } : {}),
+				};
+			}
+		} catch {
+			// 读档失败按总管：消息投影是旁路，不挡上报。
+		}
+	}
+	return { kind: "chief", id: CHIEF_PARTNER_ID, name: "总管" };
+}
+
+/**
+ * 把一条 escalation 消息投影到 owner 会话与任务专线（fire-and-forget）。
+ *
+ * - owner 会话：question 是入站（工人说的），answer 是出站（owner 自己说的）；
+ * - 任务专线：方向**相对 owner**，question=out / answer=in（与派活专线同口径）；
+ * - 任何失败只 warn，不进 escalation 主流程。
+ */
+function projectEscalationMessage(
+	deps: EscalationRoutingDeps,
+	input: {
+		conversationId: number;
+		agent: AgentMessage;
+		direction: "in" | "out";
+		mirrorDirection: "in" | "out";
+	},
+): void {
+	if (!agentMessageEnabled()) return;
+	const short = input.agent.threadId.slice(0, 12);
+	// 派活方会话本身就是这张单的任务专线（任务详情续跑）：两处是同一个 transcript，
+	// 只写专线那一份，避免同一条消息出现两次。
+	const ownerIsTaskLine = taskTicketIdOfConversation(input.conversationId) === input.agent.threadId;
+	try {
+		if (!ownerIsTaskLine) {
+			void deps
+				.writeAgentMessage(input.conversationId, {
+					agent: input.agent,
+					direction: input.direction,
+				})
+				.then((written) => {
+					if (!written) {
+						deps.log(`[escalation] 消息投影跳过：会话 ${input.conversationId} 不存在 ticket=${short}`);
+					}
+				})
+				.catch((error: unknown) => {
+					deps.log(
+						`[escalation] 消息投影写入失败（不影响主流程）ticket=${short}: ${
+							error instanceof Error ? error.message.slice(0, 120) : String(error)
+						}`,
+					);
+				});
+		}
+	} catch (error) {
+		deps.log(
+			`[escalation] 消息投影写入异常（不影响主流程）ticket=${short}: ${
+				error instanceof Error ? error.message.slice(0, 120) : String(error)
+			}`,
+		);
+	}
+	try {
+		deps.mirrorTaskConversation(input.agent.threadId, {
+			kind: "message",
+			text: input.agent.body,
+			entryKind: "agent.message",
+			data: { ...input.agent, direction: input.mirrorDirection },
+		});
+	} catch (error) {
+		deps.log(
+			`[escalation] 消息投影进任务专线失败（不影响主流程）ticket=${short}: ${
+				error instanceof Error ? error.message.slice(0, 120) : String(error)
+			}`,
+		);
+	}
+}
+
 function register(
 	event: Extract<DelegationEvent, { type: "escalation" }>,
 	conversationId: number,
+	deps: EscalationRoutingDeps,
 ): void {
 	activeByTicket.set(event.ticketId, {
 		escalationId: event.escalationId,
@@ -307,6 +429,22 @@ function register(
 		urgency: event.urgency,
 		at: new Date().toISOString(),
 		escalatedToUser: false,
+	});
+	// 消息投影（P2-B）：工人提问 → owner。owner 会话是入站，任务专线按 owner 视角是出站。
+	projectEscalationMessage(deps, {
+		conversationId,
+		direction: "in",
+		mirrorDirection: "out",
+		agent: {
+			messageId: randomUUID(),
+			threadId: event.ticketId,
+			from: { kind: "worker", id: event.ticketId, name: "工人" },
+			to: ownerPartyOf(conversationId, deps),
+			messageKind: "question",
+			body: event.question,
+			status: "delivered",
+			createdAt: new Date().toISOString(),
+		},
 	});
 }
 
@@ -408,6 +546,23 @@ export async function answerEscalation(
 		);
 	}
 	clearEscalation(ticketId);
+	// 消息投影（P2-B）：owner 答复工人。owner 会话是出站（自己发的），
+	// 任务专线按 owner 视角是入站（工人收到）；与 question 使用同一 threadId。
+	projectEscalationMessage(deps, {
+		conversationId: record.conversationId,
+		direction: "out",
+		mirrorDirection: "in",
+		agent: {
+			messageId: randomUUID(),
+			threadId: ticketId,
+			from: ownerPartyOf(record.conversationId, deps),
+			to: { kind: "worker", id: ticketId, name: "工人" },
+			messageKind: "answer",
+			body: answer.trim(),
+			status: "delivered",
+			createdAt: new Date().toISOString(),
+		},
+	});
 	deps.log(
 		`[escalation] 答复 ticket=${ticketId.slice(0, 12)} by=${label} chars=${answer.trim().length} 投回=${result.ok ? "ok" : "fail"}`,
 	);

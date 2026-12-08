@@ -21,6 +21,7 @@ import {
 	partnerRelayWhenBusy,
 	relayBody,
 	relayDeliveredText,
+	relayDeliveryEntryOf,
 	relayDisplayText,
 	relayEntryOf,
 	relayFromOf,
@@ -28,10 +29,12 @@ import {
 	relayOutcomeEntry,
 	relayRunKey,
 	relaySettledText,
+	relayThreadIdOf,
 	resetRelayState,
 	resolveRelayTarget,
 	takeRelaySlot,
 } from "./partner-relay.ts";
+import { agentMessageOfEntry } from "./agent-message.ts";
 import type { PartnerRow } from "./partner-types.ts";
 
 /**
@@ -345,5 +348,89 @@ test("来信展示：剥掉模型侧说明与 untrusted 包裹，正文本身不
 	assert.equal(
 		relayDisplayText(relayBody({ name: "信使甲", domain: null }, "第一行\n第二行")),
 		"第一行\n第二行",
+	);
+});
+
+// ── 新消息路径（2026-12-08 P2-B）：递话落 agent.message ─────
+
+const RELAY_FROM = { id: "p-self", name: "信使甲", domain: "inbox" };
+const RELAY_TO = { id: "p-b", name: "信使乙", domain: "calendar" };
+
+function deliveryInput(over: { body?: string; env?: NodeJS.ProcessEnv } = {}) {
+	return {
+		from: RELAY_FROM,
+		to: RELAY_TO,
+		body: over.body ?? relayBody(RELAY_FROM, "对一下明天上午的口径"),
+		messageId: "m-relay-1",
+		createdAt: "2026-12-08T00:00:00.000Z",
+		env: over.env,
+	};
+}
+
+test("新路径：递话落 agent.message（from/to/threadId/body 纯原话）", () => {
+	const input = deliveryInput();
+	const entry = relayDeliveryEntryOf(input);
+	assert.ok(entry);
+	assert.equal(entry.kind, "agent.message");
+
+	const parsed = agentMessageOfEntry(entry);
+	assert.ok(parsed, "条目必须能被回读层还原（形状合法）");
+	assert.equal(parsed.direction, "in", "目标会话收到的是入站消息");
+	assert.equal(parsed.agent.messageId, "m-relay-1");
+	assert.equal(parsed.agent.threadId, relayThreadIdOf("p-self", "p-b"));
+	assert.equal(parsed.agent.threadId, "partner:p-b:p-self", "两端 id 排序，线程号确定");
+	assert.deepEqual(parsed.agent.from, {
+		kind: "partner",
+		id: "p-self",
+		name: "信使甲",
+		domain: "inbox",
+	});
+	assert.deepEqual(parsed.agent.to, {
+		kind: "partner",
+		id: "p-b",
+		name: "信使乙",
+		domain: "calendar",
+	});
+	assert.equal(parsed.agent.messageKind, "request");
+	assert.equal(parsed.agent.status, "delivered");
+	assert.equal(parsed.agent.createdAt, "2026-12-08T00:00:00.000Z");
+	assert.equal(parsed.agent.body, "对一下明天上午的口径", "界面读的是纯原话");
+	// 模型侧正文不动：hop 标记与来信抬头仍在（防乒乓与转述检测都靠它）
+	assert.ok(input.body.includes(RELAY_HOP_TAG));
+	assert.ok(input.body.includes("来自执事 信使甲"));
+	assert.ok(!parsed.agent.body.includes(RELAY_HOP_TAG), "模型侧说明不进消息本体");
+});
+
+test("新路径：线程号与消息 id 分离（同对执事线程稳定，消息各自唯一）", () => {
+	const first = relayDeliveryEntryOf(deliveryInput({ env: {} as NodeJS.ProcessEnv }));
+	const second = relayDeliveryEntryOf({
+		...deliveryInput({ body: relayBody(RELAY_FROM, "第二条"), env: {} as NodeJS.ProcessEnv }),
+		// 不注入 id：每次送达各生成一个
+		messageId: undefined,
+	});
+	const a = agentMessageOfEntry(first!);
+	const b = agentMessageOfEntry(second!);
+	assert.ok(a && b);
+	assert.equal(a.agent.threadId, b.agent.threadId);
+	assert.notEqual(a.agent.messageId, b.agent.messageId, "缺省每次都生成新 messageId");
+	assert.equal(a.agent.messageId, "m-relay-1", "注入的 id 原样使用（测试确定性）");
+});
+
+test("回滚：AGENT_MESSAGE_ENABLED=false 回落 relay.message；envelope=false 回落 pi.user", () => {
+	// 只有新消息开关关：回到作者标记条目（P0 读取兼容仍认它）
+	const legacy = relayDeliveryEntryOf(deliveryInput({ env: { AGENT_MESSAGE_ENABLED: "false" } }));
+	assert.equal(legacy?.kind, RELAY_ENTRY_KIND);
+	assert.equal((legacy?.data as { name?: string }).name, "信使甲");
+	// 作者标记也关：回到 8d 的纯文本形态（entry 为 null → pi.user）
+	assert.equal(
+		relayDeliveryEntryOf(
+			deliveryInput({ env: { AGENT_MESSAGE_ENABLED: "false", PARTNER_RELAY_ENVELOPE: "false" } }),
+		),
+		null,
+	);
+	// 作者标记关、新消息开关开：仍然回 pi.user（不越过旧回滚形态）
+	assert.equal(
+		relayDeliveryEntryOf(deliveryInput({ env: { PARTNER_RELAY_ENVELOPE: "false" } })),
+		null,
 	);
 });

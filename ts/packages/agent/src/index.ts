@@ -5,6 +5,8 @@
  * `@lifediary/agent/partner-rows.ts`），这里只再导出端口与注入函数。
  */
 export * from "./agent-approval-port.ts";
+export * from "./agent-message.ts";
+export * from "./agent-message-write.ts";
 export * from "./agent-delegation-port.ts";
 export * from "./agent-memory-bank-port.ts";
 export * from "./agent-scheduler-port.ts";

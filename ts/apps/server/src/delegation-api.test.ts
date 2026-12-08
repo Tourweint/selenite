@@ -10,6 +10,7 @@ import {
 } from "./delegation-api.ts";
 import { Store } from "@lifediary/chancellor/store";
 import type { Ticket } from "@lifediary/chancellor/types";
+import { dispatcherOf } from "./delegation-summary.ts";
 import { appendTaskWork, resetTaskWorkSeq } from "./task-work-log.ts";
 import { setTaskConversationEnsurerForTest } from "./task-conversation.ts";
 import type { ResolvedChat } from "@lifediary/agent/agent/shared.ts";
@@ -781,4 +782,18 @@ test("工人工作过程：/tickets/:id/work 按 after 增量返回，并带最�
 		else process.env.WORKER_WORK_VIEW = previousFlag;
 		rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 	}
+});
+
+// ── 派活人归属（2026-12-08 直派单不再显示总管）──────────────
+
+test("dispatcherOf：前端直派单（宿主就是自己的任务专线）→「直接派出」", () => {
+	const ticket = makeTicket("T-direct-1", join(tmpdir(), "lifediary-noop"));
+	assert.deepEqual(dispatcherOf(ticket, "task-T-direct-1"), {
+		id: null,
+		name: "直接派出",
+		kind: "direct",
+	});
+	// 普通派活（宿主是另一条会话）仍是总管 / 执事口径
+	assert.equal(dispatcherOf(ticket, "uuid-other").kind, "chief");
+	assert.equal(dispatcherOf(null, "task-T-direct-1").kind, "chief");
 });

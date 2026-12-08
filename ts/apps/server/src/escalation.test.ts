@@ -33,10 +33,12 @@ interface FakeCalls {
 	continueTurn: Array<{ conversationId: number; text: string }>;
 	forward: Array<{ ticketId: string; text: string }>;
 	ask: Array<{ conversationId: number; question: string; options?: string[] }>;
+	messages: Array<{ conversationId: number; agent: Record<string, unknown>; direction: "in" | "out" }>;
+	mirrors: Array<{ ticketId: string; entry: Record<string, unknown> }>;
 	log: string[];
 }
 
-/** 假 deps：记录 wake / continue / forward / ask 的调用，不碰真件。 */
+/** 假 deps：记录 wake / continue / forward / ask / 消息投影的调用，不碰真件。 */
 function fakeDeps(overrides: Partial<EscalationRoutingDeps> = {}): EscalationRoutingDeps & {
 	calls: FakeCalls;
 } {
@@ -45,12 +47,15 @@ function fakeDeps(overrides: Partial<EscalationRoutingDeps> = {}): EscalationRou
 		continueTurn: [],
 		forward: [],
 		ask: [],
+		messages: [],
+		mirrors: [],
 		log: [],
 	};
 	const deps: EscalationRoutingDeps = {
 		companionsEnabled: () => true,
 		canonicalPartnerIdOfSession: () => "partner-1",
 		partnerStatus: () => "active",
+		partnerOf: (partnerId) => ({ id: partnerId, name: "信使甲", domain: "inbox" }),
 		maxPerTask: () => 2,
 		wakePartner: (partnerId, payload) => calls.wake.push({ partnerId, payload }),
 		continueTurn: (conversationId, text) => calls.continueTurn.push({ conversationId, text }),
@@ -62,10 +67,26 @@ function fakeDeps(overrides: Partial<EscalationRoutingDeps> = {}): EscalationRou
 			calls.forward.push({ ticketId, text });
 			return Promise.resolve({ ok: true });
 		},
+		writeAgentMessage: (conversationId, input) => {
+			calls.messages.push({
+				conversationId,
+				agent: input.agent as unknown as Record<string, unknown>,
+				direction: input.direction,
+			});
+			return Promise.resolve(true);
+		},
+		mirrorTaskConversation: (ticketId, entry) => {
+			calls.mirrors.push({ ticketId, entry: entry as unknown as Record<string, unknown> });
+		},
 		log: (line) => calls.log.push(line),
 		...overrides,
 	};
 	return { ...deps, calls } as never;
+}
+
+/** 等一轮宏任务：投影是 fire-and-forget 的 Promise 链。 */
+async function flush(): Promise<void> {
+	await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 test("escalationMaxPerTask：缺省与 env 读法（ESCALATION_CHAIN_ENABLED 回滚开关 2026-11-21 退役）", () => {
@@ -97,6 +118,102 @@ test("路由：总管主对话（无执事链接）→ continueConversation 起�
 	assert.equal(calls.continueTurn[0].conversationId, 7);
 	assert.match(calls.continueTurn[0].text, /\[Escalation context\]/);
 	assert.match(calls.continueTurn[0].text, /respond_escalation/);
+});
+
+// ── 消息投影（2026-12-08 P2-B）：question / answer 落 agent.message ──
+
+test("消息投影：register 写 question（owner 会话 in / 任务专线 out，同一 messageId）", async () => {
+	resetEscalationState();
+	const { calls, ...deps } = fakeDeps();
+	onEscalationEvent(escalationEvent(), 42, deps);
+	await flush();
+
+	assert.equal(calls.messages.length, 1, "提问投影写一条，不按渠道重复");
+	const question = calls.messages[0]!;
+	assert.equal(question.conversationId, 42, "写派活方（owner）会话");
+	assert.equal(question.direction, "in", "工人提问对 owner 是入站");
+	const agent = question.agent as {
+		messageId: string;
+		threadId: string;
+		from: Record<string, unknown>;
+		to: Record<string, unknown>;
+		messageKind: string;
+		body: string;
+	};
+	assert.ok(agent.messageId);
+	assert.equal(agent.threadId, "ticket-1");
+	assert.equal(agent.messageKind, "question");
+	assert.equal(agent.body, "目录结构选 A 还是 B？");
+	assert.deepEqual(agent.from, { kind: "worker", id: "ticket-1", name: "工人" });
+	assert.deepEqual(agent.to, { kind: "partner", id: "partner-1", name: "信使甲", domain: "inbox" });
+
+	assert.equal(calls.mirrors.length, 1, "同一刻投影进任务专线");
+	assert.equal(calls.mirrors[0]!.ticketId, "ticket-1");
+	const entry = calls.mirrors[0]!.entry as {
+		kind: string;
+		text: string;
+		entryKind: string;
+		data: { direction: string; messageId: string };
+	};
+	assert.equal(entry.kind, "message");
+	assert.equal(entry.entryKind, "agent.message");
+	assert.equal(entry.text, "目录结构选 A 还是 B？");
+	assert.equal(entry.data.direction, "out", "任务专线里工人的提问是 owner 的出站视角");
+	assert.equal(entry.data.messageId, agent.messageId, "两端共享同一个 messageId");
+});
+
+test("消息投影：answerEscalation 写 answer（owner 会话 out / 任务专线 in，同一 messageId）", async () => {
+	resetEscalationState();
+	const { calls, ...deps } = fakeDeps();
+	onEscalationEvent(escalationEvent(), 42, deps);
+	await flush();
+	calls.messages.length = 0;
+	calls.mirrors.length = 0;
+
+	const result = await answerEscalation("ticket-1", "用 A。", "chief", deps);
+	assert.equal(result.ok, true);
+	await flush();
+
+	assert.equal(calls.messages.length, 1);
+	const answer = calls.messages[0]!;
+	assert.equal(answer.conversationId, 42, "写 owner 会话");
+	assert.equal(answer.direction, "out", "owner 自己发出的话");
+	const agent = answer.agent as {
+		messageId: string;
+		threadId: string;
+		from: Record<string, unknown>;
+		to: Record<string, unknown>;
+		messageKind: string;
+		body: string;
+	};
+	assert.ok(agent.messageId);
+	assert.equal(agent.threadId, "ticket-1");
+	assert.equal(agent.messageKind, "answer");
+	assert.equal(agent.body, "用 A。");
+	assert.deepEqual(agent.from, { kind: "partner", id: "partner-1", name: "信使甲", domain: "inbox" });
+	assert.deepEqual(agent.to, { kind: "worker", id: "ticket-1", name: "工人" });
+
+	assert.equal(calls.mirrors.length, 1);
+	const entry = calls.mirrors[0]!.entry as {
+		text: string;
+		entryKind: string;
+		data: { direction: string; messageId: string };
+	};
+	assert.equal(entry.entryKind, "agent.message");
+	assert.equal(entry.text, "用 A。");
+	assert.equal(entry.data.direction, "in", "任务专线里工人收到答复");
+	assert.equal(entry.data.messageId, agent.messageId);
+});
+
+test("消息投影：派活方没有执事链接 → 身份回落到总管", async () => {
+	resetEscalationState();
+	const { calls, ...deps } = fakeDeps({ canonicalPartnerIdOfSession: () => null });
+	onEscalationEvent(escalationEvent(), 7, deps);
+	await flush();
+	const agent = calls.messages[0]!.agent as { to: Record<string, unknown>; from: Record<string, unknown> };
+	assert.equal(agent.to.kind, "chief");
+	assert.equal(agent.to.name, "总管");
+	assert.equal(agent.from.kind, "worker");
 });
 
 test("限流一：每张单同时 1 条活跃上报 → 第二条被拒并回投 worker", async () => {

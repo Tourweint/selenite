@@ -17,6 +17,18 @@ export function sideSessionsEnabled(env: NodeJS.ProcessEnv = process.env): boole
 }
 
 /**
+ * 总管副会话永久删除（2026-12-08，方案 docs/设计方案/2026-12-08-总管副会话永久删除.md）。
+ *
+ * 默认开：总管会话里除主对话外都能在选择器里永久删除（旧数据无 ChatOrigins 来源的分支也放行）。
+ * `false` / `0` / `off` = 回到旧规则（总管无来源会话一律不可删，列表 `deletable` 也不标 true）。
+ * 刻意不走 flagEnabled：这是回滚微开关，不进插件页（与 PROJECT_RESTORE_OVERLAP_CHECK 同口径）。
+ */
+export function chiefSideDeleteEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.CHIEF_SIDE_DELETE ?? "").trim().toLowerCase();
+	return !(raw === "false" || raw === "0" || raw === "off");
+}
+
+/**
  * 执事给自己开新会话线（2026-11-30）：`PARTNER_SELF_SESSION_ENABLED` 默认开。
  *
  * 这是**注册期**开关（关掉 = `partner_self_session` 工具不上架，回到 18 件形态），

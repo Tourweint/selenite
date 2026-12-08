@@ -110,12 +110,19 @@ export function chatContentText(content: ChatMessage["content"]): string {
  * - `chief`  = 总管会话（历史默认；手机与旧调用方不带字段 → 仍 chief）
  * - `worker` = 普通任务助手会话（新建入口显式指定）
  * - `partner`= 执事专线（只出现在响应里：由 `partner_session_links` 判定，客户端不能自报）
+ * - `task`   = 任务专线（只出现在响应里：由服务端 `ensureTaskConversation` 建，客户端不能自报）
  */
-export const ChatKindSchema = z.enum(["chief", "worker", "partner"]);
+export const ChatKindSchema = z.enum(["chief", "worker", "partner", "task"]);
 export type ChatKind = z.infer<typeof ChatKindSchema>;
 
-/** 新建会话时可指定的种类：partner 不能由客户端声明（身份由服务端链接表决定）。 */
-export const NewChatKindSchema = ChatKindSchema.exclude(["partner"]);
+/**
+ * 新建会话时可指定的种类：partner / task 不能由客户端声明。
+ *
+ * - `partner`：身份由服务端 `partner_session_links` 判定；
+ * - `task`：任务专线只能由服务端在 `ensureTaskConversation` 里创建，客户端自报会
+ *   把普通会话伪装成任务会话（读回 chatKind=task 会改身份分支）。
+ */
+export const NewChatKindSchema = ChatKindSchema.exclude(["partner", "task"]);
 export type NewChatKind = z.infer<typeof NewChatKindSchema>;
 
 /**
@@ -314,6 +321,57 @@ export function parseFileManifest(text: string): { files: TranscriptFile[]; text
 
 
 /**
+ * Agent 间消息的一方（2026-12-08 双向消息方案 §3）。
+ *
+ * `id` 是对外 id：总管 / 执事用 uuid；工人用 ticketId（线程内稳定）。
+ * `domain` 只给执事做展示用。
+ */
+export const AgentPartySchema = z.object({
+	kind: z.enum(["human", "chief", "partner", "worker", "system"]),
+	id: z.string(),
+	name: z.string(),
+	domain: z.string().optional(),
+});
+export type AgentParty = z.infer<typeof AgentPartySchema>;
+
+/** Agent 消息的意图（2026-12-08 双向消息方案 §3）。 */
+export const AgentMessageKindSchema = z.enum([
+	"request",
+	"reply",
+	"progress",
+	"question",
+	"answer",
+	"report",
+	"notice",
+]);
+export type AgentMessageKind = z.infer<typeof AgentMessageKindSchema>;
+
+/** 消息状态三态：没有 `read`，ack 不等于已读（方案 §7）。 */
+export const AgentMessageStatusSchema = z.enum(["queued", "delivered", "failed"]);
+export type AgentMessageStatus = z.infer<typeof AgentMessageStatusSchema>;
+
+/**
+ * 一条 Agent 间消息（2026-12-08 双向消息方案 §3）。
+ *
+ * 同一条消息在发送方与接收方共享 `messageId`；方向由 `from/to` 决定，
+ * `direction` 是相对当前 transcript 的投影，只存在条目 `data` 里，不进本 schema。
+ * `legacy: true` 表示这是旧文本前缀的一次性只读适配产物（方案 §5）。
+ */
+export const AgentMessageSchema = z.object({
+	messageId: z.string(),
+	threadId: z.string(),
+	from: AgentPartySchema,
+	to: AgentPartySchema,
+	messageKind: AgentMessageKindSchema,
+	body: z.string(),
+	replyTo: z.string().optional(),
+	status: AgentMessageStatusSchema,
+	createdAt: z.string(),
+	legacy: z.boolean().optional(),
+});
+export type AgentMessage = z.infer<typeof AgentMessageSchema>;
+
+/**
  * 一条消息的作者（2026-11-15 作者标记方案 §3.1）。
  *
  * **只有非主人来源才带**，主人自己说的话不标——对齐 cindy「本机输入不盖章」：
@@ -323,8 +381,11 @@ export function parseFileManifest(text: string): { files: TranscriptFile[]; text
  * 这个字段不会。界面靠它决定画在左边还是右边、给不给编辑入口。
  */
 export const TranscriptAuthorSchema = z.object({
-	/** 目前只有执事间递话一种；工人/群/远端将来要加，按 kind 扩，不改现有形状 */
-	kind: z.enum(["partner"]),
+	/**
+	 * 2026-12-08 从 `["partner"]` 扩为 `["partner", "chief", "worker"]`：
+	 * 给入站 AgentMessage 补老客户端兼容（老手机认 author 就画来信卡）。
+	 */
+	kind: z.enum(["partner", "chief", "worker"]),
 	/** 执事 uuid（对外 id 一律 uuid） */
 	id: z.string(),
 	name: z.string(),
@@ -386,8 +447,60 @@ export const TranscriptMessageSchema = z.object({
    * 就代表主人本人输入——与 `id`（可编辑重发的寻址）互斥：带 author 的不可编辑。
    */
   author: TranscriptAuthorSchema.optional(),
+  /**
+   * Agent 间消息信封（2026-12-08 双向消息方案 §4，纯增量，老客户端忽略）。
+   *
+   * 双向都带：总管→工人是 `role:"assistant"` + `agent`；工人→总管是 `role:"user"` + `agent`。
+   * 旧条目由回读层按已知文本前缀生成 `legacy: true` 的同形消息。
+   */
+  agent: AgentMessageSchema.optional(),
 });
 export type TranscriptMessage = z.infer<typeof TranscriptMessageSchema>;
+
+/**
+ * 上游/模型错误的稳定类别（2026-11-10，纯增量）。
+ *
+ * 为什么要有：`error.message` 是给人看的中文措辞，客户端不该拿它做判断
+ * （文案一改就碎）。分类在服务端做完（见 `apps/server/src/stream-error.ts`），
+ * 这里只是把结果带给前端。`detail` 已在服务端脱敏（剥 key / 上游地址）。
+ *
+ * 2026-12-07 增 `storage_conflict`（方案《会话库编号冲突》D4b）：本地会话库写入冲突——记录编号
+ * 被另一个进程占用、或库被另一个进程打开。它不是上游 / 模型错误，以前被笼统归进 `model_error`，
+ * 文案把人引去查模型和网关。对外只增不减：老客户端不认识时按通用错误展示 `message`。
+ *
+ * 定义提前到 `ChatTranscriptSchema` 之前（2026-12-08 错误持久化）：`lastError.code` 复用同一份枚举，
+ * 不能再有一份手抄的清单。
+ */
+export const StreamErrorCodeSchema = z.enum([
+  "rate_limited",
+  "auth",
+  "timeout",
+  "network",
+  "context_overflow",
+  "model_error",
+  "storage_conflict",
+  "unknown",
+]);
+export type StreamErrorCode = z.infer<typeof StreamErrorCodeSchema>;
+
+/**
+ * 会话最后一次错误（2026-12-08 方案《会话错误持久化》§2.4，纯增量）。
+ *
+ * 用户口径：刷新页面后错误卡不能凭空消失，要一直挂在这个会话上，直到下一次正常回合成功
+ * 或用户主动关掉。所以它随 `GET /messages` 下发，不进 SSE 的补帧 `events`（那是"某一帧"，
+ * 这是"会话状态"）。
+ *
+ * 三个字段都是**服务端脱敏后**的产物：`message` 是按类别给的中文短句，`detail` 已剥 key /
+ * 上游主机并截断。上游原文、完整地址、密钥永远不进来。老客户端忽略未知字段即可。
+ */
+export const ChatLastErrorSchema = z.object({
+  message: z.string(),
+  code: StreamErrorCodeSchema.optional(),
+  detail: z.string().optional(),
+  /** epoch 毫秒：这条错误是哪一轮收尾时写下的 */
+  at: z.number(),
+});
+export type ChatLastError = z.infer<typeof ChatLastErrorSchema>;
 
 export const ChatTranscriptSchema = z.object({
   conversationId: z.string(),
@@ -399,12 +512,17 @@ export const ChatTranscriptSchema = z.object({
    */
   hasMore: z.boolean().optional(),
   nextBefore: z.string().optional(),
+  /**
+   * 这个会话最后一次失败（2026-12-08，纯增量）：刷新 / 重开会话时前端据此恢复同一张错误卡。
+   * 没有错误时不带该字段；`CHAT_LAST_ERROR=off` 时也不带（回滚到"错误只在当前页"）。
+   */
+  lastError: ChatLastErrorSchema.optional(),
 });
 export type ChatTranscript = z.infer<typeof ChatTranscriptSchema>;
 
 // ── 群组（2026-11-06 群组方案，接口文档 §2.14）──────────────
 //
-// 群 = 主人 + 2–6 名执事在同一条共享时间线里聊；谁发言由宿主按确定性规则编排
+// 群 = 主人 + 2–20 名执事在同一条共享时间线里聊；谁发言由宿主按确定性规则编排
 // （@点名 > @所有人 > 值日执事）。每个执事仍是独立 agent（自己的会话、SOUL、模型链、
 // 闸门），群里只有一条共享时间线。手机端 v1 零改动：下面的 schema 只被 web 端与服务端用，
 // SSE 侧的增量（start.sender / notice）老客户端可忽略。
@@ -423,7 +541,7 @@ export const GroupResponderKindSchema = z.enum(["member", "everyone", "mentions"
 export type GroupResponderKind = z.infer<typeof GroupResponderKindSchema>;
 
 export const GROUP_MEMBER_MIN = 2;
-export const GROUP_MEMBER_MAX = 6;
+export const GROUP_MEMBER_MAX = 20;
 /** 单条群消息正文上限（与方案 §2.1 一致） */
 export const GROUP_MESSAGE_LIMIT = 8000;
 
@@ -464,6 +582,11 @@ export type GroupRound = z.infer<typeof GroupRoundSchema>;
 export const GroupMetaSchema = z.object({
 	id: z.string(),
 	name: z.string(),
+	/**
+	 * 群头像（2026-12-07）：有界 PNG data URL；null / 缺省 = 默认成员头像拼合。
+	 * 非空时前端直接当图片渲染，不再拼成员头像。写入端另有 PNG 结构校验。
+	 */
+	avatar: z.string().nullable().optional(),
 	/** 群公告（≤500 字），随每轮输入注入成员会话 */
 	notice: z.string(),
 	responderKind: GroupResponderKindSchema,
@@ -477,6 +600,13 @@ export const GroupMetaSchema = z.object({
 });
 export type GroupMeta = z.infer<typeof GroupMetaSchema>;
 
+/**
+ * 群消息附件（2026-12-07）：图片沿用 `ImagePart`（裸 base64）、文件沿用 `FilePart`（绝对路径）。
+ * 与普通会话的分段 union 同形，但群消息正文 `content` 仍是纯文本，附件单列。
+ */
+export const GroupAttachmentSchema = z.union([ImagePartSchema, FilePartSchema]);
+export type GroupAttachment = z.infer<typeof GroupAttachmentSchema>;
+
 export const GroupMessageSchema = z.object({
 	id: z.string(),
 	groupId: z.string(),
@@ -488,6 +618,8 @@ export const GroupMessageSchema = z.object({
 	/** 作者名快照：不 join 成员表，改名/离群后历史不变 */
 	authorName: z.string(),
 	content: z.string(),
+	/** 本条消息的附件（2026-12-07，纯增量）：纯附件消息 content 可为空串 */
+	attachments: z.array(GroupAttachmentSchema).optional(),
 	at: z.string(),
 	/** 同一回合同名（用于将来合并/追溯），v1 落 uuid */
 	roundId: z.string(),
@@ -495,9 +627,17 @@ export const GroupMessageSchema = z.object({
 export type GroupMessage = z.infer<typeof GroupMessageSchema>;
 
 /** POST /groups/:id/chat 的上行。历史在服务端（群时间线 + 各成员会话），客户端只发新消息。 */
-export const GroupChatRequestSchema = z.object({
-	text: z.string().min(1).max(GROUP_MESSAGE_LIMIT),
-});
+export const GroupChatRequestSchema = z
+	.object({
+		/** 纯附件消息允许为空；有 text 时仍 ≤8000 字 */
+		text: z.string().max(GROUP_MESSAGE_LIMIT).optional(),
+		/** 一条最多 4 图 + 8 文件；服务端逐项复核（shared 只钉形状） */
+		attachments: z.array(GroupAttachmentSchema).max(12).optional(),
+	})
+	.refine(
+		(value) => (value.text?.trim().length ?? 0) > 0 || (value.attachments?.length ?? 0) > 0,
+		{ message: "需要 text 或附件" },
+	);
 export type GroupChatRequest = z.infer<typeof GroupChatRequestSchema>;
 
 export const FinishReasonSchema = z.enum(["stop", "length", "aborted", "error"]);
@@ -516,27 +656,6 @@ export interface TurnUsage {
  * 只靠 delta 的话客户端看到的是一段空白。
  */
 export type TurnPhase = "thinking" | "working";
-
-/**
- * 上游/模型错误的稳定类别（2026-11-10，纯增量）。
- *
- * 为什么要有：`error.message` 是给人看的中文措辞，客户端不该拿它做判断
- * （文案一改就碎）。分类在服务端做完（见 `apps/server/src/stream-error.ts`），
- * 这里只是把结果带给前端。`detail` 已在服务端脱敏（剥 key / 上游地址）。
- *
- * 2026-12-07 增 `storage_conflict`（方案《会话库编号冲突》D4b）：本地会话库写入冲突——记录编号
- * 被另一个进程占用、或库被另一个进程打开。它不是上游 / 模型错误，以前被笼统归进 `model_error`，
- * 文案把人引去查模型和网关。对外只增不减：老客户端不认识时按通用错误展示 `message`。
- */
-export type StreamErrorCode =
-	| "rate_limited"
-	| "auth"
-	| "timeout"
-	| "network"
-	| "context_overflow"
-	| "model_error"
-	| "storage_conflict"
-	| "unknown";
 
 /**
  * SSE 下行事件。客户端只依赖这一个联合类型，
@@ -664,6 +783,20 @@ export type ChatEvent =
 			lastHeartbeat?: string;
 			/** 等文件租约时卡在哪个路径 */
 			waitingOn?: string;
+			/**
+			 * 新消息路径的消息 id（2026-12-08 双向消息 P1，纯增量）。
+			 * 只有服务端 `AGENT_MESSAGE_ENABLED` 开、且这条单已发出 `agent.message`
+			 * 时才带；旧路径没有这个键，客户端继续按旧派活 chip 画。
+			 */
+			messageId?: string;
+			/**
+			 * 新消息路径标记（2026-12-08 P2-B，纯增量）。
+			 *
+			 * `true` = 这一单走 `agent.message` 行，客户端不要画旧派活 chip。
+			 * accepted 帧发出时消息还没建、没有 `messageId`，靠这个标记兜住
+			 * "chip + 消息行"双画；旧路径没有这个键。
+			 */
+			messagePath?: boolean;
 			seq?: number;
 	  }
 	/** 需要人回答：一条问题，不是一句"出错了"（2026-11-03） */
@@ -715,6 +848,18 @@ export type ChatEvent =
 			options?: string[];
 			/** 紧急度：worker 自报；路由只透出不改判 */
 			urgency: "low" | "normal" | "high";
+			seq?: number;
+	  }
+	/**
+	 * Agent 消息现场推送（2026-12-08 双向消息方案 §4，纯增量）。
+	 *
+	 * `direction` 相对当前会话：本会话发出的消息是 `out`，收到的消息是 `in`。
+	 * 老客户端按 `type` 分发，认不出就忽略。
+	 */
+	| {
+			type: "agent_message";
+			message: AgentMessage;
+			direction: "in" | "out";
 			seq?: number;
 	  };
 
@@ -1940,3 +2085,19 @@ export const FileContentResponseSchema = z.object({
 	content: z.string().nullable(),
 });
 export type FileContentResponse = z.infer<typeof FileContentResponseSchema>;
+
+/**
+ * POST /api/v1/agent/tasks 建单请求（2026-12-08 新建任务选工人与模型）。
+ * 契约只有一份：路由用本 schema parse，桌面端建单 body 与之一致。
+ * - executor：本次指定的执行器 kind；不传 = 服务端按全局设置解析（旧行为）。
+ * - model / providerId：本次指定的模型与其供应商（pool/host 消歧）；留空 = 跟随设置 / CLI 配置。
+ * 三个字段都是可选纯增量；TASK_EXECUTOR_PICKER=false 时服务端忽略它们。
+ */
+export const CreateDirectTaskSchema = z.object({
+	requirement: z.string(),
+	project: z.string().optional(),
+	executor: z.string().optional(),
+	model: z.string().optional(),
+	providerId: z.string().optional(),
+});
+export type CreateDirectTask = z.infer<typeof CreateDirectTaskSchema>;

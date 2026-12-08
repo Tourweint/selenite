@@ -130,6 +130,7 @@ export class PartnersStore {
 			CREATE TABLE IF NOT EXISTS groups (
 				id                   TEXT PRIMARY KEY,
 				name                 TEXT NOT NULL,
+				avatar               TEXT,
 				notice               TEXT NOT NULL DEFAULT '',
 				responder_kind       TEXT NOT NULL DEFAULT 'member',
 				responder_partner_id TEXT,
@@ -152,6 +153,7 @@ export class PartnersStore {
 				author_id   TEXT,
 				author_name TEXT NOT NULL,
 				content     TEXT NOT NULL,
+				attachments TEXT,
 				at          TEXT NOT NULL,
 				round_id    TEXT
 			);
@@ -272,6 +274,21 @@ export class PartnersStore {
 		}
 		if (!routineColumns.some((column) => column.name === "max_runs")) {
 			this.db.exec("ALTER TABLE routines ADD COLUMN max_runs INTEGER");
+		}
+		// 群头像 / 群消息附件（2026-12-07 群聊头像与附件方案）：旧库补 nullable 列。
+		// partners.sqlite 没有 schema 版本号（user_version=2 是默认工具名单的一次性标记），
+		// 沿用「PRAGMA table_info + ALTER TABLE」补列惯例；重复启动幂等。
+		const groupColumns = this.db.prepare("PRAGMA table_info(groups)").all() as Array<{
+			name?: unknown;
+		}>;
+		if (!groupColumns.some((column) => column.name === "avatar")) {
+			this.db.exec("ALTER TABLE groups ADD COLUMN avatar TEXT");
+		}
+		const groupMessageColumns = this.db.prepare("PRAGMA table_info(group_messages)").all() as Array<{
+			name?: unknown;
+		}>;
+		if (!groupMessageColumns.some((column) => column.name === "attachments")) {
+			this.db.exec("ALTER TABLE group_messages ADD COLUMN attachments TEXT");
 		}
 		// 版本快照表退役（2026-11-15 人设停存版本快照方案）：快照历史只写不读
 		// （2026-11-15 全量消费方核对），唯一还有价值的 capabilities.modelChain 搬到
@@ -1229,7 +1246,7 @@ export class PartnersStore {
 	}
 
 	// ── 群组（2026-11-06 群组方案 §2.1）────────────────────
-	/** 建群。成员 2–6、值日必须是成员的校验在端点层；这里只管落库。 */
+	/** 建群。成员 2–20、值日必须是成员的校验在端点层；这里只管落库。 */
 	createGroup(input: {
 		name: string;
 		notice?: string;
@@ -1297,11 +1314,12 @@ export class PartnersStore {
 		}));
 	}
 
-	/** 改群：名称/公告/应答口径/值日 + 增删成员。人数 2–6 的校验在端点层（改前改后都要满足）。 */
+	/** 改群：名称/头像/公告/应答口径/值日 + 增删成员。人数 2–20 的校验在端点层（改前改后都要满足）。 */
 	updateGroup(
 		id: string,
 		patch: {
 			name?: string;
+			avatar?: string | null;
 			notice?: string;
 			responderKind?: "member" | "everyone" | "mentions";
 			responderPartnerId?: string | null;
@@ -1314,6 +1332,9 @@ export class PartnersStore {
 		const now = new Date().toISOString();
 		if (patch.name !== undefined && patch.name.trim()) {
 			this.db.prepare("UPDATE groups SET name = ? WHERE id = ?").run(patch.name.trim(), id);
+		}
+		if (patch.avatar !== undefined) {
+			this.db.prepare("UPDATE groups SET avatar = ? WHERE id = ?").run(patch.avatar, id);
 		}
 		if (patch.notice !== undefined) {
 			this.db.prepare("UPDATE groups SET notice = ? WHERE id = ?").run(patch.notice, id);
@@ -1369,6 +1390,8 @@ export class PartnersStore {
 		authorId: string | null;
 		authorName: string;
 		content: string;
+		/** 本条消息的附件（2026-12-07）：存 JSON；空数组写成 NULL */
+		attachments?: GroupMessageRow["attachments"];
 		roundId?: string;
 	}): GroupMessageRow {
 		const maxRow = this.db
@@ -1377,9 +1400,10 @@ export class PartnersStore {
 		const seq = Number(maxRow?.s ?? 0) + 1;
 		const id = randomUUID();
 		const at = new Date().toISOString();
+		const attachments = input.attachments?.length ? input.attachments : undefined;
 		this.db
 			.prepare(
-				"INSERT INTO group_messages (id, group_id, seq, kind, author_kind, author_id, author_name, content, at, round_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+				"INSERT INTO group_messages (id, group_id, seq, kind, author_kind, author_id, author_name, content, attachments, at, round_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 			)
 			.run(
 				id,
@@ -1390,6 +1414,7 @@ export class PartnersStore {
 				input.authorId,
 				input.authorName,
 				input.content,
+				attachments ? JSON.stringify(attachments) : null,
 				at,
 				input.roundId ?? null,
 			);
@@ -1403,6 +1428,7 @@ export class PartnersStore {
 			authorId: input.authorId,
 			authorName: input.authorName,
 			content: input.content,
+			...(attachments ? { attachments } : {}),
 			at,
 			roundId: input.roundId ?? null,
 		};

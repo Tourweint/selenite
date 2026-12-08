@@ -63,9 +63,10 @@ export function partnerToolsEnabled(
 export function modelToolCatalog(
 	pool: readonly ToolRegistration[] = [
 		...(CodingTools.tools ?? []),
+		// pi 1.8：Extension.tools 是 readonly ToolRegistration[]（1.6 起），展开后仍是可变数组，类型对齐。
 		...(getPartnerAgentPort().lifediaryExt()?.tools ?? []),
 	],
-): ToolRegistration[] {
+): readonly ToolRegistration[] {
 	const seen = new Set<string>();
 	const tools: ToolRegistration[] = [];
 	for (const tool of pool) {

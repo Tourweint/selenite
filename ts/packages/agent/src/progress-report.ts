@@ -1,4 +1,4 @@
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { LiveDoc, defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { CHIEF_PARTNER_ID } from "./partner-contract.ts";
 import { partnersStore } from "./partner-rows.ts";

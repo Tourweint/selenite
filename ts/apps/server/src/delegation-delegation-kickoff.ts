@@ -21,7 +21,7 @@ import { CHIEF_PARTNER_ID } from "@lifediary/agent/partner-contract.ts";
 import { ProjectRef } from "@lifediary/agent/projects.ts";
 import { taskConversationExternalId } from "./task-conversation.ts";
 import { WorkSettlementInput } from "@lifediary/agent/work-record.ts";
-import { DelegationPhase } from "@lifediary/shared";
+import { DelegationPhase, type AgentMessage, type AgentMessageKind } from "@lifediary/shared";
 import path from "node:path";
 // 事件 / 汇报 / 镜像类型与派活纪律提示词已下沉 delegation-vocab.ts（B7）：
 // agent 与 delegation 都要用，放任一侧都会造成反向依赖；这里再导出保持旧引用。
@@ -75,6 +75,18 @@ export interface DelegationRuntime {
 	 * 所以专线里的条目顺序 = 事件顺序。不传 = 只写留言表（单测与旧装配零改动）。
 	 */
 	mirror?: (ticketId: string, entry: DelegationMirrorEntry) => void;
+	/**
+	 * Agent 消息写入缝（2026-12-08 双向消息 P1）。
+	 *
+	 * 出站消息（总管→工人）落发送方会话；入站消息由 `report` 链路写回，
+	 * 这里只给出站 + 任务专线镜像共用的一次性写入。不传 = 只落留言表与
+	 * 镜像（单测 / 旧装配零改动）。`AGENT_MESSAGE_ENABLED=false` 时不调用。
+	 */
+	writeMessage?: (input: {
+		conversationId: number;
+		agent: AgentMessage;
+		direction: "in" | "out";
+	}) => Promise<boolean>;
 	/** `DELEGATION_AUTO_REPORT`，默认 true */
 		autoReport: boolean;
 		/**
@@ -143,8 +155,18 @@ export interface DelegationKickoff {
 	 * 只用于**旁路簿记**：派单落一条"来自 X · 时间 · 原文"的留言，让任务详情
 	 * 能回答"谁让我干这个"。不影响派单语义，也不改 chancellor 的任何输入。
 	 * 缺省 = 不记留言（单测与旧调用方零改动）。
+	 * 2026-12-08 P1：`id` 是可选的对外 id（总管 / 执事 uuid）；缺省按 kind 兜底。
 	 */
-	sender?: { kind: DelegationSenderKind; name: string };
+	sender?: { kind: DelegationSenderKind; name: string; id?: string };
+	/**
+	 * 新消息路径（2026-12-08 双向消息 P1）：要发出的那条消息的意图与正文。
+	 * `requirement` 仍是交给 chancellor 的执行要求（可能拼了项目记忆）；
+	 * `body` 是给工人看的那句话，缺省 = `requirement`。
+	 */
+	messageKind?: AgentMessageKind;
+	body?: string;
+	/** `to` 解析出来的展示名（执行器 label）；缺省 "工人"。 */
+	targetName?: string;
 	/**
 	 * 计划附件（2026-11-09 保证实现纵深 §2）：这条要求拆成的可核对动作序列。
 	 * 已由 `normalizeDelegationSteps` 校验；缺省 = 旧行为（不落字段、不进提示词）。

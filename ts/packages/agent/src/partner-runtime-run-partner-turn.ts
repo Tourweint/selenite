@@ -6,6 +6,7 @@
  */
 
 import type { ResolvedChat } from "./agent/shared.ts";
+import type { StreamErrorCode } from "@lifediary/shared";
 import { getPartnerAgentPort } from "./partner-agent-port.ts";
 import { markAutonomyTurn, unmarkAutonomyTurn } from "./autonomy-state.ts";
 import { nextChainCandidate } from "@lifediary/llm";
@@ -359,6 +360,11 @@ export interface PartnerTurnResult {
 	/** 失败原因（执事不存在 / 未启用 / 模型未配置等），大白话给调用方 */
 	error?: string;
 	/**
+	 * 上游错误分类（2026-12-07）：只在 `unanswered` 失败时带，
+	 * 取值同 `StreamErrorCode`（timeout / network / auth / rate_limited / …）。
+	 */
+	errorCode?: StreamErrorCode;
+	/**
 	 * 本轮工具调用次数与用量（2026-11-25 目标模式）。只在目标模式开着时带：
 	 * 开关关 = 返回值形状与之前逐字节一致。
 	 */
@@ -431,6 +437,15 @@ ${text}${quietEligible ? `\n\n${ROUTINE_QUIET_INSTRUCTION}` : ""}`
 	};
 	/** 本轮是否真的产出了模型正文（unanswered 的说明不算，别把错误当"安静"） */
 	let sawDelta = false;
+	/**
+	 * 上游没回答（2026-12-07）：`session-stream` 的 unanswered 事件带着分类短句与
+	 * `code`。它**不是模型正文**，不能进 `pieces`——否则既会把错误当成功，
+	 * 也会让候选链重试条件（`pieces` 为空才切）永远不成立。
+	 * 用对象承载：赋值发生在 `runOnce` 闭包里，裸 `let` 会被 TS 控制流误窄化。
+	 */
+	const turnState: { unanswered: { message: string; code?: StreamErrorCode } | null } = {
+		unanswered: null,
+	};
 	// 无人值守标记（2026-11-10 批 13 §一；2026-12-02 自主轮总闸退役后仍独立成立）：
 	// 例行轮与自主轮标记都无条件登记，判定不依赖任何总开关。
 	if (authority === "autonomous") markRoutineTurn(chat.internalId);
@@ -444,6 +459,7 @@ ${text}${quietEligible ? `\n\n${ROUTINE_QUIET_INSTRUCTION}` : ""}`
 		const runOnce = async (): Promise<void> => {
 			toolCalls = 0;
 			turnUsage = undefined;
+			turnState.unanswered = null;
 			for await (const event of getPartnerAgentPort().chatStream({
 				conversation: chat.conversation,
 				text: body,
@@ -455,8 +471,12 @@ ${text}${quietEligible ? `\n\n${ROUTINE_QUIET_INSTRUCTION}` : ""}`
 				if (event.type === "delta") {
 					pieces.push(event.text);
 					sawDelta = true;
-				} else if (event.type === "unanswered") pieces.push(event.message);
-				else if (event.type === "tool" && event.status === "start") toolCalls += 1;
+				} else if (event.type === "unanswered") {
+					turnState.unanswered = {
+						message: event.message,
+						...(event.code ? { code: event.code } : {}),
+					};
+				} else if (event.type === "tool" && event.status === "start") toolCalls += 1;
 				else if (event.type === "usage") turnUsage = event.usage;
 			}
 		};
@@ -505,6 +525,20 @@ ${text}${quietEligible ? `\n\n${ROUTINE_QUIET_INSTRUCTION}` : ""}`
 						});
 				}
 			}
+		}
+
+		// 2026-12-07：上游 classified 错误（timeout / network / auth / …）由
+		// `session-stream` 以 unanswered 事件交来；它是"这一轮没跑完"，不是模型正文。
+		// 只对实际发出事件的轮次判失败——aborted / reset 不发事件，维持现状。
+		// 不走 `finish` 的目标结算；本函数 finally 仍会清理 autonomy / routine 标记。
+		if (turnState.unanswered) {
+			const failure = turnState.unanswered;
+			return {
+				ok: false,
+				text: pieces.join(""),
+				error: failure.message,
+				...(failure.code ? { errorCode: failure.code } : {}),
+			};
 		}
 
 		// 安静契约（2026-11-09 T2）：判定是确定性的，不调模型；标记从产出里剔除。

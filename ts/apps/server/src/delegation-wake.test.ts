@@ -240,6 +240,20 @@ test("collectPending：取走即清空、同会话合并、跨会话互不串", 
 	assert.deepEqual(collectPending(store, 3), [], "没有 pending → 空数组");
 });
 
+test("进度消息不唤醒：messageKind=progress 连定时器都不排", async () => {
+	// 2026-12-08 双向消息方案 §7：progress 只落会话，不唤醒；report / question 照旧。
+	const { deps, clock, calls, sessionCalls } = makeDeps();
+	wakeOnDelegationReport(
+		7,
+		{ ...report("t-progress"), messageKind: "progress", messageId: "m-progress" },
+		deps,
+	);
+	assert.equal(clock.size, 0, "progress 不该排定时器");
+	await flushDelegationWake(7, deps);
+	assert.equal(calls.length, 0);
+	assert.equal(sessionCalls.length, 0);
+});
+
 test("守卫链：COMPANIONS 关 / partner 停用都不排定时器、不跑唤醒轮", async () => {
 	// 唤醒回滚开关 2026-11-21 退役（"开关关"一关没了）；
 	// "非 canonical" 在批5-C 起默认会唤醒会话自己，那是正向路径，由会话路径测试覆盖。

@@ -211,3 +211,105 @@ test("老库迁移：没有 delivered 列的表自动补列，历史行视为已
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+// ── 消息 id（2026-12-08 双向消息 P1）────────────────────────────
+
+test("老库迁移：没有 message_id 列的表自动补列，历史行不带 messageId", () => {
+	const dir = mkdtempSync(join(tmpdir(), "lifediary-msg-id-old-"));
+	const file = join(dir, "delegations.sqlite");
+	try {
+		// 手建一张上一版 schema 的表（有 delivered、没有 message_id），再让新代码打开
+		const legacy = new DatabaseSync(file);
+		legacy.exec(
+			"CREATE TABLE delegation_messages (" +
+				"id INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id TEXT NOT NULL, direction TEXT NOT NULL, " +
+				"from_kind TEXT NOT NULL, from_name TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, " +
+				"created_at TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 1)",
+		);
+		legacy
+			.prepare(
+				"INSERT INTO delegation_messages (ticket_id, direction, from_kind, from_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+			)
+			.run("T-OLD-ID", "in", "system", "执行端", "老结论", "2026-11-01T00:00:00.000Z");
+		legacy.close();
+
+		const store = new DelegationMessages(file);
+		try {
+			const [old] = store.list("T-OLD-ID");
+			assert.ok(old);
+			assert.equal("messageId" in (old ?? {}), false, "历史行不出现 messageId 键");
+			const id = store.append(
+				{
+					ticketId: "T-OLD-ID",
+					direction: "out",
+					fromKind: "chief",
+					fromName: "总管",
+					body: "新消息",
+					createdAt: "2026-12-08T10:00:00.000Z",
+					messageId: "m-new",
+				},
+				{ messageId: "m-new" },
+			);
+			assert.ok(id > 0);
+			assert.equal(store.list("T-OLD-ID").at(-1)?.messageId, "m-new", "迁移后新行带 messageId");
+		} finally {
+			store.close();
+		}
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("同一 (ticket_id, message_id) 双写幂等：只留一行，返回已有行 id", () => {
+	const { store, cleanup } = tempStore();
+	try {
+		const first = store.append(
+			{
+				ticketId: "T-IDEM",
+				direction: "out",
+				fromKind: "chief",
+				fromName: "总管",
+				body: "发出去的消息",
+				createdAt: "2026-12-08T10:00:00.000Z",
+				messageId: "m-shared",
+			},
+			{ messageId: "m-shared" },
+		);
+		const second = store.append(
+			{
+				ticketId: "T-IDEM",
+				direction: "out",
+				fromKind: "chief",
+				fromName: "总管",
+				body: "重复写一遍",
+				createdAt: "2026-12-08T10:00:01.000Z",
+				messageId: "m-shared",
+			},
+			{ messageId: "m-shared" },
+		);
+		assert.equal(second, first, "重复写返回已有行 id");
+		assert.equal(store.list("T-IDEM").length, 1, "同一消息只留一行，不删历史");
+		assert.equal(store.list("T-IDEM")[0]?.body, "发出去的消息");
+
+		// 空 messageId 的老口径不去重：两次追加 = 两行。
+		store.append({
+			ticketId: "T-IDEM",
+			direction: "out",
+			fromKind: "chief",
+			fromName: "总管",
+			body: "无 id 一",
+			createdAt: "2026-12-08T10:00:02.000Z",
+		});
+		store.append({
+			ticketId: "T-IDEM",
+			direction: "out",
+			fromKind: "chief",
+			fromName: "总管",
+			body: "无 id 二",
+			createdAt: "2026-12-08T10:00:03.000Z",
+		});
+		assert.equal(store.list("T-IDEM").length, 3, "空 messageId 保持旧的追加语义");
+	} finally {
+		cleanup();
+	}
+});

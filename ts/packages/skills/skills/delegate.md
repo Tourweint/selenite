@@ -1,6 +1,24 @@
-派活：任务书四段 / tasks 拆单 / resume / 四行回报 / 裁决纪律的完整手册
+派活：给工人发一条消息 / 任务书四段 / tasks 拆单 / 续线程 / 四行回报 / 裁决纪律的完整手册
 
 第一次派活前读这一份；工具描述只讲何时用、怎么调。工具描述负责告诉你「什么时候派、怎么填参数」，这一份负责告诉你「派出去了之后整套流程怎么走」。
+
+## 发消息（2026-12-08 起）
+
+`delegate` 的语义是**给某个工人发一条消息**，不是"调一个派活工具"：
+
+- `body`：要说的正文（旧字段 `requirement` 仍可用，二者同义、`body` 优先）。
+- `to`：只负责**找人**——工人 / 执行器名，或 `t-` 开头的线程号；不填 = 默认执行器。
+  它不决定开不开单，开单看 `execution`（或旧顶层字段）。
+- `threadId`：续这条线程（等价旧 `resume: true` 的上一张单，且优先）。
+- `messageKind`：`request`（默认）/ `reply` / `question` / `answer` / `notice`；续线程缺省 `answer`。
+- `execution`：开单参数的分组写法（`project / targetDevice / steps / tasks / workdir /
+  permission / isolation / runtime / requestId / budget / dependsOn / parentTicketId / groupId`）；
+  旧顶层字段仍优先。
+
+返回会带「任务单号 + 消息 id」；「派活成功」才是发出去了。工具只回执，不假装对方已读。
+工人中途可以用 `reply(progress | question | report)` 主动发消息：progress 不唤醒你，
+question 会走上报等待你的答复，report 是中途汇报；终态汇报仍由结算的 REPORT 给。
+
 
 ## 当前派活执行器
 
@@ -27,11 +45,11 @@
 - 不填 = 跟随设置里「派活」的默认档；续跑沿用原单快照，`permission` 不生效。
 
 只对 Claude / Codex / OpenCode / 豆包 / CodeBuddy / Qoder 国际 / Qoder 国内生效；
-本机池的权限由池内工具白名单管（read/write/edit/bash/escalate）。
+本机池的权限由池内工具白名单管（read/write/edit/bash/write_plan/escalate/reply）。
 
-## 任务书四段（requirement）
+## 任务书四段（body）
 
-**任务书按四段写**：目标 / 怎么算好 / 可自主范围 / 必须请示。
+**消息正文按四段写**：目标 / 怎么算好 / 可自主范围 / 必须请示。
 你若带「岗位契约」，后两段直接按契约的「决策分级」「验收标准」填写；没有契约就按常理写清边界。
 
 ## 多步活直接给 tasks
@@ -44,10 +62,13 @@
 
 工人回报「需要你」（need_input / need_decision / need_action）时，答得了就答；一时答不了，明确告诉它「这一项先跳过，继续其余部分，这项回头再补」，别让整单停在一件小事上。
 
-## 续跑（resume）
+## 续跑（threadId / answer）
 
-如果上一轮派出去的活卡住了、你问了用户一个问题、用户刚回答了你，用 `resume: true` 接着原单跑：`requirement` 里只写用户的那句回答（比如「验证码 1234」），不要重述整个任务，**更不要重新派**——重派会让对方从头再做一遍。
-对方在回答你上一轮的问题时，他这句话本身就是要交回去的内容：直接拿它调 resume，不要再反问一遍，也不要自己替它把剩下的事做完。
+如果上一轮派出去的活卡住了、你问了用户一个问题、用户刚回答了你，用
+`threadId: "<原单号>"` + `messageKind: "answer"` 接着原单跑：`body` 里只写用户的那句回答
+（比如「验证码 1234」），不要重述整个任务，**更不要重新派**——重派会让对方从头再做一遍。
+旧写法 `resume: true` 仍然可用（接上一张单），但 `threadId` 更明确。
+对方在回答你上一轮的问题时，他这句话本身就是要交回去的内容：直接拿它续线程，不要再反问一遍，也不要自己替它把剩下的事做完。
 会话里没有可续的单时会按新活派，并在结果里告诉你。
 
 ## 四行回报（REPORT_FOUR_LINES）

@@ -5,7 +5,7 @@
  * 两个工厂由 tools.ts 在**原注册位置**（save_skill_advice 之后）调用——
  * 注意定义顺序 ≠ 注册顺序，顺序是缓存前缀资产。
  */
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { runChancellor } from "@lifediary/chancellor";
 import { MAX_TASKS_DEFAULT } from "@lifediary/chancellor/config";
@@ -52,8 +52,10 @@ import {
 	executorRuntimeIssue,
 	executorForDelegation,
 	executorSummary,
+	ticketWorkerOf,
 } from "./executor-config.ts";
 import { recordWorkSettlement } from "@lifediary/agent/work-record.ts";
+import { writeAgentMessageInConversation } from "@lifediary/agent/agent-message-write.ts";
 import type { MemoryEngine } from "@lifediary/memory";
 import { err, ok } from "@lifediary/tools";
 import {
@@ -152,27 +154,34 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 				// 领域名规则与清单只在 domain 参数、resume 怎么填只在 requirement 参数、
 				// steps 规则只在 steps 参数；描述只留「何时用、怎么调」+ 指路句
 				//（delegate 是 core 技能，始终可取）。
-				"把一件需要多步动手的活派给外面的工人（执行者）。" +
+				// 2026-12-08 双向消息 P1：语义从"调一个派活工具"改为"给某个工人发一条消息"；
+				// `to` 只负责找人，`execution` 才是开单。工具名保留 delegate（不让审批清单 /
+				// 工具面 / 既有提示词一起改），返回话术仍是「派活成功 / 派活失败」。
+				"给某个工人（执行者）发一条消息；`to` 用来找人，`execution` 才是开单。" +
 				"适合：改多个文件、跑命令、查证之后再动手、在手机上操作 App；" +
 				"不适合：闲聊、一次 read 就能答的事、需要边做边问对方的事。" +
-				"**派出去立即返回任务单号、后台汇报，不要等结果、不要重复派**；" +
+				"**派出去立即返回任务单号与消息 id、后台汇报，不要等结果、不要重复派**；" +
 				"**先看工具结果的第一句**：写「派活成功」才是发出去了，可以告诉用户「已派发，完成后会汇报」；" +
 				"写「派活失败」/「派活已提交」就照实告诉用户没派成（或还在受理）与下一步，不要嘴上说已派出。" +
+				"`body` 是要说的话（与旧 `requirement` 同义，优先用 body）；续线程用 `threadId` 或 `to:\"t-…\"`，" +
+				"续线程缺省意图是 answer；旧 `resume: true` 仍然可用（接上一张单）。" +
 				"**新活必须带 `project`**（已登记项目名或 id；手机/设备活豁免）；" +
 				"没有可用项目会返回 needs_project 和项目清单——先问用户、用 `propose_project` 提交、等确认再派。" +
-				"上一轮的活卡住、或用户刚回答了你问的问题，用 `resume: true` 接原单跑，**不要重新派**。" +
 				"多张单并行改同一项目时用 `isolation:\"worktree\"` 隔离副本；只读查证 / 单张小改可用 `isolation:\"direct\"`；不填 = auto（跟随全局默认）。" +
 				"**注意**：写文件用相对路径；手机工人碰不到你电脑上的文件，交回来的是一句话。" +
 				'**第一次派活前先调 skill({name:"delegate"}) 读完整手册**：任务书四段 / tasks / resume / 四行回报 / 裁决纪律。',
 			parameters: Type.Object({
-				requirement: Type.String({
-					description:
-						"要做的事，按四段写清：① 目标（要达成什么）② 怎么算好（验收标准）" +
-						"③ 可自主范围（哪些你可以自己定）④ 必须请示（哪些要先问你）。" +
-						"带岗位契约时，后两段照契约的「决策分级」「验收标准」写。" +
-						"resume 时只写用户的那句回答，不要重述任务。" +
-						"要写文件时给相对路径；要读的文件给绝对路径没问题。",
-				}),
+				requirement: Type.Optional(
+					Type.String({
+						description:
+							"要做的事（旧字段，与 `body` 同义；二者至少给一个，`body` 优先）。" +
+							"按四段写清：① 目标（要达成什么）② 怎么算好（验收标准）" +
+							"③ 可自主范围（哪些你可以自己定）④ 必须请示（哪些要先问你）。" +
+							"带岗位契约时，后两段照契约的「决策分级」「验收标准」写。" +
+							"续线程时只写用户的那句回答，不要重述任务。" +
+							"要写文件时给相对路径；要读的文件给绝对路径没问题。",
+					}),
+				),
 				project: Type.Optional(
 					Type.String({
 						description:
@@ -267,7 +276,7 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 								runtime: Type.Optional(
 									Type.Union([Type.Literal("pool"), Type.Literal("host")], {
 										description:
-											"这张单交给哪个本机运行时：pool=执行器池，host=宿主内运行时（与宿主同进程）。" +
+											"这张单交给哪个本机运行时：pool=进程外运行时，host=进程内运行时（与宿主同进程）。" +
 											"不填 = 设置里的默认执行器。",
 									}),
 								),
@@ -300,7 +309,91 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 								),
 							}
 						: {}),
-				}),
+				// ── 消息化（2026-12-08 双向消息 P1，纯增量）─────────────────────
+				// 旧字段全部保留：`body` 与 `requirement` 同义（body 优先），
+				// `threadId` 等价旧 `resume:true` 的上一张单，`to` 只负责找人。
+				body: Type.Optional(
+					Type.String({
+						description: "要发给对方的话（与 `requirement` 同义，二者至少给一个，`body` 优先）。",
+					}),
+				),
+				to: Type.Optional(
+					Type.String({
+						description:
+							"发给谁：工人 / 执行器名，或已存在的线程号（t- 开头）。不填 = 默认执行器。" +
+							"`to` 只负责找人；开新单的条件由 `execution` 或旧顶层字段决定。P1 不支持执事名。",
+					}),
+				),
+				threadId: Type.Optional(
+					Type.String({
+						description: "续这条线程（工单号 t-…）；等价旧 `resume:true` 的上一张单，且优先于它。",
+					}),
+				),
+				messageKind: Type.Optional(
+					Type.Union(
+						[
+							Type.Literal("request"),
+							Type.Literal("reply"),
+							Type.Literal("question"),
+							Type.Literal("answer"),
+							Type.Literal("notice"),
+						],
+						{ description: "消息意图；缺省 request（续线程缺省 answer）。" },
+					),
+				),
+				// 开单参数的分组写法；逐个映射到现有顶层参数，旧顶层字段仍然优先。
+				execution: Type.Optional(
+					Type.Object({
+						project: Type.Optional(Type.String()),
+						targetDevice: Type.Optional(Type.String()),
+						steps: Type.Optional(Type.Array(Type.String())),
+						tasks: Type.Optional(
+							Type.Array(
+								Type.Object({
+									title: Type.String(),
+									slug: Type.String(),
+									instruction: Type.String(),
+									done_when: Type.String(),
+									dependsOn: Type.Optional(Type.Array(Type.Number())),
+									writes: Type.Array(Type.String()),
+								}),
+							),
+						),
+						workdir: Type.Optional(Type.String()),
+						permission: Type.Optional(
+							Type.Union([Type.Literal("read"), Type.Literal("edit"), Type.Literal("full")]),
+						),
+						isolation: Type.Optional(
+							Type.Union([
+								Type.Literal("auto"),
+								Type.Literal("worktree"),
+								Type.Literal("direct"),
+							]),
+						),
+						runtime: Type.Optional(
+							Type.Union([Type.Literal("pool"), Type.Literal("host")]),
+						),
+						requestId: Type.Optional(Type.String()),
+						budget: Type.Optional(
+							Type.Object({
+								maxTokens: Type.Optional(Type.Number()),
+								maxMinutes: Type.Optional(Type.Number()),
+								maxToolCalls: Type.Optional(Type.Number()),
+								onExceed: Type.Optional(
+									Type.Union([
+										Type.Literal("pause"),
+										Type.Literal("degrade"),
+										Type.Literal("escalate"),
+									]),
+								),
+							}),
+						),
+						dependsOn: Type.Optional(Type.Array(Type.String())),
+						parentTicketId: Type.Optional(Type.String()),
+						groupId: Type.Optional(Type.String()),
+					}),
+				),
+			}),
 				execute: async (args, api, context) => {
 				// 派活的进度和「需要你」要能实时到客户端，否则那几分钟界面是死的。
 				// 这里把 chancellor 的事件翻译成两种：正在办第几件、需要你回答什么。
@@ -308,27 +401,80 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 				// 四档开关（2026-12-05 §3.3）：取 runtime（仅 both 档在 schema 里）。
 				// 越档值先记下来，等远端分支之后、真正走本机派活时再拦——远程设备单不看
 				// 发起端的 WORKER_RUNTIME（方案 §3.2），由目标机按自己的档位执行。
-				const requestedRuntime = (args as { runtime?: unknown }).runtime;
+				// 2026-12-08 P1：`execution.runtime` 与旧顶层 runtime 同义，顶层优先。
+				const execution = args.execution ?? {};
+				const pickField = <T,>(top: T | undefined, nested: T | undefined): T | undefined =>
+					top ?? nested;
+				const requestedRuntime = pickField(
+					(args as { runtime?: unknown }).runtime,
+					execution.runtime,
+				);
 				const runtimeKind: "pool" | "host" | null =
 					requestedRuntime === "pool" || requestedRuntime === "host" ? requestedRuntime : null;
+				// 消息正文（2026-12-08 P1）：body 与 requirement 同义，body 非空时优先。
+				const bodyText = (args.body ?? "").trim() || (args.requirement ?? "").trim();
+				if (!bodyText) {
+					return delegateFailedResult(
+						err("missing_body", "派活失败：body 和 requirement 至少给一个。"),
+					);
+				}
+				// `to` 只负责找人（2026-12-08 P1）：t- 开头当线程；否则匹配当前执行器的
+				// id / label。**不按调用选执行器**——执行器选择仍走 executorForDelegation。
+				const rawTo = (args.to ?? "").trim();
+				let toThreadId: string | undefined;
+				let targetName: string | undefined;
+				if (rawTo) {
+					if (rawTo.startsWith("t-")) {
+						toThreadId = rawTo;
+					} else {
+						const current = executorForDelegation(process.env, {}, runtimeKind ?? undefined);
+						const label = ticketWorkerOf(
+							current.employee,
+							current.profile,
+							current.custom,
+						).label;
+						const names = [
+							current.employee,
+							label,
+							current.custom?.id,
+							current.custom?.label,
+						].filter((name): name is string => Boolean(name));
+						if (names.includes(rawTo)) targetName = label;
+						else {
+							return delegateFailedResult(
+								err(
+									"unknown_target",
+									`派活失败：找不到「${rawTo}」。可用：${names.join("、")}；` +
+										"续线程请用 t- 开头的单号。",
+								),
+							);
+						}
+					}
+				}
+				// `threadId` 优先于旧 `resume:true` 的上一张单（2026-12-08 P1）。
+				const explicitThreadId = (args.threadId ?? "").trim() || toThreadId;
+				const resumeRequested = args.resume === true || Boolean(explicitThreadId);
 				// 计划附件（2026-11-09 §2.1）：先校验，超限不建单、不发送任何副作用。
-				const stepsCheck = normalizeDelegationSteps(args.steps);
+				const stepsCheck = normalizeDelegationSteps(pickField(args.steps, execution.steps));
 				if (!stepsCheck.ok) {
 					return delegateFailedResult(
 						ok({ error: "invalid_steps", message: `派活失败：${stepsCheck.message}` }),
 					);
 				}
 				const steps = stepsCheck.steps;
-				if (args.tasks !== undefined) {
+				const tasksInput = pickField(args.tasks, execution.tasks);
+				if (tasksInput !== undefined) {
 					try {
-						validateTaskInput(args.tasks, MAX_TASKS_DEFAULT);
+						validateTaskInput(tasksInput, MAX_TASKS_DEFAULT);
 					} catch (error) {
 						const message = error instanceof Error ? error.message : String(error);
 						return delegateFailedResult(ok({ error: "invalid_tasks", message: `派活失败：${message}` }));
 					}
 				}
 				// 按单隔离（2026-11-23）：非法值明确拒绝，不静默改成 direct / worktree。
-				const isolationCheck = normalizeDelegationIsolation(args.isolation);
+				const isolationCheck = normalizeDelegationIsolation(
+					pickField(args.isolation, execution.isolation),
+				);
 				if (!isolationCheck.ok) {
 					return delegateFailedResult(
 						ok({ error: "invalid_isolation", message: `派活失败：${isolationCheck.message}` }),
@@ -340,7 +486,9 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 				const domain = callerDomainOf(conversationId)?.trim() ?? "";
 				// 远程分支（2026-11-05 阶段二）：点名另一台电脑执行。
 				// 本机的项目前置不参与（project 语义归目标机）；离线直接失败不排队。
-				const targetDevice = (args.targetDevice ?? "").trim();
+				const targetDevice = (pickField(args.targetDevice, execution.targetDevice) ?? "").trim();
+				const projectArg = pickField(args.project, execution.project);
+				const permission = pickField(args.permission, execution.permission);
 				// 自动挑机落回本机时，给最终的派活回话加一行前缀（方案 §2.4：挑不出必须可见）
 				let fallbackNotice = "";
 				if (targetDevice) {
@@ -359,19 +507,19 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 							),
 						);
 					}
-					if (args.resume === true) {
+					if (resumeRequested) {
 						return delegateFailedResult(
 							err(
 								"remote_resume_unsupported",
-								"派活失败：远端单的续跑（resume）暂不支持，请直接重派一张新单到该设备。",
+								"派活失败：远端单的续跑（resume / threadId）暂不支持，请直接重派一张新单到该设备。",
 							),
 						);
 					}
 					try {
 						const result = await dispatchRemoteDelegation(client, {
 							targetDeviceId: targetDevice,
-							requirement: args.requirement,
-							project: args.project?.trim() || undefined,
+							requirement: bodyText,
+							project: projectArg?.trim() || undefined,
 							domain: domain || undefined,
 							originInternalId: conversationId,
 						});
@@ -410,11 +558,12 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 				const asyncMode = envFlag("DELEGATION_ASYNC", true);
 				const autoReport = asyncMode && envFlag("DELEGATION_AUTO_REPORT", true);
 				const resumeTicketId =
-					args.resume === true ? lastTicketByConversation.get(conversationId) : undefined;
-				if (args.resume === true) {
+					explicitThreadId ??
+					(resumeRequested ? lastTicketByConversation.get(conversationId) : undefined);
+				if (resumeRequested) {
 					console.log(
 						`[delegate resume] 会话 ${conversationId} 续跑 ${resumeTicketId ?? "(无)"}` +
-							`，回答=${JSON.stringify(args.requirement.slice(0, 120))}`,
+							`，回答=${JSON.stringify(bodyText.slice(0, 120))}`,
 					);
 				}
 	
@@ -423,11 +572,11 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 				// 设备 worker（手机 / 点名设备的跨机派发）不落本机磁盘：豁免前置，按无项目单
 				// 受理（2026-11-08 扫尾批 3-H B3）。豁免只放行这一段，resolveDelegationProject
 				// 的 realpath / 工作区复核一点不动——设备活根本不该进那段。
-				const deviceWork = deviceProjectExempt && isDeviceWorkerDelegation(args);
+				const deviceWork = deviceProjectExempt && isDeviceWorkerDelegation({ targetDevice });
 				let project: ProjectRef | undefined;
 				if (projectRequired && !deviceWork) {
-					if (args.project?.trim()) {
-						const gate = resolveDelegationProject(args.project, deps.projects ?? null);
+					if (projectArg?.trim()) {
+						const gate = resolveDelegationProject(projectArg, deps.projects ?? null);
 						// needs_project 是"没派成"：项目清单仍进 data（模型要用来问用户），
 						// 但工具结果标 isError，界面不再画成成功。
 						if (!gate.ok) return delegateNeedsProject(gate.text);
@@ -460,7 +609,7 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 				// 只对新派生效（续跑沿用原单快照）；必须落在已登记项目 / 主工作区内，
 				// 登记表之外的路径直接拒绝建单——那是"目录越界"，不是能力限制。
 				let workDir: string | undefined;
-				const rawWorkDir = (args.workdir ?? "").trim();
+				const rawWorkDir = (pickField(args.workdir, execution.workdir) ?? "").trim();
 				//（DELEGATE_WORKDIR 回滚开关 2026-11-21 退役，按单指定目录恒生效。）
 				if (resumeTicketId === undefined && rawWorkDir) {
 					const store = deps.projects ?? projectsStore();
@@ -477,28 +626,30 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 				// 派活注入项目记忆（2026-11-16）：只拼进交给 chancellor 的 requirement，
 				// **不参与上面的幂等指纹**——同一请求不能因为记忆更新而变成"内容不同"。
 				// 记忆库读不出来 / 开关关着 → 空串，requirement 原样。
-				const projectMemory = delegationProjectMemoryText(deps.memory, project, args.requirement);
-				const delegationRequirement = appendDelegationProjectMemory(args.requirement, projectMemory);
+				const projectMemory = delegationProjectMemoryText(deps.memory, project, bodyText);
+				const delegationRequirement = appendDelegationProjectMemory(bodyText, projectMemory);
 				// 总管直给 tasks 时拆单器不再分发 requirement，项目记忆必须显式拼进每个 task。
 				const tasksForDispatch =
-					args.tasks !== undefined && projectMemory !== ""
-						? args.tasks.map((task) => ({
+					tasksInput !== undefined && projectMemory !== ""
+						? tasksInput.map((task) => ({
 								...task,
 								instruction: `${task.instruction}\n\n${projectMemory}`,
 							}))
-						: args.tasks;
-	
+						: tasksInput;
+
 				// 幂等回执（方案 §5.1）：新派先落回执再入队；续跑不建新单，
 				// 只补一行 `resume:<原单id>:<次数>` 的会话映射（见下方受理之后那段）。
 				const receipts = resumeTicketId === undefined ? receiptsOf(deps) : null;
-				const explicitRequestId = (args.requestId ?? "").trim();
+				const explicitRequestId = (
+					pickField(args.requestId, execution.requestId) ?? ""
+				).trim();
 				const requestId = receipts
-					? explicitRequestId || autoRequestId(conversationId, args.requirement)
+					? explicitRequestId || autoRequestId(conversationId, bodyText)
 					: "";
 				const fingerprint = requestId
 					? requestFingerprint({
 							conversationId,
-							requirement: args.requirement,
+							requirement: bodyText,
 							domain,
 							projectId: project?.id ?? "",
 						})
@@ -553,14 +704,25 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 	
 				// E 批 O1：编排字段（开关关着时全部当没传，走旧行为）。
 				const orchOn = flagEnabled("ORCHESTRATION_ENABLED");
-				const dependsOn = orchOn && Array.isArray((args as { dependsOn?: unknown }).dependsOn)
-					? ((args as { dependsOn: string[] }).dependsOn.filter((id) => typeof id === "string" && id.trim()))
+				const dependsOn = orchOn
+					? (
+							pickField(
+								(args as { dependsOn?: string[] }).dependsOn,
+								execution.dependsOn,
+							) ?? []
+						).filter((id) => typeof id === "string" && id.trim())
 					: undefined;
-				const groupId = orchOn && typeof (args as { groupId?: unknown }).groupId === "string"
-					? (args as { groupId: string }).groupId.trim()
+				const groupId = orchOn
+					? pickField(
+							(args as { groupId?: string }).groupId,
+							execution.groupId,
+						)?.trim()
 					: undefined;
-				const parentTicketId = orchOn && typeof (args as { parentTicketId?: unknown }).parentTicketId === "string"
-					? (args as { parentTicketId: string }).parentTicketId.trim()
+				const parentTicketId = orchOn
+					? pickField(
+							(args as { parentTicketId?: string }).parentTicketId,
+							execution.parentTicketId,
+						)?.trim()
 					: undefined;
 				// 环检测放建票前：有环 400 拒绝，不猜、不自动断环。
 				if (orchOn && dependsOn && dependsOn.length > 0 && parentTicketId) {
@@ -581,7 +743,10 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 				}
 				let budgetJson: ReturnType<typeof defaultBudget> | undefined;
 				if (orchOn) {
-					const raw = (args as { budget?: Partial<ReturnType<typeof defaultBudget>> }).budget;
+					const raw = pickField(
+						(args as { budget?: Partial<ReturnType<typeof defaultBudget>> }).budget,
+						execution.budget,
+					);
 					if (raw && typeof raw === "object") {
 						const base = defaultBudget();
 						budgetJson = {
@@ -597,11 +762,16 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 				}
 
 				// 立即受理：同步拿到任务单号，后台跑完再发事件/回灌。
-				const { ticketId, outcome, fellBack, executor } = startDelegation(
+				const { ticketId, outcome, fellBack, executor, messageId } = startDelegation(
 					{
 						conversationId,
 						domain,
 						requirement: delegationRequirement,
+						// 消息化（2026-12-08 P1）：body 是真正发出去的那句话（不含项目记忆），
+						// messageKind / targetName 决定 Agent 消息的意图与收件人展示名。
+						body: bodyText,
+						...(args.messageKind ? { messageKind: args.messageKind } : {}),
+						...(targetName ? { targetName } : {}),
 						// ticket 准入优先级（2026-11-22 M1b）：按触发来源推导，不来自模型参数。
 							priority: priorityOfRunSource(runSource),
 							resumeTicketId,
@@ -615,7 +785,7 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 						// 工作目录与权限档（2026-11-17）：只写进新单；续跑由 chancellor 沿用原单。
 						//（DELEGATE_WORKDIR 回滚开关 2026-11-21 退役，恒生效。）
 						...(workDir ? { workDir } : {}),
-						...(args.permission ? { employeePermission: args.permission } : {}),
+						...(permission ? { employeePermission: permission } : {}),
 						// 按单隔离（2026-11-23）：auto 也带上，由 startDelegation 决定不写快照。
 						...(isolation ? { isolation } : {}),
 						// 派活留言（2026-11-07）：谁在什么身份下说的这句话，落进任务详情
@@ -649,6 +819,13 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 						// 双写（8g）：进度 / REPORT / 留言同步进这张单的专线会话。
 						// 不传 = 旧行为（探针/单测不碰 durable）。
 						...(deps.mirrorDelegation ? { mirror: deps.mirrorDelegation } : {}),
+						// Agent 消息写入缝（2026-12-08 P1）：出站消息写进发送方会话。
+						// 开关关着时 startDelegation 根本不调用；写入失败只告警、不挡派单。
+						writeMessage: (input) =>
+							writeAgentMessageInConversation(input.conversationId, {
+								agent: input.agent,
+								direction: input.direction,
+							}),
 						// 作废位（扫尾批 1 A1）：后台 settle / 进度帧现查一次，取消后立刻静默。
 						// 用可选调用兜住单测注入的 receipts 替身（它可能没有这个方法）。
 						isCanceled: (id) => receiptsOf(deps).isCanceled?.(id) ?? false,
@@ -691,8 +868,8 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 				}
 	
 				// 想续跑但没有老单（空会话 / 重启后），也算走了"没单可续"。
-				const noTicket = fellBack || (args.resume === true && resumeTicketId === undefined);
-	
+				const noTicket = fellBack || (resumeRequested && resumeTicketId === undefined);
+
 				// 回滚路径（DELEGATION_ASYNC=false）：保持 2026-11-02 的同步行为。
 				if (!asyncMode) {
 					try {
@@ -726,7 +903,7 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 						);
 					}
 				}
-	
+
 				const ticket = ticketId ? { ticketId } : {};
 				const domainField = domain ? { domain } : {};
 				const executorText = executor
@@ -734,26 +911,33 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 					: "";
 				// 还没拿到单号 ≠ 已受理：如实说"已提交、受理中"，不冒充成功。
 				const ticketText = ticketId ? `任务单 ${ticketId}` : "任务单还在受理中（还没拿到单号）";
+				// 消息语气（2026-12-08 P1）：第一句仍是「派活成功 / 派活失败」，
+				// 既有提示词与测试照旧能认；细节换成"发给谁、哪条线程、哪条消息"。
+				const targetLabel = targetName || executorText || "工人";
+				const messageText = messageId ? `（消息 ${messageId}，已送达）` : "";
+				const messageField = messageId ? { messageId } : {};
 				if (noTicket) {
 					return delegateResult(
-						`${ticketId ? "派活成功" : "派活已提交"}（没有可续的单，已按新活派）：${fallbackNotice}${ticketText}` +
+						`${ticketId ? "派活成功" : "派活已提交"}（没有可续的单，已按新活派）：` +
+							`已发给「${targetLabel}」：${ticketText}${messageText}${fallbackNotice}` +
 							`${domain ? `（领域：${domain}）` : ""}${executorText ? `；交给 ${executorText}` : ""}。` +
 							"它在后台执行，完成后我会汇报。",
-						{ ...ticket, ...domainField },
+						{ ...ticket, ...domainField, ...messageField },
 					);
 				}
 				if (resumeTicketId) {
 					return delegateResult(
-						`续跑成功：${fallbackNotice}已把回答交回原单 ${ticketId}（续跑沿用原单的工人），它继续在后台跑，完成后我会汇报。`,
-						ticket,
+						`派活成功：已发给「${targetLabel}」：${ticketId || resumeTicketId}${messageText}` +
+							`${fallbackNotice}；已把回答交回原单（续跑沿用原单的工人），它继续在后台跑，完成后我会汇报。`,
+						{ ...ticket, ...messageField },
 					);
 				}
 				return delegateResult(
-					`${ticketId ? "派活成功" : "派活已提交"}：${fallbackNotice}` +
-						`${executorText ? `已派发到 ${executorText}` : "已受理"}；${ticketText}` +
+					`${ticketId ? "派活成功" : "派活已提交"}：已发给「${targetLabel}」：` +
+						`${ticketText}${messageText}${fallbackNotice}` +
 						`${domain ? `（领域：${domain}）` : ""}。` +
 						"它在后台执行，完成后我会汇报；不要等，也不要重复派。",
-					{ ...ticket, ...domainField },
+					{ ...ticket, ...domainField, ...messageField },
 				);
 			},
 		})

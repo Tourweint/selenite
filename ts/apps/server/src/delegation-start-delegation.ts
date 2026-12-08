@@ -7,6 +7,9 @@
 
 import { ChancellorEvent, ChancellorRequest, TicketResult } from "@lifediary/chancellor";
 import type { EmployeeProfile } from "@lifediary/chancellor/types";
+import { CHIEF_PARTNER_ID } from "@lifediary/agent/partner-contract.ts";
+import { agentMessageEnabled } from "@lifediary/agent/agent-message-write.ts";
+import { randomUUID } from "node:crypto";
 import { TAKEOVER_HINT } from "@lifediary/agent/agent/turn-gate.ts";
 import { authorityRecheckEnabled, recheckAuthority } from "./delegation-authority.ts";
 import {
@@ -20,7 +23,7 @@ import { delegationMessages } from "./delegation-messages.ts";
 import { failureStreak, takeoverHintEnabled } from "@lifediary/core";
 import { noteWorkSettlementForConversation } from "@lifediary/agent/partner-living.ts";
 import { WorkStatus } from "@lifediary/agent/work-record.ts";
-import { DelegationPhase } from "@lifediary/shared";
+import { AgentMessageSchema, DelegationPhase, type AgentMessage } from "@lifediary/shared";
 import { chancellorWorkRoot, formatMessageLine, formatProgressLine, formatReport, truncate } from "./delegation-delegation-kickoff.ts";
 import type { DelegationKickoff, DelegationReport, DelegationRuntime } from "./delegation-delegation-kickoff.ts";
 import { registerTicketAbort, unregisterTicketAbort } from "./worker-control.ts";
@@ -44,6 +47,11 @@ export function startDelegation(
 		/** 自定义 CLI 的完整定义快照（2026-12-05）；内置执行器不落这个键。 */
 		custom?: CustomExecutorDef;
 	};
+	/**
+	 * 派出去的那条 Agent 消息 id（2026-12-08 P1，纯增量）。
+	 * `AGENT_MESSAGE_ENABLED=false`、没有 sender、或单号没出来时缺省。
+	 */
+	messageId?: string;
 } {
 	let ticketId = "";
 	let total = 0;
@@ -52,9 +60,14 @@ export function startDelegation(
 	let settled = false;
 	/** 事件表（P3）：一张单只记一次 created（续跑的事件流也会带 ticket 帧）。 */
 	let createdEmitted = false;
+	/** 出站消息 id（2026-12-08 P1）：建好后挂到后续 delegate 帧上，旧路径恒空。 */
+	let outMessageId: string | undefined;
 	// M0 取消语义（2026-11-22 合并方案 §5.3）：每次派单一个控制器，只由"取消这张单"触发，
 	// 不跟聊天轮次结束挂钩；signal 经 runtime.run 传到 supervisor / employee.run。
 	const ticketAbort = new AbortController();
+	// 新消息路径开关（2026-12-08 P2-B）：发射帧与出站消息共用同一判定。
+	// 必须在 launch 之前求值：accepted 帧在 launch 的同步段就会发出去。
+	const messagePathOn = agentMessageEnabled();
 
 	const projectName = kick.project?.name || kick.project?.id;
 	const emitProgress = (phase: DelegationPhase, next?: string, waitingOn?: string): void => {
@@ -76,6 +89,10 @@ export function startDelegation(
 			...(projectName ? { project: projectName } : {}),
 			...(workerEvent ? { worker: workerEvent } : {}),
 			...(waitingOn ? { waitingOn } : {}),
+			// 新消息路径（2026-12-08 P1）：旧路径没有这个键。
+			...(outMessageId ? { messageId: outMessageId } : {}),
+			// 新消息路径标记（P2-B）：accepted 帧还没有 messageId，前端靠它不画旧 chip。
+			...(messagePathOn ? { messagePath: true } : {}),
 		});
 		// 双写（8g）：同一刻、同一内容进专线会话，不额外合并进度。
 		// 2026-12-01 工作视图：开着时派单进度不再进专线——工人的真实工作过程由 work.jsonl 提供，
@@ -160,6 +177,8 @@ export function startDelegation(
 					lastHeartbeat: new Date().toISOString(),
 					...(projectName ? { project: projectName } : {}),
 					...(workerEvent ? { worker: workerEvent } : {}),
+					...(outMessageId ? { messageId: outMessageId } : {}),
+					...(messagePathOn ? { messagePath: true } : {}),
 				});
 				break;
 			}
@@ -183,6 +202,25 @@ export function startDelegation(
 					});
 				}
 				break;
+			// 工人主动回话（2026-12-08 P2-A `reply` progress / report）：池 / host 经
+			// `agent_message` 事件上送，这里校验形状后转成会话级事件；**不唤醒**——
+			// progress/report 只落会话，唤醒仍只由 escalation 与 settle 的 REPORT 触发。
+			case "agent_message": {
+				if (runtime.isCanceled?.(event.ticketId)) break;
+				const parsed = AgentMessageSchema.safeParse(event.agentMessage);
+				if (!parsed.success) {
+					runtime.log?.(
+						`[delegate] 工人消息形状不对，已忽略 ticket=${event.ticketId.slice(0, 12)}`,
+					);
+					break;
+				}
+				runtime.emit(kick.conversationId, {
+					type: "agent_message",
+					message: parsed.data,
+					direction: "in",
+				});
+				break;
+			}
 			default:
 				break;
 		}
@@ -285,29 +323,92 @@ export function startDelegation(
 		// 送达记账（2026-11-15 回信送达兜底）：in 行落库记"待送达"，行 id 随汇报
 		// 交给 reportDelegationResult 销账；终态落盘到写回会话之间进程崩溃的话，
 		// 这行就是启动补送的依据（方案 §A）。
-		const deliveryMessageId = recordMessage(
-			"in",
-			result.line || report.text,
-			{ kind: "system", name: "执行端" },
-			ticketId,
-			{ trackDelivery: true },
-		);
-		const reportWithDelivery: DelegationReport = {
-			...report,
-			...(deliveryMessageId ? { deliveryMessageId } : {}),
-		};
-		// 双写（8g）：REPORT 落 assistant 条目，语义 = 执行端向主人汇报。
-		// 用完整的那句 result.line（留言表同源），不是 80 字截断的 report.text。
-		// 终止回执（2026-11-23）：失败 / 中止的结构化原因附在汇报尾部，直派任务线程也看得到。
+		const reportBody = (result.line || report.text).slice(0, 20_000);
+		// 新消息路径（2026-12-08 P1）：一条 worker → 总管的 report 消息，
+		// 与 agent.message / 留言表 / 任务专线 / 回执共享同一个 messageId。
+		// 2026-12-08 P2-B：`to` 按派单方定——执事派的活汇报回执事，其余仍是总管。
+		// 可见总管补投仍用这同一封消息（to=执事在总管聊天里是一条通知，不改收件人）。
+		const partnerSender = kick.sender?.kind === "partner" ? kick.sender : null;
+		const inbound =
+			agentMessageEnabled() && ticketId
+				? ({
+						messageId: randomUUID(),
+						threadId: ticketId,
+						from: { kind: "worker", id: ticketId, name: "工人" },
+						to: partnerSender
+							? {
+									kind: "partner",
+									id: partnerSender.id ?? partnerSender.name,
+									name: partnerSender.name,
+								}
+							: { kind: "chief", id: CHIEF_PARTNER_ID, name: "总管" },
+						messageKind: "report",
+						body: reportBody,
+						status: "delivered",
+						createdAt: new Date().toISOString(),
+					} satisfies AgentMessage)
+				: null;
+		let deliveryMessageId: number | undefined;
+		let reportWithDelivery: DelegationReport;
+		// 终止回执（2026-11-23）：失败 / 中止的结构化原因附在旧文本汇报尾部；
+		// 新消息路径由 messageKind/status 结构承载，不再往正文里塞。
 		const failureText = result.failure
 			? `（终止：${result.failure.class}，${result.failure.retryable ? "可重试" : "不可重试"}${
 					result.failure.timedOut ? "，超时" : ""
 				}${result.failure.canceled ? "，已中止" : ""}）`
 			: "";
-		runtime.mirror?.(ticketId, {
-			kind: "report",
-			text: `【汇报】${result.line || report.text}${failureText}`,
-		});
+		if (inbound) {
+			deliveryMessageId = recordMessage(
+				"in",
+				inbound.body,
+				{ kind: "worker", name: "工人" },
+				ticketId,
+				{ trackDelivery: true, messageId: inbound.messageId },
+			);
+			reportWithDelivery = {
+				...report,
+				...(deliveryMessageId ? { deliveryMessageId } : {}),
+				messageId: inbound.messageId,
+				messageKind: "report",
+				body: inbound.body,
+				// 完整消息（P2-B）：写入端按 to 投递，不再从 messageId 反推收件人。
+				agent: inbound,
+			};
+			// 双写：任务专线里这条是总管视角的入站消息（工人说话）。
+			runtime.mirror?.(ticketId, {
+				kind: "report",
+				text: inbound.body,
+				entryKind: "agent.message",
+				data: { ...inbound, direction: "out" },
+			});
+			// 现场推送：origin 会话正在流式时立刻画出这条入站消息。
+			// `terminal`：这份汇报由 reportDelegationResult 自己写回 owner 并唤醒，
+			// 全局订阅（worker-message）跳过，否则同一 messageId 会落两遍。
+			runtime.emit(kick.conversationId, {
+				type: "agent_message",
+				message: inbound,
+				direction: "in",
+				terminal: true,
+			});
+		} else {
+			deliveryMessageId = recordMessage(
+				"in",
+				reportBody,
+				{ kind: "system", name: "执行端" },
+				ticketId,
+				{ trackDelivery: true },
+			);
+			reportWithDelivery = {
+				...report,
+				...(deliveryMessageId ? { deliveryMessageId } : {}),
+			};
+			// 双写（8g）：REPORT 落 assistant 条目，语义 = 执行端向主人汇报。
+			// 用完整的那句 result.line（留言表同源），不是 80 字截断的 report.text。
+			runtime.mirror?.(ticketId, {
+				kind: "report",
+				text: `【汇报】${reportBody}${failureText}`,
+			});
+		}
 		runtime.emit(kick.conversationId, {
 			type: "delegate",
 			ticketId,
@@ -320,6 +421,13 @@ export function startDelegation(
 			lastHeartbeat: new Date().toISOString(),
 			...(projectName ? { project: projectName } : {}),
 			...(workerEvent ? { worker: workerEvent } : {}),
+			// 新消息路径标记（2026-12-08 P1）：优先用这条汇报消息的 id。
+			...(inbound
+				? { messageId: inbound.messageId }
+				: outMessageId
+					? { messageId: outMessageId }
+					: {}),
+			...(messagePathOn ? { messagePath: true } : {}),
 			message: result.line,
 		});
 		if (result.attention) {
@@ -402,6 +510,7 @@ export function startDelegation(
 			total,
 			current: "",
 			...(workerEvent ? { worker: workerEvent } : {}),
+			...(messagePathOn ? { messagePath: true } : {}),
 			message: "派单失败，请稍后再试",
 		});
 		// 双写（8g）：失败也是一条单的动态，专线里要能看见（不含原始错误）。
@@ -481,7 +590,13 @@ export function startDelegation(
 		body: string,
 		sender?: { kind: DelegationSenderKind; name: string },
 		ticket = ticketId,
-		options: { trackDelivery?: boolean } = {},
+		options: {
+			trackDelivery?: boolean;
+			/** 新消息路径（2026-12-08 P1）：与 `agent.message` 共享的 id。 */
+			messageId?: string;
+			/** 调用方已经用 `entryKind` 镜像过，不再抄一条 `【留言】`。 */
+			skipMirror?: boolean;
+		} = {},
 	): number | undefined => {
 		if (!sender || !ticket) return undefined;
 		let rowId: number | undefined;
@@ -494,10 +609,14 @@ export function startDelegation(
 					fromName: sender.name,
 					body,
 					createdAt: new Date().toISOString(),
+					...(options.messageId ? { messageId: options.messageId } : {}),
 				},
-				// 送达记账（2026-11-15 回信送达兜底）：只有 settle 的结论文 in 行参与
-				// 补送，落行时先记"待送达"；写回成功由 reportDelegationResult 销账。
-				options.trackDelivery ? { delivered: 0 } : {},
+				{
+					// 送达记账（2026-11-15 回信送达兜底）：只有 settle 的结论文 in 行参与
+					// 补送，落行时先记"待送达"；写回成功由 reportDelegationResult 销账。
+					...(options.trackDelivery ? { delivered: 0 as const } : {}),
+					...(options.messageId ? { messageId: options.messageId } : {}),
+				},
 			);
 		} catch (error) {
 			runtime.log?.(
@@ -506,7 +625,7 @@ export function startDelegation(
 		}
 		// 双写（8g）：留言表之外同步抄一份进专线会话。
 		// in 方向（settle 的结论文）由 REPORT 镜像覆盖，这里跳过，避免同一句话两份。
-		if (direction !== "in" && !kick.skipMessageMirror) {
+		if (direction !== "in" && !kick.skipMessageMirror && !options.skipMirror) {
 			runtime.mirror?.(ticket, {
 				kind: "message",
 				text: formatMessageLine(sender.name, body),
@@ -621,17 +740,93 @@ export function startDelegation(
 
 	// 派活留言（2026-11-07）：单号一确定就落一条"谁在什么时候说了什么"。
 	// 放在 launch 之后而不是之前：ticketId 要等 chancellor 的同步段发出来才有值。
+	// 2026-12-08 P1：开关开着时同一个动作再写成一条出站 `agent.message`
+	// （发送方会话 + 任务专线 + 现场推送 + 留言表共享同一个 messageId）。
+	const targetThread = accepted.id || ticketId || kick.resumeTicketId || "";
+	// workerEvent 只在 launch 闭包里赋值，TS 的收窄看不见闭包写入，这里显式取一次。
+	const targetName =
+		(workerEvent as { label?: string } | null)?.label || kick.targetName || "工人";
+	const emitOutboundMessage = (body: string, messageKind: AgentMessage["messageKind"]): void => {
+		if (!kick.sender || !targetThread) return;
+		// resumeOnly 被拒 = 这句话根本没送到工人：不发"已送达"的消息。
+		if (!dispatched) return;
+		const agent: AgentMessage = {
+			messageId: randomUUID(),
+			threadId: targetThread,
+			from: {
+				kind: kick.sender.kind,
+				id:
+					kick.sender.id ??
+					(kick.sender.kind === "chief" ? CHIEF_PARTNER_ID : kick.sender.name),
+				name: kick.sender.name,
+			},
+			to: { kind: "worker", id: targetThread, name: targetName },
+			messageKind,
+			body,
+			status: "delivered",
+			createdAt: new Date().toISOString(),
+		};
+		outMessageId = agent.messageId;
+		// 发送方会话：写入失败只告警——工具结果里的 ack 已经回了模型，
+		// 会话写不进去不该让派单失败（与留言表同口径）。
+		if (runtime.writeMessage) {
+			Promise.resolve(
+				runtime.writeMessage({
+					conversationId: kick.conversationId,
+					agent,
+					direction: "out",
+				}),
+			)
+				.then((written) => {
+					if (!written) {
+						runtime.log?.(
+							`[delegate] 出站消息写入会话 ${kick.conversationId} 失败（会话不存在）`,
+						);
+					}
+				})
+				.catch((error: unknown) => {
+					runtime.log?.(
+						`[delegate] 出站消息写入失败（不挡派单）：${
+							error instanceof Error ? error.message : String(error)
+						}`,
+					);
+				});
+		}
+		// 任务专线：总管说的话是入站（总管 → 工人）。
+		runtime.mirror?.(targetThread, {
+			kind: "message",
+			text: agent.body,
+			entryKind: "agent.message",
+			data: { ...agent, direction: "in" },
+		});
+		recordMessage("out", agent.body, kick.sender, targetThread, {
+			messageId: agent.messageId,
+			skipMirror: true,
+		});
+		runtime.emit(kick.conversationId, { type: "agent_message", message: agent, direction: "out" });
+	};
 	if (kick.sender && !kick.resumeTicketId) {
-		recordMessage("out", kick.requirement, kick.sender, accepted.id || ticketId);
+		// 主人自己的话（直派任务 / 任务回话）已经以 pi.user 写进专线，不造 Agent 消息；
+		// 与旧路径逐字一致：只落留言表，skipMessageMirror 继续压住镜像。
+		if (messagePathOn && !kick.skipMessageMirror) {
+			emitOutboundMessage(kick.body ?? kick.requirement, kick.messageKind ?? "request");
+		} else {
+			recordMessage("out", kick.requirement, kick.sender, accepted.id || ticketId);
+		}
 	}
 	if (kick.sender && kick.resumeTicketId) {
 		// 续跑也是一句话：谁在回答、答了什么。方向仍是 out（从发出方看）。
-		recordMessage(
-			"out",
-			`（回答上一轮的提问）${kick.requirement}`,
-			kick.sender,
-			accepted.id || ticketId,
-		);
+		if (messagePathOn && !kick.skipMessageMirror) {
+			// 续线程的消息意图缺省是 answer（旧前缀 `（回答上一轮的提问）` 不再进正文）。
+			emitOutboundMessage(kick.body ?? kick.requirement, kick.messageKind ?? "answer");
+		} else {
+			recordMessage(
+				"out",
+				`（回答上一轮的提问）${kick.requirement}`,
+				kick.sender,
+				accepted.id || ticketId,
+			);
+		}
 	}
 
 	// resumeOnly 且续跑被拒：没有可结算的东西（没建新单，原单也不动），
@@ -645,5 +840,6 @@ export function startDelegation(
 		outcome: accepted.promise,
 		fellBack,
 		...(dispatchedExecutor ? { executor: dispatchedExecutor } : {}),
+		...(outMessageId ? { messageId: outMessageId } : {}),
 	};
 }

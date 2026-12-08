@@ -8,7 +8,7 @@
  * 有行为或状态的依赖走 `agent-delegation-port.ts`，别往这里加。
  */
 
-import type { DelegationPhase } from "@lifediary/shared";
+import type { AgentMessage, DelegationPhase } from "@lifediary/shared";
 
 // ── 派活事件 / 汇报（原 delegation-delegation-kickoff.ts） ─────────
 
@@ -31,6 +31,20 @@ export type DelegationEvent =
 			lastHeartbeat?: string;
 			/** 等文件租约时被谁卡住。 */
 			waitingOn?: string;
+			/**
+			 * 新消息路径的 messageId（2026-12-08 双向消息 P1，纯增量）。
+			 * 只有 `AGENT_MESSAGE_ENABLED` 开、且这条单已发出 `agent.message` 时才有；
+			 * 前端据此判断"这是新消息行，不要画旧派活 chip"，旧路径不带。
+			 */
+			messageId?: string;
+			/**
+			 * 新消息路径标记（2026-12-08 P2-B，纯增量）。
+			 *
+			 * `true` = 这一单走 `agent.message` 行，前端不要画旧派活 chip。
+			 * 与 `messageId` 的分工：accepted 帧发出时消息还没建、拿不到 id，
+			 * 靠这个标记兜住"chip + 消息行"双画；旧路径不带。
+			 */
+			messagePath?: boolean;
 	  }
 	/** 需要人：一个问题，不是一句「出错了」 */
 	| {
@@ -74,7 +88,18 @@ export type DelegationEvent =
 			context: string;
 			options?: string[];
 			urgency: "low" | "normal" | "high";
-	  };
+	  }
+	/**
+	 * Agent 消息现场推送（2026-12-08 双向消息 P1）。
+	 *
+	 * 与 `notice` 同款：借派活通道送到正在流式的会话，不进落盘日志；
+	 * 消息本体已由写入缝落进 transcript，这一帧只负责"立刻画出来"。
+	 *
+	 * `terminal`（2026-12-08 P2-A）只由 settle 的终态汇报带：那份汇报已经在
+	 * `reportDelegationResult` 里自己写回 owner 会话并触发唤醒，全局订阅
+	 * （`worker-message`）不能再按"工人中途回话"写第二遍。
+	 */
+	| { type: "agent_message"; message: AgentMessage; direction: "in" | "out"; terminal?: boolean };
 
 export interface DelegationReport {
 	ticketId: string;
@@ -120,11 +145,36 @@ export interface DelegationReport {
 	 * （fail 路径 / 重试直报），不参与记账。服务端内部字段，不进对外契约。
 	 */
 	deliveryMessageId?: number;
+	/**
+	 * 这条汇报对应的 Agent 消息 id（2026-12-08 双向消息 P1，纯增量）。
+	 * 旧路径 / 外部调用可能没有——`reportDelegationResult` 缺省退回文本写回，
+	 * 保证汇报不丢。
+	 */
+	messageId?: string;
+	/** 消息意图：只在 report / progress / question 三种里取；缺省按 report。 */
+	messageKind?: "report" | "progress" | "question";
+	/** 完整正文（`text` 仍是 80 字摘要）；缺省 = 用 `text`。 */
+	body?: string;
+	/**
+	 * 完整的入站 Agent 消息（2026-12-08 P2-B，纯增量）。
+	 *
+	 * P1 只带 `messageId / messageKind / body`，`to` 由 `reportAgentMessageOf`
+	 * 硬编码成总管——执事派单方的汇报会被投错人。带 `agent` 时写入端与可见总管
+	 * 补投都用这一封（同一个 messageId），`to` 以它为准；缺省退回 P1 的组装。
+	 */
+	agent?: AgentMessage;
 }
 
 export interface DelegationMirrorEntry {
 	kind: "notice" | "report" | "message";
 	text: string;
+	/**
+	 * 新消息路径（2026-12-08 P1）：专线条目写成 `{kind,data}`（`kind` 如
+	 * `agent.message`），`text` 仍作为人读投影 / 旧路径文本。缺省 = 旧行为
+	 * （`pi.assistant` 文本条目）。
+	 */
+	entryKind?: string;
+	data?: Record<string, unknown>;
 }
 
 // ── 派活纪律提示词（原 delegation-delegation-kickoff.ts） ──────────

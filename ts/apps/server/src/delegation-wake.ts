@@ -785,6 +785,9 @@ export function wakeOnDelegationReport(
 	deps: DelegationWakeDeps = defaultDeps,
 ): void {
 	try {
+		// 进度消息只落会话，不唤醒（2026-12-08 双向消息方案 §7）。
+		// 放在最前：与 companionsEnabled 无关，关着执事体系也不该唤醒。
+		if (report.messageKind === "progress") return;
 		// 执事体系关着：不投（会话路径也属于派活体系）；唤醒回滚开关 2026-11-21 已退役
 		if (!deps.companionsEnabled()) return;
 		// 有 canonical 归属：沿用批 29 的守卫（active 检查）

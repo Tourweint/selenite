@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>消息传递 UI · 四版对比（Cindy 方向）</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' fill='%23fdf9f2'/%3E%3Cpath d='M17 7 7 17M17 17H7V7' fill='none' stroke='%23b89b6e' stroke-width='1.8'/%3E%3C/svg%3E">
+<style>
+/* 与 lifediary paper 主题同一套 token；字体用当前默认的等线 */
+:root{
+  --bg:#fdf9f2; --surface-low:#f7f3eb; --card:#f6f1e7; --card-high:#ede9e0;
+  --text:#2e2b3a; --text-2:#6e6b7e; --text-3:#9a97a5;
+  --outline:#c8c5bc; --divider:rgba(200,197,188,.55);
+  --gold:#b89b6e; --gold-soft:rgba(184,155,110,.18); --gold-line:rgba(184,155,110,.72);
+  --accent:#8a7bb8;
+  --chat-hairline:color-mix(in srgb, var(--text) 9%, transparent);
+  --r-sm:8px; --r-md:12px; --r-lg:16px; --r-xl:22px;
+  --font:"DengXian","等线","Microsoft YaHei",system-ui,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  --dur:180ms; --ease:cubic-bezier(.4,0,.2,1);
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{
+  background:var(--surface-low); color:var(--text); font-family:var(--font);
+  -webkit-font-smoothing:antialiased; font-size:14px; line-height:1.65;
+}
+::selection{background:rgba(184,155,110,.28)}
+
+.masthead{
+  padding:28px 32px 18px; border-bottom:1px solid var(--divider);
+  display:flex; align-items:flex-end; justify-content:space-between; gap:24px; flex-wrap:wrap;
+}
+.masthead h1{font-size:23px; font-weight:600; margin:0 0 5px; letter-spacing:.01em}
+.masthead p{margin:0; font-size:12.5px; color:var(--text-2); max-width:96ch}
+.masthead .tag{font-size:11.5px; color:var(--text-3); text-align:right; line-height:1.8; flex:none; font-variant-numeric:tabular-nums}
+
+.grid{
+  display:grid; grid-template-columns:repeat(2, minmax(0,1fr));
+  gap:20px; padding:22px 32px 56px; max-width:1480px; margin:0 auto;
+}
+@media (max-width: 1080px){ .grid{grid-template-columns:1fr} }
+
+.variant{
+  background:var(--bg); border:1px solid var(--divider); border-radius:var(--r-xl);
+  overflow:hidden; box-shadow:0 8px 26px rgba(46,43,58,.06);
+}
+.vlabel{
+  display:flex; align-items:center; gap:10px;
+  padding:10px 16px; border-bottom:1px solid var(--divider);
+  font-size:12.5px; color:var(--text-2); background:var(--surface-low);
+}
+.vlabel b{
+  font-weight:600; color:var(--gold); font-size:11.5px; letter-spacing:.06em;
+  background:var(--gold-soft); border-radius:999px; padding:2px 8px;
+}
+.vlabel span{min-width:0}
+.vlabel em{font-style:normal; color:var(--text-3); margin-left:auto; font-size:11px; white-space:nowrap}
+
+.thread{padding:22px 26px 26px; min-height:330px}
+.msg-day{display:flex; align-items:center; gap:10px; margin:0 0 16px; color:var(--text-3); font-size:10.5px; letter-spacing:.08em}
+.msg-day::before,.msg-day::after{content:""; flex:none; width:46px; height:1px}
+.msg-day::before{background:linear-gradient(90deg, transparent, var(--divider))}
+.msg-day::after{background:linear-gradient(90deg, var(--divider), transparent)}
+
+.thread-head{
+  display:flex; align-items:center; gap:8px;
+  margin:0 0 10px; font-size:12px; color:var(--text-2);
+}
+.thread-head .worker{font-weight:600; color:var(--text)}
+.thread-head .status{
+  font-size:10.5px; color:var(--gold); background:var(--gold-soft);
+  border-radius:999px; padding:1px 7px;
+}
+.thread-head .open{margin-left:auto; color:var(--text-3); text-decoration:none; font-size:11px}
+.thread-head .open:hover{color:var(--gold)}
+
+/* ── 展开动画：grid 0fr → 1fr + 淡入；没有浮层卡片 ───────────── */
+.expand{
+  display:grid; grid-template-rows:0fr; opacity:0;
+  transition:grid-template-rows var(--dur) var(--ease), opacity var(--dur) var(--ease);
+}
+.expand > .expand-inner{overflow:hidden; min-height:0}
+.row[aria-expanded="true"] + .expand{grid-template-rows:1fr; opacity:1}
+
+.row{
+  display:flex; align-items:center; gap:7px; min-width:0;
+  padding:6px 8px; border-radius:var(--r-sm); cursor:pointer;
+  transition:background-color .15s ease;
+}
+.row:hover{background:var(--surface-low)}
+.row:focus-visible{outline:2px solid var(--accent); outline-offset:1px}
+.row .chev{
+  flex:none; display:grid; place-content:center; width:16px; height:16px;
+  color:var(--text-3); transition:transform .16s ease;
+}
+.row[aria-expanded="true"] .chev{transform:rotate(180deg)}
+.preview{
+  flex:1 1 auto; min-width:0;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  color:var(--text-2); font-size:12.5px;
+}
+.action{
+  flex:none; font-size:11.5px; color:var(--text-3);
+}
+.sender{flex:none; font-size:12.5px; font-weight:600; color:var(--text)}
+.time{
+  flex:none; font-size:10.5px; color:var(--text-3); font-variant-numeric:tabular-nums;
+  opacity:0; transition:opacity .15s ease;
+}
+.row:hover .time,.row[aria-expanded="true"] .time{opacity:1}
+
+/* A：Cindy 胶囊 */
+.v-a .row{padding-left:2px}
+.v-a .corner{flex:none; display:grid; place-content:center; width:18px; height:18px; color:var(--gold)}
+.v-a .corner svg{width:13px; height:13px}
+.v-a .expand-inner{padding:2px 8px 8px 27px}
+.v-a .quote{
+  border-left:2px solid var(--divider); padding:2px 0 2px 11px;
+  font-size:12.5px; line-height:1.7; color:var(--text-2); white-space:pre-wrap;
+}
+.v-a .open-task{
+  display:inline-flex; align-items:center; gap:3px; margin-top:6px;
+  border:0; background:none; padding:0; color:var(--text-3); font:inherit; font-size:11.5px; cursor:pointer;
+}
+.v-a .open-task:hover{color:var(--gold)}
+
+/* B：轻行 + 小头像 */
+.v-b .avatar{
+  flex:none; width:18px; height:18px; border-radius:50%;
+  display:grid; place-content:center; font-size:9.5px; font-weight:600;
+  background:var(--gold-soft); color:var(--gold);
+}
+.v-b .avatar.worker{background:var(--card-high); color:var(--text-2); font-size:8.5px}
+.v-b .expand-inner{padding:2px 8px 8px 33px}
+.v-b .quote{
+  border-left:2px solid var(--divider); padding:2px 0 2px 11px;
+  font-size:12.5px; line-height:1.7; color:var(--text-2); white-space:pre-wrap;
+}
+
+/* C：气泡（全文，不折叠） */
+.v-c .bubble-block{display:flex; flex-direction:column; gap:3px; margin:8px 0 12px; max-width:84%}
+.v-c .bubble-meta{display:flex; align-items:center; gap:6px; font-size:11px; color:var(--text-3); padding-left:2px}
+.v-c .bubble{
+  background:var(--surface-low); border-radius:var(--r-md);
+  padding:8px 12px; font-size:12.5px; line-height:1.7; color:var(--text);
+  white-space:pre-wrap;
+}
+.v-c .bubble.clamp{display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden}
+.v-c .more{
+  align-self:flex-start; border:0; background:none; padding:0 2px;
+  color:var(--text-3); font:inherit; font-size:11px; cursor:pointer;
+}
+.v-c .more:hover{color:var(--gold)}
+.v-c .human{margin-left:auto; align-items:flex-end; max-width:72%}
+.v-c .human .bubble{background:var(--gold-soft); color:var(--text)}
+
+/* D：极简行 */
+.v-d .dot{flex:none; width:5px; height:5px; border-radius:50%; background:var(--text-3); margin:0 3px}
+.v-d .dot.request,.v-d .dot.report{background:var(--gold)}
+.v-d .dot.question{background:var(--accent)}
+.v-d .expand-inner{padding:0 8px 8px 25px}
+.v-d .quote{font-size:12.5px; line-height:1.7; color:var(--text-2); white-space:pre-wrap}
+
+/* 工作块一行（四版共用） */
+.workline{
+  display:flex; align-items:center; gap:6px;
+  margin:4px 0 8px 8px; padding:4px 7px;
+  border-radius:var(--r-sm); color:var(--text-3); font-size:11px;
+  background:transparent; border:0;
+}
+.workline .caret{transition:transform .16s ease}
+.workline:hover{color:var(--text-2); border-color:var(--divider)}
+
+/* 人类消息（对照） */
+.human-row{display:flex; justify-content:flex-end; margin:12px 0 0}
+.human-row .human-bubble{
+  max-width:72%; background:var(--gold-soft); color:var(--text);
+  border-radius:var(--r-md); padding:8px 12px; font-size:12.5px; line-height:1.7;
+}
+
+.footnote{padding:0 32px 40px; max-width:1480px; margin:0 auto; color:var(--text-3); font-size:11.5px}
+</style>
+</head>
+<body>
+
+<header class="masthead">
+  <div>
+    <h1>消息传递 · 四版对比</h1>
+    <p>同一段对话，四种「传话」的呈现。方向：Cindy 的来信胶囊——一行说清谁、做了什么；点开看全文，展开是左边框引文，不是浮起来的卡片。四版都带 180ms 高度 + 淡入展开。<br><strong>A 已落地</strong>：收起态不露正文，只写「发来/发出去一条消息」，动作词在展开抬头里。</p>
+  </div>
+  <div class="tag">2026-12-08 · 对比稿<br>点任意一行展开 / 收起</div>
+</header>
+
+<main class="grid">
+
+  <!-- ══ A：Cindy 胶囊 ══ -->
+  <section class="variant v-a">
+    <div class="vlabel"><b>A</b><span>Cindy 胶囊</span><em>已落地：收起只写「发来了一条消息」</em></div>
+    <div class="thread">
+      <div class="msg-day">今天</div>
+      <div class="thread-head">
+        <span class="worker">工人 · 修登录超时</span>
+        <span class="status">进行中</span>
+        <a class="open" href="#">打开任务 ›</a>
+      </div>
+
+      <div class="row" role="button" tabindex="0" aria-expanded="false" data-toggle>
+        <span class="corner"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-1"/></svg></span>
+        <span class="sender">总管</span>
+        <span class="action">派活</span>
+        <span class="preview">把登录超时那件事修一下，超时改 30s，改完跑一遍 e2e…</span>
+        <span class="time">14:32</span>
+        <span class="chev">⌄</span>
+      </div>
+      <div class="expand"><div class="expand-inner">
+        <div class="quote">把登录超时那件事修一下，超时改 30s，改完跑一遍 e2e，结果回我。</div>
+        <button class="open-task">打开任务 ›</button>
+      </div></div>
+
+      <div class="row" role="button" tabindex="0" aria-expanded="false" data-toggle>
+        <span class="corner"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-1"/></svg></span>
+        <span class="sender">工人</span>
+        <span class="action">进度</span>
+        <span class="preview">拆好了，正在改 session 超时。</span>
+        <span class="time">14:36</span>
+        <span class="chev">⌄</span>
+      </div>
+      <div class="expand"><div class="expand-inner">
+        <div class="quote">拆好了，正在改 session 超时。</div>
+      </div></div>
+
+      <div class="workline"><span class="caret">›</span> 工作 3 步</div>
+
+      <div class="row" role="button" tabindex="0" aria-expanded="false" data-toggle>
+        <span class="corner"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-1"/></svg></span>
+        <span class="sender">工人</span>
+        <span class="action">提问</span>
+        <span class="preview">超时改 30s 还是 60s？</span>
+        <span class="time">14:40</span>
+        <span class="chev">⌄</span>
+      </div>
+      <div class="expand"><div class="expand-inner">
+        <div class="quote">超时改 30s 还是 60s？现在线上是 60s，改 30s 会更快失败，但重试次数可能变多。</div>
+      </div></div>
+
+      <div class="row" role="button" tabindex="0" aria-expanded="false" data-toggle>
+        <span class="corner"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-1"/></svg></span>
+        <span class="sender">总管</span>
+        <span class="action">回话</span>
+        <span class="preview">30s。</span>
+        <span class="time">14:41</span>
+        <span class="chev">⌄</span>
+      </div>
+      <div class="expand"><div class="expand-inner">
+        <div class="quote">30s。重试次数保持 3 次不变。</div>
+      </div></div>
+
+      <div class="row" role="button" tabindex="0" aria-expanded="true" data-toggle>
+        <span class="corner"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-1"/></svg></span>
+        <span class="sender">工人</span>
+        <span class="action">汇报</span>
+        <span class="preview">改完了，e2e 12/12 通过，改了 auth/session.ts。</span>
+        <span class="time">14:51</span>
+        <span class="chev">⌄</span>
+      </div>
+      <div class="expand"><div class="expand-inner">
+        <div class="quote">改完了，e2e 12/12 通过，改了 auth/session.ts。超时 30s，重试 3 次。产物在 runs/…/REPORT.md。</div>
+        <button class="open-task">打开任务 ›</button>
+      </div></div>
+
+      <div class="human-row"><div class="human-bubble">先这样，晚点我看。</div></div>
+    </div>
+  </section>
+
+  <!-- ══ B：轻行 + 小头像 ══ -->
+  <section class="variant v-b">
+    <div class="vlabel"><b>B</b><span>轻行 + 小头像</span><em>多一点点人味</em></div>
+    <div class="thread">
+      <div class="msg-day">今天</div>
+      <div class="thread-head">
+        <span class="worker">工人 · 修登录超时</span>
+        <span class="status">进行中</span>
+        <a class="open" href="#">打开任务 ›</a>
+      </div>
+
+      <div class="row" role="button" tabindex="0" aria-expanded="false" data-toggle>
+        <span class="avatar">总</span>
+        <span class="sender">总管</span>
+        <span class="action">派活</span>
+        <span class="preview">把登录超时那件事修一下，超时改 30s，改完跑一遍 e2e…</span>
+        <span class="time">14:32</span>
+        <span class="chev">⌄</span>
+      </div>
+      <div class="expand"><div class="expand-inner">
+        <div class="quote">把登录超时那件事修一下，超时改 30s，改完跑一遍 e2e，结果回我。</div>
+      </div></div>
+
+      <div class="row" role="button" tabindex="0" aria-expanded="false" data-toggle>
+        <span class="avatar worker">工</span>
+        <span class="sender">工人</span>
+        <span class="action">进度</span>
+        <span class="preview">拆好了，正在改 session 超时。</span>
+        <span class="time">14:36</span>
+        <span class="chev">⌄</span>
+      </div>
+      <div class="expand"><div class="expand-inner">
+        <div class="quote">拆好了，正在改 session 超时。</div>
+      </div></div>
+
+      <div class="workline"><span class="caret">›</span> 工作 3 步</div>
+
+      <div class="row" role="button" tabindex="0" aria-expanded="false" data-toggle>
+        <span class="avatar worker">工</span>
+        <span class="sender">工人</span>
+        <span class="action">提问</span>
+        <span class="preview">超时改 30s 还是 60s？</span>
+        <span class="time">14:40</span>
+        <span class="chev">⌄</span>
+      </div>
+      <div class="expand"><div class="expand-inner">
+        <div class="quote">超时改 30s 还是 60s？现在线上是 60s，改 30s 会更快失败，但重试次数可能变多。</div>
+      </div></div>
+
+      <div class="row" role="button" tabindex="0" aria-expanded="false" data-toggle>
+        <span class="avatar">总</span>
+        <span class="sender">总管</span>
+        <span class="action">回话</span>
+        <span class="preview">30s。</span>
+        <span class="time">14:41</span>
+        <span class="chev">⌄</span>
+      </div>
+      <div class="expand"><div class="expand-inner">
+        <div class="quote">30s。重试次数保持 3 次不变。</div>
+      </div></div>
+
+      <div class="row" role="button" tabindex="0" aria-expanded="true" data-toggle>
+        <span class="avatar worker">工</span>
+        <span class="sender">工人</span>
+        <span class="action">汇报</span>
+        <span class="preview">改完了，e2e 12/12 通过，改了 auth/session.ts。</span>
+        <span class="time">14:51</span>
+        <span class="chev">⌄</span>
+      </div>
+      <div class="expand"><div class="expand-inner">
+        <div class="quote">改完了，e2e 12/12 通过，改了 auth/session.ts。超时 30s，重试 3 次。</div>
+      </div></div>
+
+      <div class="human-row"><div class="human-bubble">先这样，晚点我看。</div></div>
+    </div>
+  </section>
+
+  <!-- ══ C：气泡 ══ -->
+  <section class="variant v-c">
+    <div class="vlabel"><b>C</b><span>对话气泡</span><em>最像人说话 · 占高度</em></div>
+    <div class="thread">
+      <div class="msg-day">今天</div>
+      <div class="thread-head">
+        <span class="worker">工人 · 修登录超时</span>
+        <span class="status">进行中</span>
+        <a class="open" href="#">打开任务 ›</a>
+      </div>
+
+      <div class="bubble-block">
+        <div class="bubble-meta"><span class="sender">总管</span><span>派活</span><span>14:32</span></div>
+        <div class="bubble">把登录超时那件事修一下，超时改 30s，改完跑一遍 e2e，结果回我。</div>
+      </div>
+
+      <div class="bubble-block">
+        <div class="bubble-meta"><span class="sender">工人</span><span>进度</span><span>14:36</span></div>
+        <div class="bubble">拆好了，正在改 session 超时。</div>
+      </div>
+
+      <div class="workline"><span class="caret">›</span> 工作 3 步</div>
+
+      <div class="bubble-block">
+        <div class="bubble-meta"><span class="sender">工人</span><span>提问</span><span>14:40</span></div>
+        <div class="bubble clamp">超时改 30s 还是 60s？现在线上是 60s，改 30s 会更快失败，但重试次数可能变多。你倾向哪个？</div>
+        <button class="more">展开全文</button>
+      </div>
+
+      <div class="bubble-block">
+        <div class="bubble-meta"><span class="sender">总管</span><span>回话</span><span>14:41</span></div>
+        <div class="bubble">30s。重试次数保持 3 次不变。</div>
+      </div>
+
+      <div class="bubble-block">
+        <div class="bubble-meta"><span class="sender">工人</span><span>汇报</span><span>14:51</span></div>
+        <div class="bubble">改完了，e2e 12/12 通过，改了 auth/session.ts。超时 30s，重试 3 次。产物在 runs/…/REPORT.md。</div>
+      </div>
+
+      <div class="human-row"><div class="human-bubble">先这样，晚点我看。</div></div>
+    </div>
+  </section>
+
+  <!-- ══ D：极简行 ══ -->
+  <section class="variant v-d">
+    <div class="vlabel"><b>D</b><span>极简行</span><em>最安静 · 像系统提示</em></div>
+    <div class="thread">
+      <div class="msg-day">今天</div>
+      <div class="thread-head">
+        <span class="worker">工人 · 修登录超时</span>
+        <span class="status">进行中</span>
+        <a class="open" href="#">打开任务 ›</a>
+      </div>
+
+      <div class="row" role="button" tabindex="0" aria-expanded="false" data-toggle>
+        <span class="dot request"></span>
+        <span class="sender">总管</span>
+        <span class="action">派活</span>
+        <span class="preview">把登录超时那件事修一下，超时改 30s，改完跑一遍 e2e…</span>
+        <span class="time">14:32</span>
+        <span class="chev">⌄</span>
+      </div>
+      <div class="expand"><div class="expand-inner">
+        <div class="quote">把登录超时那件事修一下，超时改 30s，改完跑一遍 e2e，结果回我。</div>
+      </div></div>
+
+      <div class="row" role="button" tabindex="0" aria-expanded="false" data-toggle>
+        <span class="dot"></span>
+        <span class="sender">工人</span>
+        <span class="action">进度</span>
+        <span class="preview">拆好了，正在改 session 超时。</span>
+        <span class="time">14:36</span>
+        <span class="chev">⌄</span>
+      </div>
+      <div class="expand"><div class="expand-inner">
+        <div class="quote">拆好了，正在改 session 超时。</div>
+      </div></div>
+
+      <div class="workline"><span class="caret">›</span> 工作 3 步</div>
+
+      <div class="row" role="button" tabindex="0" aria-expanded="false" data-toggle>
+        <span class="dot question"></span>
+        <span class="sender">工人</span>
+        <span class="action">提问</span>
+        <span class="preview">超时改 30s 还是 60s？</span>
+        <span class="time">14:40</span>
+        <span class="chev">⌄</span>
+      </div>
+      <div class="expand"><div class="expand-inner">
+        <div class="quote">超时改 30s 还是 60s？现在线上是 60s，改 30s 会更快失败，但重试次数可能变多。</div>
+      </div></div>
+
+      <div class="row" role="button" tabindex="0" aria-expanded="false" data-toggle>
+        <span class="dot"></span>
+        <span class="sender">总管</span>
+        <span class="action">回话</span>
+        <span class="preview">30s。</span>
+        <span class="time">14:41</span>
+        <span class="chev">⌄</span>
+      </div>
+      <div class="expand"><div class="expand-inner">
+        <div class="quote">30s。重试次数保持 3 次不变。</div>
+      </div></div>
+
+      <div class="row" role="button" tabindex="0" aria-expanded="true" data-toggle>
+        <span class="dot report"></span>
+        <span class="sender">工人</span>
+        <span class="action">汇报</span>
+        <span class="preview">改完了，e2e 12/12 通过，改了 auth/session.ts。</span>
+        <span class="time">14:51</span>
+        <span class="chev">⌄</span>
+      </div>
+      <div class="expand"><div class="expand-inner">
+        <div class="quote">改完了，e2e 12/12 通过，改了 auth/session.ts。超时 30s，重试 3 次。</div>
+      </div></div>
+
+      <div class="human-row"><div class="human-bubble">先这样，晚点我看。</div></div>
+    </div>
+  </section>
+
+</main>
+
+<p class="footnote">四版都去掉了「发送者 → 接收者」的箭头和独立小卡片：线程头已经说明这是谁和谁；行里只留「谁 · 动作 · 说了什么」。展开是左边框引文 + 高度/淡入动画，没有浮层、没有第二层卡。工作块保持一行，不抢消息层级。</p>
+
+<script>
+  // 整行点击 / Enter / Space 展开收起；动画交给 CSS grid。
+  document.querySelectorAll("[data-toggle]").forEach((row) => {
+    const toggle = () => {
+      const open = row.getAttribute("aria-expanded") === "true";
+      row.setAttribute("aria-expanded", String(!open));
+    };
+    row.addEventListener("click", toggle);
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        toggle();
+      }
+    });
+  });
+</script>
+</body>
+</html>

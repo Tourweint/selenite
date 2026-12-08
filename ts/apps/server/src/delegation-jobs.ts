@@ -54,6 +54,7 @@ function messagesOf(ticketId: string): Array<{
 	fromName: string;
 	body: string;
 	createdAt: string;
+	messageId?: string;
 }> {
 	try {
 		messagesStoreInstance ??= new DelegationMessages();
@@ -63,6 +64,8 @@ function messagesOf(ticketId: string): Array<{
 			fromName: message.fromName,
 			body: message.body,
 			createdAt: message.createdAt,
+			// 纯增量（2026-12-08 P1）：老行 / 旧路径不带，手机老版忽略。
+			...(message.messageId ? { messageId: message.messageId } : {}),
 		}));
 	} catch {
 		return [];
@@ -94,10 +97,11 @@ interface TicketSummary {
 	chiefName: string | null;
 	/**
 	 * 派活人（2026-11-16 任务中心分人）：originConversationId → 执事专线；
+	 * 前端直派单 → `{ id: null, name: "直接派出", kind: "direct" }`；
 	 * 总管会话 / 查不到 → `{ id: null, name: "总管", kind: "chief" }`。
 	 * 纯增量字段：老客户端忽略即可。
 	 */
-	dispatcher: { id: string | null; name: string; kind: "chief" | "partner" };
+	dispatcher: { id: string | null; name: string; kind: "chief" | "partner" | "direct" };
 	/** 作废位（扫尾批 1 A1）：harness 侧不再搬运这张单的结果。 */
 	canceled: boolean;
 	/** 多副本归并（批 19 §五）：同一 requestId 的单共用这个值；没有 requestId → null。 */

@@ -6,9 +6,11 @@
 
 import { MemoryScope } from "@lifediary/memory";
 import {
+	GroupAttachmentSchema,
 	PartnerPersonaModuleIds,
 	PARTNER_MOODS,
 	PARTNER_OWNER_TIERS,
+	type GroupAttachment,
 	type PartnerMood,
 	type PartnerOwnerTier,
 	type PartnerPersonaModule,
@@ -264,6 +266,10 @@ function toGroup(
 	return {
 		id: String(row.id),
 		name: String(row.name),
+		avatar:
+			row.avatar === null || row.avatar === undefined || String(row.avatar) === ""
+				? null
+				: String(row.avatar),
 		notice: String(row.notice ?? ""),
 		responderKind: kind === "everyone" || kind === "mentions" ? kind : "member",
 		responderPartnerId:
@@ -274,6 +280,27 @@ function toGroup(
 		createdAt: String(row.created_at ?? ""),
 		updatedAt: String(row.updated_at ?? ""),
 	};
+}
+
+/**
+ * 群消息附件 JSON → 数组。坏 JSON / 非数组当无附件；单个坏项跳过（不抛）。
+ * 2026-12-07 群聊附件：附件随消息存，读侧容错优先于严格失败。
+ */
+function toGroupAttachments(raw: unknown): GroupAttachment[] | undefined {
+	if (typeof raw !== "string" || !raw.trim()) return undefined;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return undefined;
+	}
+	if (!Array.isArray(parsed)) return undefined;
+	const attachments: GroupAttachment[] = [];
+	for (const item of parsed) {
+		const result = GroupAttachmentSchema.safeParse(item);
+		if (result.success) attachments.push(result.data);
+	}
+	return attachments.length ? attachments : undefined;
 }
 
 function toGroupMessage(row: Record<string, unknown>): GroupMessageRow {
@@ -289,6 +316,7 @@ function toGroupMessage(row: Record<string, unknown>): GroupMessageRow {
 		authorId: row.author_id === null || row.author_id === undefined ? null : String(row.author_id),
 		authorName: String(row.author_name ?? ""),
 		content: String(row.content ?? ""),
+		attachments: toGroupAttachments(row.attachments),
 		at: String(row.at ?? ""),
 		roundId: row.round_id === null || row.round_id === undefined ? null : String(row.round_id),
 	};

@@ -1,10 +1,14 @@
-import { Type } from "@earendil-works/pi-ai";
+import { randomUUID } from "node:crypto";
+import { Type } from "typebox";
 import {
 	LiveDoc,
 	defineTool,
 	type EntryDraft,
 	type ToolRegistration,
 } from "@earendil-works/pi-durable";
+import type { AgentMessage } from "@lifediary/shared";
+import { agentMessageEntryOf } from "./agent-message.ts";
+import { agentMessageEnabled } from "./agent-message-write.ts";
 import { CHIEF_PARTNER_ID } from "./partner-contract.ts";
 import { partnersStore } from "./partner-rows.ts";
 import type { PartnerRow } from "./partner-types.ts";
@@ -371,6 +375,83 @@ export function relayDisplayText(body: string): string {
 	return text.trim();
 }
 
+// ── 新消息路径（2026-12-08 P2-B）：递话落 agent.message ──────────
+
+/**
+ * 执事递话的确定性线程号：两端 id 排序拼接。
+ *
+ * 不用会话 id——会话删了重建会换 id，历史消息就会被拆成两条线程。
+ * id 是执事的稳定档案 id，排序保证 A→B 与 B→A 落同一个 threadId。
+ */
+export function relayThreadIdOf(fromId: string, toId: string): string {
+	return `partner:${[fromId, toId].sort().join(":")}`;
+}
+
+export interface RelayAgentMessageInput {
+	from: { id: string; name: string; domain: string | null };
+	to: { id: string; name: string; domain: string | null };
+	/** 原话（已剥掉模型侧说明）；不是送达正文。 */
+	message: string;
+	messageId?: string;
+	createdAt?: string;
+	env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * 递话的消息本体。
+ *
+ * 开关口径（P2-B）：`AGENT_MESSAGE_ENABLED` 与 `PARTNER_RELAY_ENVELOPE` 都开才走
+ * 新形状；任一关掉返回 null，调用方逐字回到 `relay.message` / `pi.user`。
+ */
+export function relayAgentMessageOf(input: RelayAgentMessageInput): AgentMessage | null {
+	const env = input.env ?? process.env;
+	if (!agentMessageEnabled(env) || !partnerRelayEnvelopeEnabled(env)) return null;
+	const partyOf = (who: RelayAgentMessageInput["from"]): AgentMessage["from"] => ({
+		kind: "partner",
+		id: who.id,
+		name: who.name,
+		...(who.domain ? { domain: who.domain } : {}),
+	});
+	return {
+		messageId: input.messageId ?? randomUUID(),
+		threadId: relayThreadIdOf(input.from.id, input.to.id),
+		from: partyOf(input.from),
+		to: partyOf(input.to),
+		messageKind: "request",
+		status: "delivered",
+		body: input.message,
+		createdAt: input.createdAt ?? new Date().toISOString(),
+	};
+}
+
+/**
+ * 送达条目的完整判定：新路径 → `agent.message`；否则 relay.message / pi.user。
+ *
+ * `body` 是 `relayBody()` 的输出（模型侧三段说明还在），这里只取
+ * `relayDisplayText()` 剥出的原话进 `agent.body`——界面永远读消息本体。
+ * 模型侧正文不经过本函数，调用方仍把 `body` 原样提交。
+ */
+export function relayDeliveryEntryOf(input: {
+	from: { id: string; name: string; domain: string | null };
+	to: RelayTarget;
+	body: string;
+	messageId?: string;
+	createdAt?: string;
+	env?: NodeJS.ProcessEnv;
+}): { kind: string; data: Record<string, unknown> } | null {
+	const env = input.env ?? process.env;
+	const agent = relayAgentMessageOf({
+		from: input.from,
+		to: input.to,
+		message: relayDisplayText(input.body),
+		messageId: input.messageId,
+		createdAt: input.createdAt,
+		env,
+	});
+	if (agent) return agentMessageEntryOf(agent, "in");
+	return relayEntryOf(input.from, 1, env);
+}
+
 /** 主人时间线上的那一条（正文不展示：只给"谁递给了谁"，点开 B 的会话看原文） */
 export function relayNoticeText(from: RelaySender, to: RelayTarget): string {
 	return `执事「${from.name}」→「${to.name}」：递了一条话（正文不在这里，点开「${to.name}」的会话可看）。`;
@@ -639,7 +720,7 @@ export function createSendToAgentTool(deps: PartnerRelayDeps): ToolRegistration 
 			? "给另一位执事递一条话（只送到对方的会话里，主人看不到原文）。" +
 				"适合：把自己查到的事交给对口的执事、跟对方对一下口径。" +
 				"target 写执事的名字或领域；重名时用「名字·领域」。" +
-				"要给正在跑的本机打手（执行器池里的 worker）半路补话，target 写它的单号（ticketId，如 t-20261119-143052-ab12），mode=steer 插进它当前这一轮（默认）、followUp 排到它本轮收尾之后；没在跑的打手收不到。" +
+				"要给正在跑的本机打手（进程外运行时里的 worker）半路补话，target 写它的单号（ticketId，如 t-20261119-143052-ab12），mode=steer 插进它当前这一轮（默认）、followUp 排到它本轮收尾之后；没在跑的打手收不到。" +
 				"一次只说一件事、一条话别拆成好几条（每轮最多 3 条）；" +
 				"收到别人递来的话那一轮不能再往外递。"
 			: "给另一位执事递一条话（只送到对方的会话里，主人看不到原文）。" +
@@ -702,9 +783,10 @@ export function createSendToAgentTool(deps: PartnerRelayDeps): ToolRegistration 
 			const resolved = resolveRelayTarget(args.target, db.list(), selfId);
 			if (!resolved.ok) {
 				// 单号目标（2026-11-19 插话统一 批1）：执事名对不上时，target 若是单号
-				// 就转 worker 插话通道（mode 默认 steer）。发言权 / 在跑与否的判定都在
-				// 转发侧（forwardWorkerMessageAction），错误原样回报给模型。
-				if (steer && resolved.reason === "missing") {
+				// 就转 worker 插话通道（mode 默认 steer）。**只认 `t-` 开头的单号**：
+				// 任意未知名字都去试插话，会把「查无此人」误报成「插话没递出去」。
+				// 发言权 / 在跑与否的判定都在转发侧（forwardWorkerMessageAction），错误原样回报给模型。
+				if (steer && resolved.reason === "missing" && /^t-/.test(String(args.target ?? "").trim())) {
 					const live = await api.snapshot(LiveDoc, api.conversationId, context);
 					const runKey =
 						currentRelayRunKey(Number(api.conversationId)) ?? relayRunKey(Number(api.conversationId), live);

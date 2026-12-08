@@ -6,6 +6,7 @@
 
 import { join } from "node:path";
 import type {
+	GroupAttachment,
 	PartnerMood,
 	PartnerOwnerTier,
 	PartnerPersonaModule,
@@ -200,6 +201,8 @@ export type GroupResponderKind = "member" | "everyone" | "mentions";
 export interface GroupRow {
 	id: string;
 	name: string;
+	/** 群头像（2026-12-07）：有界 PNG data URL；null = 默认成员头像拼合 */
+	avatar: string | null;
 	/** 群公告（≤500 字），随每轮输入注入成员会话 */
 	notice: string;
 	responderKind: GroupResponderKind;
@@ -233,6 +236,8 @@ export interface GroupMessageRow {
 	/** 作者名快照：不 join 成员表，改名/离群后历史不变（cindy 四件套） */
 	authorName: string;
 	content: string;
+	/** 本条消息的附件（2026-12-07）：JSON 存的图片/文件；坏数据读成缺省 */
+	attachments?: GroupAttachment[];
 	at: string;
 	roundId: string | null;
 }

@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+	AgentMessageSchema,
+	ChatKindSchema,
+	ChatLastErrorSchema,
 	ChatMessageSchema,
 	ChatRequestSchema,
+	NewChatKindSchema,
 	ChatTranscriptSchema,
 	FinishReasonSchema,
 	RoleSchema,
+	StreamErrorCodeSchema,
 	TranscriptMessageSchema,
 	TranscriptStepSchema,
 	createSseDecoder,
@@ -83,11 +88,14 @@ function canonical(value: unknown): string {
 }
 
 const SCHEMAS = {
+	AgentMessageSchema,
 	ChatRequestSchema,
 	ChatMessageSchema,
 	TranscriptMessageSchema,
 	TranscriptStepSchema,
 	ChatTranscriptSchema,
+	ChatLastErrorSchema,
+	StreamErrorCodeSchema,
 	RoleSchema,
 	FinishReasonSchema,
 };
@@ -147,6 +155,36 @@ const CONTENT_SHAPE = {
 	of: [{ kind: "string" }, { kind: "array", of: PART_SHAPE }],
 };
 
+/** 2026-12-08 双向消息：Agent 消息的一方 / 消息本体（TranscriptMessage.agent 引用）。 */
+const AGENT_PARTY_SHAPE = {
+	kind: "object",
+	fields: {
+		kind: { kind: "enum", values: ["human", "chief", "partner", "worker", "system"] },
+		id: { kind: "string" },
+		name: { kind: "string" },
+		domain: { kind: "optional", of: { kind: "string" } },
+	},
+};
+
+const AGENT_MESSAGE_SHAPE = {
+	kind: "object",
+	fields: {
+		messageId: { kind: "string" },
+		threadId: { kind: "string" },
+		from: AGENT_PARTY_SHAPE,
+		to: AGENT_PARTY_SHAPE,
+		messageKind: {
+			kind: "enum",
+			values: ["request", "reply", "progress", "question", "answer", "report", "notice"],
+		},
+		body: { kind: "string" },
+		replyTo: { kind: "optional", of: { kind: "string" } },
+		status: { kind: "enum", values: ["queued", "delivered", "failed"] },
+		createdAt: { kind: "string" },
+		legacy: { kind: "optional", of: { kind: "boolean" } },
+	},
+};
+
 /** 回读消息形状被 TranscriptMessage / ChatTranscript.messages 两处引用。 */
 const MESSAGE_SHAPE = {
 	kind: "object",
@@ -189,7 +227,7 @@ const MESSAGE_SHAPE = {
 			of: {
 				kind: "object",
 				fields: {
-					kind: { kind: "enum", values: ["partner"] },
+					kind: { kind: "enum", values: ["partner", "chief", "worker"] },
 					id: { kind: "string" },
 					name: { kind: "string" },
 					domain: { kind: "optional", of: { kind: "string" } },
@@ -197,6 +235,8 @@ const MESSAGE_SHAPE = {
 				},
 			},
 		},
+		// 2026-12-08 双向消息：入站/出站都带 agent 信封（纯增量）
+		agent: { kind: "optional", of: AGENT_MESSAGE_SHAPE },
 		workMs: { kind: "optional", of: { kind: "number" } },
 		// 2026-11-17 消息时刻：assistant 的收尾时间（at 是请求开始）
 		endedAt: { kind: "optional", of: { kind: "number" } },
@@ -205,7 +245,40 @@ const MESSAGE_SHAPE = {
 
 /** 内联快照：形状改动在 diff 里一目了然，不另起 .snap 文件。 */
 const EXPECTED: Record<string, unknown> = {
+	AgentMessageSchema: AGENT_MESSAGE_SHAPE,
 	TranscriptStepSchema: STEP_SHAPE,
+	// 2026-12-08 错误持久化：lastError 与 SSE error.code 共用这一份枚举
+	StreamErrorCodeSchema: {
+		kind: "enum",
+		values: [
+			"rate_limited",
+			"auth",
+			"timeout",
+			"network",
+			"context_overflow",
+			"model_error",
+			"storage_conflict",
+			"unknown",
+		],
+	},
+	ChatLastErrorSchema: {
+		kind: "object",
+		fields: {
+			at: { kind: "number" },
+			code: { kind: "optional", of: { kind: "enum", values: [
+				"rate_limited",
+				"auth",
+				"timeout",
+				"network",
+				"context_overflow",
+				"model_error",
+				"storage_conflict",
+				"unknown",
+			] } },
+			detail: { kind: "optional", of: { kind: "string" } },
+			message: { kind: "string" },
+		},
+	},
 	RoleSchema: { kind: "enum", values: ["system", "user", "assistant"] },
 	FinishReasonSchema: { kind: "enum", values: ["stop", "length", "aborted", "error"] },
 	ChatMessageSchema: {
@@ -224,6 +297,22 @@ const EXPECTED: Record<string, unknown> = {
 			// 2026-11-13 历史分页（可选，只有分页请求才带）
 			hasMore: { kind: "optional", of: { kind: "boolean" } },
 			nextBefore: { kind: "optional", of: { kind: "string" } },
+			// 2026-12-08 错误持久化（可选，刷新后恢复同一张错误卡）
+			lastError: { kind: "optional", of: { kind: "object", fields: {
+				at: { kind: "number" },
+				code: { kind: "optional", of: { kind: "enum", values: [
+					"rate_limited",
+					"auth",
+					"timeout",
+					"network",
+					"context_overflow",
+					"model_error",
+					"storage_conflict",
+					"unknown",
+				] } },
+				detail: { kind: "optional", of: { kind: "string" } },
+				message: { kind: "string" },
+			} } },
 		},
 	},
 	ChatRequestSchema: {
@@ -283,6 +372,13 @@ test("契约字段形状快照：六个 schema 的形状与内联快照一致", 
 	}
 });
 
+test("ChatKind 增 task；NewChatKind 仍拒绝客户端自报 task（2026-12-08）", () => {
+	assert.equal(ChatKindSchema.safeParse("task").success, true, "读回侧要认识 task");
+	assert.equal(NewChatKindSchema.safeParse("task").success, false, "任务会话只能由服务端建");
+	assert.equal(NewChatKindSchema.safeParse("worker").success, true);
+	assert.equal(NewChatKindSchema.safeParse("partner").success, false);
+});
+
 // ===== 2.2 SSE 编解码行为回归 =====
 
 test("encodeSseEvent 只写 data 行、不写 event: 行", () => {
@@ -334,6 +430,8 @@ const ALL_EVENT_TYPES = [
 	"notice",
 	// 2026-11-19 批2：worker 决策上报（跑动中 escalate，答复走插话回投）
 	"escalation",
+	// 2026-12-08 双向消息：Agent 消息现场推送
+	"agent_message",
 ] as const satisfies readonly ChatEventType[];
 
 type Listed = (typeof ALL_EVENT_TYPES)[number];
@@ -363,6 +461,20 @@ const SAMPLES: ChatEvent[] = [
 		context: "两种都可行，工时相同",
 		options: ["A", "B"],
 		urgency: "normal",
+	},
+	{
+		type: "agent_message",
+		direction: "in",
+		message: {
+			messageId: "m-1",
+			threadId: "t1",
+			from: { kind: "worker", id: "t1", name: "工人" },
+			to: { kind: "chief", id: "c1", name: "总管" },
+			messageKind: "report",
+			body: "改完了",
+			status: "delivered",
+			createdAt: "2026-12-08T12:00:00.000Z",
+		},
 	},
 ];
 

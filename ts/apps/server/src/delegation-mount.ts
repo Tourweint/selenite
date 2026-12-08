@@ -21,12 +21,14 @@ import type { TicketLocation, TicketSummary } from "./delegation-jobs.ts";
 import { chiefNamesLoader, conversationIdOf, conversationTitlesLoader, externalChatIdsLoader, summarizeFanoutGroup, summarizeTickets } from "./delegation-summary.ts";
 import type { DelegationApiOptions } from "./delegation-summary.ts";
 import { ticketWorkerView } from "./ticket-worker.ts";
-import { cancelTicketAction, continueTaskReplyAction, defaultRetryRuntime, forwardWorkerMessageAction, retryTicketAction } from "./delegation-actions.ts";
+import { cancelTicketAction, continueTaskReplyAction, defaultRetryRuntime, forwardWorkerMessageAction, internalConversationId, retryTicketAction } from "./delegation-actions.ts";
 import { createDirectTask } from "./direct-task.ts";
+import { CreateDirectTaskSchema } from "@lifediary/shared";
 import { chancellorRuntimeEnabled } from "@lifediary/core";
 import { readTaskWork } from "./task-work-log.ts";
 import { readChatMeta } from "@lifediary/agent/agent/session-meta.ts";
 import { TASK_CONVERSATION_PREFIX } from "@lifediary/agent/agent/shared.ts";
+import { chiefChatReportEnabled, deliverReportToVisibleChiefChat } from "@lifediary/agent/agent/chief-chat-report.ts";
 
 export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): void {
 	const workRootOf = (): string => path.resolve(opts.workRoot ?? chancellorWorkRoot());
@@ -68,12 +70,22 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 	// 2026-12-05 四档开关：执行器按 WORKER_RUNTIME 解析；`DIRECT_TASK_POOL=false` →
 	// 完全跟随设置；`WORKER_RUNTIME=off` → 400 dispatch_disabled（见 direct-task.ts）。
 	app.post("/api/v1/agent/tasks", async (c) => {
-		const body = (await c.req.json().catch(() => null)) as
-			| { requirement?: unknown; project?: unknown }
-			| null;
+		// 2026-12-08：契约只有一份——建单 body 用 shared 的 CreateDirectTaskSchema 解析。
+		// 解析失败（缺 requirement / 字段类型不对）沿用 bad_request 口径，不静默建单。
+		const parsed = CreateDirectTaskSchema.safeParse(await c.req.json().catch(() => null));
+		if (!parsed.success) {
+			return c.json(
+				{ ok: false, error: "bad_request", message: "建单请求字段不合法" },
+				400,
+			);
+		}
+		const body = parsed.data;
 		const result = await createDirectTask({
-			requirement: typeof body?.requirement === "string" ? body.requirement : "",
-			projectRef: typeof body?.project === "string" ? body.project : undefined,
+			requirement: body.requirement,
+			projectRef: body.project,
+			executor: body.executor,
+			model: body.model,
+			providerId: body.providerId,
 		});
 		if (!result.ok) return c.json(result.body, result.status);
 		return c.json(result, 201);
@@ -344,6 +356,105 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 			}
 		});
 
+		/**
+		 * 历史补发（2026-12-08）：把某张单当年写回来源会话的汇报，补投到可见总管聊天。
+		 *
+		 * 方案 docs/设计方案/2026-12-08-工人汇报到可见总管.md。只读来源会话 transcript
+		 * 找 `【任务 <票号>` 原文（不重拼、不读票面），走与在线投递完全相同的
+		 * `deliverReportToVisibleChiefChat`（落点 / 开关 / receipts 去重一致）。
+		 * 不改票、不改历史、不唤醒模型；重复调用返回 duplicate。
+		 */
+		app.post("/api/v1/tickets/:id/report-to-chief", async (c) => {
+			if (!chiefChatReportEnabled()) {
+				return c.json(
+					{ ok: false, error: "disabled", message: "DELEGATION_REPORT_TO_CHIEF_CHAT=false" },
+					400,
+				);
+			}
+			const requested = c.req.param("id").trim();
+			const found = findTicket(workRootOf(), requested);
+			let ticketId = requested;
+			let origin: number | null = null;
+			try {
+				if (found) {
+					ticketId = found.ticket.id;
+					origin = internalConversationId(found.ticket, ticketId, storeOf());
+				}
+			} finally {
+				found?.store.close();
+			}
+			if (origin === null) {
+				try {
+					// 票目录已被清掉的历史单：回执表里通常还留着来源会话。
+					origin = storeOf().lookupByTicket(ticketId)?.conversationId ?? null;
+				} catch {
+					origin = null;
+				}
+			}
+			if (origin === null) {
+				return c.json(
+					{ ok: false, error: "missing_conversation", message: "这张单没有来源会话" },
+					409,
+				);
+			}
+			try {
+				const session = await import("@lifediary/agent/agent/session.ts");
+				const externalId = (await session.externalChatIds()).get(origin);
+				const chat = externalId ? await session.openChat(externalId) : null;
+				if (!chat) {
+					return c.json({ ok: false, error: "conversation_not_found" }, 404);
+				}
+				const messages = await session.readTranscript(chat, 0);
+				const prefix = `【任务 ${ticketId}`;
+				// 只认 assistant 且正文以汇报头开头的条目：唤醒提示词里的复述是 user 角色，
+				// 模型后来引用单号也不是报告本身。
+				const report = [...messages]
+					.reverse()
+					.find(
+						(message) =>
+							message.role === "assistant" && message.text.trimStart().startsWith(prefix),
+					);
+				if (!report) {
+					return c.json({ ok: false, error: "report_not_found" }, 404);
+				}
+				const status = await deliverReportToVisibleChiefChat({
+					originConversationId: origin,
+					ticketId,
+					phase: reportPhaseOfText(report.text),
+					text: report.text,
+				});
+				// 日志只记单号与枚举，不记正文。
+				console.log(`[chief-report] 补投 ticket=${ticketId.slice(0, 40)} status=${status}`);
+				switch (status) {
+					case "delivered":
+					case "duplicate":
+					case "same_chat":
+						return c.json({ ok: true, ticketId, status });
+					case "no_target":
+						return c.json(
+							{ ok: false, error: "no_visible_chief_chat", message: "没有可见的总管聊天" },
+							409,
+						);
+					case "missing":
+						return c.json({ ok: false, error: "conversation_missing" }, 409);
+					case "disabled":
+						return c.json({ ok: false, error: "disabled" }, 400);
+					case "empty":
+						return c.json({ ok: false, error: "report_empty" }, 400);
+					case "error":
+					default:
+						return c.json({ ok: false, error: "internal" }, 500);
+				}
+			} catch (error) {
+				console.warn(
+					`[chief-report] 补投失败 ticket=${ticketId.slice(0, 40)}: ${
+						error instanceof Error ? error.message.slice(0, 160) : String(error)
+					}`,
+				);
+				return c.json({ ok: false, error: "internal" }, 500);
+			}
+		});
+
 		// 工人工作过程（2026-12-01，方案《工人工作可见与续跑》Phase 1）：
 		// 只读旁路日志，任务线程 2s 轮询 `?after=<n>`。开关关着 = 空数组、无 plan；
 		// 不存在 / 非法票号 404。工作事件不写专线、不进模型上下文。
@@ -359,6 +470,14 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 			}
 		});
 	}
+}
+
+/** 汇报正文 → 阶段（补发端点的去重键用；前缀与 formatReport 的四行同源）。 */
+function reportPhaseOfText(text: string): string {
+	if (text.includes("】已完成：")) return "done";
+	if (text.includes("】有一项需要你处理：")) return "needs_you";
+	if (text.includes("】已中断：")) return "aborted";
+	return "failed";
 }
 
 function findTicket(workRoot: string, ticketId: string): TicketLocation | null {

@@ -10,6 +10,7 @@ import { Ticket } from "@lifediary/chancellor/types";
 import { DelegationReceipts, TERMINAL_TICKET_STATUS } from "./delegation-receipts.ts";
 import type { DelegationRuntime } from "./delegation-delegation-kickoff.ts";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
+import { TASK_CONVERSATION_PREFIX } from "@lifediary/agent/agent/shared.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { fanoutGroupEnabled } from "./delegation-gates.ts";
@@ -118,14 +119,20 @@ function chiefNamesLoader(): (domain: string | null | undefined) => string | nul
 
 /**
  * 派活人（2026-11-16 任务中心分人）：originConversationId 是宿主内部会话 id（数字串），
- * 经 partner_session_links 反查执事专线；查不到 / 总管会话 / 系统自动派单 → 总管。
+ * 经 partner_session_links 反查执事专线；前端直派单（宿主就是自己的任务专线）→「直接派出」；
+ * 查不到 / 总管会话 / 系统自动派单 → 总管。
  * 花名册读不出来也按总管兜底——这张单本身不能因为分人失败而不显示。
  */
 function dispatcherOf(
 	ticket: Ticket | null,
-): { id: string | null; name: string; kind: "chief" | "partner" } {
+	conversationId: string | null = null,
+): { id: string | null; name: string; kind: "chief" | "partner" | "direct" } {
 	const raw = ticket?.originConversationId;
 	const text = raw === null || raw === undefined ? "" : String(raw).trim();
+	// 直派单判定：票的宿主会话就是 `task-<这张单>` 自己（2026-12-08）。
+	if (ticket && conversationId === `${TASK_CONVERSATION_PREFIX}${ticket.id}`) {
+		return { id: null, name: "直接派出", kind: "direct" };
+	}
 	if (/^\d+$/.test(text)) {
 		try {
 			const partnerId = partnersStore().partnerIdOfSession(Number(text));
@@ -164,6 +171,7 @@ async function summarizeTickets(
 				// 派给谁（2026-11-30，纯增量）：新票读 options.worker，旧票按 employee 兜底；
 				// 两者都读不出 → 不出现这个键（老数据零影响）。
 				const worker = ticketWorkerView(ticket);
+				const conversationId = ticket ? await conversationIdOf(ticket, loadExternal) : null;
 				return {
 					id: row.id,
 					prompt: row.prompt,
@@ -181,9 +189,9 @@ async function summarizeTickets(
 					lastAction: ticket?.lastAction ?? null,
 					lastHeartbeat: ticket?.lastHeartbeat ?? null,
 					waitingOn: ticket?.waitingOn ?? null,
-					conversationId: ticket ? await conversationIdOf(ticket, loadExternal) : null,
+					conversationId,
 					chiefName: chiefNameOf(ticket?.options.domain),
-					dispatcher: dispatcherOf(ticket),
+					dispatcher: dispatcherOf(ticket, conversationId),
 					// 多副本归并（批 19 §五）：requestId 就是 groupId；开关关 / 没 requestId → null。
 					groupId: fanoutGroupEnabled()
 						? String(ticket?.idempotencyKey ?? "").trim() || null
@@ -275,5 +283,5 @@ export interface DelegationApiOptions {
 	sayRuntime?: () => DelegationRuntime;
 }
 
-export { chiefNamesLoader, conversationIdOf, conversationTitlesLoader, externalChatIdsLoader, readTicketJson, resolveConversationId, summarizeFanoutGroup, summarizeTickets };
+export { chiefNamesLoader, conversationIdOf, conversationTitlesLoader, dispatcherOf, externalChatIdsLoader, readTicketJson, resolveConversationId, summarizeFanoutGroup, summarizeTickets };
 export type { FanoutGroupSummary };

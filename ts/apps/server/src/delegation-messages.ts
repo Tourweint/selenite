@@ -46,6 +46,11 @@ export interface DelegationMessage {
 	fromName: string;
 	body: string;
 	createdAt: string;
+	/**
+	 * 对应 Agent 消息 id（2026-12-08 双向消息 P1，纯增量）：新消息路径与
+	 * `agent.message` 共享同一个 id；老库历史行 / 旧路径为缺省（不出现）。
+	 */
+	messageId?: string;
 }
 
 /** 单条正文上限：派活原文本来就由 chancellor 限长，这里再兜一层防表被撑爆。 */
@@ -66,12 +71,14 @@ export class DelegationMessages {
 				from_name  TEXT NOT NULL DEFAULT '',
 				body       TEXT NOT NULL,
 				created_at TEXT NOT NULL,
-				delivered  INTEGER NOT NULL DEFAULT 1
+				delivered  INTEGER NOT NULL DEFAULT 1,
+				message_id TEXT NOT NULL DEFAULT ''
 			);
 			CREATE INDEX IF NOT EXISTS idx_delegation_messages_ticket
 				ON delegation_messages (ticket_id, id);
 		`);
 		this.migrateDeliveredColumn();
+		this.migrateMessageIdColumn();
 	}
 
 	/**
@@ -88,21 +95,57 @@ export class DelegationMessages {
 	}
 
 	/**
+	 * 消息 id 列（2026-12-08 双向消息 P1）：老库补 `message_id`，历史行为空串
+	 * （空串 = 不参与幂等去重，老数据原样保留）。列只加不改，旧读侧零影响。
+	 */
+	private migrateMessageIdColumn(): void {
+		const columns = this.db.prepare("PRAGMA table_info(delegation_messages)").all() as Array<
+			Record<string, unknown>
+		>;
+		if (!columns.some((column) => column.name === "message_id")) {
+			this.db.exec("ALTER TABLE delegation_messages ADD COLUMN message_id TEXT NOT NULL DEFAULT ''");
+		}
+		// 幂等索引无条件建（新库建表时列已存在，也要走到这里）。
+		this.db.exec(`
+			CREATE UNIQUE INDEX IF NOT EXISTS idx_delegation_messages_message_id
+				ON delegation_messages (ticket_id, message_id) WHERE message_id <> ''
+		`);
+	}
+
+	/**
 	 * 追加一条留言。
 	 *
-	 * 幂等口径：**不做去重**。同一次派单可能先落"受理中"再落"单号已定"，
+	 * 幂等口径：**默认不去重**——同一次派单可能先落"受理中"再落"单号已定"，
 	 * 那本来就是两条不同时刻的簿记；读侧按 id 排序原样展示。
+	 *
+	 * 2026-12-08 双向消息 P1：带非空 `messageId` 时按 `(ticket_id, message_id)`
+	 * 幂等——同一封消息双写（agent.message + 兼容表）只留一行，重复调用返回
+	 * 已有行 id，**不删历史行**。
+	 *
 	 * 写失败只抛给调用方决定——宿主的派单主链路不该因为簿记失败而中断，
 	 * 所以 `delegation.ts` 那边是 catch 后告警，不是让派单失败。
 	 *
 	 * 返回自增行 id（2026-11-15 送达记账用）；不需要的调用方照旧忽略返回值。
 	 */
-	append(message: DelegationMessage, options: { delivered?: DeliveryState } = {}): number {
+	append(
+		message: DelegationMessage,
+		options: { delivered?: DeliveryState; messageId?: string } = {},
+	): number {
+		const messageId = (options.messageId ?? message.messageId ?? "").trim();
+		if (messageId) {
+			const existing = this.db
+				.prepare(
+					`SELECT id FROM delegation_messages
+					 WHERE ticket_id = ? AND message_id = ? LIMIT 1`,
+				)
+				.get(message.ticketId, messageId) as { id?: unknown } | undefined;
+			if (existing && existing.id !== undefined) return Number(existing.id);
+		}
 		const result = this.db
 			.prepare(
 				`INSERT INTO delegation_messages
-				 (ticket_id, direction, from_kind, from_name, body, created_at, delivered)
-				 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				 (ticket_id, direction, from_kind, from_name, body, created_at, delivered, message_id)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			)
 			.run(
 				message.ticketId,
@@ -112,6 +155,7 @@ export class DelegationMessages {
 				message.body.slice(0, BODY_LIMIT),
 				message.createdAt,
 				options.delivered ?? 1,
+				messageId,
 			);
 		return Number(result.lastInsertRowid);
 	}
@@ -148,18 +192,22 @@ export class DelegationMessages {
 	list(ticketId: string): DelegationMessage[] {
 		const rows = this.db
 			.prepare(
-				`SELECT ticket_id, direction, from_kind, from_name, body, created_at
+				`SELECT ticket_id, direction, from_kind, from_name, body, created_at, message_id
 				 FROM delegation_messages WHERE ticket_id = ? ORDER BY id`,
 			)
 			.all(ticketId) as Array<Record<string, unknown>>;
-		return rows.map((row) => ({
-			ticketId: String(row.ticket_id ?? ""),
-			direction: String(row.direction ?? "out") as DelegationMessageDirection,
-			fromKind: String(row.from_kind ?? "system") as DelegationSenderKind,
-			fromName: String(row.from_name ?? ""),
-			body: String(row.body ?? ""),
-			createdAt: String(row.created_at ?? ""),
-		}));
+		return rows.map((row) => {
+			const messageId = String(row.message_id ?? "");
+			return {
+				ticketId: String(row.ticket_id ?? ""),
+				direction: String(row.direction ?? "out") as DelegationMessageDirection,
+				fromKind: String(row.from_kind ?? "system") as DelegationSenderKind,
+				fromName: String(row.from_name ?? ""),
+				body: String(row.body ?? ""),
+				createdAt: String(row.created_at ?? ""),
+				...(messageId ? { messageId } : {}),
+			};
+		});
 	}
 
 	close(): void {
