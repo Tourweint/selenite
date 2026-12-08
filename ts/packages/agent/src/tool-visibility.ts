@@ -19,7 +19,7 @@
 import { CHIEF_PARTNER_ID } from "./partner-contract.ts";
 import { partnersStore } from "./partner-rows.ts";
 
-export type SessionChatKind = "chief" | "worker" | "partner";
+export type SessionChatKind = "chief" | "worker" | "partner" | "task";
 
 /** `PARTNER_TOOLS_ENABLED` 的口径与 partner-tools 保持一致：false / 0 / off 关。 */
 function toolsSelectionEnabled(env: NodeJS.ProcessEnv = process.env): boolean {

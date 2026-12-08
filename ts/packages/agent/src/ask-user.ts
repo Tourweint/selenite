@@ -1,5 +1,5 @@
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { approvalStore } from "./agent-approval-port.ts";
 import { flagEnabled, flagValue } from "@lifediary/core";
 import { getAgentDelegationPort } from "./agent-delegation-port.ts";

@@ -5,6 +5,7 @@
  */
 
 import { auxPinnedModelId, auxiliaryEnabled } from "@lifediary/llm";
+import { chatKindTaskEnabled } from "@lifediary/core";
 import { COMPANIONS_ENABLED } from "../partner-contract.ts";
 import { partnersStore } from "../partner-rows.ts";
 import { projectsStore } from "../projects.ts";
@@ -392,6 +393,7 @@ export async function openChat(
 export async function openOrCreateChat(
 	externalId: string,
 	modelRef?: { provider: string; modelId: string },
+	kind?: "task",
 ): Promise<ResolvedChat> {
 	const existing = await openChat(externalId);
 	if (existing) return existing;
@@ -407,6 +409,12 @@ export async function openOrCreateChat(
 			init: async (tx, conversationId) => {
 				const chats = await tx.doc(Chats);
 				chats.byExternal[externalId] = Number(conversationId);
+				// 任务会话身份（2026-12-08）：只由服务端写，回读才知道这不是总管。
+				// `CHAT_KIND_TASK=false` 时不写 → chatKindOfInternal 按旧规则回落 chief。
+				if (kind === "task" && chatKindTaskEnabled()) {
+					const kinds = await tx.doc(ChatKinds);
+					kinds.byInternal[String(conversationId)] = "task";
+				}
 			},
 		},
 		CTX,
@@ -435,7 +443,7 @@ export async function chatKindOf(chat: ResolvedChat): Promise<ChatKind> {
 
 export function chatKindOfInternal(
 	internalId: number,
-	byInternal: Record<string, "chief" | "worker">,
+	byInternal: Record<string, "chief" | "worker" | "task">,
 ): ChatKind {
 	if (COMPANIONS_ENABLED) {
 		try {
@@ -444,7 +452,10 @@ export function chatKindOfInternal(
 			/* 同上 */
 		}
 	}
-	return byInternal[String(internalId)] === "worker" ? "worker" : "chief";
+	const stored = byInternal[String(internalId)];
+	// 任务专线（2026-12-08）：读到 task 原样返回；回滚开关关着时仍按旧规则回落 chief。
+	if (stored === "task" && chatKindTaskEnabled()) return "task";
+	return stored === "worker" ? "worker" : "chief";
 }
 
 /**

@@ -321,3 +321,115 @@ test("来信：结构缺了作者时退回正文前缀（仍不给 id）", async
 	assert.equal(letter.author?.id, "");
 	assert.equal(letter.id, undefined);
 });
+
+/**
+ * 2026-12-08 双向消息：`agent.message` 条目。入站算一轮开头，出站不算。
+ */
+function agentEntry(
+	id: number,
+	direction: "in" | "out",
+	at: number,
+	options: { text?: string; body?: string; withModel?: boolean } = {},
+): FakeEntry {
+	const body = options.body ?? "把登录超时改一下";
+	const text = options.text ?? body;
+	const message = {
+		messageId: `m-${id}`,
+		threadId: "t-20261208-120000-abcd",
+		from: { kind: "worker", id: "t-20261208-120000-abcd", name: "工人" },
+		to: { kind: "chief", id: "c-1", name: "总管" },
+		messageKind: "report",
+		body,
+		status: "delivered",
+		createdAt: new Date(at).toISOString(),
+	};
+	return {
+		id,
+		conversationId: 1,
+		kind: "agent.message",
+		data: { ...message, direction },
+		...(options.withModel === false
+			? {}
+			: {
+					model: [
+						direction === "in"
+							? { role: "user", content: `${text}`, timestamp: at }
+							: { role: "assistant", content: [{ type: "text", text }], timestamp: at },
+					],
+				}),
+	};
+}
+
+test("agent 消息：入站自成一轮，author / agent 还原，正文只取消息本体", async () => {
+	const at = noonOf(11, 13);
+	const chat = fakeChat([
+		userEntry(1, "你先看下日程", at),
+		assistantEntry(2, "好", at + 1),
+		agentEntry(3, "in", at + 2, { text: "[来源] 这条来自工人\n\n工人回话原文", body: "工人回话原文" }),
+		assistantEntry(4, "收到", at + 3),
+	]);
+
+	const page = await readTranscriptPage(chat, { limit: 10 });
+	assert.deepEqual(
+		page.messages.map((message) => message.role),
+		["user", "assistant", "user", "assistant"],
+	);
+
+	const letter = page.messages[2]!;
+	assert.equal(letter.text, "工人回话原文");
+	// 入站带 author = agent.from（老客户端兼容），且没有可编辑 id
+	assert.deepEqual(letter.author, {
+		kind: "worker",
+		id: "t-20261208-120000-abcd",
+		name: "工人",
+	});
+	assert.equal(letter.agent?.messageId, "m-3");
+	assert.equal(letter.agent?.from.kind, "worker");
+	assert.equal(letter.agent?.to.kind, "chief");
+	assert.equal(letter.id, undefined);
+});
+
+test("agent 消息：入站没有模型正文时退回 agent.body，时间用 createdAt", async () => {
+	const at = noonOf(11, 13);
+	const page = await readTranscriptPage(
+		fakeChat([agentEntry(1, "in", at, { body: "只有消息本体", withModel: false })]),
+		{ limit: 5 },
+	);
+	const letter = page.messages[0]!;
+	assert.equal(letter.role, "user");
+	assert.equal(letter.text, "只有消息本体");
+	assert.equal(letter.at, at);
+});
+
+test("agent 消息：出站不进轮开头", async () => {
+	const at = noonOf(11, 13);
+	// 若出站被当成轮开头，limit=2 时这一页只剩它自己（倒扫先闭合一个单条菜轮）；
+	// 正确的口径是三段同属一轮，一页全收。
+	const page = await readTranscriptPage(
+		fakeChat([userEntry(1, "派个活", at), assistantEntry(2, "好", at + 1), agentEntry(3, "out", at + 2)]),
+		{ limit: 2 },
+	);
+	assert.deepEqual(
+		page.messages.map((message) => message.role),
+		["user", "assistant", "assistant"],
+	);
+	assert.equal(page.messages[2]!.agent?.messageId, "m-3");
+	assert.equal(page.hasMore, false);
+});
+
+test("agent 消息：坏 data 不让整条消失，按普通条目兜底", async () => {
+	const at = noonOf(11, 13);
+	const broken: FakeEntry = {
+		id: 1,
+		conversationId: 1,
+		kind: "agent.message",
+		data: { direction: "in", messageId: "only-id" },
+		model: [{ role: "user", content: "坏条目但正文还在", timestamp: at }],
+	};
+	const page = await readTranscriptPage(fakeChat([broken]), { limit: 5 });
+	assert.equal(page.messages.length, 1);
+	assert.equal(page.messages[0]!.role, "user");
+	assert.equal(page.messages[0]!.text, "坏条目但正文还在");
+	assert.equal(page.messages[0]!.agent, undefined);
+	assert.equal(page.messages[0]!.author, undefined);
+});

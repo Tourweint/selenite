@@ -6,11 +6,14 @@
 
 import type { DelegationReport } from "../delegation-vocab.ts";
 import { getAgentDelegationPort } from "../agent-delegation-port.ts";
+import { agentMessageEnabled, writeAgentMessageInConversation } from "../agent-message-write.ts";
+import { CHIEF_PARTNER_ID } from "../partner-contract.ts";
+import { deliverReportToVisibleChiefChat } from "./chief-chat-report.ts";
 import { chatModelRef, clampThinkingLevel, currentThinkingLevels, readLlmConfig } from "@lifediary/llm";
 import { CTX, ResolvedChat } from "./shared.ts";
-import { Context } from "@earendil-works/chord";
+import { Context } from "@earendil-works/chord/context";
 import type { Conversation, HookApi } from "@earendil-works/pi-durable";
-import { ThinkingLevel, ThinkingLevelSchema } from "@lifediary/shared";
+import { ThinkingLevel, ThinkingLevelSchema, type AgentMessage } from "@lifediary/shared";
 import { getHarness } from "./lifecycle-harness.ts";
 
 const stickyLevels = new Map<number, ThinkingLevel>();
@@ -127,25 +130,101 @@ export async function sayInConversation(
  * - `"ok"`：正文已写进宿主会话；
  * - `"missing"`：宿主会话已不存在（写回永远不会再成功，记账销为"跳过"）；
  * - `"error"`：写回抛异常（留"待送达"，下次启动由补送扫描兜底）。
+ *
+ * 2026-12-08 双向消息 P1：带 `messageId` 的汇报写成入站 `agent.message`
+ * （接收方模型看得见，方向相对本会话是 `in`）；旧路径 / 外部调用没有 messageId
+ * 时退回 `sayInConversation(text)`，保证汇报不丢。控制开关 `AGENT_MESSAGE_ENABLED`。
+ *
+ * 2026-12-08 起旁路再投一条到用户可见的总管聊天（方案
+ * docs/设计方案/2026-12-08-工人汇报到可见总管.md）：定时任务 / 自主轮的来源是
+ * `partner-chief`，用户看不到；投递失败只 warn，不改变上面的返回值与销账。
+ * 新路径用**同一个 messageId** 写同一封消息（不再复制文本）。
  */
 export async function reportDelegationResult(
 	conversationId: number,
 	report: DelegationReport,
 ): Promise<"ok" | "missing" | "error"> {
+	const agent = agentMessageEnabled() ? reportAgentMessageOf(report) : null;
+	let status: "ok" | "missing" | "error";
 	try {
-		const delivered = await sayInConversation(conversationId, report.text);
+		const delivered = agent
+			? await writeAgentMessageInConversation(conversationId, { agent, direction: "in" })
+			: await sayInConversation(conversationId, report.text);
 		if (!delivered) {
 			console.warn(`[agent] 任务 ${report.ticketId} 的会话 ${conversationId} 已不存在，跳过汇报`);
 			settleReportDelivery(report, 2);
-			return "missing";
+			status = "missing";
+		} else {
+			settleReportDelivery(report, 1);
+			status = "ok";
 		}
-		settleReportDelivery(report, 1);
-		return "ok";
 	} catch (error) {
 		const detail = error instanceof Error ? error.message : String(error);
 		console.warn(`[agent] 任务 ${report.ticketId} 写回会话失败: ${detail}`);
 		// 留 0 不销账：正文没写进去，下次启动的补送扫描会再试一次。
-		return "error";
+		status = "error";
+	}
+	await forwardToVisibleChiefChat(conversationId, report, agent);
+	return status;
+}
+
+/**
+ * 从汇报还原成入站消息（worker → 收件人）。
+ *
+ * 2026-12-08 P2-B：优先用 `report.agent`（完整消息，`to` 可能是派单的执事）；
+ * 旧调用方只有 `messageId` 时退回 P1 的组装（to=总管）。
+ * 没有 messageId = 旧路径，返回 null。
+ */
+export function reportAgentMessageOf(report: DelegationReport): AgentMessage | null {
+	if (report.agent) return report.agent;
+	if (!report.messageId) return null;
+	return {
+		messageId: report.messageId,
+		threadId: report.ticketId,
+		from: { kind: "worker", id: report.ticketId, name: "工人" },
+		to: { kind: "chief", id: CHIEF_PARTNER_ID, name: "总管" },
+		messageKind: report.messageKind ?? "report",
+		body: report.body ?? report.text,
+		status: "delivered",
+		createdAt: new Date().toISOString(),
+	};
+}
+
+/**
+ * 汇报补投到可见总管聊天（2026-12-08）。
+ *
+ * 与写回原会话并列、不是它的替代：原会话写失败也照投（那正是需要兜底的场景）。
+ * 任何异常都在这里收口——投递是旁路，不能影响任务结算。
+ * 新消息路径用同一个 `agent`（同一个 messageId）写同一封消息，不再复制正文。
+ */
+async function forwardToVisibleChiefChat(
+	conversationId: number,
+	report: DelegationReport,
+	agent: AgentMessage | null,
+): Promise<void> {
+	try {
+		const outcome = await deliverReportToVisibleChiefChat(
+			{
+				originConversationId: conversationId,
+				ticketId: report.ticketId,
+				phase: report.phase,
+				text: report.text,
+				...(agent ? { agent } : {}),
+			},
+			agent
+				? {
+						writeMessage: (id, message) =>
+							writeAgentMessageInConversation(id, { agent: message, direction: "in" }),
+					}
+				: {},
+		);
+		if (outcome === "missing" || outcome === "error" || outcome === "no_target" || outcome === "empty") {
+			// 只记枚举与单号；正文不落日志。
+			console.warn(`[agent] 任务 ${report.ticketId} 汇报到可见总管聊天：${outcome}`);
+		}
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error);
+		console.warn(`[agent] 任务 ${report.ticketId} 汇报到可见总管聊天失败: ${detail.slice(0, 200)}`);
 	}
 }
 

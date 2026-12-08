@@ -98,7 +98,7 @@ export function contextDefaultRoles(): ContextDefaultRole[] {
   // 第二套运行时（2026-11-22）：派活工人（池）的 profile 与普通会话不同，单列一档。
   roles.push({
     id: "dispatch-worker",
-    label: "派活工人（池）",
+    label: "派活工人（进程外）",
     kind: "dispatch",
     chatKind: "worker",
   });
@@ -106,7 +106,7 @@ export function contextDefaultRoles(): ContextDefaultRole[] {
   // 未启用 WORKER_RUNTIME=host 也列出——注入页是"配置预览"，不按运行时开关隐藏。
   roles.push({
     id: "dispatch-worker-host",
-    label: "派活工人（宿主内）",
+    label: "派活工人（进程内）",
     kind: "dispatch",
     chatKind: "worker",
   });

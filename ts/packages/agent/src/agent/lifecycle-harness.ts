@@ -19,7 +19,7 @@ import type { GateBlockCategory } from "@lifediary/core";
 import { auditGateBlock } from "@lifediary/core";
 import { loopGuardEnabled, loopGuardFor, resetLoopGuard } from "../loop-guard.ts";
 import type { RelayDeliverResult, RelaySenderContext } from "../partner-relay.ts";
-import { RELAY_AUTONOMY_BLOCK_MESSAGE, RELAY_CALLER_BLOCK_MESSAGE, RELAY_CHIEF_BLOCK_MESSAGE, RELAY_GROUP_BLOCK_MESSAGE, RELAY_HOP_BLOCK_MESSAGE, RELAY_TOOL_NAME, beginRelayRun, claimRelayTarget, clearRelayTarget, currentRelayRunKey, emitRelayReceipt, isRelayRun, markRelayRun, markRelayTarget, partnerRelayEnabled, partnerRelayReceiptEnabled, partnerRelayWhenBusy, relayEntryOf, relayOutcomeEntry, relaySettledText } from "../partner-relay.ts";
+import { RELAY_AUTONOMY_BLOCK_MESSAGE, RELAY_CALLER_BLOCK_MESSAGE, RELAY_CHIEF_BLOCK_MESSAGE, RELAY_GROUP_BLOCK_MESSAGE, RELAY_HOP_BLOCK_MESSAGE, RELAY_TOOL_NAME, beginRelayRun, claimRelayTarget, clearRelayTarget, currentRelayRunKey, emitRelayReceipt, isRelayRun, markRelayRun, markRelayTarget, partnerRelayEnabled, partnerRelayReceiptEnabled, partnerRelayWhenBusy, relayDeliveryEntryOf, relayOutcomeEntry, relaySettledText } from "../partner-relay.ts";
 import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "../partner-contract.ts";
 import { partnersStore } from "../partner-rows.ts";
 import { createPartnerSideSession, ensurePartnerSession } from "../partner-runtime.ts";
@@ -62,6 +62,7 @@ import { loadMcpTools } from "../agent-tools-port.ts";
 import { UNATTENDED_SKIP_MESSAGE, isUnattended, noteTurnToolError, noteUnattendedSkip, resolveUnattendedVerdict, unattendedDenyReason, unattendedPolicyEnabled } from "../unattended.ts";
 import { WORLD_STATE_TOOLS, confirmWorldStateEnabled, verifyWorldState, worldStateTarget } from "@lifediary/core";
 import { approvalArgsHash } from "./approval-key.ts";
+import { firstStackFrame } from "./error-log.ts";
 import { chancellorEnabled, memoryEngine, scopeOf, skillStore } from "./assist.ts";
 import { acquireSessionDbLock } from "./db-single-writer-lock.ts";
 import { setChatKindsSource, setProjectBindingsSource, setProjectLabelResolver, setProjectStateResolver } from "./project-scope.ts";
@@ -307,30 +308,35 @@ export function flushEditInvalidationQueue(): void {
 /** 每次 Harness.open 后重新订阅（维护 / 失败自愈会重开，订阅不能只装一次）。 */
 function attachCompactionArchive(harness: Harness, store: CompactionArchiveStore): void {
 	try {
-		harness.subscribeCommits((publication) => {
-			let compactionMatched = false;
-			let editMatched = false;
-			for (const change of publication.changes) {
-				if (change.type !== "entry") continue;
-				const entry = change.value as EntryRecord;
-				if (entry.kind === "pi.compaction") {
-					compactionQueue.push(entry);
-					compactionMatched = true;
-					continue;
+		// pi 1.8（1.5 起）：`subscribeCommits(listener)` 改名 `observeCommits(observer)`，
+		// observer 是 `{ advance(publication, ctx), end(end) }`；`CommitPublication` 仍是 `{ seq, changes }`。
+		harness.observeCommits({
+			advance: (publication) => {
+				let compactionMatched = false;
+				let editMatched = false;
+				for (const change of publication.changes) {
+					if (change.type !== "entry") continue;
+					const entry = change.value as EntryRecord;
+					if (entry.kind === "pi.compaction") {
+						compactionQueue.push(entry);
+						compactionMatched = true;
+						continue;
+					}
+					const edits = entry.edits;
+					if (!edits || edits.length === 0) continue;
+					const conversationId = Number(entry.conversationId);
+					if (!Number.isFinite(conversationId)) continue;
+					const targets = edits
+						.map((edit) => Number(edit.target))
+						.filter((value): value is number => Number.isFinite(value));
+					if (targets.length === 0) continue;
+					editInvalidationQueue.push({ conversationId, targets });
+					editMatched = true;
 				}
-				const edits = entry.edits;
-				if (!edits || edits.length === 0) continue;
-				const conversationId = Number(entry.conversationId);
-				if (!Number.isFinite(conversationId)) continue;
-				const targets = edits
-					.map((edit) => Number(edit.target))
-					.filter((value): value is number => Number.isFinite(value));
-				if (targets.length === 0) continue;
-				editInvalidationQueue.push({ conversationId, targets });
-				editMatched = true;
-			}
-			if (compactionMatched) scheduleCompactionFlush();
-			if (editMatched) scheduleEditInvalidationFlush();
+				if (compactionMatched) scheduleCompactionFlush();
+				if (editMatched) scheduleEditInvalidationFlush();
+			},
+			end: () => {},
 		});
 	} catch {
 		// 订阅失败只是这一份 Harness 不实时归档；回填仍能补，不影响对话。
@@ -534,10 +540,16 @@ async function deliverPartnerRelay(
 			// 2026-11-15 作者标记：落成 `relay.message` 应用条目（作者进 data），
 			// 落进 `pi.user` 就会被当成主人说的话（方案 §3.2）。开关关时 entry 为 null，
 			// `submit` 逐字节回到 8d 形态。
-			const entry = relayEntryOf({
-				id: sender.partnerId,
-				name: sender.name,
-				domain: sender.domain,
+			// 2026-12-08 P2-B：`AGENT_MESSAGE_ENABLED` 开着时改落 `agent.message`
+			// （from/to/threadId/纯原话），模型侧正文仍由 content 给（含 hop 标记）。
+			const entry = relayDeliveryEntryOf({
+				from: {
+					id: sender.partnerId,
+					name: sender.name,
+					domain: sender.domain,
+				},
+				to: target,
+				body: guardedBody,
 			});
 			submission = await conversation.submit(
 				{
@@ -548,7 +560,9 @@ async function deliverPartnerRelay(
 					// 防乒乓不受影响：markRelayTarget 先于 submit，steer 落盘后的下一次
 					// beforeRequest 认领标记，工具在模型看到递话正文之前就被摘掉。
 					whenBusy: partnerRelayWhenBusy(),
-					...(entry ? { entry } : {}),
+					// 条目 data 只允许 JSON 值；来源是已校验的 AgentMessage / relay 作者数据，
+					// 形状确定可序列化（与 agent-message-write 同一处 cast）。
+					...(entry ? { entry: entry as never } : {}),
 				},
 				CTX,
 			);
@@ -681,9 +695,10 @@ function partnerOfSession(conversationId: number): string | null {
 
 type SectionInput = Parameters<NonNullable<PromptSection["render"]>>[0];
 
-async function chatKindOfSection(input: SectionInput): Promise<"chief" | "worker"> {
+async function chatKindOfSection(input: SectionInput): Promise<"chief" | "worker" | "task"> {
 	const kinds = await input.read.snapshot(ChatKinds, CTX);
-	return kinds?.byInternal?.[String(input.conversationId)] === "worker" ? "worker" : "chief";
+	const stored = kinds?.byInternal?.[String(input.conversationId)];
+	return stored === "worker" || stored === "task" ? stored : "chief";
 }
 
 function groupOfSession(conversationId: number): boolean {
@@ -871,6 +886,8 @@ async function openHarness(): Promise<Harness> {
 		// 排到本轮结束（见 sayInChat 的取舍说明）。
 		reportDelegation: (conversationId: number, report: any) => {
 			void reportDelegationResult(conversationId, report);
+			// 进度消息只落会话，不唤醒（2026-12-08 双向消息方案 §7）。
+			if (report?.messageKind === "progress") return;
 			// 汇报写了就唤醒（批 29）：两条结算路径都汇到这个回调，结构保证不漏。
 			void getAgentDelegationPort().wakeOnDelegationReport(conversationId, report);
 		},
@@ -1613,8 +1630,9 @@ async function openHarness(): Promise<Harness> {
 						// system 角色会被 OpenAI 兼容层折叠进第一条 system，等于改固定前缀、整段缓存作废。
 						// 尾部追加还能保住本轮已产生的 assistant / tool 历史缓存。
 						const kinds = await api.snapshot(ChatKinds, ctx).catch(() => null);
-						const chatKind: "chief" | "worker" =
-							kinds?.byInternal?.[String(api.conversationId)] === "worker" ? "worker" : "chief";
+						const storedKind = kinds?.byInternal?.[String(api.conversationId)];
+						const chatKind: "chief" | "worker" | "task" =
+							storedKind === "worker" || storedKind === "task" ? storedKind : "chief";
 						// 低频工具索引（2026-11-25 移出 system）：只列"这一轮还能加载"的 deferred，
 						// 再剔掉人设页取消勾选的（内核 deferred 是「延迟 − 已 offer」，取消勾选仍留在里面）。
 						// hook 拿不到 resolved agent：从 AgentDoc 的 tools / modelTools 还原"已启用、未 offer"，
@@ -1743,9 +1761,16 @@ async function openHarness(): Promise<Harness> {
 			// 每次使用现算（不是启动时快照）：压缩旋钮走 flags → env，改完下一轮即生效。
 			// 全默认时返回 undefined，等价于"不传 settings"（构造上不改变行为）。
 			settings: () => buildHarnessSettings(process.env, contextWindowsByRef()),
-			onReport: (error, info) => {
+			// pi 1.8（1.7 起）：onReport 从 `(error, info)` 变成 `(report)`；report = ReportInfo & { error }，
+			// kind 语义同旧 info.type（session_failed 更名 storage_failed 等）。
+			// 2026-12-08：调用方可能传空 info（补丁前 safeReport 会在这里崩），适配层不再假设 report 一定有值；
+			// 栈第一帧只进服务端日志，用于下次直接定位。
+			onReport: (report) => {
+				const kind = report?.kind ?? "unknown";
+				const error = report?.error;
 				const detail = error instanceof Error ? error.message : String(error);
-				console.warn(`[agent] ${info.type}: ${detail}`);
+				const frame = firstStackFrame(error);
+				console.warn(`[agent] ${kind}: ${detail}${frame ? ` @ ${frame}` : ""}`);
 			},
 		},
 		CTX,

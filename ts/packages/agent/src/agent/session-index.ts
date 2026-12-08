@@ -367,7 +367,7 @@ function chatEntryOf(
 	internalId: number,
 	stats: ChatStats,
 	meta: ChatMeta,
-	kinds: Record<string, "chief" | "worker">,
+	kinds: Record<string, "chief" | "worker" | "task">,
 	link?: SessionLinkHint,
 ): ChatIndexEntry {
 	return {

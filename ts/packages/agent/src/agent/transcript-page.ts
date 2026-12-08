@@ -1,17 +1,24 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import type { Cursor, EntryRecord } from "@earendil-works/pi-durable";
+import { agentMessageOfEntry, isAgentMessageEntryKind } from "../agent-message.ts";
 import { isRelayEntryKind } from "../partner-relay.ts";
 import { CTX, type ResolvedChat } from "./shared.ts";
 import { foldTranscriptEntries, type TranscriptMessage } from "./session.ts";
 
 /**
- * 一轮的开头（2026-11-15 作者标记方案 D6）：主人输入，或执事递来的话。
+ * 一轮的开头（2026-11-15 作者标记方案 D6；2026-12-08 双向消息扩 `agent.message` 入站）。
  *
- * 递话会触发一整轮 run，所以它必须和 `pi.user` 一样切轮；不切的话来信会和
- * 上一轮的步骤、上一轮的回答黏在同一轮里。
+ * 递话 / 入站 Agent 消息都会触发一整轮 run，所以必须和 `pi.user` 一样切轮；
+ * 不切的话来信会和上一轮的步骤、上一轮的回答黏在同一轮里。出站消息是"我发出去的
+ * 一句话"，不开启新轮。
+ *
+ * 三处用到轮边界（`turnStartOf` / `splitTurns` / `readTranscriptPage` 倒扫）都走这一个函数。
  */
-function startsTurn(kind: string): boolean {
-	return kind === "pi.user" || isRelayEntryKind(kind);
+function startsTurn(entry: { kind: string; data?: unknown }): boolean {
+	if (entry.kind === "pi.user" || isRelayEntryKind(entry.kind)) return true;
+	if (!isAgentMessageEntryKind(entry.kind)) return false;
+	// 形状坏掉的不当轮开头：fold 会把它兜底成普通条目，但不该凭空切开一轮。
+	return agentMessageOfEntry(entry)?.direction === "in";
 }
 
 /**
@@ -67,12 +74,19 @@ export function historyDayKeyOf(at: number | undefined): string | null {
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-/** 一轮的提问时间（算日界用）；没有 user（或递话条目）就返回 undefined。 */
+/** 一轮的提问时间（算日界用）；没有 user（或递话 / 入站 Agent 消息）就返回 undefined。 */
 function turnStartOf(entries: readonly EntryRecord[]): number | undefined {
 	for (const entry of entries) {
-		if (!startsTurn(entry.kind)) continue;
+		if (!startsTurn(entry)) continue;
 		const timestamp = entry.model?.[0]?.timestamp;
-		return typeof timestamp === "number" ? timestamp : undefined;
+		if (typeof timestamp === "number") return timestamp;
+		// 入站 Agent 消息可能只有 data、没有 model 侧时间戳：拿 createdAt 兜底。
+		const agent = agentMessageOfEntry(entry);
+		if (agent) {
+			const at = Date.parse(agent.agent.createdAt);
+			if (Number.isFinite(at)) return at;
+		}
+		return undefined;
 	}
 	return undefined;
 }
@@ -83,7 +97,7 @@ function splitTurns(externalId: string, entries: readonly EntryRecord[]): Turn[]
 	let current: EntryRecord[] = [];
 	for (const entry of entries) {
 		current.push(entry);
-		if (!startsTurn(entry.kind)) continue;
+		if (!startsTurn(entry)) continue;
 		turns.push({ entries: current, messages: foldTranscriptEntries(externalId, current) });
 		current = [];
 	}
@@ -136,7 +150,7 @@ export async function readTranscriptPage(
 			if (entry.head !== undefined) reachedHead = true;
 			pendingDesc.push(entry);
 
-			if (!startsTurn(entry.kind) && !reachedHead) continue;
+			if (!startsTurn(entry) && !reachedHead) continue;
 
 			// 倒序累到一条 pi.user（或递话条目）= 这一轮收齐了；翻成升序再折叠
 			const turnEntries = pendingDesc.slice().reverse();

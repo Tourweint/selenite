@@ -22,9 +22,11 @@ import { userInputSubmission } from "./user-input.ts";
 import { contentText } from "@earendil-works/pi-ai";
 import type { Conversation, ConversationView, LiveState, SettledSubmissionRecord } from "@earendil-works/pi-durable";
 import { LiveDoc } from "@earendil-works/pi-durable";
-import { DelegationPhase, StreamErrorCode, TurnUsage } from "@lifediary/shared";
+import { DelegationPhase, StreamErrorCode, TurnUsage, type AgentMessage } from "@lifediary/shared";
 import { chatKindOfInternal, ensureConversationModel } from "./session-open.ts";
 import { answerText, logTurnUsage, readLastTurnUsage } from "./session-transcript.ts";
+import { firstStackFrame } from "./error-log.ts";
+import { clearChatLastError, sanitizeLastError, saveChatLastError } from "./chat-last-error.ts";
 
 export type ChatStreamEvent =
 	| { type: "delta"; text: string }
@@ -85,6 +87,10 @@ export type ChatStreamEvent =
 			lastAction?: string;
 			lastHeartbeat?: string;
 			waitingOn?: string;
+			/** 新消息路径（2026-12-08 P1）：旧路径没有。 */
+			messageId?: string;
+			/** 新消息路径标记（2026-12-08 P2-B）：accepted 帧靠它抑制旧 chip。 */
+			messagePath?: boolean;
 	  }
 	/**
 	 * 需要人回答（2026-11-02）。
@@ -127,6 +133,11 @@ export type ChatStreamEvent =
 			options?: string[];
 			urgency: "low" | "normal" | "high";
 	  }
+	/**
+	 * Agent 消息现场推送（2026-12-08 双向消息 P1）：对外契约见 shared ChatEvent
+	 * 的 agent_message 成员。消息本体已落 transcript，这一帧只负责立刻画出来。
+	 */
+	| { type: "agent_message"; message: AgentMessage; direction: "in" | "out" }
 	| { type: "turnLimit"; message: string }
 	/**
 	 * 这一轮跑完了但没有回答（模型报错、被策略拦下等）。
@@ -346,7 +357,11 @@ export async function* chatStream(
 	try {
 		// 2026-11-19 会话级模型切换：这里只修复坏引用，不再把会话对齐到全局默认。
 		await ensureConversationModel(input.conversation, conversationId);
-		watch.start(async (value) => {
+		// pi 1.8（chord 1.5 起）：listener 收的是 `WatchCall<ConversationView>`（kind: value / failed），
+		// 取 `call.value`；failed 是源端可恢复的失败（watch 不关），跳过这一拍等下一个 value。
+		watch.start(async (call) => {
+			if (call.kind !== "value") return;
+			const value = call.value;
 			rollSegment(value);
 			offer(partialOf(value));
 			offerThinking(thinkingOf(value));
@@ -491,6 +506,18 @@ export async function* chatStream(
 							lastAction: delegation.lastAction,
 							lastHeartbeat: delegation.lastHeartbeat,
 							waitingOn: delegation.waitingOn,
+							// 新消息路径（2026-12-08 P1）：旧路径没有这个键。
+							...(delegation.messageId ? { messageId: delegation.messageId } : {}),
+							// 新消息路径标记（P2-B）：accepted 帧没有 messageId，用它抑制旧 chip。
+							...(delegation.messagePath ? { messagePath: delegation.messagePath } : {}),
+						};
+					} else if (delegation.type === "agent_message") {
+						// Agent 消息现场推送（2026-12-08 双向消息 P1）：消息本体已落
+						// transcript，这一帧只负责立刻画出来；旧客户端按 type 忽略。
+						yield {
+							type: "agent_message",
+							message: delegation.message,
+							direction: delegation.direction,
 						};
 					} else if (delegation.type === "attention") {
 						yield {
@@ -562,15 +589,28 @@ export async function* chatStream(
 				const delta = queue.shift();
 				if (delta) yield { type: "delta", text: delta };
 			}
+			// 2026-12-08 错误持久化：正常回合成功 = 这个会话的旧错误作废。
+			// fail-open（失败只 warn），不挡这一轮的收尾。
+			void clearChatLastError(conversationId);
 		} else if (outcome.record?.status === "unanswered") {
-			// 完整原文只进日志：里面可能带上游地址甚至 key 片段
+			// 完整原文只进日志：里面可能带上游地址甚至 key 片段。
+			// 2026-12-08：model_error 额外带栈第一帧（服务端日志；不落库、不下发），
+			// 用来区分“真・上游错误”和“被转成 model_error 的内部崩溃”。
+			const frame = outcome.record.reason === "model_error" ? firstStackFrame(outcome.error) : "";
 			console.warn(
-				`[agent] 本轮未回答: ${outcome.record.reason} ${JSON.stringify(outcome.record.detail ?? null)}`,
+				`[agent] 本轮未回答: ${outcome.record.reason} ${JSON.stringify(outcome.record.detail ?? null)}${frame ? ` @ ${frame}` : ""}`,
 			);
 			// 分类 + 脱敏后给用户一句话（批 32）：aborted/reset 返回 null——
 			// 人自己停的前端已有「已中断生成」，再发错误帧就是报二遍。
 			const described = describeStreamError(outcome.record.reason, outcome.record.detail);
 			if (described) {
+				// 2026-12-08 错误持久化：同一份脱敏产物落库，刷新 / 重开会话照旧看到这张卡，
+				// 直到下一次 done 或用户关掉。重试再失败是覆盖，不叠加。
+				const persisted = sanitizeLastError(
+					outcome.record.reason,
+					outcome.record.detail,
+				);
+				if (persisted) void saveChatLastError(conversationId, persisted);
 				yield {
 					type: "unanswered",
 					message: described.message,

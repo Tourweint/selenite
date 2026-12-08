@@ -13,6 +13,7 @@ import {
 	type ReminderVisibility,
 } from "@lifediary/core";
 import { reminderTask } from "../agent-scheduler-port.ts";
+import { partnersStore } from "../partner-rows.ts";
 import { getHarness } from "./lifecycle.ts";
 import { turnSettledHandler } from "./settled.ts";
 import { CTX, Chats, ResolvedChat, TOOL_OUTPUT_LIMIT, toolArgs, toolLabel } from "./shared.ts";
@@ -21,8 +22,13 @@ import { contentText } from "@earendil-works/pi-ai";
 import type { Message, SystemMessage } from "@earendil-works/pi-ai";
 import type { ContextView, Conversation, EntryRecord } from "@earendil-works/pi-durable";
 import { configure } from "@earendil-works/pi-durable";
-import { PROACTIVE_HIDDEN_MARKER, TranscriptStep, TurnUsage, parseFileManifest, type TranscriptAuthor } from "@lifediary/shared";
+import { PROACTIVE_HIDDEN_MARKER, TranscriptStep, TurnUsage, parseFileManifest, type AgentMessage, type AgentParty, type TranscriptAuthor } from "@lifediary/shared";
 import { stripScheduledRunHeader } from "@lifediary/core";import { createHash, randomUUID } from "node:crypto";
+import {
+	agentMessageOfEntry,
+	isAgentMessageEntryKind,
+	legacyAgentMessageOfText,
+} from "../agent-message.ts";
 import { isRelayEntryKind, relayDisplayText, relayFromOf } from "../partner-relay.ts";
 import { externalChatIds, openChat } from "./session-open.ts";
 import { chatStream } from "./session-stream.ts";
@@ -106,6 +112,8 @@ export interface TranscriptMessage {
 	 * 带 author 的消息不给可寻址 id，于是编辑重发拿不到它（主人能看不能改）。
 	 */
 	author?: TranscriptAuthor;
+	/** Agent 间消息信封（2026-12-08 双向消息方案，纯增量）：入站 / 出站都带 */
+	agent?: AgentMessage;
 }
 
 export function messageIdOf(externalId: string, entryId: number): string {
@@ -164,6 +172,29 @@ export function relayAuthorOf(entry: EntryRecord): TranscriptAuthor | undefined 
 		...(from.domain ? { domain: from.domain } : {}),
 		hop: from.hop,
 	};
+}
+
+/**
+ * `AgentParty` → 老客户端认识的 `TranscriptAuthor`（2026-12-08 双向消息方案 §4）。
+ *
+ * 只映射 partner / chief / worker；human / system 没有对应的 author 槽位，返回 undefined。
+ * 不带 `hop`：新消息的跳数语义由 `threadId` / 消息本体表达，不借用递话的旧字段。
+ */
+function transcriptAuthorOfAgentParty(party: AgentParty): TranscriptAuthor | undefined {
+	if (party.kind !== "partner" && party.kind !== "chief" && party.kind !== "worker") {
+		return undefined;
+	}
+	return {
+		kind: party.kind,
+		id: party.id,
+		name: party.name,
+		...(party.domain ? { domain: party.domain } : {}),
+	};
+}
+
+function timestampOfIso(value: string): number {
+	const at = Date.parse(value);
+	return Number.isFinite(at) ? at : 0;
 }
 
 /**
@@ -239,6 +270,52 @@ export function foldTranscriptEntries(
 	const visible = omitted.size > 0 ? entries.filter((entry) => !omitted.has(entry.id)) : entries;
 
 	for (const entry of visible) {
+		// 2026-12-08 双向消息：`agent.message` 是主实体。入站算一轮开头（它触发一轮 run），
+		// 出站只是本会话发出的一条话，不切轮。放在所有 `continue` 之前，避免被未知 kind 吞掉。
+		if (isAgentMessageEntryKind(entry.kind)) {
+			const parsed = agentMessageOfEntry(entry);
+			if (parsed) {
+				const message = entry.model?.[0];
+				const at =
+					typeof message?.timestamp === "number"
+						? message.timestamp
+						: timestampOfIso(parsed.agent.createdAt);
+				// 界面永远取消息本体；模型侧正文（带「[来源] 这条来自…」信封）只给模型看，
+				// 不能漏到界面上，否则展开后先看到一句系统说明。
+				const text = parsed.agent.body;
+				if (parsed.direction === "in") {
+					pending = [];
+					byCallId.clear();
+					pendingQuestion = null;
+					turnStartAt = at || undefined;
+					const outgoing: TranscriptMessage = {
+						role: "user",
+						text,
+						at,
+						agent: parsed.agent,
+					};
+					// 老客户端兼容：入站同时带 author = agent.from（新区段不认 agent 也不会崩）
+					const author = transcriptAuthorOfAgentParty(parsed.agent.from);
+					if (author) outgoing.author = author;
+					messages.push(outgoing);
+				} else {
+					// 出站：本会话发出的消息，role = assistant，不带 author（不是外来人说的）
+					messages.push({ role: "assistant", text, at, agent: parsed.agent });
+				}
+				continue;
+			}
+			// 形状不对（老库 / 手改坏）：兜底成普通条目，绝不让整条从历史消失。
+			const fallback = entry.model?.[0];
+			if (fallback && (fallback.role === "user" || fallback.role === "assistant")) {
+				const text = contentText(fallback.content).trim();
+				if (text) {
+					const at = typeof fallback.timestamp === "number" ? fallback.timestamp : 0;
+					messages.push({ role: fallback.role, text, at });
+				}
+			}
+			continue;
+		}
+
 		// 2026-11-15：递话条目同样是一轮的开头（它触发一轮 run），只是作者不是主人。
 		// 不认它的话，`relay.message` 会落进下面所有分支的 continue 里——整条从历史消失。
 		const isRelay = isRelayEntryKind(entry.kind);
@@ -387,6 +464,10 @@ export function foldTranscriptEntries(
 		const text = contentText(message.content).trim();
 		if (!text) continue;
 		const outgoing: TranscriptMessage = { role: "assistant", text, at };
+		// 2026-12-08 旧前缀只读适配（方案 §5 / §11）：不写库、不改 role / author，
+		// 只在命中已知前缀时补一个 `legacy: true` 的 agent 信封，让新界面按消息画。
+		const legacy = legacyAgentMessageOfText(text, at);
+		if (legacy) outgoing.agent = legacy;
 		// 批3a：assistant 也带可寻址 id（分支端点靠它定位分叉点）；relay 来信才互斥不给。
 		outgoing.id = messageIdOf(externalId, Number(entry.id));
 		// 收尾时刻（2026-11-17，纯增量）：`at` 是这次请求的开始，回答下方要显示的是
@@ -707,6 +788,23 @@ export interface ReminderSummary {
 	visibility: ReminderVisibility;
 }
 
+/**
+ * 提醒的签名 / 目标执事（2026-12-07 A+C）。
+ * 新任务创建时已写入 partnerId；旧任务没有该字段——读时按建任务会话兜底解析，
+ * 解析不到返回 null（前端显示总管，与执行侧 resolvePartnerId 的兜底一致）。
+ */
+export function reminderPartnerIdOf(
+	partnerId: string | null | undefined,
+	conversationId: number,
+): string | null {
+	if (partnerId) return partnerId;
+	try {
+		return partnersStore().partnerIdOfSession(conversationId) ?? null;
+	} catch {
+		return null;
+	}
+}
+
 export async function listReminders(): Promise<ReminderSummary[]> {
 	const harness = await getHarness();
 	const [inspection, chats] = await Promise.all([harness.inspect(CTX), harness.snapshot(Chats, CTX)]);
@@ -785,7 +883,7 @@ export async function listReminders(): Promise<ReminderSummary[]> {
 				? { dayOfMonth: chosen.input.dayOfMonth ?? new Date(chosen.input.at).getDate() }
 				: {}),
 			...(chosen.input.until !== undefined ? { until: chosen.input.until } : {}),
-			partnerId: chosen.input.partnerId ?? null,
+			partnerId: reminderPartnerIdOf(chosen.input.partnerId, chosen.conversationId),
 			conversationId:
 				externalByInternal.get(chosen.conversationId) ?? `#${chosen.conversationId}`,
 			enabled: reminderEnabledOf(chosen.input.enabled),

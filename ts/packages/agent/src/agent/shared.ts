@@ -136,15 +136,16 @@ export const Chats = defineDoc<{ byExternal: Record<string, number> }>({
 });
 
 /**
- * 会话种类表（2026-11-06 侧栏调整 B2）：durable 内部会话 id → `chief | worker`。
+ * 会话种类表（2026-11-06 侧栏调整 B2）：durable 内部会话 id → `chief | worker | task`。
  *
  * 为什么放 durable 而不是前端/本地文件：身份要跨刷新、跨标签页、跨重启稳定，
  * 且不能被客户端自报（否则"普通会话"只是一句 UI 文案）。存在内部 id 上，
  * 与对外 uuid 解耦——id 映射换实现时这张表不用动。
  *
- * 缺项 = 这次改动之前建的旧会话 = `chief`（默认仍是总管，手机与旧调用方零改动）。
+ * `task` = 任务专线（2026-12-08）：只由服务端 `ensureTaskConversation` 写；历史任务会话
+ * 不回填，缺项仍按旧规则回落 `chief`。`partner` 不落这张表（由链接表判定）。
  */
-export const ChatKinds = defineDoc<{ byInternal: Record<string, "chief" | "worker"> }>({
+export const ChatKinds = defineDoc<{ byInternal: Record<string, "chief" | "worker" | "task"> }>({
 	kind: "lifediary.chat-kinds",
 	version: 1,
 	scope: "session",
@@ -164,6 +165,26 @@ export const ChatKinds = defineDoc<{ byInternal: Record<string, "chief" | "worke
  */
 export const ChatProjects = defineDoc<{ byInternal: Record<string, string> }>({
 	kind: "lifediary.chat-projects",
+	version: 1,
+	scope: "session",
+	initial: () => ({ byInternal: {} }),
+	checkpointWhen: () => false,
+});
+
+/**
+ * 会话最后一次错误（2026-12-08 方案《会话错误持久化》§2.2）。
+ *
+ * 为什么放 durable：错误卡是**会话级状态**，刷新 / 重开会话要能看到同一张；
+ * 与 `ChatKinds` / `ChatProjects` 同一个先例（键 = 内部自增 id，不外泄），
+ * 不新建 SQLite 表、不加迁移号；会话硬删除时在同一个提交里清掉。
+ *
+ * 形状纪律：只存 `describeStreamError()` 的脱敏产物（中文短句 + 稳定类别 + 打码摘要），
+ * 上游原文 / key / 完整地址一律不进来。只留**最后一条**：重试再失败是覆盖，不叠加。
+ */
+export const ChatErrors = defineDoc<{
+	byInternal: Record<string, { message: string; code?: string; detail?: string; at: number }>;
+}>({
+	kind: "lifediary.chat-errors",
 	version: 1,
 	scope: "session",
 	initial: () => ({ byInternal: {} }),

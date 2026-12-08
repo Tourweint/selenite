@@ -37,8 +37,8 @@ export interface InjectionEntry {
  */
 export interface InjectionContext {
 	conversationId: number | string;
-	/** 会话种类表里的值（`worker` / `chief`）；缺省按 chief 处理（与老会话同口径）。 */
-	chatKind?: "chief" | "worker" | null;
+	/** 会话种类表里的值（`worker` / `chief` / `task`；`partner` 由链接判定）；缺省按 chief 处理。 */
+	chatKind?: "chief" | "worker" | "task" | null;
 	/** 该会话挂的执事 id（含 `chief`）；null / undefined = 不是执事会话。 */
 	partnerId?: string | null;
 	/** 群会话：部分上下文注入整段跳过（与改造前同口径）。 */
