@@ -32,6 +32,8 @@ import { esc, attr } from "./markdown.js";
 import { request } from "./net.js";
 import { mountSegmented, sectionMarkup, syncSegmented } from "./settings-atoms.js";
 import { closeModal, openConfirm, openModal, toast } from "./ui-atoms.js";
+import { paintAvatar } from "./avatar.js";
+import { openAvatarPanel } from "./partner-editor.js";
 
 const PERMISSION_LABEL = {
   read: "只读",
@@ -44,6 +46,8 @@ const PERMISSION_LABEL = {
 const ARROW_SVG = chevDownSvg("chev-ud");
 
 let current = null;
+/** 2026-12-08：头像入口是否可用（GET /agent/executor 的 avatarEnabled；EXECUTOR_AVATAR=false 时隐藏）。 */
+let avatarEnabled = true;
 /** 每个 CLI 拉到的清单：kind → { models, message }；没拉过就不在 Map 里。 */
 const modelLists = new Map();
 /** 清单请求去重（同一 kind 并发只发一次）。 */
@@ -286,8 +290,46 @@ export async function wireExecutorSettings() {
       ?.addEventListener("click", () => void scanScope("all"));
   }
 
+  /** 无头像时的首字：两个运行时用短名「外 / 内」，其余取显示名首字。 */
+  const executorAvatarText = (id, label) => {
+    if (id === "pool") return "外";
+    if (id === "host") return "内";
+    return label || id || "?";
+  };
+
+  /** 头像保存（2026-12-08）：只发 avatar 一个字段，服务端浅合并，不冲掉 model / permission。 */
+  const saveExecutorAvatar = async (button, id, next) => {
+    const value = typeof next === "string" && next ? next : null;
+    try {
+      const response = await request("/api/v1/agent/executor", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ profiles: { [id]: { avatar: value } } }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setSaveStatus(body.message || `头像没存成：HTTP ${response.status}`, true);
+        return;
+      }
+      current = body;
+      paintAvatar(button, body.profiles?.[id]?.avatar || "", executorAvatarText(id, kindOf(id)?.label));
+      setSaveStatus("已保存");
+    } catch (error) {
+      if (error.message !== "forbidden") setSaveStatus("头像没存成，稍后再试", true);
+    }
+  };
+
+  const openExecutorAvatar = (button, id) => {
+    openAvatarPanel({
+      anchor: button,
+      current: String(current?.profiles?.[id]?.avatar || ""),
+      onPick: (next) => void saveExecutorAvatar(button, id, next),
+    });
+  };
+
   const paint = (data) => {
     current = data;
+    avatarEnabled = data.avatarEnabled !== false;
     closeModelMenu();
     // 上一次 paint 的面板可能还挂在 body 下（卡片被整体重画，孤儿要摘掉）。
     // 默认派给谁的面板是常驻节点（在 section 静态标记里），收回去而不是删掉。
@@ -307,7 +349,7 @@ export async function wireExecutorSettings() {
     // 文字上；phone / mcp 这类部署形态锁定时按钮禁用、文字照常显示当前项。
     const employeeKind = kinds.find((kind) => kind.id === data.employee);
     select.dataset.value = data.employee || "";
-    kindLabel.textContent = employeeKind?.label || data.employee || "执行器池";
+    kindLabel.textContent = employeeKind?.label || data.employee || "进程外运行时";
     select.disabled = data.locked === true || data.enabled === false;
     setHint("");
     if (addCustomButton instanceof HTMLButtonElement) {
@@ -346,6 +388,16 @@ export async function wireExecutorSettings() {
     for (const input of profiles.querySelectorAll("[data-model]")) {
       const kind = input.dataset.model || "";
       if (kind === "pool" || kind === "host") input.dataset.providerId = data.profiles?.[kind]?.providerId || "";
+    }
+    // 2026-12-08 头像：已加载卡片标题旁的小圆头像，点开预设 / 本地面板。
+    for (const button of profiles.querySelectorAll("[data-executor-ava]")) {
+      const id = button.getAttribute("data-executor-ava") || "";
+      const label = kindOf(id)?.label || id;
+      paintAvatar(button, data.profiles?.[id]?.avatar || "", executorAvatarText(id, label));
+      button.addEventListener("click", () => {
+        if (!avatarEnabled) return;
+        openExecutorAvatar(button, id);
+      });
     }
     for (const seg of profiles.querySelectorAll(".segmented")) mountSegmented(seg);
 
@@ -955,8 +1007,8 @@ async function flushSave() {
     // 并在响应里给 runtimeChanged / restartRequired——前端只认响应，不自己推断。
     const changed = typeof body.runtimeChanged === "string" ? body.runtimeChanged : "";
     if (body.restartRequired === true || changed) {
-      const target = changed === "both" ? "都开（池 + 宿主内）" : changed || "都开";
-      toast(`宿主内运行时已切到${target}，重启服务后生效`);
+      const target = changed === "both" ? "都开（进程外 + 进程内）" : changed || "都开";
+      toast(`进程内运行时已切到${target}，重启服务后生效`);
     }
   } catch (error) {
     if (error.message !== "forbidden") setSaveStatus("没存成，稍后再试", true);
@@ -1318,15 +1370,15 @@ function profileCard(kind, profile, isCurrent) {
          <div class="row-main">
            <div class="row-label" data-tip="${attr(
              kind.id === "pool"
-               ? "权限由池内工具白名单管：read / write / edit / bash / escalate。"
+               ? "权限由进程外运行时内工具白名单管：read / write / edit / bash / escalate。"
                : kind.id === "host"
-                 ? "宿主内运行时与宿主同进程：权限由本机权限策略管，不在这里单独设。"
+                 ? "进程内运行时与宿主同进程：权限由本机权限策略管，不在这里单独设。"
                  : kind.note || "",
            )}">权限</div>
          </div>
          <div class="row-control"><span class="set-hint">${esc(
            kind.id === "pool"
-             ? "池白名单管"
+             ? "进程外白名单管"
              : kind.id === "host"
                ? "本机策略管"
                : isCustom
@@ -1344,6 +1396,14 @@ function profileCard(kind, profile, isCurrent) {
   const badges = `<span class="flag-tag accent" data-current-tag${isCurrent ? "" : " hidden"}>当前</span>${
     isCustom ? '<span class="flag-tag core">自定义</span>' : ""
   }`;
+
+  // 2026-12-08 头像可换：EXECUTOR_AVATAR=false 时连入口都不画。
+  const avatarButton = avatarEnabled
+    ? `<button class="pt-avatar avatar-edit executor-card-ava" type="button"
+               data-executor-ava="${attr(kind.id)}"
+               aria-label="更换${attr(kind.label)}的头像"
+               data-tip="点头像换图：预设或本地图片；用于新建任务选择器与任务空态"></button>`
+    : "";
 
   const actions = isCustom
     ? `<button class="ghost executor-card-action" type="button" data-edit-custom="${attr(kind.id)}"
@@ -1408,6 +1468,7 @@ function profileCard(kind, profile, isCurrent) {
 
   return `<div class="card executor-card" data-executor-card="${attr(kind.id)}">
     <div class="row">
+      ${avatarButton}
       <div class="row-main">
         <div class="row-label" data-tip="${attr(labelTips.join("\n"))}">${esc(kind.label)}${badges}</div>
       </div>

@@ -10,12 +10,49 @@
 import { KEY_CONV } from "./dom.js";
 import { readToken } from "./net.js";
 
+/**
+ * 空白任务页草稿（2026-12-08 起落 localStorage）：`{ projectId, projectName }`。
+ * 只存"要建到哪个项目"，不存输入框正文（正文仍走 composer-drafts 的旧口径，空白页不存）。
+ * 读不到 / 损坏 / 没有 projectId 一律当没有；刷新后靠它恢复任务页，而不是掉回总管新对话。
+ */
+const DRAFT_TASK_KEY = "lifediary.draftTask";
+
+/** 建单草稿的按单 override（2026-12-08）：executor / model / providerId 都是可选字符串。 */
+function readDraftOverride(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const key of ["executor", "model", "providerId"]) {
+    const value = raw[key];
+    if (typeof value === "string" && value.trim()) out[key] = value.trim();
+  }
+  return out;
+}
+
+function readStoredDraftTask() {
+  try {
+    const raw = localStorage.getItem(DRAFT_TASK_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const projectId = typeof parsed?.projectId === "string" ? parsed.projectId.trim() : "";
+    if (!projectId) return null;
+    const name = typeof parsed.projectName === "string" ? parsed.projectName.trim() : "";
+    const override = readDraftOverride(parsed?.override);
+    return { projectId, projectName: name || projectId, ...(Object.keys(override).length ? { override } : {}) };
+  } catch {
+    return null;
+  }
+}
+
+const storedDraftTask = readStoredDraftTask();
+
 const state = {
   token: readToken(),
-  conversationId: localStorage.getItem(KEY_CONV) || "",
-  /* 会话种类（2026-11-06 C 批）：chief|worker|partner。2026-11-23 起普通助手（worker）退役：
-     新建一律不再产生 worker 会话，首屏空态按总管算；历史 worker 会话仍可按回读的 chatKind 打开。 */
-  chatKind: localStorage.getItem(KEY_CONV) ? "" : "chief",
+  // 恢复出任务草稿时先占住对话屏：不能再去打开上一条会话（那会把草稿页顶掉）。
+  conversationId: storedDraftTask ? "" : localStorage.getItem(KEY_CONV) || "",
+  /* 会话种类（2026-11-06 C 批）：chief|worker|partner|task。2026-11-23 起普通助手（worker）退役：
+     新建一律不再产生 worker 会话，首屏空态按总管算；历史 worker 会话仍可按回读的 chatKind 打开。
+     2026-12-08：task = 空白任务页 / 任务专线（服务端建），不再借总管壳。 */
+  chatKind: storedDraftTask ? "task" : localStorage.getItem(KEY_CONV) ? "" : "chief",
   // 服务连通（/healthz）与总管档案状态：两者共同决定绿色在线点，sending 不再参与
   serviceOk: false,
   chiefStatus: "active",
@@ -35,6 +72,9 @@ const state = {
   // 任务专线会话（2026-11-15 侧栏按创建者分组）：/agent/chats 的增量 tasks 键；
   // 回滚开关关着 / 老服务端没有该键时为空数组 → 侧栏回旧版平铺
   taskChats: [],
+  // 派活执行器视图（2026-12-08）：GET /agent/executor 的缓存；tasks-executor-chip 刷新后写这里，
+  // 任务空态（partners-status）读它取默认执行器头像，避免反向 import。null = 还没拉过。
+  executorView: null,
   sending: false,
   stopRequested: false,
   stick: true,
@@ -44,7 +84,7 @@ const state = {
   pendingFiles: [],
   // 能力投影（GET /agent/policy 的 attachments / fileAttachments / editResend / approvalMode / chatMap / chatBranch / chatProjectLabel）：
   // 关着时入口不渲染；审批形态决定审批卡显示倒计时还是「等待处理」
-  capabilities: { attachments: true, fileAttachments: true, editResend: true, approvalMode: "async", chatMap: true, chatBranch: true, chatProjectLabel: true },
+  capabilities: { attachments: true, fileAttachments: true, editResend: true, approvalMode: "async", chatMap: true, chatBranch: true, chatProjectLabel: true, groupAvatar: true, groupAttachments: true, chatKindTask: true, taskExecutorPicker: true },
   chats: [],
   // 已归档会话计数（GET /agent/chats 的 archived）；会话列表本身不返回它们
   archived: 0,
@@ -95,11 +135,11 @@ const state = {
   // 新会话屏选的模型（2026-11-19 会话级模型切换）：还没有 conversationId 时先记这里，
   // 第一条消息随建会话带上；不影响全局默认。
   pendingModel: null,
-  // 空白任务页草稿（2026-12-05 新建任务去弹窗）：{ projectId, projectName } | null。
-  // 非空 = 当前屏是"还没有任务"的空白页，第一条文字消息发出时才 POST /agent/tasks。
-  // 只存会话内存，切会话 / 离开 / 建单成功 / 页面卸载都清掉（收口在 chat-open.js 的
-  // discardDraftTask）。刷新即丢，不持久化。
-  draftTask: null,
+  // 空白任务页草稿（2026-12-05 新建任务去弹窗；2026-12-08 起落 localStorage）：
+  // { projectId, projectName } | null。非空 = 当前屏是"还没有任务"的空白页，第一条文字
+  // 消息发出时才 POST /agent/tasks。刷新 / 离开对话路由都保留；建单成功或明确切走
+  // （openChat / startNewChat）才清（收口在 chat-open.js 的 discardDraftTask）。
+  draftTask: storedDraftTask,
   // 设置页供应商投影（批次五）：GET /agent/providers
   providers: [],
   // 搜索源投影（2026-11-12 多供应商）：GET /agent/search-provider
@@ -121,4 +161,4 @@ const state = {
   switcher: { workspace: null, subCount: 0, unavailable: false },
 };
 
-export { state };
+export { DRAFT_TASK_KEY, state };

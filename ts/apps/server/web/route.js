@@ -7,7 +7,7 @@
  * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
  */
 
-import { discardDraftTask } from "./chat-open.js";
+import { stopLiveTurn } from "./chat-open.js";
 import { el } from "./dom.js";
 import { stopGroupPulse } from "./groups-base.js";
 import { openGroupsView } from "./groups-list.js";
@@ -36,7 +36,8 @@ function currentRoute() {
   if (hash.startsWith("/tasks")) return "tasks";
   // 会话画板（2026-11-17 画板批）：#/map/<会话 id>，只画这一条会话的回合与分支
   if (hash.startsWith("/map/")) return "map";
-  // 群组两条路由（2026-11-06 群组方案批二）：#/groups 列表、#/group/<id> 会话视图
+  // 群组（2026-12-07）：只剩 #/group/<id> 会话视图；#/groups 深链也落这里，
+  // 由 openGroupsView 发现没有 id 后用 location.replace 回主对话。
   if (hash === "/groups" || hash.startsWith("/group/")) return "group";
   return "chat";
 }
@@ -57,7 +58,7 @@ function groupRouteId() {
 
 /* ── 选中态：黄色只表示「你在这里」（2026-11-13 选中态批）────
  * 轨道圆圈与展开侧栏的行选中共用一份口径：
- *   普通会话 → 对话；执事专线 → 执事；群列表 / 群会话 → 群组；
+ *   普通会话 → 对话；执事专线 → 执事；群会话 → 群组；
  *   总管会话 → 都不亮（用户拍板：选了总管本身就看得出，不再给黄块）；
  *   任务 / 回顾 / 搜索 / 设置没有对应轨道钮，不亮。
  * 之前只判 route === "chat"，而总管会话 / 执事专线也走 chat 路由，
@@ -195,7 +196,6 @@ function go(route, page) {
   else if (route === "search") next = "#/search";
   else if (route === "tasks") next = tasksHash();
   else if (route === "review") next = "#/review";
-  else if (route === "groups") next = "#/groups";
   if (location.hash === next) return;
   state.selfNavHash = next;
   noteRouteChange();
@@ -220,9 +220,10 @@ function applyRoute() {
   closeRailCardsForRoute();
   hideHoverTip();
   const route = currentRoute();
-  // 空白任务页草稿（2026-12-05 新建任务去弹窗）：离开对话页就收掉。切会话 / 建新会话
-  // 的收口在 chat-open.js（openChat / startNewChat），这里只管"返回 / 去任务中心 / 设置"。
-  if (route !== "chat") discardDraftTask();
+  // 空白任务页草稿（2026-12-08）：**离开对话路由不再清**——去任务中心 / 设置再回来
+  // 仍是任务页。建单成功 / 切会话 / 明确取消时才清（chat-open.js 的 discardDraftTask）。
+  // 刷新续看的轮询只服务对话页：进设置 / 任务 / 群聊 / 搜索 / 画板就停（2026-12-07 P2）。
+  if (route !== "chat") stopLiveTurn();
   // 设置页是独立整页：侧栏不占位，侧栏开关只在设置页之外出现；
   // 任务中心保留侧栏（入口就在侧栏底部，也能顺手回对话）。
   document.documentElement.dataset.route = route;
@@ -241,7 +242,7 @@ function applyRoute() {
   el.toggleSidebar.hidden = route === "settings";
   el.openSettings.setAttribute("aria-current", String(route === "settings"));
   // 轨道 / 展开侧栏的「你在这里」（2026-11-13 选中态批）：黄色只表示当前所在；
-  // 总管会话刻意不亮任何轨道钮（用户拍板），群组页/群会话亮「群组」。
+  // 总管会话刻意不亮任何轨道钮（用户拍板），群会话亮「群组」。
   syncRailCurrent();
   syncSideRowsCurrent();
   if (route === "settings") void renderSettings();

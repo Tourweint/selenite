@@ -63,8 +63,9 @@ function part(value) {
  * - 伙伴 / 执事 `partner-...` → `partner:<partnerId>:<conversationId>`（伙伴可切多会话）
  * - 普通会话 → `chat:<conversationId>`
  * - 还没有会话 id → `new:chief` / `new:worker`
- * - 空白"新建任务"页（state.draftTask）刻意不存：还没有任务 id，且现有设计明确
- *   "离开即丢、刷新即丢"；第一条消息发出去、拿到 `task-<id>` 后才有草稿。
+ * - 空白"新建任务"页（state.draftTask）输入框正文刻意不存：还没有任务 id；
+ *   项目草稿另存 `lifediary.draftTask`（2026-12-08），刷新后仍是任务页。
+ *   第一条消息发出去、拿到 `task-<id>` 后才按任务线程分键。
  */
 function chatDraftKey({ conversationId = "", chatKind = "", draftTask = false } = {}) {
   const conversation = String(conversationId || "");

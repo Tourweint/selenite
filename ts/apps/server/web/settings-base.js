@@ -13,25 +13,26 @@ import { go } from "./route.js";
 
 /* ── 设置页 ───────────────────────────────────────────── */
 
-/* 主题色（2026-11-14 从 3 档扩到 10 档 + 自定义取色）。
-   前 3 档是手机端色板原色，不动；后面 7 档按同一套明度重排：
+/* 主题色（2026-11-14 从 3 档扩到 10 档 + 自定义取色；2026-12-08 十档统一提亮）。
+   2026-12-08 换 A 套（同色系提亮）：绿色（松绿）与灰色（墨灰）保持原值，其余 8 档提亮。
+   手机端本轮未同步：id / 名称仍对齐，颜色暂时不同。
    浅底用深一档、夜主题用提亮一档（成对值写在 style-01-tokens.css 里）。
    chip 只用来画圆点本身，不参与计算。 */
 const ACCENTS = [
-  { id: "indigo", name: "靛蓝", chip: "#3e4a8c" },
-  { id: "gold", name: "暖金", chip: "#b89b6e" },
-  { id: "amber", name: "琥珀", chip: "#e0a84a" },
-  { id: "rose", name: "玫瑰", chip: "#b4556a" },
+  { id: "indigo", name: "靛蓝", chip: "#4f5fd8" },
+  { id: "gold", name: "暖金", chip: "#d9a93e" },
+  { id: "amber", name: "琥珀", chip: "#ed8b2e" },
+  { id: "rose", name: "玫瑰", chip: "#cc3f68" },
   { id: "pine", name: "松绿", chip: "#3f6f5a" },
-  { id: "azure", name: "石青", chip: "#2f6b8f" },
-  { id: "clay", name: "赭石", chip: "#9c5a3c" },
-  { id: "lilac", name: "藤紫", chip: "#6b5b95" },
+  { id: "azure", name: "石青", chip: "#1a7bbe" },
+  { id: "clay", name: "赭石", chip: "#c46b3e" },
+  { id: "lilac", name: "藤紫", chip: "#7b57d6" },
   { id: "slate", name: "墨灰", chip: "#4a505a" },
-  { id: "coral", name: "珊瑚", chip: "#c06a4f" },
+  { id: "coral", name: "珊瑚", chip: "#e2603f" },
 ];
 
 /** 自定义取色的默认值（用户没选过时色盘停在这里） */
-const DEFAULT_CUSTOM_ACCENT = "#3e4a8c";
+const DEFAULT_CUSTOM_ACCENT = "#4f5fd8";
 
 
 // 每项 icon 是 Lucide 0.468 官方图标的内部图元（24 视框，外层 svg 统一给属性），

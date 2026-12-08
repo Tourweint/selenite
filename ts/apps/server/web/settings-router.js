@@ -143,7 +143,7 @@ async function renderSettings() {
       accent === "custom"
         ? (localStorage.getItem(KEY_ACCENT_CUSTOM) || "").toUpperCase()
         : ACCENTS.find((item) => item.id === accent)?.name || ACCENTS[0].name;
-    const customHex = localStorage.getItem(KEY_ACCENT_CUSTOM) || "#3e4a8c";
+    const customHex = localStorage.getItem(KEY_ACCENT_CUSTOM) || "#4f5fd8";
     // 2026-11-25 重排（分组单列）：原来一张「外观」大卡拆成五节——主题 / 颜色 / 文字 / 对话外观 / 工具展示。
     // 早先三处各写各的：壁纸节和回答节各自往页里"插"，工具详情那一行留在卡里，
     // 结果对话行为（工具详情）被排在字体后面、壁纸前面。现在每类设置一个固定的节。

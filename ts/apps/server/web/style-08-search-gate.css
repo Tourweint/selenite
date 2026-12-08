@@ -13,7 +13,7 @@
   gap: 16px; height: 64px; padding: 0 24px; flex: none;
 }
 .search-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.search-title h1 { margin: 0; font-size: 16px; font-weight: 600; color: var(--text); }
+.search-title h1 { margin: 0; font-size: 16px; font-weight: var(--fw-emphasis); color: var(--text); }
 .search-title-sub { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--text-3); }
 .search-scroll { overflow-y: auto; padding: 8px 24px 48px; min-height: 0; }
 .search-field { position: relative; display: flex; align-items: center; max-width: 720px; margin: 0 auto; }
@@ -44,7 +44,7 @@
 }
 .sr-head:hover { background: var(--card-high); }
 .sr-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.sr-title { font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.sr-title { font-size: 13.5px; font-weight: var(--fw-emphasis-sm); overflow-wrap: anywhere; }
 .sr-meta { flex: none; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 /* 标题是从正文里推出来的组没有组头，第一条命中就是卡首行——别再画内嵌上边线，
    否则会和卡片自己的描边叠成一条双线。 */
@@ -169,7 +169,7 @@ mark {
   gap: 16px; min-height: 56px; padding: 12px 16px;
 }
 .row-main { min-width: 0; }
-.row-label { font-size: 13.5px; font-weight: 500; color: var(--text); }
+.row-label { font-size: 13.5px; font-weight: var(--fw-medium); color: var(--text); }
 .row-hint { font-size: 12px; color: var(--text-2); margin-top: 3px; line-height: 1.45; }
 /* 悬停解释（2026-11-08 建 ⓘ、2026-11-09 二改图标退役）：解释直接挂在标签文字的
    data-tip 上，悬停即出（全局 hover-tip 系统）。2026-11-14 起光标不再跟着变 help：
@@ -200,14 +200,14 @@ mark {
   height: 26px; padding: 0 12px;
   border: 0; border-radius: var(--r-full);
   background: transparent; color: var(--text-2);
-  font-size: 12px; font-weight: 500; line-height: 1;
+  font-size: 12px; font-weight: var(--fw-medium); line-height: 1;
   transition: background-color .18s ease, color .18s ease;
 }
 .segmented button:hover { color: var(--text); }
 .segmented button[aria-checked="true"] {
   background: transparent;
   color: var(--text);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   outline: none;
 }
 .segmented button:not([aria-checked="true"]):hover { background: var(--card-high); }
@@ -393,9 +393,9 @@ mark {
   border-radius: var(--r-md);
   background: var(--surface-low);
 }
-.phone-when-title { font-size: 11px; font-weight: 500; letter-spacing: .04em; color: var(--text-3); }
+.phone-when-title { font-size: 11px; font-weight: var(--fw-medium); letter-spacing: .04em; color: var(--text-3); }
 .phone-when-row { display: flex; gap: 8px; font-size: 11.5px; line-height: 1.55; color: var(--text-2); }
-.phone-when-row b { flex: none; width: 62px; font-weight: 500; color: var(--text); }
+.phone-when-row b { flex: none; width: 62px; font-weight: var(--fw-medium); color: var(--text); }
 
 /* USB 自动配对（2026-11-28 P0）：本地栏里一小块——一颗按钮 + 一行一台的灰字结果。
    结果行本身复用 .relay-join-meta（11.5px / --text-3），这里只给按钮与列表排个队。 */
@@ -426,7 +426,7 @@ mark {
   flex: none; margin-left: auto;
   height: 26px; padding: 0 12px;
   border-radius: var(--r-md);
-  font-size: 12px; font-weight: 500;
+  font-size: 12px; font-weight: var(--fw-medium);
 }
 .phone-claim .phone-claim-allow:disabled { opacity: .5; cursor: default; filter: none; }
 .phone-claim-word { flex: none; margin-left: auto; color: var(--text-3); }
@@ -456,7 +456,7 @@ mark {
   box-shadow: 0 18px 48px rgba(22, 20, 46, .28);
   animation: rise .2s ease both;
 }
-.gate-box h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+.gate-box h2 { margin: 0 0 8px; font-size: 15px; font-weight: var(--fw-emphasis); }
 .gate-box p { margin: 0 0 14px; font-size: 13px; color: var(--text-2); line-height: 1.6; }
 .gate-box code { font-family: var(--mono); font-size: 12px; background: var(--card); border-radius: var(--r-sm); padding: 1px 5px; }
 .gate-box input {
@@ -469,7 +469,7 @@ mark {
 .gate-row button {
   flex: 1; height: 40px; padding: 0 14px;
   border: 0; border-radius: var(--r-md);
-  font-size: 13px; font-weight: 500;
+  font-size: 13px; font-weight: var(--fw-medium);
 }
 .gate-row button[type="submit"] { background: var(--accent); color: var(--on-accent); }
 .gate-row button[type="submit"]:hover { filter: brightness(1.05); }

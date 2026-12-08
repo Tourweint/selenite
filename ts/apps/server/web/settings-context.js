@@ -114,6 +114,12 @@ function partnerName(partnerId) {
 	return partner?.name || "";
 }
 
+/** 群名映射（GET /api/v1/groups 的 id→name，2026-12-08）：没回来 / 群名缺失时 label 回退「群聊」。 */
+let groupNameById = new Map();
+
+/** 总管主会话 id（GET /api/v1/partners/chief/sessions 里 archivable === false 的那条，2026-12-08）。 */
+let chiefMainSessionId = "";
+
 /**
  * 会话在页面上的名字：和「默认开销」的角色选择器保持一致——
  * 执事会话就是执事的名字（不是“未命名会话”），总管 / worker 用角色名。
@@ -132,18 +138,20 @@ function partnerRoleOfChat(chat) {
 }
 
 /**
- * 这个会话该不该出现在下拉里（2026-12-06 用户口径）：
- * - 群聊会话先不记录，以后单独考虑；
- * - `partner-chief` 是定时任务 / 派活唤醒的落点，不是总管和用户聊出来的会话；
+ * 这个会话该不该出现在下拉里（2026-12-06 用户口径；2026-12-08 群聊会话进下拉）：
+ * - 群聊会话（含 `partner-chief-group-*`）要显示，单独一组；
+ * - `partner-chief` 是定时任务 / 派活唤醒的落点，不是总管和用户聊出来的会话，排除；
  * - `task-` 开头的隐藏会话服务端已经排除，这里再兜一道（深链合成项不走这个过滤）。
  */
 function chatVisible(chat) {
 	const conversationId = String(chat?.conversationId || "");
 	if (!conversationId || conversationId.startsWith("task-")) return false;
+	// 2026-12-08：群聊会话优先认角色，`partner-chief-group-*` 要按群会话放行。
+	if (partnerRoleOfChat(chat) === "group") return true;
 	if (chat.chatKind !== "partner") return true;
 	const partnerId = chat.partnerId || parsePartnerExternalId(conversationId)?.partnerId || "";
 	if (!partnerId || partnerId === "chief") return false;
-	return partnerRoleOfChat(chat) !== "group";
+	return true;
 }
 
 /** 深链 `#/settings/context?chat=<外部id>&label=<显示名>`（2026-11-24）。
@@ -216,8 +224,8 @@ const DEEP_LINK_ROLES = new Set(["chief", "dispatch-worker", "dispatch-worker-ho
 
 /** 深链角色在服务端 roles 回来前的兜底 label（2026-12-05 双运行时加 host）。 */
 const DEEP_LINK_ROLE_LABELS = {
-	"dispatch-worker": "派活工人（池）",
-	"dispatch-worker-host": "派活工人（宿主内）",
+	"dispatch-worker": "派活工人（进程外）",
+	"dispatch-worker-host": "派活工人（进程内）",
 };
 
 /**
@@ -257,7 +265,7 @@ function withDeepLinkRole(roles, roleId) {
 	const partnerId = roleId.startsWith("partner:") ? roleId.slice("partner:".length) : "";
 	const label = partnerId
 		? partnerName(partnerId) || "执事"
-		: DEEP_LINK_ROLE_LABELS[roleId] || "派活工人（池）";
+		: DEEP_LINK_ROLE_LABELS[roleId] || "派活工人（进程外）";
 	return [...roles, { id: roleId, label }];
 }
 
@@ -385,20 +393,60 @@ function sideChatLabel(name, chat) {
 	return short ? `${name} · 副会话 · ${short}` : `${name} · 副会话 · ${fmtAt(chat.lastAt)}`;
 }
 
+/** 群成员会话的群 id：`partner-<partnerId>-group-<groupId>`（与 parsePartnerExternalId 同一正则）。 */
+function groupIdOfChat(chat) {
+	return /^partner-(.+)-group-(.+)$/.exec(String(chat?.conversationId || ""))?.[2] || "";
+}
+
+/** 群聊选项名（2026-12-08 用户口径）：群名 · 成员名 · 时间；群名缺失回退「群聊」，不藏真实会话。 */
+function groupChatLabel(chat) {
+	const groupId = groupIdOfChat(chat);
+	const groupName = groupNameById.get(groupId) || "群聊";
+	const partnerId = chat.partnerId || partnerIdOfChat(chat);
+	const member = partnerId === "chief" ? "总管" : partnerName(partnerId) || "执事";
+	return `${groupName} · ${member} · ${fmtAt(chat.lastAt)}`;
+}
+
 /**
- * 会话下拉的分组（2026-12-06 用户口径）：
- *   总管 → 每个执事一组（组间按最近一条 lastAt 倒序）→ 普通 worker → 其他。
- * 执事组只放主会话 / 副会话；群聊与 partner-chief 已在 chatVisible 里排除。
+ * 总管组的选项（2026-12-08 用户口径）：拿到主会话（archivable === false 那条）时它排第一、
+ * 标「主会话」，其余标「副会话」+ 短标题 / 时间（同 sideChatLabel）；
+ * 没拿到时逐字保持旧的「总管 · 时间」，不瞎标。
+ */
+function chiefChatItems(chief) {
+	const sorted = chief.slice().sort(byLastAtDesc);
+	const main = chiefMainSessionId
+		? sorted.find((chat) => String(chat.conversationId || "") === chiefMainSessionId)
+		: null;
+	if (!main) return sorted.map((chat) => ({ chat, label: `总管 · ${fmtAt(chat.lastAt)}` }));
+	const items = [{ chat: main, label: `总管 · 主会话 · ${fmtAt(main.lastAt)}` }];
+	for (const chat of sorted) {
+		if (chat === main) continue;
+		items.push({ chat, label: sideChatLabel("总管", chat) });
+	}
+	return items;
+}
+
+/**
+ * 会话下拉的分组（2026-12-06 用户口径；2026-12-08 群聊进下拉）：
+ *   总管 → 群聊 → 每个执事一组（组间按最近一条 lastAt 倒序）→ 普通 worker → 其他。
+ * 群聊会话单独一桶，只放 `partnerRoleOfChat === "group"` 的会话（含 partner-chief-group-*）；
+ * 执事组只放主会话 / 副会话；partner-chief 已在 chatVisible 里排除。
  * 深链合成项与兜底的「当前会话」都落「其他」，不按 chatKind 冒充真实角色。
  */
 function chatGroups(choices) {
 	const chief = [];
+	const groupChats = [];
 	const workers = [];
 	const others = [];
 	const partners = new Map();
 	for (const chat of choices) {
-		if (chat.fallback) {
+		if (chat.fallback || chat.synthetic) {
 			others.push(chat);
+			continue;
+		}
+		// 2026-12-08：群聊会话先分出来，不能再漏进执事组 / 「其他」组。
+		if (partnerRoleOfChat(chat) === "group") {
+			groupChats.push(chat);
 			continue;
 		}
 		if (chat.chatKind === "chief") {
@@ -427,10 +475,12 @@ function chatGroups(choices) {
 	}
 
 	const groups = [];
-	if (chief.length) {
+	if (chief.length) groups.push({ label: "总管", items: chiefChatItems(chief) });
+	// 2026-12-08：群聊放在总管之后、执事组之前；没有群会话就整组不渲染。
+	if (groupChats.length) {
 		groups.push({
-			label: "总管",
-			items: chief.sort(byLastAtDesc).map((chat) => ({ chat, label: `总管 · ${fmtAt(chat.lastAt)}` })),
+			label: "群聊",
+			items: groupChats.slice().sort(byLastAtDesc).map((chat) => ({ chat, label: groupChatLabel(chat) })),
 		});
 	}
 	const partnerGroups = [...partners.values()]
@@ -503,6 +553,57 @@ function ensureRoster() {
 			refreshChatSelect();
 		})
 		.catch(() => undefined);
+}
+
+/**
+ * 群名与总管主 / 副会话（2026-12-08）：都是下拉的展示层数据，进设置页各拉一次。
+ * 失败静默、不阻塞页面；回来后重建 #ctx-chat，首帧先用回退 label 画（「群聊 · 成员名 · 时间」/
+ * 旧的「总管 · 时间」），不白屏等接口。
+ */
+let groupNamesLoading = false;
+let groupNamesLoaded = false;
+
+function ensureGroupNames() {
+	if (groupNamesLoading || groupNamesLoaded) return;
+	groupNamesLoading = true;
+	void request("/api/v1/groups", { cache: "no-store" })
+		.then((response) => (response.ok ? response.json() : null))
+		.then((data) => {
+			groupNamesLoading = false;
+			if (!Array.isArray(data?.groups)) return;
+			groupNamesLoaded = true;
+			groupNameById = new Map(
+				data.groups
+					.filter((group) => group && group.id && group.name)
+					.map((group) => [String(group.id), String(group.name)]),
+			);
+			refreshChatSelect();
+		})
+		.catch(() => {
+			groupNamesLoading = false;
+		});
+}
+
+let chiefSessionsLoading = false;
+let chiefSessionsLoaded = false;
+
+function ensureChiefSessions() {
+	if (chiefSessionsLoading || chiefSessionsLoaded) return;
+	chiefSessionsLoading = true;
+	void request("/api/v1/partners/chief/sessions", { cache: "no-store" })
+		.then((response) => (response.ok ? response.json() : null))
+		.then((data) => {
+			chiefSessionsLoading = false;
+			if (!Array.isArray(data?.sessions)) return;
+			chiefSessionsLoaded = true;
+			// 主会话 = archivable === false 的那条（与服务端 / 手机端选择器同口径）。
+			const main = data.sessions.find((session) => session && session.archivable === false);
+			chiefMainSessionId = String(main?.conversationId || "");
+			refreshChatSelect();
+		})
+		.catch(() => {
+			chiefSessionsLoading = false;
+		});
 }
 
 function toolbarMarkup(mode, choices, selected, roles, role) {
@@ -1891,6 +1992,8 @@ function wireContextSettings() {
 	// 只在这个设置页活着时接线：路由已经不是 settings/context 就不挂。
 	if (currentRoute() !== "settings") return;
 	ensureRoster();
+	ensureGroupNames();
+	ensureChiefSessions();
 	wireClicks();
 	void loadContext();
 }

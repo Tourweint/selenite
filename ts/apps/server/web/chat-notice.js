@@ -269,12 +269,84 @@ function addError(text, opts = {}) {
  * 错误卡（2026-11-10 批 32）：渲染 / 更新 composer 上方那张卡。
  * 一轮只留一张卡——同一轮里接连报错时后到的覆盖先到的（人在意的是最新一次）。
  * `retryPayload` 存「重试」要重发的那条话；切会话 / 发新消息时整卡退场。
+ *
+ * 2026-12-08：卡改成浮在输入框上方（CSS 负责位置），入场 / 退场由这里挂类：
+ * - 只有「卡本来没显示」才播一次上浮淡入；同一轮覆盖更新时卡一直在屏上，
+ *   不能每覆盖一次就重播（会闪）；
+ * - 关闭时向下淡出，动画结束再真正 hidden + 清空（原来是一步隐藏）。
+ *
+ * 2026-12-08 会话错误持久化（方案 §2.3 / §2.7）：卡是**会话级状态**，服务端
+ * `GET /messages` 会带回 `lastError`。因此：
+ * - 卡记住自己是哪条会话的（`chatErrorOwner`），用户点 × 时按**那条会话**清服务端，
+ *   不读 `state.conversationId`（那时可能已经切走）；
+ * - 只有 × 这条路径清服务端；发新消息 / 收到 done / 切会话都只隐藏——
+ *   服务端在 done 收尾时自己会清，重复打 DELETE 是多余的写。
  */
-function showChatError({ message, detail = "", retryable = false, retryPayload = null }) {
+const CHAT_ERROR_EXIT_MS = 120;
+
+let chatErrorExitTimer = 0;
+let chatErrorExitCleanup = null;
+/** 当前这张卡属于哪条会话（× 时按它清服务端；空 = 没有卡）。 */
+let chatErrorOwner = "";
+/** 同一会话的清除请求只打一次：连点 × / 重试按钮连点都复用同一个 Promise。 */
+const chatErrorClears = new Map();
+
+function cancelChatErrorExit() {
+  if (chatErrorExitTimer) {
+    clearTimeout(chatErrorExitTimer);
+    chatErrorExitTimer = 0;
+  }
+  if (chatErrorExitCleanup) {
+    const cleanup = chatErrorExitCleanup;
+    chatErrorExitCleanup = null;
+    cleanup();
+  }
+}
+
+/**
+ * 清服务端那条会话的持久错误（`DELETE .../last-error`，幂等）。
+ * 失败静默：用户已经关掉了卡，再弹一句"清除失败"只会更吵；刷新后若又出现，
+ * 那是服务端状态没清掉，属可接受降级（服务端 done 时还会再清一次）。
+ */
+function clearPersistedChatError(conversationId) {
+  const id = String(conversationId || "");
+  if (!id) return Promise.resolve(false);
+  const inflight = chatErrorClears.get(id);
+  if (inflight) return inflight;
+  const task = request(`/api/v1/agent/chat/${encodeURIComponent(id)}/last-error`, {
+    method: "DELETE",
+  })
+    .then((response) => response.ok)
+    .catch(() => false)
+    .finally(() => {
+      chatErrorClears.delete(id);
+    });
+  chatErrorClears.set(id, task);
+  return task;
+}
+
+function showChatError({
+  message,
+  detail = "",
+  retryable = false,
+  retryPayload = null,
+  conversationId = "",
+}) {
   const host = el.chatError;
   if (!host) return;
-  host.replaceChildren();
+  // 卡属于哪条会话：显式传入优先，否则取当下正看着的这条。
+  chatErrorOwner = String(conversationId || state.conversationId || "");
+  // 退场途中来了新错误：取消退场，按「重新出现」播入场。
+  const firstShow = host.hidden || host.classList.contains("is-leaving");
+  cancelChatErrorExit();
+  host.classList.remove("is-leaving");
   host.hidden = false;
+  host.replaceChildren();
+  if (firstShow) {
+    host.classList.remove("is-entering");
+    void host.offsetWidth; // 强制回流：重新挂同一个类才会重新播
+    host.classList.add("is-entering");
+  }
 
   const icon = document.createElement("span");
   icon.className = "chat-error-icon";
@@ -323,7 +395,9 @@ function showChatError({ message, detail = "", retryable = false, retryPayload =
   }
   if (retryable) {
     button("重试", () => {
-      hideChatError();
+      // 用户明确要再试一次 = 这条错误不再是"当前状态"：本地隐藏 + 服务端清掉。
+      // 新一轮若仍失败，服务端会写回一条新的 lastError，卡照样回来。
+      dismissChatError({ clearServer: true });
       void send(retryPayload ?? state.lastUserText);
     });
   }
@@ -334,7 +408,8 @@ function showChatError({ message, detail = "", retryable = false, retryPayload =
   dismiss.innerHTML =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
     'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
-  dismiss.addEventListener("click", hideChatError);
+  // × = 用户主动关掉：服务端也要跟着清，否则刷新后同一张卡又冒出来（方案 §2.3）。
+  dismiss.addEventListener("click", () => dismissChatError({ clearServer: true }));
   actions.append(dismiss);
 
   host.append(icon, text, actions);
@@ -342,9 +417,56 @@ function showChatError({ message, detail = "", retryable = false, retryPayload =
 
 /** 错误卡退场。切会话 / 发出新消息时调用——错误是"那一轮"的事，不追着人跑。 */
 function hideChatError() {
-  if (!el.chatError) return;
-  el.chatError.hidden = true;
-  el.chatError.replaceChildren();
+  dismissChatError({ clearServer: false });
+}
+
+/**
+ * 一轮正常收尾（收到 `done` 且 finishReason 不是 error）后的清理。
+ *
+ * 服务端在 done 时已经清掉 `lastError`（方案 §2.3），所以这里**只隐藏、不打 DELETE**：
+ * 屏幕上的卡已经不是事实了，但请求清一个已经清空的东西只是多余的写。
+ * 单独一个名字是为了让两条收尾链路（现场 `composer-send.js`、刷新续看 `live-turn.js`）
+ * 一眼看出这是"服务端已清、本地跟上"，而不是用户关掉。
+ */
+function hideChatErrorAfterDone() {
+  dismissChatError({ clearServer: false });
+}
+
+/**
+ * 错误卡退场的唯一实现。
+ *
+ * `clearServer` 只给**用户主动关掉**（× / 重试）这条路径开：服务端是这条错误的事实源，
+ * 用户说了"不看了"就得清，否则刷新后它又回来。切会话 / 发新消息 / 收到 done 一律只本地隐藏：
+ * - 发新消息：服务端在 done 收尾时自己清（方案 §2.3 的「done 清除」）；
+ * - 收到 done：同一条服务端事实已经清了，再打 DELETE 是多余的写；
+ * - 切会话：清的是**上一条**会话的错误，用户并没有说"那条不看了"。
+ */
+function dismissChatError({ clearServer = false } = {}) {
+  const host = el.chatError;
+  const owner = chatErrorOwner;
+  chatErrorOwner = "";
+  if (clearServer && owner) void clearPersistedChatError(owner);
+  if (!host || host.hidden || host.classList.contains("is-leaving")) return;
+  const settle = () => {
+    cancelChatErrorExit();
+    host.classList.remove("is-leaving", "is-entering");
+    host.hidden = true;
+    host.replaceChildren();
+  };
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    settle();
+    return;
+  }
+  host.classList.remove("is-entering");
+  host.classList.add("is-leaving");
+  const onEnd = (event) => {
+    if (event.target !== host || event.animationName !== "chatErrorSink") return;
+    settle();
+  };
+  host.addEventListener("animationend", onEnd);
+  chatErrorExitCleanup = () => host.removeEventListener("animationend", onEnd);
+  // 节点被隐藏 / 过渡被系统跳过时 animationend 不会来，兜底清掉。
+  chatErrorExitTimer = window.setTimeout(settle, CHAT_ERROR_EXIT_MS + 80);
 }
 
 /**
@@ -815,4 +937,4 @@ async function syncCtxMeter(stillCurrent = () => true, retries = 1) {
   }
 }
 
-export { CTX_C, CTX_R, FILECHANGE_TOOLS, KEY_NOTIFY, KEY_NOTIFY_TIMING, addError, addNotice, attachUsage, collectFileChangesFromSteps, diffStats, dismissCtxCard, fadeNotice, fileChangeCollector, hideChatError, maybeNotify, mountCtxCard, mountFileSummary, scrollToEnd, showChatError, syncCtxMeter };
+export { CTX_C, CTX_R, FILECHANGE_TOOLS, KEY_NOTIFY, KEY_NOTIFY_TIMING, addError, addNotice, attachUsage, clearPersistedChatError, collectFileChangesFromSteps, diffStats, dismissChatError, dismissCtxCard, fadeNotice, fileChangeCollector, hideChatError, hideChatErrorAfterDone, maybeNotify, mountCtxCard, mountFileSummary, scrollToEnd, showChatError, syncCtxMeter };

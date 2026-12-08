@@ -295,7 +295,7 @@
 .mdl-name {
   flex: 0 1 auto; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 18px; font-weight: 600; line-height: 1.25; color: var(--text);
+  font-size: 18px; font-weight: var(--fw-emphasis); line-height: 1.25; color: var(--text);
 }
 /* 供应商名跟在模型名后面（同一行、垂直居中——2026-11-25 用户口径：不要底对齐，
    要和左边的英文模型名同心）；空串时连分隔点一起收起
@@ -323,7 +323,7 @@
 .mdl-think[hidden] { display: none; }
 .mdl-think-label {
   flex: none;
-  font-size: 11.5px; font-weight: 500; color: var(--text-3);
+  font-size: 11.5px; font-weight: var(--fw-medium); color: var(--text-3);
   letter-spacing: .02em;
 }
 .mdl-change { flex: none; }
@@ -355,4 +355,88 @@
   .model-menu { width: min(320px, 100%); }
   .mdl-menu { right: 0; }
 }
+
+/* ── 新建任务选工人与模型 chip（2026-12-08）─────────────────────
+   只在空白任务页（.main[data-draft-task="1"]）出现；普通对话不渲染。
+   弹层复用 .composer-pop 的 morph 动效，内部复用 .model-row / .model-item。 */
+#draft-executor-chip { display: none; }
+.main[data-draft-task="1"] #draft-executor-chip { display: inline-flex; }
+#draft-executor-chip .draft-executor-label {
+  max-width: min(280px, 34vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 2026-12-08 第二轮：左右两栏（对齐 T3/Paseo）。chip 挪到发送键左侧后弹层右缘对齐；
+   左栏固定 176px、右栏自适应（最小 220px），总宽 ≤420px；两栏各自滚动，
+   栏间 1px 发丝线（--divider）。小标题 sticky，滚动时执行器名一直可见。 */
+#draft-executor-menu {
+  left: auto; right: 0;
+  width: min(420px, 92vw);
+  max-height: none; overflow: visible; padding: 0;
+  display: grid;
+  grid-template-columns: 176px minmax(220px, 1fr);
+}
+.draft-executor-col {
+  min-width: 0;
+  max-height: min(320px, 56vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.draft-executor-col + .draft-executor-col { border-left: 1px solid var(--divider); }
+.draft-executor-col-head {
+  position: sticky; top: 0; z-index: 1;
+  display: flex; align-items: center; gap: 6px;
+  padding: 9px 10px 5px;
+  background: var(--card);
+  font-size: 11px; line-height: 1.3; color: var(--text-3);
+  overflow: hidden;
+}
+.draft-executor-col-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.draft-executor-col-body { padding: 0 6px 8px; }
+#draft-executor-menu .executor-group {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 11px; color: var(--text-3); padding: 8px 8px 4px;
+}
+/* 行首图标：16px 恒宽占位（含「跟随默认」），缺图标不留出文字位移 */
+#draft-executor-menu .executor-icon {
+  flex: none; width: 16px; height: 16px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--text-2);
+}
+#draft-executor-menu .executor-icon img { width: 16px; height: 16px; object-fit: contain; display: block; }
+/* 2026-12-08：头像优先于品牌图标；圆裁切铺满 16px 槽 */
+#draft-executor-menu .executor-icon-avatar { border-radius: 50%; object-fit: cover; }
+#draft-executor-menu .executor-icon-mask {
+  background-color: currentColor;
+  -webkit-mask: var(--executor-icon-src) center / contain no-repeat;
+  mask: var(--executor-icon-src) center / contain no-repeat;
+}
+#draft-executor-menu .executor-icon-inline svg { width: 15px; height: 15px; display: block; }
+/* 右栏标题右侧的小刷新入口：不改标题高度，只占 18px */
+.draft-executor-refresh {
+  flex: none; margin-left: auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; padding: 0;
+  border: 0; border-radius: var(--r-sm); background: transparent;
+  color: var(--text-3); cursor: pointer;
+}
+.draft-executor-refresh:hover { color: var(--text); background: var(--surface-low); }
+.draft-executor-refresh svg { width: 13px; height: 13px; }
+.draft-executor-refresh.is-loading svg { animation: draft-executor-spin .7s linear infinite; }
+@keyframes draft-executor-spin { to { transform: rotate(360deg); } }
+.executor-cache-note { font-size: 11px; color: var(--text-3); padding: 6px 8px 2px; }
+#draft-executor-menu .executor-group:first-child { padding-top: 2px; }
+#draft-executor-menu .model-item { width: 100%; justify-content: flex-start; text-align: left; }
+#draft-executor-menu .model-item[disabled] { opacity: .45; cursor: not-allowed; }
+#draft-executor-menu .model-item[data-current="1"] { color: var(--accent); font-weight: var(--fw-emphasis); }
+/* 生效默认执行器的淡标记（「默认」行尾小灰字）：不是选中态，只提示不选会派给谁 */
+#draft-executor-menu .executor-default-tag { flex: none; margin-left: auto; font-size: 10.5px; color: var(--text-3); }
+/* 左栏选中项：强调色文字 + 浅强调底（底色铺整行，和行内边距对齐） */
+#draft-executor-menu .draft-executor-col-executors .model-row:has(.model-item[data-current="1"]) {
+  background: var(--accent-soft);
+}
+#draft-executor-menu .executor-empty { font-size: 12px; color: var(--text-2); padding: 10px 8px; }
+@media (max-width: 560px) {
+  #draft-executor-menu { width: min(420px, 100%); grid-template-columns: 150px minmax(0, 1fr); }
+}
+/* 草稿态建单不读普通模型 pill：隐藏它，避免「选了模型没生效」的错觉。 */
+.main[data-draft-task="1"] #model-pill { display: none; }
 

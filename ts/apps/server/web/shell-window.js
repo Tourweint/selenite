@@ -86,6 +86,10 @@ el.menuPop.addEventListener("click", (event) => {
     // 普通助手（worker）2026-11-23 退役：托盘/窗口菜单的「新建」= 建一张派给池的任务票
     // （2026-12-05 起先进空白任务页，首条消息才真正建单）。
     void import("./tasks-create.js").then((module) => module.openNewTask());
+  } else if (item.dataset.action === "reconnect") {
+    // 重新连接（2026-12-08）：统一实现在 net.js（壳内先拉运行时再整页刷新）。
+    // 动态 import 与上面 tasks-create 同一写法，避免把本模块卷进新的顶层循环。
+    void import("./net.js").then((module) => module.reconnect());
   }
 });
 document.addEventListener("click", (event) => {

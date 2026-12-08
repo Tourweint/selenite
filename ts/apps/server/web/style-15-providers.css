@@ -47,7 +47,7 @@
   width: 22px; height: 22px; border-radius: var(--r-sm);
   place-content: center;
   background: var(--surface-low); color: var(--text-2);
-  font-size: 11.5px; font-weight: 600;
+  font-size: 11.5px; font-weight: var(--fw-emphasis-sm);
 }
 .svc-row-initial svg { width: 15px; height: 15px; display: block; }
 .svc-row-label {
@@ -114,7 +114,7 @@
 .svc-back:hover { background: var(--surface-low); color: var(--text); }
 .svc-back:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .svc-back svg { width: 16px; height: 16px; }
-.svc-tpl-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--text); }
+.svc-tpl-title { margin: 0; font-size: 15px; font-weight: var(--fw-emphasis); color: var(--text); }
 .svc-tpl-grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
 /* 两列只在右栏真的够宽时才开：分节内容列上限 ≈ 视口 - 侧栏 276 - 边距 40，
    右栏再扣掉左栏 224。1080 视口 ≈ 右栏 540，两列各 266，图标+箭头之外还剩 170 给文字；
@@ -137,12 +137,12 @@
   width: 36px; height: 36px;
   border-radius: var(--r-sm);
   background: var(--surface-low); color: var(--text-2);
-  font-size: 13px; font-weight: 600;
+  font-size: 13px; font-weight: var(--fw-emphasis-sm);
 }
 /* 品牌图标（2026-11-13）：SVG 自带 1em，尺寸统一成 22px；没有图标的模板仍是文字标记 */
 .svc-tpl-icon svg { width: 22px; height: 22px; display: block; }
 .svc-tpl-main { flex: 1; min-width: 0; }
-.svc-tpl-name { display: block; font-size: 13px; font-weight: 500; color: var(--text); }
+.svc-tpl-name { display: block; font-size: 13px; font-weight: var(--fw-medium); color: var(--text); }
 .svc-tpl-desc {
   display: block;
   margin-top: 2px;
@@ -303,7 +303,7 @@
   height: 32px; padding: 0 14px;
   border: 0; border-radius: var(--r-md);
   background: var(--c-error); color: var(--bg);
-  font-size: 13px; font-weight: 500;
+  font-size: 13px; font-weight: var(--fw-medium);
   transition: filter .15s ease;
 }
 .modal-danger:hover { filter: brightness(1.05); }

@@ -160,8 +160,17 @@ const WORKER_DISPLAY_NAME = "助手";
 function chatIdentityName() {
   const partnerId = partnerIdOfConversation(state.conversationId);
   if (partnerId) return partnerDisplayName(partnerId);
+  if ((state.chatKind || "chief") === "task") return "新建任务";
   if ((state.chatKind || "chief") === "worker") return WORKER_DISPLAY_NAME;
   return chiefDisplayName();
+}
+
+/** 默认执行器头像（2026-12-08）：读 tasks-executor-chip 缓存的执行器视图；
+ *  EXECUTOR_AVATAR=false 时服务端已不带 avatar，这里再兜一层。 */
+function defaultExecutorAvatar() {
+  const view = state.executorView;
+  if (!view || view.avatarEnabled === false) return "";
+  return String(view.profiles?.[view.employee]?.avatar || "");
 }
 
 /**
@@ -176,6 +185,11 @@ function chatIdentityFace() {
   if (partnerId) {
     const partner = state.partners.find((item) => item.id === partnerId);
     return { avatar: String(partner?.avatar || ""), name: partnerDisplayName(partnerId) };
+  }
+  // 任务会话（2026-12-08）：不是总管。执行器头像按设置里的默认执行器取；
+  // 没配头像 / 视图还没回来时 avatar 留空 → syncEmptyMark 回落项目水晶，绝不画总管脸。
+  if ((state.chatKind || "chief") === "task") {
+    return { avatar: defaultExecutorAvatar(), name: "新建任务" };
   }
   if ((state.chatKind || "chief") === "worker") return null;
   const chief = state.partners.find((item) => item.id === "chief");
@@ -210,6 +224,12 @@ function syncEmptyMark(face = chatIdentityFace()) {
   }
   host.replaceChildren(img);
 }
+
+// 执行器视图刷新（2026-12-08）：tasks-executor-chip 拉到最新视图后广播；
+// 任务空态据此补画默认执行器头像（首屏可能早于视图到达）。
+window.addEventListener("lifediary:executorview", () => {
+  if (currentRoute() === "chat") syncEmptyMark();
+});
 
 /**
  * 对话顶栏「跟谁在说话」（2026-11-13）：执事专线摆该执事的头像，名字仍在 #title。

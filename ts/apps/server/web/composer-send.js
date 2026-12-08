@@ -9,9 +9,10 @@
 
 import { renderApprovalCard } from "./approval-card.js";
 import { freezeChatProjectLabel } from "./chat-project.js";
-import { addError, addNotice, attachUsage, fileChangeCollector, hideChatError, maybeNotify, mountFileSummary, scrollToEnd, syncCtxMeter } from "./chat-notice.js";
+import { addError, addNotice, attachUsage, fileChangeCollector, hideChatError, hideChatErrorAfterDone, maybeNotify, mountFileSummary, scrollToEnd, syncCtxMeter } from "./chat-notice.js";
 import { addMessage, stampMessageClock, syncEditEntry } from "./chat-thread.js";
-import { stopRunningWatch, watchRunningTurn } from "./chat-open.js";
+import { renderAgentMessageEvent, stopRunningWatch, watchRunningTurn } from "./chat-open.js";
+import { stopLiveTurn } from "./live-turn.js";
 import { chatDraftKey, mainDrafts } from "./composer-drafts.js";
 import { closeChatArchiveConfirm, loadChats, renderChats } from "./chats-list.js";
 import { KEY_CONV, el } from "./dom.js";
@@ -28,7 +29,7 @@ import { isTaskConversation, sendTaskMessage } from "./task-thread.js";
 import { applyTicketEvent } from "./tasks-live.js";
 import { loadPendingApprovals, scheduleTurnReconcile } from "./turn-reconcile.js";
 import { noMotion, toast } from "./ui-atoms.js";
-import { createToolFlow } from "./tool-flow.js";
+import { createToolFlow, isAgentMessageTool } from "./tool-flow.js";
 
 /**
  * 派单回执去重（2026-11-30）：本页面里已经提示过「已派单」的 ticketId。
@@ -229,12 +230,20 @@ async function send(text, images = [], files = []) {
   if (state.sending) return;
   // 本地这一轮马上有自己的流：停掉"后台还在跑"的自动重读，免得它插进来重建屏幕
   stopRunningWatch();
+  // 刷新续看同理：本地流接管屏幕，别让两条消费器同时往这一轮里写（2026-12-07 P2）
+  stopLiveTurn();
   // 任务线程（2026-11-22）：话直接送执行端（steer / 续跑），不跑宿主助手。
   // 失败把原文放回输入框；成功由 task-thread 自己补用户气泡。
   if (isTaskConversation(state.conversationId)) {
     const ok = await sendTaskMessage(text);
     if (ok) mainDrafts.clearIfMatches(draftKey, text);
     if (!ok) restoreFailedMainDraft(draftKey, text);
+    return;
+  }
+  // 任务页兜底（2026-12-08）：task 身份却没草稿（刷新丢过 / 状态被清），绝不落到
+  // `POST /agent/chat` 带 chief 新建一条总管会话。有草稿的路径上面 draftTask 分支已处理。
+  if (state.chatKind === "task") {
+    toast("任务草稿不在了：回任务页重新新建，别在这里直接发");
     return;
   }
   setSending(true);
@@ -268,7 +277,7 @@ async function send(text, images = [], files = []) {
   }
   // 刚发出的这条就是最后一句话：编辑入口跟上去（messageId 在点的时候再补）
   syncEditEntry();
-  const turn = addMessage("assistant", "", Date.now(), [], { fresh: true });
+  const turn = addMessage("assistant", "", Date.now(), [], { fresh: true, streaming: true });
   // 跑动中不挂消息脚注（2026-11-25 用户口径）：复制/分支按钮只在回答收尾后
   // hover 才出现——还没答完就让人复制，复制到的只是半截。
   turn.root.classList.add("is-streaming");
@@ -430,6 +439,8 @@ async function send(text, images = [], files = []) {
   };
   // 这一轮已经用后端给的具体文案解释过「没有回复」时，结尾就不再补兜底的"模型没有返回内容。"
   let noReplyExplained = false;
+  // 收到 error 帧（2026-12-07 §2.3）：收尾时这一轮判为 aborted，折叠条显示「已中止」。
+  let errorSeen = false;
   const paint = () => {
     frame = 0;
     if (!body.isConnected) return;
@@ -675,13 +686,17 @@ async function send(text, images = [], files = []) {
             // 「在想」由思考块表达（跑动中的 accent + 载体流光，整轮只此一份）；「在动手」由工具灰块表达。
             // 这里不再插占位行——同一件事不给第二份说法。
           } else if (event.type === "tool") {
-            if (event.status === "start") {
-              // 工具动手：当前话段封口，灰块接在它后面（话留在正文，不折叠）。
-              breakForWork();
-              ensureWork().start(event.name, event.label, event.args);
-            } else {
-              ensureWork().end(event.name, event.ok !== false, event.output, event.diff);
-              if (event.diff) fileChanges.add(event.name, event.label, event.diff);
+            // 消息工具（send_message / reply）由 agent_message 行承载，不再画工具灰块
+            // （2026-12-08 P1）；delegate 不在此列——旧路径还要 chip。
+            if (!isAgentMessageTool(event.name)) {
+              if (event.status === "start") {
+                // 工具动手：当前话段封口，灰块接在它后面（话留在正文，不折叠）。
+                breakForWork();
+                ensureWork().start(event.name, event.label, event.args);
+              } else {
+                ensureWork().end(event.name, event.ok !== false, event.output, event.diff);
+                if (event.diff) fileChanges.add(event.name, event.label, event.diff);
+              }
             }
             if (state.stick) scrollToEnd();
           } else if (event.type === "delegate") {
@@ -695,16 +710,25 @@ async function send(text, images = [], files = []) {
               delegateNoticedTickets.add(event.ticketId);
               addNotice(`已派单 ${event.ticketId}`);
             }
-            breakForWork();
-            const row = delegateRowOf(event);
-            row.setLabel(`${event.done}/${event.total} ${event.current || event.lastAction || ""}`.trim());
-            if (event.phase === "done" || event.phase === "needs_you") {
-              row.close(true, event.message || "");
-            } else if (event.phase === "aborted" || event.phase === "failed") {
-              row.close(false, event.message || "");
+            // 新消息路径（messageId 或 messagePath）：这一单由 agent_message 行承载，不再补工具 chip；
+            // accepted 帧可能还没有 messageId，用 messagePath 兜住，避免「chip + 消息行」双画。
+            // 旧路径两者都没有，保持 2026-11-30 的灰块 + 进度帧。
+            if (!event.messageId && !event.messagePath) {
+              breakForWork();
+              const row = delegateRowOf(event);
+              row.setLabel(`${event.done}/${event.total} ${event.current || event.lastAction || ""}`.trim());
+              if (event.phase === "done" || event.phase === "needs_you") {
+                row.close(true, event.message || "");
+              } else if (event.phase === "aborted" || event.phase === "failed") {
+                row.close(false, event.message || "");
+              }
             }
             syncDelegateHint(turn.root, event);
             applyTicketEvent(event);
+            if (state.stick) scrollToEnd();
+          } else if (event.type === "agent_message") {
+            // 现场推送的 Agent 间消息（2026-12-08 P1）：直接画一行，不再等回读。
+            if (event.message) renderAgentMessageEvent(event.message, event.direction, { fresh: true });
             if (state.stick) scrollToEnd();
           } else if (event.type === "attention") {
             applyTicketEvent({ ...event, phase: "needs_you" });
@@ -798,6 +822,11 @@ async function send(text, images = [], files = []) {
             } else {
               maybeNotify("Selenite 回复完成", el.title.textContent || "对话", streamConv, "done");
             }
+            // 正常收尾（2026-12-08 会话错误持久化）：服务端在这一轮 done 时已清掉
+            // `lastError`，屏幕上若还挂着上一条错误的卡，它已经不是事实——直接隐藏。
+            // 这里**不打 DELETE**：服务端事实已清，重复请求只是多余的写。
+            // finishReason=error 那一支不清：那一轮刚写进一条新错误，卡就是它。
+            if (event.finishReason !== "error") hideChatErrorAfterDone();
             // 只落用时；模型没回 usage 的轮次至少还有"多久"这一项，不是一片空白。
             attachUsage(turn.root, event.usage || { input: 0, output: 0, cacheRead: 0 }, Date.now() - turnStartMs);
             // 收尾时刻（2026-11-17）：脚注最右那枚 `14:03` 的回答侧就是这里写的；
@@ -808,6 +837,7 @@ async function send(text, images = [], files = []) {
             // 后端明确说「这次没能生成回复」：用它的文案与脱敏 detail（批 32），
             // 别让结尾兜底再补一句笼统的"模型没有返回内容。"
             noReplyExplained = true;
+            errorSeen = true;
             addError(event.message, { detail: event.detail });
             maybeNotify("这一轮没答上来", el.title.textContent || "对话", streamConv, "error");
             if (state.stick) scrollToEnd();
@@ -815,6 +845,7 @@ async function send(text, images = [], files = []) {
             // 后端把 unanswered 透成 error 帧（index.ts），文案与 code/detail 一起带来。
             // 同样记下，避免结尾再叠一条"模型没有返回内容。"
             noReplyExplained = true;
+            errorSeen = true;
             addError(event.message || "出错了", {
               retryable: true,
               detail: event.detail,
@@ -885,7 +916,14 @@ async function send(text, images = [], files = []) {
     // 人点了停止 → 派活行标「已转后台」而不是失败（2026-11-07 修）。
     closeSegment();
     for (const row of delegateRows.values()) row.handoff();
-    if (work) work.finish();
+    if (work) {
+      // 回合状态（2026-12-07 §2.3）：收尾仍有未 settle 的步骤、或收到 error 帧
+      // → aborted；否则 done。状态只在这里判一次，折叠条 / 流光都从它派生。
+      // 2026-12-08：先 flush 排队中的落定（最小可见时长未满的成功块），再判。
+      work.flushSettles();
+      const aborted = errorSeen || work.running();
+      work.finish({ phase: aborted ? "aborted" : "done" });
+    }
     // 一轮收尾：动过文件就在正文下方挂一张「改了 N 个文件」汇总卡（批 33，
     // 学 ZCode ConversationFileSummaryPanel——折叠区收掉之后，动了哪些文件还留得住）
     mountFileSummary(turn.root, fileChanges.list());

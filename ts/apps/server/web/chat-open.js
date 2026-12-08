@@ -7,8 +7,11 @@
  * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
  */
 
+import { normalizeAgentThreadHeads, renderAgentMessageRow } from "./agent-message.js";
+import { agentEventToTranscript } from "./agent-message-model.js";
 import { formatBranchOrigin } from "./branch.js";
-import { addError, addNotice, attachUsage, collectFileChangesFromSteps, dismissCtxCard, mountFileSummary, scrollToEnd, syncCtxMeter } from "./chat-notice.js";
+import { addError, addNotice, attachUsage, collectFileChangesFromSteps, dismissCtxCard, mountFileSummary, scrollToEnd, showChatError, syncCtxMeter } from "./chat-notice.js";
+import { lastErrorCardModel, retryTextFromMessages } from "./chat-last-error.js";
 import { clearChatProject, setChatWorkdir, syncChatProjectPill } from "./chat-project.js";
 import { addMessage, clearThread, syncEditEntry } from "./chat-thread.js";
 import { renderChats } from "./chats-list.js";
@@ -22,7 +25,9 @@ import { chiefDisplayName, partnerDisplayName, syncChatHeadAvatar, syncEmptyMark
 import { resize } from "./plus-menu.js";
 import { currentRoute, go, syncRailCurrent, syncSideRowsCurrent } from "./route.js";
 import { beginHomeSettle, cancelHomeSettle, endHomeSettle } from "./shell.js";
-import { state } from "./state.js";
+import { DRAFT_TASK_KEY, state } from "./state.js";
+import { adoptLiveTurn, decorateRunningFallback, stopLiveTurn } from "./live-turn.js";
+import { runningFallbackShape } from "./live-turn-events.js";
 import { toolFlowFromSteps } from "./tool-flow.js";
 import { loadPendingApprovals } from "./turn-reconcile.js";
 import { toast } from "./ui-atoms.js";
@@ -127,6 +132,17 @@ function renderTranscriptMessage(message, options = {}) {
     const handled = taskTranscriptRenderer(message, options);
     if (handled) return handled;
   }
+  // Agent 间消息（2026-12-08 P1）：带信封的条目一律画成一行式消息行，
+  // 不走 addMessage 的 assistant 装饰（脚注 / 复制 / 工作块）。
+  if (message.agent) {
+    return renderAgentMessageRow(options.parent || el.thread, {
+      agent: message.agent,
+      direction: message.role === "user" ? "in" : "out",
+      fresh: options.fresh,
+      at: message.at,
+      body: message.agent.body,
+    });
+  }
   const shown = addMessage(
     message.role === "user" ? "user" : "assistant",
     message.text,
@@ -156,13 +172,28 @@ function renderTranscriptMessage(message, options = {}) {
       attachUsage(shown.root, { input: 0, output: 0, cacheRead: 0 }, message.workMs);
     }
     // E2 #7：助手正文里以「【需要你】」开头的行加 .attention（只改渲染判断，不改内容）。
-    for (const block of shown.body.children) {
+    // 异常收尾轮（空正文 + steps）可能没有 `.body`（2026-12-07 §2.6），这里必须容忍。
+    for (const block of shown.body?.children || []) {
       if (block.textContent.split("\n").some((line) => line.trimStart().startsWith("【需要你】"))) {
         block.classList.add("attention");
       }
     }
   }
   return shown;
+}
+
+/**
+ * SSE `agent_message` 帧的现场渲染（2026-12-08 P1）。
+ *
+ * 帧里只有消息本体与方向；转成回读层同形的 transcript 消息后走同一条
+ * renderTranscriptMessage（任务专线仍由 task-thread 的渲染器接管）。
+ */
+export function renderAgentMessageEvent(message, direction, options = {}) {
+  if (!message) return null;
+  return renderTranscriptMessage(agentEventToTranscript(message, direction), {
+    fresh: true,
+    ...options,
+  });
 }
 
 /** 把一页消息按天分组渲进 container（升序）；返回这页最后一条的日历日（接缝判断用）。 */
@@ -179,6 +210,8 @@ function renderHistoryMessages(messages, container) {
     }
     renderTranscriptMessage(message, { parent: container });
   }
+  // 分页 / 跨页拼接后收口线程头：同一条连续 threadId 只留最上面那一个。
+  normalizeAgentThreadHeads(container);
   return lastDay;
 }
 
@@ -243,6 +276,7 @@ function prependHistoryMessages(messages) {
   const top = state.history.top;
   const anchorNode = top && top.parentNode === el.thread ? top.nextSibling : el.thread.firstChild;
   el.thread.insertBefore(fragment, anchorNode);
+  normalizeAgentThreadHeads(el.thread);
   el.scroll.scrollTop = prevTop + (el.scroll.scrollHeight - prevHeight);
 }
 
@@ -348,6 +382,35 @@ function watchRunningTurn(conversationId) {
   }, RUNNING_POLL_MS);
 }
 
+/**
+ * 刷新续看的旧兜底（degraded / 回滚）：保留原来的提示句 + 轮询重读；
+ * 不是回滚时把本轮最后未 settle 的步骤显示为 run，别让当前正在跑的步骤画成失败。
+ */
+function fallbackRunningWatch(conversationId, info, { decorate = true } = {}) {
+  addNotice("这一轮还没跑完，跑完会自动更新。");
+  if (decorate) decorateRunningFallback(el.thread, info);
+  watchRunningTurn(conversationId);
+}
+
+/** 切会话的即时骨架：回读没回来之前先给屏幕一个形状，不让它纯白。 */
+function showChatSkeleton(host) {
+  if (!host || host.querySelector(".chat-skeleton")) return;
+  const wrap = document.createElement("div");
+  wrap.className = "chat-skeleton";
+  wrap.setAttribute("aria-hidden", "true");
+  for (let index = 0; index < 4; index += 1) {
+    const row = document.createElement("div");
+    row.className = "chat-skeleton-row";
+    row.style.setProperty("--w", `${58 + (index % 3) * 12}%`);
+    wrap.append(row);
+  }
+  host.append(wrap);
+}
+
+function hideChatSkeleton(host = el.thread) {
+  host?.querySelector(".chat-skeleton")?.remove();
+}
+
 async function openChat(conversationId, { anchor = null, deep = false, force = false } = {}) {
   // 已经在看的这条会话再点一次 = 原地不动（2026-11-30 用户报「执行中点一下聊天像刷新」：
   // 重读会把跑动中的过程冲成半截历史，滚动位置与展开态也一起没了）。
@@ -366,11 +429,15 @@ async function openChat(conversationId, { anchor = null, deep = false, force = f
   // 返回后立刻往输入框预填提示词，恢复不能晚一步把预填内容盖掉。
   mainDrafts.switchTo(chatDraftKey({ conversationId }));
   stopRunningWatch();
+  // 刷新续看属于上一条会话 / 上一屏：先停定时器，回读完成后按新数据重新 adopt
+  stopLiveTurn();
   const token = ++state.navToken; // 作废还在飞的 open / 上一次 openChat
   const owner = () => token === state.navToken && state.conversationId === conversationId;
   state.conversationId = conversationId;
   // 打开已有会话 = 放弃新会话屏上还没发出去的临时选择（含空白任务页草稿）。
   state.pendingModel = null;
+  // 点别的会话就是明确离开草稿页：清掉并给一句话，别让任务草稿无声消失。
+  if (state.draftTask) toast("已放弃未提交的新任务");
   discardDraftTask();
   localStorage.setItem(KEY_CONV, conversationId);
   // 归属标签先收起：上一条会话的项目不能挂在新会话上；回读后再按 chatWorkdir 画。
@@ -396,6 +463,9 @@ async function openChat(conversationId, { anchor = null, deep = false, force = f
   // 空框会一直顶着首页那一档，直到第一次打字。data-home 已由 beginHomeSettle 置 0。
   resize();
   clearThread();
+  // 2026-12-08 用户报「点总管/执事要等一会儿才弹出来」：清线程后到回读返回之间
+  // 不能是纯白屏，先放几行骨架，数据一到就被 clearThread 换掉。
+  showChatSkeleton(el.thread);
   // 线程已清空：重读成功前不算「已画好」，失败 / 被顶掉后再点会重新读。
   state.renderedConv = "";
   // 来源行在 thread 之外，切会话先收起；拿到回读数据后按 origin 再摆。
@@ -419,6 +489,7 @@ async function openChat(conversationId, { anchor = null, deep = false, force = f
       // 迟到的 404 不能把用户已经切过去的新会话清掉（send 的 start 帧也会改 conversationId）
       if (!owner()) return { token, conversationId, status: "stale" };
       // 会话没了：延续原身份重开（总管入口不能掉成普通 worker）
+      hideChatSkeleton();
       startNewChat(state.chatKind === "chief" ? "chief" : "worker");
       return { token: state.navToken, conversationId: "", status: "missing", applied: true };
     }
@@ -450,6 +521,23 @@ async function openChat(conversationId, { anchor = null, deep = false, force = f
     } else {
       // 回滚形态（开关关）或 deep 搜索兜底：一次全量/200 条，行为与改动前一致（无日期条）。
       for (const message of messages) renderTranscriptMessage(message);
+      normalizeAgentThreadHeads(el.thread);
+    }
+    // 会话级错误卡（2026-12-08 方案《会话错误持久化》§2.7）：刷新 / 重开会话时把服务端
+    // 记住的最后一次失败恢复成同一张卡。`CHAT_LAST_ERROR=off` 时服务端不带字段 → 不渲染，
+    // 行为回到"错误只在当前页存活"。
+    // 重试 payload 从这次回读里取最后一条主人原话（刷新后 `state.lastUserText` 是空的）；
+    // 取不到就不挂重试按钮——放一个点了没反应的按钮比没有更糟。
+    const lastError = lastErrorCardModel(data.lastError);
+    if (lastError) {
+      const retryText = retryTextFromMessages(messages);
+      showChatError({
+        message: lastError.message,
+        detail: lastError.detail,
+        retryable: Boolean(retryText),
+        retryPayload: retryText || null,
+        conversationId,
+      });
     }
     const parsed = parsePartnerExternalId(conversationId);
     const partnerId =
@@ -506,11 +594,38 @@ async function openChat(conversationId, { anchor = null, deep = false, force = f
     // 刷新页面 / 切回会话时，可能还有一条挂着等答复的审批
     await loadPendingApprovals(conversationId);
     if (!owner()) return { token, conversationId, status: "stale" };
-    // 这一轮还在服务端跑（2026-11-25）：说明白 + 等它收尾自动重读，
-    // 别让半截历史看起来像"卡住了"。
+    // 这一轮还在服务端跑（2026-11-25）：刷新续看（2026-12-07 P2）先把已落库的
+    // 现场帧接回屏幕，之后按 seq 增量拉；接不上（滑窗 / 无 start / 事件关闭）才回旧兜底。
     if (data.running) {
-      addNotice("这一轮还没跑完，跑完会自动更新。");
-      watchRunningTurn(conversationId);
+      // 任务专线由 task-thread 自己渲染（不是 .msg.assistant 结构），续看的撤条 / 重建
+      // 会挂错地方：保持 2026-11-25 的提示句 + 轮询行为。
+      if (conversationId.startsWith("task-")) {
+        addNotice("这一轮还没跑完，跑完会自动更新。");
+        watchRunningTurn(conversationId);
+      } else {
+        const info = runningFallbackShape(messages);
+        const adopted = await adoptLiveTurn({
+          conversationId,
+          root: el.thread,
+          sinceSeq: 0,
+          partialAssistant: info.partialAssistant,
+          unsettledLastStep: info.unsettledLastStep,
+          isCurrent: () => owner() && !state.sending,
+          onFinish: () => {
+            void openChat(conversationId, { force: true });
+          },
+          onDegraded: () => fallbackRunningWatch(conversationId, info),
+        });
+        if (!owner()) {
+          stopLiveTurn();
+          return { token, conversationId, status: "stale" };
+        }
+        // 本地已经开流：屏幕归现场那条流，不再挂提示句 / 旧轮询（send 里也会停续看）。
+        if (!adopted.adopted && !state.sending) {
+          // 回滚开关 = 完全回到旧路径；degraded 才额外把最后一步画成 run。
+          fallbackRunningWatch(conversationId, info, { decorate: !adopted.rollback });
+        }
+      }
     }
     // 这条会话已经完整画在屏幕上了；再点它 openChat 直接原地返回。
     state.renderedConv = conversationId;
@@ -518,6 +633,7 @@ async function openChat(conversationId, { anchor = null, deep = false, force = f
   } catch (error) {
     // 旧请求的失败不许挂到别人屏幕上
     if (!owner()) return { token, conversationId, status: "stale" };
+    hideChatSkeleton();
     if (error.message !== "forbidden" && error.message !== "not-found") {
       // 500 不再只显示一个数字（2026-11-07）：那条路以前是"读历史失败：500"，
       // 用户既不知道是历史没了还是服务端坏了，也不知道要不要重开。
@@ -538,18 +654,137 @@ async function openChat(conversationId, { anchor = null, deep = false, force = f
 }
 
 /**
- * 空白任务页草稿的退出收口（2026-12-05 新建任务去弹窗）。
- * 切会话（openChat）/ 建新会话（startNewChat）/ 离开对话页（route.applyRoute）/
- * 建单成功 / 页面卸载都走这里，避免草稿散落在多处清理。草稿不持久化。
+ * 空白任务页草稿的退出收口（2026-12-05 新建任务去弹窗；2026-12-08 起落 localStorage）。
+ * 切会话（openChat）/ 建新会话（startNewChat）/ 建单成功 / 用户明确取消都走这里。
+ * **离开对话路由不再清**（route.js 只是把页面藏起来，回来还是任务页）。
  * 若此刻还停在空对话上，标题一并还回普通新对话——否则会留下「新建任务 · X」的旧字。
  */
 function discardDraftTask() {
-  if (!state.draftTask) return;
+  const had = Boolean(state.draftTask) || el.viewChat.dataset.draftTask === "1";
   state.draftTask = null;
+  try {
+    localStorage.removeItem(DRAFT_TASK_KEY);
+  } catch {
+    /* 隐私模式 / 被策略禁用：只丢内存态，不打断 */
+  }
+  delete el.viewChat.dataset.draftTask;
+  if (!had) return;
   if (!state.conversationId) {
-    el.title.textContent = state.chatKind === "chief" ? chiefDisplayName() : "普通对话";
+    state.chatKind = "chief";
+    el.title.textContent = chiefDisplayName();
+    el.title.dataset.chatKind = "chief";
+    syncEmptyMark();
+    syncChatHeadAvatar();
   }
   syncChatProjectPill();
+  window.dispatchEvent(new Event("drafttaskchange"));
+}
+
+/**
+ * 写建单草稿的按单 override（2026-12-08 新建任务选工人与模型）。
+ * 只在草稿态可写；更新内存态并同步 localStorage（刷新保留）。传空对象 = 清掉 override。
+ */
+function setDraftTaskOverride(override) {
+  const draft = state.draftTask;
+  if (!draft || el.viewChat.dataset.draftTask !== "1") return false;
+  const clean = {};
+  for (const key of ["executor", "model", "providerId"]) {
+    const value = override?.[key];
+    if (typeof value === "string" && value.trim()) clean[key] = value.trim();
+  }
+  if (Object.keys(clean).length) draft.override = clean;
+  else delete draft.override;
+  try {
+    localStorage.setItem(DRAFT_TASK_KEY, JSON.stringify(draft));
+  } catch {
+    /* 写不进去就只保留内存态 */
+  }
+  return true;
+}
+
+/** 空白任务页的标题前缀；项目名跟在后面，让用户看清建到哪。 */
+const DRAFT_TASK_TITLE = "新建任务";
+
+/**
+ * 进入空白任务页（2026-12-08 任务会话不再冒充总管）。
+ *
+ * 不建会话、不发请求、不借总管壳：chatKind=task、身份=执行器水晶 + 「新建任务」，
+ * 草稿（项目落点）写 localStorage，刷新 / 切路由回来都还在。第一条消息由
+ * composer-send 的 draftTask 分支提交建单。
+ */
+function startDraftTask(project, override) {
+  const projectId = String(project?.projectId || project?.id || "").trim();
+  if (!projectId) return false;
+  const draft = {
+    projectId,
+    projectName: String(project?.projectName || project?.name || "").trim() || projectId,
+    ...(override && Object.keys(override).length ? { override } : {}),
+  };
+  discardDraftTask();
+  // 空白任务页不存输入框草稿（还没有任务 id）：先把上一屏的文字落盘，再切到「不存」。
+  mainDrafts.switchTo("");
+  state.navToken += 1;
+  stopRunningWatch();
+  stopLiveTurn();
+  state.chatKind = "task";
+  state.conversationId = "";
+  state.pendingModel = null;
+  void refreshModelPill("");
+  localStorage.removeItem(KEY_CONV);
+  state.maxSeq = 0;
+  state.draftTask = draft;
+  try {
+    localStorage.setItem(DRAFT_TASK_KEY, JSON.stringify(draft));
+  } catch {
+    /* 写不进去就只保留内存态，页面仍可用 */
+  }
+  syncRailCurrent();
+  syncSideRowsCurrent();
+  renderChats();
+  renderBranchOrigin(null);
+  clearThread();
+  state.renderedConv = "";
+  cancelHomeSettle();
+  // 首页态 CSS 默认藏 .top；任务页要露出「新建任务 · 项目名」，并藏掉总管问候句。
+  el.viewChat.dataset.draftTask = "1";
+  el.title.textContent = `${DRAFT_TASK_TITLE} · ${draft.projectName}`;
+  el.title.dataset.chatKind = "task";
+  syncEmptyMark();
+  clearChatProject();
+  void syncChatProjectPill();
+  syncChatHeadAvatar();
+  el.ctxRing.hidden = true;
+  delete el.ctxRing.dataset.conv;
+  dismissCtxCard();
+  if (el.input) {
+    el.input.value = "";
+    resize();
+    el.input.focus();
+  }
+  window.dispatchEvent(new Event("drafttaskchange"));
+  return true;
+}
+
+/**
+ * 启动恢复：state.js 已经从 localStorage 读回草稿，这里只把页面画成任务页。
+ * 不打开上一条会话、不建任何东西。读不到 draftTask 时返回 false。
+ */
+function restoreDraftTask() {
+  if (!state.draftTask) return false;
+  state.chatKind = "task";
+  state.conversationId = "";
+  try {
+    localStorage.removeItem(KEY_CONV);
+  } catch {
+    /* 同上：存储不可用只是少一层保险 */
+  }
+  el.viewChat.dataset.draftTask = "1";
+  el.title.textContent = `${DRAFT_TASK_TITLE} · ${state.draftTask.projectName || "项目"}`;
+  el.title.dataset.chatKind = "task";
+  syncEmptyMark();
+  syncChatHeadAvatar();
+  window.dispatchEvent(new Event("drafttaskchange"));
+  return true;
 }
 
 function startNewChat(kind = "chief") {
@@ -559,6 +794,7 @@ function startNewChat(kind = "chief") {
   state.navToken += 1;
   // 新会话不归上一条会话的后台轮次管：停掉那边的自动重读
   stopRunningWatch();
+  stopLiveTurn();
   // 普通助手（worker）2026-11-23 退役：新建入口不会再传 worker（缺省即总管）；
   // 只有「原会话没了、按原身份重开」这条兜底还允许沿用 worker（历史会话继续可用）。
   state.chatKind = kind === "chief" ? "chief" : "worker";
@@ -590,4 +826,4 @@ function startNewChat(kind = "chief") {
   el.input.focus();
 }
 
-export { CHAT_HISTORY_PAGE_SIZE, clearHistoryTop, discardDraftTask, jumpToAnchor, loadOlderMessages, openChat, openConversation, prependHistoryMessages, renderHistoryMessages, renderHistoryTop, renderTranscriptMessage, setTaskTranscriptRenderer, startNewChat, stopRunningWatch, watchRunningTurn };
+export { CHAT_HISTORY_PAGE_SIZE, clearHistoryTop, discardDraftTask, jumpToAnchor, loadOlderMessages, openChat, openConversation, prependHistoryMessages, renderHistoryMessages, renderHistoryTop, renderTranscriptMessage, restoreDraftTask, setDraftTaskOverride, setTaskTranscriptRenderer, startDraftTask, startNewChat, stopLiveTurn, stopRunningWatch, watchRunningTurn };

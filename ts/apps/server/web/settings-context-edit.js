@@ -109,14 +109,14 @@ function resolveTarget({ key, text, roleId, partnerId }) {
 				// 2026-12-05 双运行时：host 角色保存到同一端点带 runtime=host；池不带 query。
 				runtime: isHost ? "host" : "pool",
 				title: isHost
-					? "派活工人（宿主内）人设"
+					? "派活工人（进程内）人设"
 					: roleId === "dispatch-worker"
-						? "派活工人人设"
+						? "派活工人（进程外）人设"
 						: "普通 worker 人设",
 				note: isHost
-					? "宿主内工人有一份独立人设；保存后下一单生效。"
+					? "进程内工人有一份独立人设；保存后下一单生效。"
 					: roleId === "dispatch-worker"
-						? "派活工人与普通助手共用这一份人设；保存后下一单生效。"
+						? "进程外工人与普通助手共用这一份人设；保存后下一单生效。"
 						: "所有普通 worker 共用这一份；保存后下一轮生效。",
 				value:
 					roleId === "worker"

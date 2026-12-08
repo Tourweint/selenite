@@ -29,6 +29,9 @@
   border-radius: var(--r-lg) var(--r-lg) var(--r-lg) var(--r-sm);
   font-size: 14.5px; line-height: 1.6;
 }
+/* 兜底（2026-12-07 §2.6）：任何漏下来的空正文段都不在气泡模式下画成一枚
+   30×22 的灰块。主路径已经不再建空 `.body`（chat-thread / tool-flow）。 */
+[data-answer-bubble="1"] .body:empty { display: none; }
 /* 插话气泡也在 `.flow` 里（2026-11-29）：上面那条 `.msg.assistant .body` 会把
    嵌进来的用户气泡当成回答来包（fit-content / 左下角收小）。这里把用户皮还原：
    480px 上限、右下角收小，与线程级用户气泡同一套；右对齐仍由 `.msg.user` 的
@@ -133,7 +136,7 @@
 .mem-a-overview-main { min-width: 0; flex: 1 1 auto; }
 .mem-a-total { display: flex; align-items: baseline; gap: 7px; }
 .mem-a-total b {
-  font-size: 38px; line-height: 1; font-weight: 600;
+  font-size: 38px; line-height: 1; font-weight: var(--fw-emphasis);
   letter-spacing: -.02em; font-variant-numeric: tabular-nums;
 }
 .mem-a-total span { font-size: 12px; color: var(--text-2); }
@@ -144,7 +147,7 @@
   font: inherit; font-size: 11.5px; line-height: 1.45; cursor: pointer;
 }
 .mem-a-chip b {
-  margin-left: 4px; color: var(--text); font-weight: 600;
+  margin-left: 4px; color: var(--text); font-weight: var(--fw-emphasis);
   font-variant-numeric: tabular-nums;
 }
 .mem-a-chip:hover { color: var(--text); }
@@ -233,7 +236,7 @@
   display: flex; align-items: center; gap: 8px;
   padding: 14px 16px 0;
 }
-.mem-a-props-title { font-size: 13.5px; font-weight: 500; color: var(--text); }
+.mem-a-props-title { font-size: 13.5px; font-weight: var(--fw-medium); color: var(--text); }
 .mem-a-count {
   padding: 1px 7px; border-radius: var(--r-full);
   background: var(--surface-low); color: var(--text-2);
@@ -279,7 +282,7 @@
   /* 旋转/过渡在 style-27（2026-11-21 统一批）：本地原来写的 var(--ease) 是不存在的
      变量，整条 transition 一直是失效的——动画从来没播过，顺手修掉 */
 }
-.mem-a-gtitle { font-size: 13px; font-weight: 600; }
+.mem-a-gtitle { font-size: 13px; font-weight: var(--fw-emphasis-sm); }
 /* 记忆组头的光标不跟 data-tip 变（2026-11-14 统一） */
 .mem-a-gcount {
   padding: 1px 7px; border-radius: var(--r-full);
@@ -407,7 +410,7 @@
   border-top: 1px solid var(--divider);
 }
 .mem-a-external-main { min-width: 0; flex: 1 1 auto; }
-.mem-a-external-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.mem-a-external-title { font-size: 13px; font-weight: var(--fw-emphasis-sm); color: var(--text); }
 .mem-a-external-line {
   margin-top: 4px; font-size: 11.5px; line-height: 1.55; color: var(--text-3);
   overflow-wrap: anywhere;
@@ -449,7 +452,7 @@
 }
 .mem-a-person b {
   flex: none; margin-left: auto;
-  color: var(--text-3); font-size: 11.5px; font-weight: 500;
+  color: var(--text-3); font-size: 11.5px; font-weight: var(--fw-medium);
   font-variant-numeric: tabular-nums;
 }
 .mem-a-person:hover { background: var(--surface-low); color: var(--text); }
@@ -487,7 +490,7 @@
 }
 .mem-import-summary { flex: 1 1 auto; color: var(--text-2); font-size: 12.5px; }
 .mem-import-summary b {
-  color: var(--text); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums;
+  color: var(--text); font-size: 14px; font-weight: var(--fw-emphasis); font-variant-numeric: tabular-nums;
 }
 .mem-import-summary span { color: var(--text-3); }
 .mem-import-tip { margin: 0 0 10px; }
@@ -518,11 +521,11 @@
 }
 .mem-import-family-name {
   flex: 0 1 auto; min-width: 0;
-  color: var(--text); font-size: 13px; line-height: 1.35; font-weight: 500;
+  color: var(--text); font-size: 13px; line-height: 1.35; font-weight: var(--fw-medium);
 }
 .mem-import-family-count {
   flex: none; margin-left: auto;
-  color: var(--text-2); font-size: 11.5px; font-weight: 500;
+  color: var(--text-2); font-size: 11.5px; font-weight: var(--fw-medium);
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .mem-import-family-scopes {
@@ -537,7 +540,7 @@
   flex: none; display: inline-block; margin-left: 2px; padding: 1px 5px;
   border: 1px solid var(--divider); border-radius: 999px;
   background: var(--surface); color: var(--text-3);
-  font-size: 10px; font-weight: 500; line-height: 1.3; white-space: nowrap;
+  font-size: 10px; font-weight: var(--fw-medium); line-height: 1.3; white-space: nowrap;
 }
 .mem-import-card {
   position: relative; display: flex; align-items: flex-start; gap: 9px;
@@ -577,7 +580,7 @@
 }
 .mem-import-name b {
   flex: none; margin-left: auto;
-  color: var(--text-3); font-size: 11px; font-weight: 500;
+  color: var(--text-3); font-size: 11px; font-weight: var(--fw-medium);
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .mem-import-note {
@@ -623,7 +626,7 @@
 .mem-split { display: flex; flex-direction: column; gap: 10px; }
 .mem-split-summary { color: var(--text-2); font-size: 12.5px; }
 .mem-split-summary b {
-  color: var(--text); font-size: 14px; font-weight: 600;
+  color: var(--text); font-size: 14px; font-weight: var(--fw-emphasis);
   font-variant-numeric: tabular-nums;
 }
 .mem-split-list {
@@ -695,7 +698,7 @@
   background: var(--card); color: var(--text);
   box-shadow: 0 1px 2px rgb(0 0 0 / .06);
 }
-.mem-split-note b { color: var(--text-2); font-weight: 600; }
+.mem-split-note b { color: var(--text-2); font-weight: var(--fw-emphasis); }
 .mem-split-model {
   display: flex; flex-direction: column; gap: 6px;
   padding: 9px 11px; border-radius: var(--r-md); background: var(--surface-low);
@@ -740,7 +743,7 @@
 
 .mem-bank-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .mem-bank-title {
-  font-size: 13.5px; font-weight: 600; color: var(--text);
+  font-size: 13.5px; font-weight: var(--fw-emphasis-sm); color: var(--text);
 }
 .mem-bank-seg {
   display: inline-flex; gap: 2px; padding: 2px; margin-left: auto;
@@ -763,13 +766,13 @@
 }
 .mem-bank-row .status-dot { margin-top: 6px; }
 .mem-bank-row .status-dot.error { background: var(--c-error); }
-.mem-bank-row.is-idle .mem-bank-name { font-weight: 500; }
+.mem-bank-row.is-idle .mem-bank-name { font-weight: var(--fw-medium); }
 .mem-bank-row.is-idle .mem-bank-sub { color: var(--text-3); }
 .mem-bank-retry { flex: none; }
 .mem-bank-main { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 3px; }
 .mem-bank-name {
   display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
-  font-size: 13px; font-weight: 600; color: var(--text);
+  font-size: 13px; font-weight: var(--fw-emphasis-sm); color: var(--text);
 }
 .mem-bank-sub {
   font-size: 11.8px; line-height: 1.5; color: var(--text-2);
@@ -802,12 +805,12 @@
   display: flex; flex-direction: column; gap: 8px;
   padding: 11px 12px; border-radius: var(--r-md); background: var(--surface-low);
 }
-.mem-bank-form-head { font-size: 12.5px; font-weight: 500; color: var(--text); }
+.mem-bank-form-head { font-size: 12.5px; font-weight: var(--fw-medium); color: var(--text); }
 .mem-bank-form-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .mem-bank-form-row .set-input { flex: 1 1 260px; height: 32px; }
 .mem-bank-form-row .ghost { height: 32px; }
 .mem-bank-form-note { font-size: 11.5px; line-height: 1.5; color: var(--text-3); }
-.mem-bank-form-note b { color: var(--text-2); font-weight: 600; }
+.mem-bank-form-note b { color: var(--text-2); font-weight: var(--fw-emphasis); }
 .mem-bank-form-actions { display: flex; align-items: center; gap: 8px; }
 .mem-bank-form-actions .ghost,
 .mem-bank-form-actions .btn-primary { height: 30px; }
@@ -821,7 +824,7 @@
 .mem-bank-result.is-error {
   border-color: color-mix(in srgb, var(--c-error) 35%, transparent);
 }
-.mem-bank-result-title { color: var(--text); font-weight: 500; }
+.mem-bank-result-title { color: var(--text); font-weight: var(--fw-medium); }
 .mem-bank-result-meta { margin-top: 2px; color: var(--text-2); }
 .mem-bank-result-catalog {
   margin: 7px 0 0; padding: 7px 9px; max-height: 180px; overflow: auto;
@@ -873,7 +876,7 @@
   padding-top: 10px; border-top: 1px solid var(--divider);
   font-size: 11.5px; line-height: 1.55; color: var(--text-3);
 }
-.mem-bank-note b { color: var(--text-2); font-weight: 600; }
+.mem-bank-note b { color: var(--text-2); font-weight: var(--fw-emphasis); }
 
 /* 外部态：内置库专属模块整块隐藏（右栏全部 + 左栏的范围 / 类型 / 工作台），
    记忆库卡独占整行，左栏不再固定宽度、也不再吸顶。 */
@@ -905,7 +908,7 @@
   display: flex; align-items: center; gap: 8px; margin-left: auto; flex-wrap: wrap;
 }
 .mem-bank-sep { width: 1px; height: 14px; flex: none; background: var(--divider); }
-.mem-bank-title { font-size: 13.5px; font-weight: 600; color: var(--text); }
+.mem-bank-title { font-size: 13.5px; font-weight: var(--fw-emphasis-sm); color: var(--text); }
 
 .mem-bank-link {
   padding: 0; border: 0; background: none;
@@ -927,7 +930,7 @@
 }
 .mem-bank-seg-btn:hover { color: var(--text); }
 .mem-bank-seg-btn.is-on {
-  background: var(--accent-soft); color: var(--text); font-weight: 600;
+  background: var(--accent-soft); color: var(--text); font-weight: var(--fw-emphasis);
   box-shadow: inset 0 0 0 1px var(--accent-line);
 }
 
@@ -944,8 +947,8 @@
 .mem-bank-line-title {
   display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
 }
-.mem-bank-name { font-size: 12.8px; font-weight: 600; color: var(--text); }
-.mem-bank-line.is-idle .mem-bank-name { font-weight: 500; color: var(--text-2); }
+.mem-bank-name { font-size: 12.8px; font-weight: var(--fw-emphasis-sm); color: var(--text); }
+.mem-bank-line.is-idle .mem-bank-name { font-weight: var(--fw-medium); color: var(--text-2); }
 .mem-bank-hint {
   font-size: 11.5px; line-height: 1.4; color: var(--text-3); white-space: nowrap;
 }
@@ -997,7 +1000,7 @@
 .mem-bank-result.is-error {
   border-color: color-mix(in srgb, var(--c-error) 35%, transparent);
 }
-.mem-bank-result-title { color: var(--text); font-weight: 500; }
+.mem-bank-result-title { color: var(--text); font-weight: var(--fw-medium); }
 .mem-bank-result-meta { margin-top: 2px; color: var(--text-2); }
 .mem-bank-result-details { margin-top: 5px; }
 .mem-bank-result-details summary {

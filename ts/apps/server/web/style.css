@@ -5,6 +5,9 @@
  * 各分部在 web/style-*.css，文件头写着它对应原来的行区间。
  */
 
+/* 字体声明放最前（2026-12-07）：@font-face 不参与层叠，不影响下面各分部的顺序 */
+@import url("./fonts.css");
+
 @import url("./style-01-tokens.css");
 @import url("./style-02-sidebar.css");
 @import url("./style-03-sidebar-zones.css");

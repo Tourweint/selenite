@@ -52,7 +52,7 @@
 }
 .pt-edit > .pt-seg:first-child { border-top: 0; padding-top: 0; }
 .pt-seg-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.pt-seg-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.pt-seg-title { font-size: 13px; font-weight: var(--fw-emphasis-sm); color: var(--text); }
 .pt-basic { gap: 12px; }
 
 /* ── 人设（2026-11-07）：头像在左、正文在右，同一次保存 ──────────────
@@ -94,7 +94,7 @@
 }
 .pt-portrait-chev svg { width: 12px; height: 12px; }
 .pt-portrait-btn:hover .pt-portrait-chev { color: var(--text); }
-.pt-instr-label { font-size: 13px; font-weight: 500; color: var(--text); }
+.pt-instr-label { font-size: 13px; font-weight: var(--fw-medium); color: var(--text); }
 .pt-ta.is-soul { min-height: 156px; font-family: inherit; font-size: 13.5px; line-height: 1.75; }
 /* 默认只占 6 行：常见人设两三句话，给 220px 会白出一大片、还把下面的段挤出视口。
    内容长了自己往下拉（resize: vertical 一直在）。 */
@@ -115,7 +115,7 @@
 }
 .pt-portrait-pop-head {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  font-size: 12.5px; font-weight: 500; color: var(--text);
+  font-size: 12.5px; font-weight: var(--fw-medium); color: var(--text);
 }
 .pt-portrait-pop-clear {
   height: 26px; padding: 0 9px;
@@ -232,7 +232,7 @@
   display: flex; align-items: baseline; gap: 8px;
   padding: 14px 16px 8px;
 }
-.rt-who { font-size: 13.5px; font-weight: 600; color: var(--text); }
+.rt-who { font-size: 13.5px; font-weight: var(--fw-emphasis-sm); color: var(--text); }
 .rt-count { font-size: 11.5px; color: var(--text-3); }
 .rt-open {
   margin-left: auto; height: 26px; padding: 0 9px;
@@ -259,7 +259,7 @@
 .pt-hire { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
 .pt-hire.is-loading { min-height: 64px; }
 .pt-hire-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.pt-hire-title { font-size: 14px; font-weight: 600; color: var(--text); }
+.pt-hire-title { font-size: 14px; font-weight: var(--fw-emphasis); color: var(--text); }
 .pt-hire-sub { font-size: 12px; color: var(--text-3); }
 .pt-hire-list {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px;
@@ -272,7 +272,7 @@
   transition: border-color .15s ease, background-color .15s ease;
 }
 .pt-tpl-card:hover { border-color: var(--accent); background: var(--card-high); }
-.pt-tpl-role { font-size: 13px; font-weight: 600; color: var(--text); }
+.pt-tpl-role { font-size: 13px; font-weight: var(--fw-emphasis-sm); color: var(--text); }
 .pt-tpl-name { font-size: 10.5px; color: var(--text-3); }
 .pt-tpl-desc {
   font-size: 11.5px; line-height: 1.55; color: var(--text-2);

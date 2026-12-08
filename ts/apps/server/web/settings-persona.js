@@ -44,7 +44,7 @@ function renderCsPersonaPage() {
     const note = document.createElement("p");
     note.className = "cs-note";
     note.textContent =
-      "普通助手会话已退役（2026-11-23）：这条历史会话照旧可读；工人人设统一到「全部设置 → 注入 → 人设 → 派活工人（池）」改。";
+      "普通助手会话已退役（2026-11-23）：这条历史会话照旧可读；工人人设统一到「全部设置 → 注入 → 人设 → 派活工人（进程外）」改。";
     body.append(note);
     return;
   }

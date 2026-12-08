@@ -26,7 +26,7 @@ import { esc } from "./markdown.js";
 import { request } from "./net.js";
 import { closeProjectMenu, setModalHint } from "./project-modal.js";
 import { closeRailCards } from "./rail-card.js";
-import { currentRoute, currentTicketId, go, groupRouteId } from "./route.js";
+import { currentRoute, currentTicketId, go } from "./route.js";
 import { closeChatSettings, csResolveTarget } from "./settings-drawer.js";
 import { closeMenu, toggleSidebar } from "./shell.js";
 import { closeSkillSuggest, refreshSkillSuggest } from "./skill-picker.js";
@@ -302,18 +302,36 @@ async function loadCapabilities() {
     state.capabilities.chatMap = data.chatMap !== false;
     // 工作归属标签（2026-11-18）：缺字段按开处理
     state.capabilities.chatProjectLabel = data.chatProjectLabel !== false;
+    // 任务会话身份（2026-12-08）：false = 空白任务页回到借总管壳；缺字段按开
+    state.capabilities.chatKindTask = data.chatKindTask !== false;
+    // 新建任务选工人与模型（2026-12-08）：false = 不渲染执行器 chip；缺字段按开
+    state.capabilities.taskExecutorPicker = data.taskExecutorPicker !== false;
+    window.dispatchEvent(new Event("capabilitieschange"));
     // 分支按钮（2026-11-25）：同一条能力投影，缺字段按开处理
     state.capabilities.chatBranch = data.chatBranch !== false;
+    // 群头像 / 群附件（2026-12-07）：缺字段按开处理，老服务端不挡
+    state.capabilities.groupAvatar = data.groupAvatar !== false;
+    state.capabilities.groupAttachments = data.groupAttachments !== false;
   } catch {
     return;
+  }
+  // 回滚（CHAT_KIND_TASK=false）：本地可能还留着任务草稿，不能继续按 task 身份显示；
+  // 退回总管新对话（startNewChat 内部会清掉草稿）。正常开时这里什么都不做。
+  if (state.capabilities.chatKindTask === false && state.draftTask) {
+    void import("./chat-open.js").then((module) => {
+      if (state.draftTask) module.startNewChat("chief");
+    });
   }
   syncChatMapEntry();
   syncChatProjectPill();
   if (el.composerAdd) el.composerAdd.hidden = !state.capabilities.attachments;
+  // 群加号不再跟附件能力隐藏（2026-12-08）：@ 点名已收进菜单，隐藏入口等于把点名也关掉；
+  // 附件关着时由 renderGroupPlusMenu 只隐藏「添加图片或文件」项。
   // 文件附件关着：选择器退回只认图片（老行为），不让用户选完才报错
-  if (el.composerFile) {
-    if (state.capabilities.fileAttachments) el.composerFile.removeAttribute("accept");
-    else el.composerFile.setAttribute("accept", "image/*");
+  for (const input of [el.composerFile, el.groupFile]) {
+    if (!input) continue;
+    if (state.capabilities.fileAttachments) input.removeAttribute("accept");
+    else input.setAttribute("accept", "image/*");
   }
   if (!state.capabilities.attachments) clearPendingAttachments();
   // 已经渲染出来的分支按钮跟着投影走一次（关着就收起，别留一个点了没用的图标）；
@@ -527,11 +545,8 @@ document.addEventListener("keydown", (event) => {
         if (currentTicketId()) go("tasks");
         else go("chat");
       } else if (currentRoute() === "group") {
-        // 群组两层：群会话先退到群列表，列表再按一次才回对话
-        // （2026-11-07：顶栏返回键的 title 一直写着「返回对话 (Esc)」，
-        //  但 Esc 根本没绑过；这里把承诺补上，语义与任务页逐字同构）。
-        if (groupRouteId()) location.hash = "#/groups";
-        else go("chat");
+        // 列表页已删（2026-12-07）：群会话按 Esc 直接回主对话。
+        go("chat");
       }
     }
     return;

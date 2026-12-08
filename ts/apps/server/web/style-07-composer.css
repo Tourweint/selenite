@@ -63,6 +63,11 @@ html[data-wallpaper] .main[data-home]::after { content: none; }
  */
 .main[data-home="1"] .top { display: none; }
 
+/* 空白任务页（2026-12-08 任务会话不再冒充总管）：首页态也要露标题
+   「新建任务 · 项目名」。问候语 12-08 恢复：复用原有按时段句池，与其他空态页排版一致；
+   身份仍不是总管，头像保持水晶。 */
+.main[data-draft-task="1"] .top { display: flex; }
+
 .main[data-home="1"] .composer {
   /* 竖向真居中（2026-11-04 界面 v2）：偏移由 JS 按实测卡高写进变量
      （高度/2 - 12，视觉中心略偏上）；JS 没跑起来时回退 :root 的 64px */
@@ -303,7 +308,7 @@ html[data-route="settings"] .sidebar { display: none; }
 }
 .set-head h1 {
   margin: 0;
-  font-size: 24px; font-weight: 500; line-height: 1.1;
+  font-size: 24px; font-weight: var(--fw-medium); line-height: 1.1;
   color: var(--text);
 }
 .set-back {
@@ -342,7 +347,7 @@ html[data-route="settings"] .sidebar { display: none; }
 .set-nav button[aria-selected="true"] {
   background: var(--card-high);
   color: var(--text);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
 }
 .set-nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .set-nav button svg { width: 15px; height: 15px; flex: none; opacity: 0.85; }
@@ -353,7 +358,7 @@ html[data-route="settings"] .sidebar { display: none; }
   margin: 14px 0 2px;
   padding: 0 12px;
   font-size: 11px;
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   line-height: 1.4;
   letter-spacing: 0.06em;
   color: var(--text-3);
@@ -388,7 +393,7 @@ html[data-route="settings"] .sidebar { display: none; }
 .set-sec:first-child { padding-top: 0; }
 .set-sec-title {
   margin: 0 0 0 4px;
-  font-size: 16px; font-weight: 500; line-height: 1.2;
+  font-size: 16px; font-weight: var(--fw-medium); line-height: 1.2;
   color: var(--text);
 }
 /* 标题 + 右侧动作同一行（2026-11-13）：解释性文字撤掉后，动作别再掉到下一行。

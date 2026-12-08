@@ -88,23 +88,135 @@ function authHeaders(extra) {
   return headers;
 }
 
+/* 请求超时（2026-12-08）：此前是裸 fetch，服务没响应时 promise 永远挂着。
+ * 首次 checkHealth 卡在启动链的 await 上 → 后面的 8 秒轮询根本没注册，
+ * 左下角永久停在「连接中」。5 秒只覆盖「连上 + 拿到响应头」；流式响应的 body
+ * 在响应头到齐后就交还给调用方，长连接不会被这次超时打断。 */
+const REQUEST_TIMEOUT_MS = 5000;
+
 async function request(path, init = {}) {
-  const response = await fetch(path, {
-    ...init,
-    headers: authHeaders({
-      ...(init.body ? { "Content-Type": "application/json" } : {}),
-      ...(init.headers || {}),
-    }),
-  });
-  if (response.status === 403) {
-    // 手里根本没有令牌，和「令牌被拒」是两件事，别混成同一句话。
-    showGate(state.token ? "这个令牌没被接受。" : "");
-    throw new Error("forbidden");
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, REQUEST_TIMEOUT_MS);
+  const callerSignal = init.signal;
+  const relayAbort = () => controller.abort();
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort();
+    else callerSignal.addEventListener("abort", relayAbort, { once: true });
   }
-  return response;
+  try {
+    const response = await fetch(path, {
+      ...init,
+      signal: controller.signal,
+      headers: authHeaders({
+        ...(init.body ? { "Content-Type": "application/json" } : {}),
+        ...(init.headers || {}),
+      }),
+    });
+    if (response.status === 403) {
+      // 手里根本没有令牌，和「令牌被拒」是两件事，别混成同一句话。
+      showGate(state.token ? "这个令牌没被接受。" : "");
+      throw new Error("forbidden");
+    }
+    return response;
+  } catch (error) {
+    // 超时按普通网络错误抛出（checkHealth 的 catch 只看 message !== "forbidden"）。
+    if (timedOut) throw new Error("request timeout");
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    // 调用方的 signal 监听不摘：响应头之后可能还要用它中断流式 body（当前没有
+    // 调用方传 signal，这里按 fetch 的原始语义保留，别把后路堵死）。
+  }
 }
 
 /* ── 状态灯 ───────────────────────────────────────────── */
+
+/* ── 重新连接（2026-12-08）───────────────────────────────
+ * 页面内统一的「重新连接」入口：桌面壳里先让壳把本地服务拉起来（运行时健康时
+ * Shell.StartRuntime 立即返回），再整页刷新；浏览器里只剩刷新。
+ *
+ * 回滚：localStorage["lifediary.reconnectUi"] === "off" 时不渲染三处新入口
+ *（状态灯不可点、☰ 菜单不显示该项、断线横幅不带按钮）。超时 / 轮询 / 启动兜底
+ * 是 bug 修复，不随这个开关回滚。
+ */
+const KEY_RECONNECT_UI = "lifediary.reconnectUi";
+// 壳里冷启动服务通常 10–25 秒（见设置 → 连接页）；再久就说明壳没接上，照样刷新。
+const SHELL_START_TIMEOUT_MS = 20000;
+
+function reconnectUiEnabled() {
+  try {
+    return localStorage.getItem(KEY_RECONNECT_UI) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+let reconnecting = false;
+
+/** 执行期把三处入口一起禁掉（壳里拉服务可能要十几秒，防连点）。 */
+function markReconnecting() {
+  document.documentElement.classList.add("reconnecting");
+  for (const node of document.querySelectorAll("[data-reconnect]")) {
+    if (node instanceof HTMLButtonElement) node.disabled = true;
+    node.setAttribute("aria-busy", "true");
+  }
+}
+
+/** 桌面壳里让壳拉起本地服务；失败 / 超时都不拦着刷新——刷新本身就是再试一次。 */
+async function ensureRuntimeForReconnect() {
+  const call = window.mygo?.call;
+  if (typeof call !== "function") return;
+  try {
+    const start = Promise.resolve(call.call(window.mygo, "Shell.StartRuntime")).catch(() => {});
+    await Promise.race([
+      start,
+      new Promise((resolve) => setTimeout(resolve, SHELL_START_TIMEOUT_MS)),
+    ]);
+  } catch {
+    /* 老壳没这个方法 / 同步抛错：吞掉，走刷新兜底 */
+  }
+}
+
+async function reconnect() {
+  if (reconnecting) return;
+  reconnecting = true;
+  markReconnecting();
+  try {
+    let inShell = false;
+    try {
+      inShell = typeof window.isMyGo === "function" && Boolean(window.isMyGo());
+    } catch {
+      inShell = false;
+    }
+    if (inShell) await ensureRuntimeForReconnect();
+  } finally {
+    location.reload();
+  }
+}
+
+/** 按回滚开关布置三处入口。只在模块加载时跑一次（改 localStorage 后刷新生效）。 */
+function applyReconnectUi() {
+  const enabled = reconnectUiEnabled();
+  if (el.status instanceof HTMLButtonElement) {
+    el.status.disabled = !enabled;
+    if (enabled) {
+      el.status.title = "重新连接";
+      el.status.setAttribute("aria-label", "重新连接");
+    } else {
+      el.status.removeAttribute("title");
+      el.status.removeAttribute("aria-label");
+    }
+  }
+  const menuItem = document.querySelector('#menu-pop [data-action="reconnect"]');
+  if (menuItem) menuItem.hidden = !enabled;
+}
+
+el.status?.addEventListener("click", () => void reconnect());
+applyReconnectUi();
 
 /* ── 连接横幅（2026-11-25）───────────────────────────────
  * 用户口径：网断了、它自动重连，界面上什么提示都没有。
@@ -130,7 +242,16 @@ function ensureConnBanner() {
   dot.className = "conn-banner-dot";
   const text = document.createElement("span");
   text.className = "conn-banner-text";
-  banner.append(dot, text);
+  // 断线横幅里的「重新连接」（2026-12-08）：只在 down / retry 时露出，恢复态不带。
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.className = "conn-banner-retry";
+  retry.dataset.reconnect = "";
+  retry.textContent = "重新连接";
+  retry.setAttribute("aria-label", "重新连接");
+  retry.hidden = true;
+  retry.addEventListener("click", () => void reconnect());
+  banner.append(dot, text, retry);
   document.body.append(banner);
   return banner;
 }
@@ -140,6 +261,8 @@ function showConnBanner(kind, text, hideAfter = 0) {
   clearTimeout(connBannerTimer);
   banner.dataset.kind = kind;
   banner.querySelector(".conn-banner-text").textContent = text;
+  const retry = banner.querySelector(".conn-banner-retry");
+  if (retry) retry.hidden = !(reconnectUiEnabled() && (kind === "down" || kind === "retry"));
   banner.hidden = false;
   if (hideAfter > 0) {
     connBannerTimer = setTimeout(() => {
@@ -219,4 +342,4 @@ async function checkHealth() {
   }
 }
 
-export { authHeaders, checkHealth, readToken, request, setStatus, showGate };
+export { authHeaders, checkHealth, readToken, reconnect, reconnectUiEnabled, request, setStatus, showGate };

@@ -72,9 +72,21 @@ select.sel-src { display: none !important; }
   box-shadow: var(--shadow-menu);
   animation: sel-menu-in .14s var(--ease-standard);
 }
+/* 进场 140ms 淡入 + 从触发器方向微缩；退场 120ms（比进场短：用户已经决定关它）。
+   退场只动 opacity/scale，不动布局，所以不会把下面的东西推来推去。
+   is-closing 期间不吃点击（select-menu.js 里同时摘掉了所有监听）。 */
+.sel-menu.is-closing {
+  pointer-events: none;
+  animation: sel-menu-out 120ms var(--ease-standard) both;
+}
 @keyframes sel-menu-in { from { opacity: 0; } }
+@keyframes sel-menu-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
 @media (prefers-reduced-motion: reduce) {
   .sel-menu { animation: none; }
+  .sel-menu.is-closing { animation: none; }
 }
 .sel-group {
   padding: 7px 10px 3px;
@@ -95,7 +107,7 @@ select.sel-src { display: none !important; }
 .sel-check { flex: none; width: 14px; height: 14px; color: var(--accent); visibility: hidden; }
 /* 选中行放最后：悬停/键盘高亮不能盖掉它的浅底 */
 .sel-item[aria-selected="true"] { background: var(--accent-soft); }
-.sel-item[aria-selected="true"] .sel-name { color: var(--on-accent-container); font-weight: 500; }
+.sel-item[aria-selected="true"] .sel-name { color: var(--on-accent-container); font-weight: var(--fw-medium); }
 .sel-item[aria-selected="true"] .sel-check { visibility: visible; }
 .sel-item[aria-disabled="true"] { opacity: .45; cursor: default; }
 .sel-item[aria-disabled="true"]:hover { background: transparent; }

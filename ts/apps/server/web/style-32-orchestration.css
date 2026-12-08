@@ -88,7 +88,7 @@
   justify-content: space-between;
   gap: 8px;
 }
-.approval-agg-title { font-weight: 600; color: var(--text); }
+.approval-agg-title { font-weight: var(--fw-emphasis); color: var(--text); }
 .approval-agg-row {
   display: flex;
   align-items: center;

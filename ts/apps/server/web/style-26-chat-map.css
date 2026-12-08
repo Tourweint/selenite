@@ -61,7 +61,7 @@ html[data-route="map"] .map-shell { display: flex; }
 .map-title {
   margin: 0;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   color: var(--text);
   white-space: nowrap;
 }
@@ -252,7 +252,7 @@ html[data-route="map"] .map-shell { display: flex; }
   line-height: 15px;
   background: color-mix(in srgb, var(--text) 7%, transparent);
   color: var(--text-2);
-  font-weight: 600;
+  font-weight: var(--fw-emphasis);
 }
 .map-card.is-answer .map-card-kind {
   background: var(--c-primary);
@@ -282,7 +282,7 @@ html[data-route="map"] .map-shell { display: flex; }
   overflow: hidden;
   overflow-wrap: anywhere;
 }
-.map-card.is-question .map-card-text { font-weight: 600; }
+.map-card.is-question .map-card-text { font-weight: var(--fw-emphasis); }
 .map-card-text.is-empty { color: var(--text-3); font-weight: 400; }
 
 /* 折叠卡（2026-11-19）：窗口前面还没放出来的回合；虚线、不可拖、点开往前放一段 */
@@ -303,7 +303,7 @@ html[data-route="map"] .map-shell { display: flex; }
 }
 .map-card.is-fold .map-card-text {
   color: var(--text-2);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   -webkit-line-clamp: 2;
 }
 
@@ -374,7 +374,7 @@ html[data-route="map"] .map-shell { display: flex; }
 .map-detail-label {
   margin: 0 0 6px;
   font-size: 10.5px;
-  font-weight: 600;
+  font-weight: var(--fw-emphasis-sm);
   letter-spacing: .1em;
   color: var(--text-3);
 }

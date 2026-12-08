@@ -16,7 +16,7 @@
 .set-card-head {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
 }
-.set-card-title { font-size: 13.5px; font-weight: 500; line-height: 1.4; color: var(--text); }
+.set-card-title { font-size: 13.5px; font-weight: var(--fw-medium); line-height: 1.4; color: var(--text); }
 .set-hint { font-size: 12px; line-height: 1.5; color: var(--text-2); }
 .set-hint.is-error { color: var(--c-error); }
 .set-hint.is-mono { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
@@ -29,7 +29,7 @@
   flex: none; height: 28px; padding: 0 12px;
   border: 0; border-radius: var(--r-md);
   background: var(--accent); color: var(--on-accent);
-  font-size: 12.5px; font-weight: 500; white-space: nowrap;
+  font-size: 12.5px; font-weight: var(--fw-medium); white-space: nowrap;
   transition: filter .15s ease;
 }
 .btn-primary:hover { filter: brightness(1.06); }
@@ -68,7 +68,7 @@
 @media (min-width: 640px) {
   .rm-hero-body { flex-direction: row; align-items: center; justify-content: space-between; padding: 16px 24px; }
 }
-.rm-hero-title { font-size: 13.5px; font-weight: 500; color: var(--text); cursor: default; }
+.rm-hero-title { font-size: 13.5px; font-weight: var(--fw-medium); color: var(--text); cursor: default; }
 .rm-hero-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .rm-hero-actions .btn-primary, .rm-hero-actions .ghost { height: 36px; }
 @media (max-width: 560px) {
@@ -88,13 +88,22 @@
 .rm-when-day { font-size: 11.5px; line-height: 1.45; color: var(--text-2); }
 .rm-when-time {
   margin-top: 2px;
-  font-size: 16px; font-weight: 500; line-height: 1.3;
+  font-size: 16px; font-weight: var(--fw-medium); line-height: 1.3;
   color: var(--text); font-variant-numeric: tabular-nums;
 }
 .rm-row-main { flex: 1; min-width: 0; }
-.rm-row-text { display: flex; align-items: center; gap: 2px; min-width: 0; font-size: 13.5px; font-weight: 500; color: var(--text); }
+.rm-row-text { display: flex; align-items: center; gap: 2px; min-width: 0; font-size: 13.5px; font-weight: var(--fw-medium); color: var(--text); }
 .rm-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rm-row-meta { margin-top: 4px; font-size: 11.5px; color: var(--text-3); }
+/* 2026-12-07 回复落点（执行记录/弹层元信息）：可点的是裸按钮，不另起一套按钮风格。 */
+.rm-reply {
+  flex: none; max-width: 46%; padding: 0; border: 0; background: none;
+  color: var(--text-3); font: inherit; line-height: inherit; cursor: pointer;
+  text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.rm-reply:hover { color: var(--text); text-decoration: underline; }
+.rm-reply.is-static { cursor: default; }
+.rm-reply.is-static:hover { color: var(--text-3); text-decoration: none; }
 /* 2026-11-18：行内不再铺按钮/类型徽章/指令预览——整行点开就是编辑，
    不常驻的动作收进右侧 ⋯（与执事列表卡同一形态：裸态，hover 才浮浅底）。 */
 .rm-row-actions {
@@ -139,21 +148,37 @@
 .rm-filter-select:focus { border-color: var(--text-3); }
 .rm-more { padding: 10px 16px 12px; font-size: 11.5px; color: var(--text-3); }
 
-/* 手动创建 / 改时间：670px 宽，左日期右滚轮，纵向间距比旧版松一档 */
-.modal-panel.modal-reminder { width: min(670px, calc(100% - 2rem)); }
+/* 手动创建 / 改时间（2026-12-08 B 版双栏）：660px；上通栏「做什么」，
+   下双栏左「重复 + 日期」、右「到点叫谁 + 触发消息 + 时间」。 */
+.modal-panel.modal-reminder { width: min(660px, calc(100% - 2rem)); }
 .modal-panel.modal-reminder .modal-primary { background: var(--text); color: var(--card); }
 .modal-panel.modal-reminder .modal-primary:hover { opacity: .88; }
 .rm-form { display: flex; flex-direction: column; gap: 16px; }
 .rm-field { display: flex; flex-direction: column; gap: 7px; }
-.rm-textarea { min-height: 96px; resize: vertical; line-height: 1.6; padding: 10px 12px; }
-.rm-text-hint { margin-top: 2px; }
+/* 纵向字段里的输入框不许被 flex 吃高度（同 .modal-field 的既有复位）：
+   .modal-input 的 flex:1 在 column 里把 flex-basis 设为 0，「名称」会塌成一行文字高。 */
+.rm-field > .modal-input { flex: 0 0 auto; }
+/* 编辑态第一行元信息：谁 · 频率 + 时刻 · 回复落点（仅编辑已有任务）。 */
+.rm-meta { margin-top: -6px; font-size: 12px; line-height: 1.5; color: var(--text-3); overflow-wrap: anywhere; }
+/* 默认约 8 行；随内容由 JS 设 inline height，最多 46vh，超出在框内滚。 */
+.rm-textarea {
+  flex: 0 0 auto; height: auto; min-height: 168px; max-height: 46vh;
+  overflow-y: auto; resize: none; line-height: 1.6; padding: 10px 12px;
+}
+/* 下方双栏：左「重复 + 日期」，右「到点叫谁 + 触发消息 + 时间」。 */
+.rm-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+.rm-col, .rm-col-body { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.rm-col-body[hidden], .rm-time-field[hidden] { display: none; }
+@media (max-width: 639px) {
+  .rm-grid { grid-template-columns: 1fr; gap: 16px; }
+}
 .rm-field-label { font-size: 11.5px; color: var(--text-3); }
 .rm-subject { display: flex; flex-direction: column; gap: 6px; }
-.rm-subject-text { font-size: 13.5px; font-weight: 500; color: var(--text); overflow-wrap: anywhere; }
-.rm-mode-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.rm-subject-text { font-size: 13.5px; font-weight: var(--fw-medium); color: var(--text); overflow-wrap: anywhere; }
 .rm-modes {
   display: inline-flex; align-items: center; gap: 3px; padding: 3px;
   border-radius: 10px; background: var(--surface-low);
+  align-self: flex-start;
 }
 .rm-mode {
   height: 27px; padding: 0 11px; border: 0; border-radius: 7px;
@@ -162,13 +187,7 @@
   transition: background-color .15s ease, color .15s ease;
 }
 .rm-mode:hover { color: var(--text); }
-.rm-mode.is-on { background: var(--text); color: var(--card); font-weight: 500; }
-/* 2026-11-17 触发消息隐藏/可见 分段下方的一句大白话说明。 */
-.rm-delivery-hint { min-height: 0; margin: -6px 0 0; font-size: 11.5px; line-height: 1.55; color: var(--text-3); }
-.rm-form-cols { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 22px; align-items: start; }
-@media (max-width: 680px) {
-  .rm-form-cols { grid-template-columns: 1fr; gap: 14px; }
-}
+.rm-mode.is-on { background: var(--text); color: var(--card); font-weight: var(--fw-medium); }
 
 .rm-date {
   display: flex; flex-direction: column;
@@ -176,7 +195,7 @@
 }
 .rm-date.is-calendar { min-height: 222px; }
 .rm-date-note { display: flex; align-items: baseline; gap: 8px; color: var(--text-2); font-size: 12.5px; }
-.rm-date-note strong { font-size: 17px; font-weight: 600; color: var(--text); }
+.rm-date-note strong { font-size: 17px; font-weight: var(--fw-emphasis); color: var(--text); }
 .rm-date-note.is-compact { padding-top: 9px; font-size: 11.5px; color: var(--text-3); }
 .rm-range-note {
   display: flex; flex-direction: column; gap: 3px;
@@ -185,7 +204,7 @@
 
 .rm-cal { padding: 2px 0 0; }
 .rm-cal-head { display: flex; align-items: center; justify-content: space-between; }
-.rm-cal-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.rm-cal-title { font-size: 13px; font-weight: var(--fw-emphasis-sm); color: var(--text); }
 .rm-cal-nav {
   display: inline-flex; align-items: center; justify-content: center;
   width: 28px; height: 28px; padding: 0;
@@ -206,8 +225,8 @@
 }
 .rm-cal-day:hover { background: var(--surface-low); }
 .rm-cal-day.is-today { box-shadow: inset 0 0 0 1px var(--text-3); }
-.rm-cal-day.is-on { background: var(--text); color: var(--card); font-weight: 600; }
-.rm-cal-day.is-range-end { background: var(--text); color: var(--card); font-weight: 600; }
+.rm-cal-day.is-on { background: var(--text); color: var(--card); font-weight: var(--fw-emphasis); }
+.rm-cal-day.is-range-end { background: var(--text); color: var(--card); font-weight: var(--fw-emphasis); }
 .rm-cal-day.is-in-range { background: var(--surface-low); color: var(--text); border-radius: 0; }
 .rm-cal-day:disabled { color: var(--text-3); opacity: .4; cursor: default; }
 .rm-cal-day:disabled:hover { background: transparent; }
@@ -218,7 +237,7 @@
   background: transparent; color: var(--text-2); font-size: 12px; cursor: pointer;
 }
 .rm-weekday:hover { border-color: var(--text-3); color: var(--text); }
-.rm-weekday.is-on { border-color: transparent; background: var(--text); color: var(--card); font-weight: 600; }
+.rm-weekday.is-on { border-color: transparent; background: var(--text); color: var(--card); font-weight: var(--fw-emphasis); }
 .rm-month-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; padding-top: 8px; }
 .rm-month-day {
   height: 30px; padding: 0; border: 1px solid var(--outline); border-radius: 8px;
@@ -226,7 +245,7 @@
   font-variant-numeric: tabular-nums; cursor: pointer;
 }
 .rm-month-day:hover { border-color: var(--text-3); color: var(--text); }
-.rm-month-day.is-on { border-color: transparent; background: var(--text); color: var(--card); font-weight: 600; }
+.rm-month-day.is-on { border-color: transparent; background: var(--text); color: var(--card); font-weight: var(--fw-emphasis); }
 
 /* 滚轮时间：两列 36px 行高，scroll-snap 停在正中；上下用渐隐遮住半行 */
 .rm-wheel {
@@ -255,7 +274,7 @@
   scroll-snap-align: center;
 }
 .rm-wheel-item:hover { color: var(--text-2); }
-.rm-wheel-item.is-on { color: var(--text); font-weight: 600; }
+.rm-wheel-item.is-on { color: var(--text); font-weight: var(--fw-emphasis); }
 .rm-wheel-mark { position: relative; z-index: 1; padding: 0 1px; color: var(--text-2); font-size: 15px; }
 .rm-hint { min-height: 16px; margin: 0; font-size: 12px; color: var(--text-3); }
 .rm-hint.is-error { color: var(--danger, #c0392b); }
@@ -281,7 +300,7 @@
 .proj-card-line { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
 .proj-card-title {
   flex: 0 1 auto; min-width: 0;
-  font-size: 13px; font-weight: 500; line-height: 1.4; color: var(--text);
+  font-size: 13px; font-weight: var(--fw-medium); line-height: 1.4; color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .proj-card-line .proj-card-title { max-width: 220px; }
@@ -366,7 +385,7 @@
 /* 编辑态那一列要装「保存 / 取消」两个按钮，交给内容定宽 */
 .proj-root-row.is-editing { grid-template-columns: 150px minmax(0, 1fr) auto; }
 .proj-root-label { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--text); }
-.proj-root-row.is-primary .proj-root-label { font-weight: 500; }
+.proj-root-row.is-primary .proj-root-label { font-weight: var(--fw-medium); }
 .proj-root-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .proj-root-path {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -540,7 +559,7 @@
 }
 .flag-list-head:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
 .flag-list-chev { width: 12px; height: 12px; flex: none; }
-.flag-list-title { flex: none; font-weight: 500; color: var(--text-2); }
+.flag-list-title { flex: none; font-weight: var(--fw-medium); color: var(--text-2); }
 /* 组说明不上卡面：整颗组头挂 data-tip，悬停由全站 hover-tip 小黑卡解释。 */
 .flag-list-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .2s ease; }
 .flag-list-body.is-collapsed { grid-template-rows: 0fr; }
@@ -569,7 +588,7 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 13px; color: var(--text-2);
 }
-.flag-list-row.is-selected .flag-list-name { color: var(--text); font-weight: 500; }
+.flag-list-row.is-selected .flag-list-name { color: var(--text); font-weight: var(--fw-medium); }
 .flag-list-row.is-locked .flag-list-name { color: var(--text-3); }
 .flag-list-row .switch { flex: none; }
 .flag-list-pill {
@@ -587,7 +606,7 @@
 .flag-tag {
   display: inline-flex; align-items: center; height: 17px; padding: 0 5px;
   border-radius: 5px; background: var(--surface-low);
-  font-size: 10.5px; font-weight: 500; line-height: 1;
+  font-size: 10.5px; font-weight: var(--fw-medium); line-height: 1;
   color: var(--text-3);
 }
 .flag-tag.warn { color: var(--warn); }
@@ -713,7 +732,7 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
 .flag-inline-crumb { display: flex; align-items: center; gap: 8px; font-size: 11px; letter-spacing: .1em; color: var(--text-3); }
 .flag-inline-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); opacity: .75; }
 .flag-inline-head { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
-.flag-inline-name { margin: 0; font-size: 23px; line-height: 1.3; font-weight: 600; color: var(--text); }
+.flag-inline-name { margin: 0; font-size: 23px; line-height: 1.3; font-weight: var(--fw-emphasis); color: var(--text); }
 .flag-inline-head .flag-tags { margin-left: auto; margin-top: 4px; }
 .flag-inline-summary { margin: 0; max-width: 66ch; font-size: 13.5px; line-height: 1.85; color: var(--text-2); overflow-wrap: anywhere; }
 
@@ -849,6 +868,8 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
    卡里就分不出两行了）。 */
 .executor-card .divider { opacity: 0.6; }
 .executor-card .row-label { display: inline-flex; align-items: center; gap: 6px; }
+/* 2026-12-08 头像可换：卡片标题旁的小圆头像（无图时显示「外 / 内」或名字首字） */
+.executor-card-ava { width: 26px; height: 26px; font-size: 12px; }
 .executor-model-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .executor-model-box {
   position: relative;
@@ -957,7 +978,7 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
 .executor-group-head { margin: 14px 0 8px; }
 .executor-group-title {
   margin: 0;
-  font-size: 12.5px; font-weight: 500; line-height: 1.45;
+  font-size: 12.5px; font-weight: var(--fw-medium); line-height: 1.45;
   color: var(--text-2);
 }
 .executor-head-actions { display: flex; align-items: center; gap: 8px; }
@@ -1091,7 +1112,7 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
 .set-tab-icon svg { width: 15px; height: 15px; }
 .set-tab-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .set-tab-label {
-  font-size: 13px; font-weight: 500; line-height: 1.35;
+  font-size: 13px; font-weight: var(--fw-medium); line-height: 1.35;
   color: var(--text-2); white-space: nowrap;
   transition: color .16s var(--ease-standard);
 }
@@ -1139,6 +1160,6 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
    插件关掉后深链进来不留白屏：标题说这块叫什么、正文说为什么空、
    一颗「去插件中心」的按钮说去哪开。样式只吃现有 token，不做装饰。 */
 .surface-empty { display:flex; flex-direction:column; align-items:flex-start; gap:10px; padding:28px 4px; }
-.surface-empty-title { font-size:15px; font-weight:600; color:var(--text); }
+.surface-empty-title { font-size:15px; font-weight:var(--fw-emphasis); color:var(--text); }
 .surface-empty-body { font-size:12.5px; line-height:1.7; color:var(--text-2); }
 .surface-empty-go { text-decoration:none; }

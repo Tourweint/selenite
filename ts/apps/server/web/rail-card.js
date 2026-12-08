@@ -158,7 +158,7 @@ const railProjectShow = attachRailCard(
   { asyncShow: () => ensureProjectMenuOpen(el.railProj, { hoverOnly: true }) },
 );
 
-/** 群组悬停卡：与展开态分区同一份行渲染 + 底部「所有群聊」进列表页。 */
+/** 群组悬停卡：与展开态分区同一份行渲染（列表页已删，不再挂底部出口）。 */
 function renderRailGroupsCard() {
   const menu = el.railGroupsMenu;
   if (!menu) return;
@@ -173,23 +173,8 @@ function renderRailGroupsCard() {
     list.append(empty);
     return;
   }
+  // 列表页已删（2026-12-07）：悬停卡只列群，不再挂「所有群聊」出口。
   renderGroupRows(list, "还没有群组。");
-  const foot = document.createElement("div");
-  foot.className = "proj-foot";
-  const all = document.createElement("button");
-  all.type = "button";
-  all.className = "sec-foot-link";
-  all.textContent = "所有群聊 ";
-  const arrow = document.createElement("span");
-  arrow.setAttribute("aria-hidden", "true");
-  arrow.textContent = "→";
-  all.append(arrow);
-  all.addEventListener("click", () => {
-    closeRailCards();
-    go("groups");
-  });
-  foot.append(all);
-  menu.append(foot);
 }
 
 /** 执事悬停卡：与展开态花名册同一份行渲染（头像/领域/派发权/忙因全带）。 */

@@ -9,21 +9,18 @@
 
 import { paintAvatar } from "./avatar.js";
 import { el } from "./dom.js";
-import { fetchModelCatalog, updateModelPill } from "./hover-tip.js";
 import { CS_ICONS } from "./icons.js";
 import { request } from "./net.js";
 import { parsePartnerExternalId } from "./partner-sessions.js";
-import { renderCsModelPage } from "./settings-model.js";
-import { renderCsPolicyPage } from "./settings-permission.js";
 import { state } from "./state.js";
-import { noMotion, toast } from "./ui-atoms.js";
+import { noMotion } from "./ui-atoms.js";
 
-/* ── 对话右上角快捷设置（2026-11-07 抽屉；2026-11-13 按 B 版重排）──
- * 右上角图标 → 右侧全高抽屉。2026-11-14 用户口径：
- *   ① 身份块只做跳转，点它去「设置 → 人设 → 改人设」，这里不再直接改总管 / 执事；
- *   ② 工作履历、记忆、例行、技能四类只读档案从抽屉撤出：履历去记忆页，例行/技能留人设页能力；
- *   ③ 抽屉只留简单设置：模型、权限、全部设置。
- * 首页 = 身份跳转 + 模型/权限两个值格 + 全部设置。
+/* ── 对话右上角快捷设置（2026-11-07 抽屉；2026-12-08 改为 A 版单卡 + 注入上下文）──
+ * 右上角图标 → 右侧全高抽屉。2026-12-08 用户口径：
+ *   ① 首页只有一张卡：卡头是身份行（点它去人设页），下方只读展示该角色实际注入的上下文；
+ *   ② 权限格 / 备选模型格 / 全部设置行全部退役（模型在输入框 pill，权限与备选链留设置页）；
+ *   ③ 注入上下文按分组折叠，默认全收起，点开一组只展开一组；文本与真实装配同源；
+ *   ④ 空态（worker / task 会话）只剩一句「这条会话没有可编辑人设」。
  * 底层聊天不卸载只挂浮层，滚动位置与输入内容天然保持。
  * 关闭三通道：Esc（输入法豁免）/ X / 点遮罩；关闭动画播完再卸载（照 popTimers 模式）。 */
 
@@ -36,11 +33,74 @@ const cs = {
   detail: null, providers: null,
 };
 
+/* 注入上下文（2026-12-08 A 版）：与设置 → 上下文页的「默认开销」同源。
+ * 只缓存到本次抽屉关闭；target 一换就作废，旧请求按 seq 丢弃。 */
+const csCtx = {
+  target: null,
+  status: "idle", // idle | loading | ready | error
+  data: null,
+  error: "",
+  seq: 0,
+  timer: 0,
+  openGroup: "", // 本次渲染展开的组；重渲染（详情晚到 / 现算段回填）后仍保持
+  preview: { target: null, status: "idle", data: null, error: "", seq: 0 },
+};
 
+/* 单段正文截断上限：提示词可能有几万字，抽屉只负责“让人看见注入了什么”，
+ * 全文去上下文页；工具 schema 不在这里展示。 */
+const CS_CTX_TEXT_MAX = 4000;
 
+/* 分组顺序与 key 归属。28 个默认段都有去处；未知 key 不列（服务端加段时再补这里）。 */
+const CS_CTX_GROUPS = [
+  { key: "persona", title: "人设正文", keys: ["partner_soul", "persona"] },
+  { key: "tone", title: "口吻 / 里子 / 处境", keys: ["partner_voice", "partner_values", "partner_scenario"] },
+  {
+    key: "contract",
+    title: "岗位契约",
+    keys: [
+      "partner_contract_scope",
+      "partner_contract_decision",
+      "partner_contract_acceptance",
+      "partner_contract_report",
+    ],
+  },
+  {
+    key: "discipline",
+    title: "纪律",
+    keys: [
+      "verification_iron_law",
+      "clarify_contract",
+      "partner_verification",
+      "partner_ruling",
+      "partner_work_silence",
+      "partner_grounding",
+      "partner_artifact_handoff",
+      "partner_brief_card",
+      "partner_attention",
+      "partner_owner_data",
+    ],
+  },
+  { key: "goal", title: "当前目标", keys: ["partner_goal"] },
+  { key: "profile", title: "偏好", keys: ["user_profile"], tag: "全局" },
+  { key: "skills", title: "技能索引", keys: ["partner_skill_index"], includeBuiltin: true, tag: "执事自带 + 内置" },
+  {
+    key: "runtime",
+    title: "运行环境",
+    keys: ["injection_guard", "partner_boundary", "current_project", "delegate_executor"],
+  },
+  { key: "live", title: "现算段", keys: ["partner_learning", "partner_proactivity"], live: true, tag: "展开时现拉" },
+];
 
-const CS_POLICY_LABEL = { full: "完全访问", "read-only": "只读", "no-shell": "在工作区内修改" };
-const CS_APPROVAL_LABEL = { "ask-all": "全部问我", "ask-critical": "只问重要的", none: "全不问" };
+function csNum(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number.toLocaleString("zh-CN") : "0";
+}
+
+/** 抽屉里的 role：总管 chief，执事 partner:<id>（与 /agent/context-defaults 的 role 参数同口径）。 */
+function csContextRole(target) {
+  const id = String(target || "").replace(/^partner:/, "");
+  return id === "chief" ? "chief" : `partner:${id}`;
+}
 
 function drawerOpen() {
   return Boolean(el.chatSettingsDrawer) && !el.chatSettingsDrawer.hidden &&
@@ -78,6 +138,8 @@ function closeDrawer() {
     drawer.classList.remove("pop-open", "pop-closing");
     overlay.classList.remove("pop-open", "pop-closing");
     cs.page = "home";
+    // 缓存只到本次抽屉关闭：下次打开重新拉，不把上一次的注入内容带过去。
+    csResetContext();
   };
   if (noMotion.matches) {
     finish();
@@ -103,20 +165,13 @@ function closeChatSettings() {
 async function openDrawerAt(target, page) {
   el.chatSettingsBtn.disabled = true;
   try {
-    // 每次打开都现拉：不缓存陈旧目录（同模型菜单口径）。
-    // 2026-11-19：带当前会话，抽屉不再把 pill 重置成全局默认。
-    state.modelCatalog = await fetchModelCatalog(state.conversationId || "");
-    updateModelPill();
     cs.target = target;
     cs.page = page;
     cs.detail = null;
     renderCsPage();
     openDrawer();
-    // 权限档 / 人设详情顺带拉；回来若还停在对应页就重渲染补上
-    void refreshCsPolicy();
+    // 人设详情顺带拉；回来若还停在首页就重渲染补上（注入上下文由首页自己按需拉）
     void refreshCsDetail();
-  } catch (error) {
-    if (error.message !== "forbidden") toast("拿不到模型清单");
   } finally {
     el.chatSettingsBtn.disabled = false;
   }
@@ -177,14 +232,9 @@ function partnerModelChain() {
 async function refreshCsPolicy() {
   try {
     const response = await request("/api/v1/agent/policy", { cache: "no-store" });
-    if (response.ok) {
-      cs.policy = await response.json();
-      if (cs.page === "home" && drawerOpen()) renderCsHome();
-      // 写失败回滚：重渲染权限档页，用服务端真值覆盖乐观切档
-      else if (cs.page === "policy" && drawerOpen()) renderCsPolicyPage();
-    }
+    if (response.ok) cs.policy = await response.json();
   } catch {
-    /* 拉不到就显示 —，不拦抽屉 */
+    /* 拉不到就维持现有值，不拦抽屉 */
   }
 }
 
@@ -225,57 +275,17 @@ function csHead(title, { back = false } = {}) {
   return head;
 }
 
-function csRow({ icon, title, sub, value, onClick, current = false }) {
-  const row = document.createElement("button");
-  row.type = "button";
-  row.className = "cs-row";
-  if (current) row.setAttribute("aria-current", "true");
-  if (icon) {
-    const iconNode = document.createElement("span");
-    iconNode.className = "cs-row-icon";
-    iconNode.append(csSvg(CS_ICONS[icon] || ""));
-    row.append(iconNode);
-  }
-  const main = document.createElement("span");
-  main.className = "cs-row-main";
-  const titleNode = document.createElement("span");
-  titleNode.className = "cs-row-title";
-  titleNode.textContent = title;
-  main.append(titleNode);
-  if (sub) {
-    const subNode = document.createElement("span");
-    subNode.className = "cs-row-sub";
-    subNode.textContent = sub;
-    subNode.title = sub;
-    main.append(subNode);
-  }
-  row.append(main);
-  if (value) {
-    const valueNode = document.createElement("span");
-    valueNode.className = "cs-row-value";
-    valueNode.textContent = value;
-    row.append(valueNode);
-  }
-  const chevron = document.createElement("span");
-  chevron.className = "cs-row-chevron";
-  chevron.append(csSvg(CS_ICONS.chevron));
-  row.append(chevron);
-  row.addEventListener("click", onClick);
-  return row;
-}
-
 /** 抽屉页面壳：换页只换内容，壳不卸载（抽屉开着时底层聊天与滚动不受影响） */
 function renderCsPage() {
   const drawer = el.chatSettingsDrawer;
   if (!drawer) return;
   const body = drawer.querySelector(".cs-body");
   const keepScroll = body ? body.scrollTop : 0;
-  // 2026-11-14：对话设置不再承载人设 / 档案编辑；身份块直接跳改人设页，档案去记忆页。
-  if (cs.page === "model") renderCsModelPage();
-  else if (cs.page === "policy") renderCsPolicyPage();
-  else renderCsHome();
+  // 2026-12-08：模型 / 权限 / 档案二级页全部退役；任何入口都落首页（人设编辑在设置页）。
+  cs.page = "home";
+  renderCsHome();
   const next = drawer.querySelector(".cs-body");
-  if (next) next.scrollTop = cs.page === "home" ? keepScroll : 0;
+  if (next) next.scrollTop = keepScroll;
 }
 
 /** 卡片容器：一组成设置行，行间 1px 分割（视觉与设置页同语言，只是收在 448px 里） */
@@ -304,16 +314,409 @@ function csResolveTarget() {
   // canonical / side / group 都解析到真正 partnerId（group 保持现状：还是该成员）。
   const parsed = parsePartnerExternalId(state.conversationId);
   if (parsed) return parsed.partnerId || null;
-  // 身份以服务端回读的 chatKind 为准（缺字段的旧会话按 chief，保住老数据）
-  return state.chatKind === "worker" ? null : "chief";
+  // 任务会话（2026-12-08）不是总管：id 前缀先判，别等 chatKind 回读前把总管头像
+  // 在任务页顶栏闪一下。
+  if (String(state.conversationId || "").startsWith("task-")) return null;
+  // 身份以服务端回读的 chatKind 为准（缺字段的旧会话按 chief，保住老数据）。
+  return state.chatKind === "worker" || state.chatKind === "task" ? null : "chief";
+}
+
+/* ── 注入上下文（2026-12-08 A 版）────────────────────────────
+ * 数据来自 GET /api/v1/agent/context-defaults?role=…，与真实装配同源：
+ * 模块关掉时文件还在、但注入是 0 字，所以不能去读 CONTRACT.md 拼。
+ * 工具定义（1.8–2.5 万字）与记忆召回原文不展示；偏好是全局一份，标「全局」。
+ * 分组默认全收起，一次只展开一组；.cs-body 是唯一滚动容器，不做嵌套滚动。 */
+
+function csResetContext() {
+  clearTimeout(csCtx.timer);
+  csCtx.timer = 0;
+  csCtx.seq += 1;
+  csCtx.preview.seq += 1;
+  csCtx.target = null;
+  csCtx.status = "idle";
+  csCtx.data = null;
+  csCtx.error = "";
+  csCtx.openGroup = "";
+  csCtx.preview = { target: null, status: "idle", data: null, error: "", seq: csCtx.preview.seq };
+}
+
+/** 28 个默认段 + 单独的 skills 块；服务端没回的已知 key 也补 0 字槽位（只用于空段计数）。 */
+function csContextSections() {
+  const data = csCtx.status === "ready" && csCtx.target === cs.target ? csCtx.data : null;
+  const map = new Map();
+  for (const section of data?.system?.sections || []) {
+    const key = String(section.key || "");
+    if (!key) continue;
+    const text = String(section.text || "");
+    map.set(key, {
+      key,
+      label: String(section.label || key),
+      chars: Number.isFinite(Number(section.chars)) ? Number(section.chars) : text.length,
+      text,
+      empty: section.empty === true || !text.trim(),
+    });
+  }
+  const skillText = String(data?.skills?.text || "");
+  map.set("skills", {
+    key: "skills",
+    label: "内置技能索引",
+    chars: Number.isFinite(Number(data?.skills?.chars)) ? Number(data.skills.chars) : skillText.length,
+    text: skillText,
+    empty: !skillText.trim(),
+  });
+  for (const group of CS_CTX_GROUPS) {
+    for (const key of group.keys) {
+      if (!map.has(key)) map.set(key, { key, label: key, chars: 0, text: "", empty: true });
+    }
+  }
+  return map;
+}
+
+/** 「现算段」里在办 / 履历两行：只有 injection-preview 回来后才存在。 */
+function csPreviewSections() {
+  const preview = csCtx.preview;
+  if (!cs.target || cs.target === "chief" || preview.target !== cs.target || preview.status !== "ready" || !preview.data) {
+    return [];
+  }
+  const rows = [];
+  for (const [key, label] of [
+    ["currentWork", "当前在办"],
+    ["workHistory", "工作履历"],
+  ]) {
+    const text = String(preview.data[key] || "");
+    if (!text.trim()) continue;
+    rows.push({ key: `preview:${key}`, label, chars: text.length, text });
+  }
+  return rows;
+}
+
+/** 抽屉打开动画后拉一次；同一目标只拉一次，target 一换就作废旧请求。 */
+function csEnsureContext() {
+  const target = cs.target;
+  if (!target) return;
+  if (csCtx.target === target && csCtx.status !== "idle") return;
+  if (csCtx.target !== target) csResetContext();
+  csCtx.target = target;
+  csCtx.status = "loading";
+  csCtx.error = "";
+  csCtx.data = null;
+  const seq = ++csCtx.seq;
+  clearTimeout(csCtx.timer);
+  csCtx.timer = setTimeout(() => {
+    csCtx.timer = 0;
+    void csFetchContext(target, seq);
+  }, noMotion.matches ? 0 : DRAWER_MS);
+}
+
+async function csFetchContext(target, seq) {
+  try {
+    const response = await request(
+      `/api/v1/agent/context-defaults?role=${encodeURIComponent(csContextRole(target))}`,
+      { cache: "no-store" },
+    );
+    if (seq !== csCtx.seq || cs.target !== target) return;
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json().catch(() => null);
+    if (seq !== csCtx.seq || cs.target !== target) return;
+    if (!data || !data.system || !Array.isArray(data.system.sections)) throw new Error("bad_payload");
+    csCtx.data = data;
+    csCtx.status = "ready";
+  } catch (error) {
+    if (seq !== csCtx.seq || cs.target !== target) return;
+    csCtx.status = "error";
+    csCtx.error = error?.message === "forbidden" ? "无权查看注入内容" : "读不到注入内容";
+  }
+  if (drawerOpen() && cs.page === "home") renderCsPage();
+}
+
+function csRetryContext() {
+  const target = cs.target;
+  if (!target) return;
+  csCtx.status = "loading";
+  csCtx.error = "";
+  csCtx.data = null;
+  const seq = ++csCtx.seq;
+  if (drawerOpen() && cs.page === "home") renderCsPage();
+  void csFetchContext(target, seq);
+}
+
+/** 在办 / 履历：第一次展开「现算段」时才拉；本次抽屉内按目标缓存。 */
+function csEnsurePreview() {
+  if (!cs.target || cs.target === "chief") return;
+  if (csCtx.preview.target !== cs.target) {
+    csCtx.preview = { target: cs.target, status: "idle", data: null, error: "", seq: csCtx.preview.seq + 1 };
+  }
+  if (csCtx.preview.status === "loading" || csCtx.preview.status === "ready") return;
+  const target = cs.target;
+  csCtx.preview.status = "loading";
+  csCtx.preview.error = "";
+  const seq = ++csCtx.preview.seq;
+  void (async () => {
+    try {
+      const response = await request(
+        `/api/v1/partners/${encodeURIComponent(target)}/injection-preview`,
+        { cache: "no-store" },
+      );
+      if (seq !== csCtx.preview.seq || cs.target !== target) return;
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) throw new Error(data.message || data.error || `HTTP ${response.status}`);
+      if (seq !== csCtx.preview.seq || cs.target !== target) return;
+      csCtx.preview.data = data;
+      csCtx.preview.status = "ready";
+    } catch (error) {
+      if (seq !== csCtx.preview.seq || cs.target !== target) return;
+      csCtx.preview.status = "error";
+      csCtx.preview.error = error?.message === "forbidden" ? "无权查看在办与履历" : "读不到在办与履历";
+    }
+    if (drawerOpen() && cs.page === "home") renderCsPage();
+  })();
+}
+
+function csRetryPreview() {
+  if (!cs.target || cs.target === "chief") return;
+  csCtx.preview.status = "idle";
+  csCtx.preview.error = "";
+  csEnsurePreview();
+  if (drawerOpen() && cs.page === "home") renderCsPage();
+}
+
+function csContextLink() {
+  const link = document.createElement("a");
+  link.className = "cs-ctx-link";
+  link.href = `#/settings/context?role=${encodeURIComponent(csContextRole(cs.target))}`;
+  link.textContent = "去上下文页看全文";
+  link.addEventListener("click", () => closeChatSettings());
+  return link;
+}
+
+function csContextSectionNode(row) {
+  const wrap = document.createElement("div");
+  wrap.className = "cs-ctx-sec";
+  const head = document.createElement("div");
+  head.className = "cs-ctx-sec-head";
+  const name = document.createElement("span");
+  name.className = "cs-ctx-sec-name";
+  name.textContent = row.label;
+  const meta = document.createElement("span");
+  meta.className = "cs-ctx-sec-meta";
+  const chars = Number(row.chars) || row.text.length;
+  meta.textContent = `${csNum(chars)} 字`;
+  head.append(name, meta);
+  wrap.append(head);
+
+  const clipped = row.text.length > CS_CTX_TEXT_MAX;
+  const pre = document.createElement("pre");
+  pre.className = "ctx-text cs-ctx-text";
+  // 提示词不是 markdown，也可能含类 HTML 标签：只用 textContent，不交给 renderMarkdown。
+  pre.textContent = clipped ? row.text.slice(0, CS_CTX_TEXT_MAX) : row.text;
+  wrap.append(pre);
+
+  if (clipped) {
+    const more = document.createElement("div");
+    more.className = "cs-ctx-more";
+    more.append(document.createTextNode(`只显示前 ${csNum(CS_CTX_TEXT_MAX)} 字 · 共 ${csNum(chars)} 字 · `));
+    more.append(csContextLink());
+    wrap.append(more);
+  }
+  return wrap;
+}
+
+/** 「现算段」的加载 / 失败 / 空态说明；成功时给一句「等你批的看不到」。 */
+function csPreviewStatusNode() {
+  if (!cs.target || cs.target === "chief") return null;
+  let text = "";
+  let retry = false;
+  let error = false;
+  if (csCtx.preview.status === "loading") text = "正在读取在办与履历…";
+  else if (csCtx.preview.status === "error") {
+    text = csCtx.preview.error || "读不到在办与履历";
+    retry = true;
+    error = true;
+  } else if (csCtx.preview.status === "ready") {
+    text = csPreviewSections().length
+      ? "「等你批的」按会话算，预览里看不到。"
+      : "当前没有在办或履历。";
+  } else {
+    text = "展开时读取在办与履历。";
+  }
+  const note = document.createElement("div");
+  note.className = `cs-ctx-note${error ? " is-error" : ""}`;
+  note.textContent = text;
+  if (retry) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "cs-ctx-retry";
+    button.textContent = "重试";
+    button.addEventListener("click", csRetryPreview);
+    note.append(" ");
+    note.append(button);
+  }
+  return note;
+}
+
+function csContextGroupNode(group, contextRows, previewRows) {
+  const rows = group.live ? [...previewRows, ...contextRows] : contextRows;
+  let metaText = "";
+  if (group.live) {
+    const loading = csCtx.preview.status === "loading";
+    const failed = csCtx.preview.status === "error";
+    if (loading) metaText = contextRows.length ? `${contextRows.length} 段 · 读取中…` : "读取中…";
+    else if (failed) metaText = "读不到";
+    else if (csCtx.preview.status !== "ready") {
+      metaText = contextRows.length ? `${contextRows.length} 段 · 展开时现拉` : "展开时现拉";
+    }
+  }
+  if (!metaText) {
+    const chars = rows.reduce((sum, row) => sum + (Number(row.chars) || row.text.length), 0);
+    metaText = `${rows.length} 段 · ${csNum(chars)} 字`;
+  }
+
+  const wrap = document.createElement("div");
+  wrap.className = "cs-ctx-group";
+  const head = document.createElement("button");
+  head.type = "button";
+  head.className = "cs-ctx-head";
+  head.dataset.ctxGroup = group.key;
+  const open = csCtx.openGroup === group.key;
+  head.setAttribute("aria-expanded", String(open));
+
+  const name = document.createElement("span");
+  name.className = "cs-ctx-name";
+  name.textContent = group.title;
+  head.append(name);
+  if (group.tag) {
+    const tag = document.createElement("span");
+    tag.className = "cs-ctx-tag";
+    tag.textContent = group.tag;
+    head.append(tag);
+  }
+  const meta = document.createElement("span");
+  meta.className = "cs-ctx-meta";
+  meta.textContent = metaText;
+  const chevron = document.createElement("span");
+  chevron.className = "cs-row-chevron cs-ctx-chev";
+  chevron.append(csSvg(CS_ICONS.chevron));
+  head.append(meta, chevron);
+
+  const panel = document.createElement("div");
+  panel.className = "cs-ctx-panel";
+  panel.hidden = !open;
+
+  head.addEventListener("click", () => {
+    const nextOpen = head.getAttribute("aria-expanded") !== "true";
+    const parent = wrap.parentElement;
+    if (parent) {
+      for (const other of parent.children) {
+        if (other === wrap) continue;
+        other.classList.remove("is-open");
+        const otherHead = other.querySelector(".cs-ctx-head");
+        const otherPanel = other.querySelector(".cs-ctx-panel");
+        if (otherHead) otherHead.setAttribute("aria-expanded", "false");
+        if (otherPanel) otherPanel.hidden = true;
+      }
+    }
+    head.setAttribute("aria-expanded", String(nextOpen));
+    panel.hidden = !nextOpen;
+    wrap.classList.toggle("is-open", nextOpen);
+    csCtx.openGroup = nextOpen ? group.key : "";
+    if (nextOpen && group.live) {
+      csEnsurePreview();
+      renderCsPage();
+    }
+  });
+
+  if (group.live) {
+    const status = csPreviewStatusNode();
+    if (status) panel.append(status);
+  }
+  for (const row of rows) panel.append(csContextSectionNode(row));
+  wrap.append(head, panel);
+  return wrap;
+}
+
+function csContextSummaryNode() {
+  const wrap = document.createElement("div");
+  wrap.className = "cs-ctx-summary";
+  const row = document.createElement("div");
+  row.className = "cs-ctx-summary-row";
+  const line = document.createElement("div");
+  line.className = "cs-ctx-summary-line";
+  const note = document.createElement("div");
+  note.className = "cs-ctx-summary-note";
+
+  if (csCtx.status === "ready" && csCtx.target === cs.target) {
+    const map = csContextSections();
+    let count = 0;
+    let chars = 0;
+    let empty = 0;
+    for (const item of map.values()) {
+      if (item.empty) {
+        empty += 1;
+        continue;
+      }
+      count += 1;
+      chars += Number(item.chars) || item.text.length;
+    }
+    line.textContent = `注入上下文 · ${count} 段 / ${csNum(chars)} 字（不含工具定义与记忆召回）`;
+    note.textContent = empty ? `另有 ${empty} 个空 / 未启用段` : "";
+  } else if (csCtx.status === "error") {
+    line.textContent = `注入上下文 · ${csCtx.error || "读不到注入内容"}`;
+    note.textContent = "不含工具定义与记忆召回";
+  } else {
+    line.textContent = "注入上下文 · 读取中…";
+    note.textContent = "不含工具定义与记忆召回";
+  }
+  row.append(line);
+  if (csCtx.status === "error") {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "cs-ctx-retry";
+    button.textContent = "重试";
+    button.addEventListener("click", csRetryContext);
+    row.append(button);
+  }
+  wrap.append(row);
+  if (note.textContent) wrap.append(note);
+  return wrap;
+}
+
+function csContextBlock() {
+  const block = document.createElement("div");
+  block.className = "cs-ctx";
+  block.append(csContextSummaryNode());
+  if (csCtx.status !== "ready") return block;
+
+  const map = csContextSections();
+  const groups = [];
+  for (const group of CS_CTX_GROUPS) {
+    const contextRows = group.keys.map((key) => map.get(key)).filter((row) => row && !row.empty);
+    if (group.includeBuiltin) {
+      const builtin = map.get("skills");
+      if (builtin && !builtin.empty) contextRows.push(builtin);
+    }
+    const previewRows = group.live ? csPreviewSections() : [];
+    const rows = group.live ? [...previewRows, ...contextRows] : contextRows;
+    // 空组不列；「现算段」对执事例外——在办/履历要展开时才现拉，先留入口。
+    if (!rows.length && !(group.live && cs.target !== "chief")) continue;
+    groups.push({ group, contextRows, previewRows });
+  }
+  if (!groups.length) {
+    const note = document.createElement("div");
+    note.className = "cs-ctx-note";
+    note.textContent = "没有可展示的注入段。";
+    block.append(note);
+    return block;
+  }
+  const box = document.createElement("div");
+  box.className = "cs-ctx-groups";
+  for (const item of groups) box.append(csContextGroupNode(item.group, item.contextRows, item.previewRows));
+  block.append(box);
+  return block;
 }
 
 /**
- * 首页顶部身份块：**横排一行**（头像 + 名字/版本 + chevron），整块进「人设」。
- *
- * 2026-11-07 二次修：原来是居中竖排（大头像 + 名字 + 版本 + 改人设），
- * 在 448px 抽屉里占了近 1/5 屏高、下方还留一片空白，读起来像「个人主页」
- * 而不是设置面板。设置面板的账号区应当是**一行**，与下面的设置行同节奏。
+ * 首页顶部身份块：卡内第一行（头像 + 名字 + chevron），整块进「人设」。
+ * 2026-12-08 A 版：从独立卡片改成单卡卡头，不再在卡外再套一层边框。
  */
 function csIdentityNode(partner) {
   const node = document.createElement("button");
@@ -355,27 +758,6 @@ function csIdentityNode(partner) {
   return node;
 }
 
-/** 首页的值格：标签小字 + 值 + 一行副文本（B 版；两块并排，一眼看全「这一位」的两件事） */
-function csTile({ label, value, sub, onClick }) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "cs-tile";
-  const labelNode = document.createElement("span");
-  labelNode.className = "cs-tile-label";
-  labelNode.textContent = label;
-  const valueNode = document.createElement("span");
-  valueNode.className = "cs-tile-value";
-  valueNode.textContent = value;
-  valueNode.title = value;
-  const subNode = document.createElement("span");
-  subNode.className = "cs-tile-sub";
-  subNode.textContent = sub;
-  subNode.title = sub;
-  button.append(labelNode, valueNode, subNode);
-  button.addEventListener("click", onClick);
-  return button;
-}
-
 function renderCsHome() {
   const drawer = el.chatSettingsDrawer;
   if (!drawer) return;
@@ -384,60 +766,22 @@ function renderCsHome() {
   body.className = "cs-body";
   body.dataset.cards = ""; // 卡片化排版（群设置共用骨架，不吃这一套）
 
-  const partner = state.partners.find((item) => item.id === cs.target) || null;
-  const chain = cs.target ? partnerModelChain() : [];
-
-  // 身份块只做跳转：点整块去「设置 → 人设 → 改人设」，这一页不再直接改名字 / 正文。
-  // 普通助手会话没有角色可改（人格在服务端），不摆身份块。
-  if (cs.target) body.append(csIdentityNode(partner));
-
-  // 2026-11-19 会话级模型切换：模型选择在输入框左下角的 pill 里；
-  // 右上角不再有「主选模型」。这里只留权限 + 执事的备选模型（自动重试）。
-  const tiles = document.createElement("div");
-  tiles.className = "cs-tiles";
-  tiles.append(
-    csTile({
-      label: "权限",
-      value: cs.policy && cs.policy.access ? CS_POLICY_LABEL[cs.policy.access] || cs.policy.access : "—",
-      sub:
-        cs.policy && cs.policy.approvalLevel
-          ? `审批 · ${CS_APPROVAL_LABEL[cs.policy.approvalLevel] || cs.policy.approvalLevel}`
-          : "—",
-      onClick: () => {
-        cs.page = "policy";
-        renderCsPage();
-      },
-    }),
-  );
-  if (cs.target) {
-    tiles.append(
-      csTile({
-        label: "备选模型",
-        value: chain.length ? `${chain.length} 条` : "未配置",
-        sub: "主模型不可用时自动重试",
-        onClick: () => {
-          cs.page = "model";
-          renderCsPage();
-        },
-      }),
-    );
+  // A 版单卡：身份在卡头，注入上下文在下；空态只剩一句说明。
+  const card = csCard();
+  if (!cs.target) {
+    const empty = document.createElement("p");
+    empty.className = "cs-empty-note";
+    empty.textContent = "这条会话没有可编辑人设";
+    card.append(empty);
+  } else {
+    // 先把加载状态定下来，摘要才不会显示上一个目标的残影。
+    csEnsureContext();
+    if (csCtx.openGroup === "live") csEnsurePreview();
+    const partner = state.partners.find((item) => item.id === cs.target) || null;
+    card.append(csIdentityNode(partner), csContextBlock());
   }
-  body.append(tiles);
-
-  const allCard = csCard();
-  allCard.append(
-    csRow({
-      icon: "settings",
-      title: "全部设置",
-      sub: "供应商、密钥、记忆、连接手机…",
-      onClick: () => {
-        closeChatSettings();
-        location.hash = "#/settings";
-      },
-    }),
-  );
-  body.append(allCard);
+  body.append(card);
   drawer.append(body);
 }
 
-export { CS_APPROVAL_LABEL, CS_POLICY_LABEL, DRAWER_MS, closeChatSettings, closeDrawer, cs, csCard, csHead, csIdentityNode, csLoadProviders, csResolveTarget, csRow, csSvg, csTile, drawerOpen, openDrawer, openDrawerAt, partnerModelChain, refreshCsDetail, refreshCsPolicy, renderCsHome, renderCsPage, toggleChatSettings };
+export { DRAWER_MS, closeChatSettings, closeDrawer, cs, csCard, csHead, csIdentityNode, csLoadProviders, csResolveTarget, csSvg, drawerOpen, openDrawer, openDrawerAt, partnerModelChain, refreshCsDetail, refreshCsPolicy, renderCsHome, renderCsPage, toggleChatSettings };

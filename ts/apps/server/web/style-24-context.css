@@ -92,7 +92,7 @@ html[data-theme="black"] {
   margin-top: 3px;
 }
 .ctx-total b {
-  font-size: 30px; line-height: 1.12; font-weight: 600;
+  font-size: 30px; line-height: 1.12; font-weight: var(--fw-emphasis);
   letter-spacing: -.02em;
   font-variant-numeric: tabular-nums;
 }
@@ -107,7 +107,7 @@ html[data-theme="black"] {
   gap: 6px; flex-wrap: wrap;
 }
 .ctx-meter-label { font-size: 11px; color: var(--text-3); }
-.ctx-meter b { font-size: 15px; font-weight: 550; font-variant-numeric: tabular-nums; }
+.ctx-meter b { font-size: 15px; font-weight: var(--fw-emphasis); font-variant-numeric: tabular-nums; }
 .ctx-meter-unit { font-size: 11.5px; color: var(--text-3); }
 
 /* ── 棋盘 + 图例左右并排 ──────────────────────────────
@@ -226,7 +226,7 @@ html[data-theme="black"] {
   border-bottom: 1px solid var(--divider);
   flex: 0 0 auto;
 }
-.ctx-pop-head b { font-size: 13px; font-weight: 600; }
+.ctx-pop-head b { font-size: 13px; font-weight: var(--fw-emphasis-sm); }
 .ctx-pop-meta {
   flex: 1 1 auto; text-align: right;
   font-size: 11px; color: var(--text-3);
@@ -418,7 +418,7 @@ html[data-theme="black"] {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
 }
-.ctx-cache-rate b { font-size: 22px; line-height: 1.1; font-weight: 600; letter-spacing: -.02em; }
+.ctx-cache-rate b { font-size: 22px; line-height: 1.1; font-weight: var(--fw-emphasis); letter-spacing: -.02em; }
 .ctx-cache-rate span { font-size: 11.5px; color: var(--text-3); }
 .ctx-cache-list { display: flex; flex-direction: column; }
 .ctx-req-head,
@@ -451,7 +451,7 @@ html[data-theme="black"] {
   font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px;
 }
 .ctx-req-num { text-align: right; color: var(--text-2); font-size: 11.5px; }
-.ctx-req-rate { text-align: right; font-size: 11.5px; font-weight: 600; }
+.ctx-req-rate { text-align: right; font-size: 11.5px; font-weight: var(--fw-emphasis-sm); }
 .ctx-req-rate.is-good { color: var(--c-success, #4c7a53); }
 .ctx-req-rate.is-mid { color: var(--c-warning, #a9782f); }
 .ctx-req-rate.is-bad { color: var(--c-danger, #b4553f); }
@@ -502,9 +502,9 @@ html[data-theme="black"] {
   font-style: normal;
   font-size: 10px;
   line-height: 1;
-  font-weight: 700;
+  font-weight: var(--fw-strong);
   vertical-align: 1px;
 }
 .ctx-req-flag.is-alarm { color: var(--c-danger, #b4553f); }
 .ctx-req-flag.is-warn { color: var(--c-warning, #a9782f); }
-.ctx-req-flag.is-dim { color: var(--text-3); font-weight: 500; }
+.ctx-req-flag.is-dim { color: var(--text-3); font-weight: var(--fw-medium); }

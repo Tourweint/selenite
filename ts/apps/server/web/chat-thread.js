@@ -9,7 +9,8 @@
 
 import { approvalCards } from "./approval-card.js";
 import { renderAgentMessage } from "./agent-message.js";
-import { clearPendingAttachments, openLightbox } from "./attachments.js";
+import { mountMessageAttachments } from "./attachment-cards.js";
+import { clearPendingAttachments } from "./attachments.js";
 import { branchErrorText } from "./branch.js";
 import { hideChatError, scrollToEnd } from "./chat-notice.js";
 import { openChat } from "./chat-open.js";
@@ -24,6 +25,7 @@ import { parsePartnerExternalId } from "./partner-sessions.js";
 import { syncEmptyMark } from "./partners-status.js";
 import { updateHomeMode } from "./shell.js";
 import { state } from "./state.js";
+import { shouldMountBody } from "./tool-flow.js";
 import { toast } from "./ui-atoms.js";
 
 /* ── 消息渲染 ─────────────────────────────────────────── */
@@ -250,7 +252,12 @@ function addMessage(role, text, at, images = [], options = {}) {
   else body.innerHTML = renderMarkdown(text);
   if (letter) {
     mountLetter(wrap, body, author, at);
-  } else if (role !== "user" || text) {
+  } else if (
+    // 2026-12-07 §2.6：助手空正文 + 无 steps 不再挂空 `.body`（气泡模式下会变成
+    // 一枚 30×22 的空灰块）；现场流式占位必须挂——delta 要往里面写。
+    // 空正文但有 steps 的异常收尾轮：消息根照建，body 不挂，步骤由 tool-flow 挂进 `.flow`。
+    shouldMountBody({ role, text, streaming: options.streaming === true })
+  ) {
     // 纯附件消息没有文字：不挂空 body，附件卡直接贴住气泡（少一格 gap）
     wrap.append(body);
   }
@@ -521,62 +528,8 @@ function letterClock(at) {
 }
 
 /* ── 用户消息的附件 / 编辑重发（2026-11-08 扫尾批 4a；2026-11-13 文件走路径）──
-   附件在文字上方（2026-11-13 用户口径）：图片是缩略图（base64 data URL，点击开 lightbox），
-   文件是「图标 + 名字 + 体积」小卡（只有路径，不预览内容）。 */
-
-/** 文件卡图标（Lucide file），输入框与消息里共用 */
-const ATT_FILE_ICON =
-  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></svg>';
-
-function formatBytes(bytes) {
-  const value = Number(bytes);
-  if (!Number.isFinite(value) || value < 0) return "";
-  if (value < 1024) return `${value} B`;
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
-  return `${(value / 1024 / 1024).toFixed(1)} MB`;
-}
-
-function mountMessageAttachments(root, images, files) {
-  if (!root) return;
-  if (Array.isArray(images) && images.length > 0) {
-    const host = document.createElement("div");
-    host.className = "msg-images";
-    for (const image of images) {
-      if (!image || !image.data) continue;
-      const img = document.createElement("img");
-      img.src = `data:${image.mimeType || "image/png"};base64,${image.data}`;
-      img.alt = "图片";
-      img.loading = "lazy";
-      img.addEventListener("click", () => openLightbox(img.src));
-      host.append(img);
-    }
-    if (host.children.length) root.append(host);
-  }
-  if (Array.isArray(files) && files.length > 0) {
-    const host = document.createElement("div");
-    host.className = "msg-files";
-    for (const file of files) {
-      if (!file || !file.name) continue;
-      const card = document.createElement("div");
-      card.className = "msg-file";
-      const icon = document.createElement("span");
-      icon.innerHTML = ATT_FILE_ICON;
-      const main = document.createElement("span");
-      main.className = "msg-file-main";
-      const name = document.createElement("span");
-      name.className = "msg-file-name";
-      name.textContent = file.name;
-      const meta = document.createElement("span");
-      meta.className = "msg-file-meta";
-      meta.textContent =
-        [file.mimeType, formatBytes(file.bytes)].filter(Boolean).join(" · ") || "文件";
-      main.append(name, meta);
-      card.append(icon, main);
-      host.append(card);
-    }
-    if (host.children.length) root.append(host);
-  }
-}
+   附件在文字上方（2026-11-13 用户口径）：渲染在 web/attachment-cards.js，
+   普通会话与群聊共用。 */
 
 function userActionsOf(root) {
   let actions = root.querySelector(":scope > .msg-user-actions");
@@ -798,4 +751,4 @@ async function waitEditedTurn(conversationId) {
   }
 }
 
-export { ATT_FILE_ICON, addMessage, clearThread, formatBytes, hideEmpty, mountMessageAttachments, openInlineEditor, resolveMessageId, stampMessageClock, startEditing, submitEdit, syncEditEntry, userActionsOf, waitEditedTurn };
+export { addMessage, clearThread, hideEmpty, openInlineEditor, resolveMessageId, stampMessageClock, startEditing, submitEdit, syncEditEntry, userActionsOf, waitEditedTurn };

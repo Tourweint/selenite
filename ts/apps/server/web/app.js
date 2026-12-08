@@ -26,12 +26,14 @@ import "./tasks-review.js";
 import "./tasks-kanban.js";
 import "./tasks-detail.js";
 import "./tasks-live.js";
+import { mountDraftExecutorChip } from "./tasks-executor-chip.js";
 import "./net.js";
 import "./chats-list.js";
 import "./partners-status.js";
 import "./avatar.js";
 import "./partner-roster.js";
 import { syncEmptyMark } from "./partners-status.js";
+import { restoreDraftTask } from "./chat-open.js";
 import "./tool-flow.js";
 import { setChipPagingEnabled } from "./tool-chips.js";
 import { mountCtxCard } from "./chat-notice.js";
@@ -106,7 +108,7 @@ import { el } from "./dom.js";
 import { initGroups } from "./groups-base.js";
 import { adoptAllTitleTips, refreshModelPill, watchTitleAttribute } from "./hover-tip.js";
 import { installNavHistory } from "./nav-history.js";
-import { checkHealth } from "./net.js";
+import { checkHealth, setStatus } from "./net.js";
 import { chiefDisplayName, loadRoster, syncChiefDot } from "./partners-status.js";
 import { loadCapabilities } from "./plus-menu.js";
 import { refreshProjectPill } from "./project-modal.js";
@@ -125,7 +127,13 @@ import { applyFontSettings, applyTheme, currentThemeChoice, loadFontSettings } f
 
 /* ── 启动 ─────────────────────────────────────────────── */
 
+// applyRoute() 是否已经跑过：启动链失败时兜底补一次，避免重复渲染（2026-12-08）。
+let startupRouted = false;
+
 void (async () => {
+  // 健康轮询先注册再首检（2026-12-08）：首检一旦挂起 / 抛错，轮询必须已经在跑，
+  // 否则页面会永久停在左下角「连接中」，且没有任何自动重试。
+  setInterval(checkHealth, 8000);
   // 悬停提示统一（2026-11-14）：静态 title 收编成 data-tip，之后动态改 title 也接住。
   // 放在最前：首屏渲染前就把默认小框清掉，用户不会先看到一帧原生的。
   adoptAllTitleTips();
@@ -144,13 +152,16 @@ void (async () => {
   syncChiefDot();
   // 隐藏层不作为 Tab 焦点：首帧按真实可见性定（窄屏只看轨道）
   applySidebarA11y();
-  // 没有落盘会话 = 首屏普通 worker 空会话；表头要跟身份一致
+  // 没有落盘会话 = 首屏空会话；表头要跟身份一致。
+  // 2026-12-08：本地存着任务草稿就恢复任务页（不打开上一条会话、不借总管壳）。
   if (!state.conversationId) {
-    el.title.textContent = state.chatKind === "chief" ? chiefDisplayName() : "普通对话";
-    el.title.dataset.chatKind = state.chatKind;
-    // 首屏空态的起首图标（2026-11-16）：这条启动路径没有经过 clearThread/startNewChat，
-    // 不在这里补一次，第一屏就只剩水晶、没人回答「在跟谁说话」。
-    syncEmptyMark();
+    if (!restoreDraftTask()) {
+      el.title.textContent = state.chatKind === "chief" ? chiefDisplayName() : "普通对话";
+      el.title.dataset.chatKind = state.chatKind;
+      // 首屏空态的起首图标（2026-11-16）：这条启动路径没有经过 clearThread/startNewChat，
+      // 不在这里补一次，第一屏就只剩水晶、没人回答「在跟谁说话」。
+      syncEmptyMark();
+    }
   }
 
   // 深链：`?view=settings`（或 `?view=settings/连接页 id`）落设置页，
@@ -213,6 +224,7 @@ void (async () => {
     if (enabled) initSelectMenus();
   });
   void loadCapabilities(); // 附件 / 编辑重发的开关投影（2026-11-08 4a）
+  mountDraftExecutorChip(); // 新建任务选工人与模型 chip（2026-12-08；只在草稿态可见）
   // 界面显隐注册表（2026-11-25）：首屏拉一次 flags，把注册表里的元素按开关铺上显隐。
   // 读不到按开（见 surfaces.js），不会因为一次抖动把侧栏藏空。
   void refreshSurfaces();
@@ -230,7 +242,7 @@ void (async () => {
   void loadTickets({ silent: true, render: false });
   wireSearchPage();
   applyRoute();
-  setInterval(checkHealth, 8000);
+  startupRouted = true;
   setInterval(autoSyncTick, 5000);
   // 审批浮窗（2026-11-08）：全局待审批 5 秒一拉，右下角常驻——人在哪都能当场批
   void refreshApprovalPopups();
@@ -242,4 +254,21 @@ void (async () => {
   setInterval(() => {
     if (el.viewChat.dataset.home === "1") syncGreeting();
   }, 60_000);
-})();
+})().catch((error) => {
+  // 启动链任何一步失败都不能让页面停在「连接中」且无重试（2026-12-08）。
+  // 错误照常打到控制台；状态灯先点亮「服务离线」，缺的路由补一次。
+  console.error("[lifediary] 启动失败", error);
+  try {
+    setStatus("off", "服务离线");
+  } catch (statusError) {
+    console.error("[lifediary] 状态灯兜底失败", statusError);
+  }
+  if (!startupRouted) {
+    try {
+      applyRoute();
+      startupRouted = true;
+    } catch (routeError) {
+      console.error("[lifediary] 路由兜底失败", routeError);
+    }
+  }
+});

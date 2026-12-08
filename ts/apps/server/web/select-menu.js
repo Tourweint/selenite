@@ -16,6 +16,7 @@
  */
 
 import { chevDownSvg } from "./icons.js";
+import { noMotion } from "./ui-atoms.js";
 
 /** 面板里每行的对勾。选中行才可见（C 版），非选中行留同样宽度，避免文字左右跳。 */
 const CHECK_SVG =
@@ -256,11 +257,24 @@ function placeMenu(menu, button) {
   }
 }
 
+/* 关面板（2026-12-08 补退出动画，抄 dsh-claude-style 的 popover 状态机）：
+   以前直接 remove()，面板是「啪」一下消失的；现在退场 120ms（比进场短，
+   因为用户已经决定关它了，它只是在挡路），期间 pointer-events: none，
+   免得淡出中的面板还吃掉点击。reduce-motion 下仍然直接移除。
+   连开连关不排队：新面板 openMenu 时先 closeMenu，旧面板自己走完退场就删。 */
 function closeMenu() {
   if (!opened) return;
   const { entry, menu } = opened;
   opened = null;
-  menu.remove();
+  if (noMotion.matches) {
+    menu.remove();
+  } else {
+    menu.classList.add("is-closing");
+    const drop = () => menu.remove();
+    menu.addEventListener("animationend", drop, { once: true });
+    // 兜底：动画被打断（标签页切后台、样式没生效）也要删掉，不能留一块死面板在页面上。
+    setTimeout(drop, 200);
+  }
   if (entry.button.isConnected) {
     entry.button.setAttribute("aria-expanded", "false");
     entry.button.removeAttribute("aria-activedescendant");

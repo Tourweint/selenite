@@ -15,8 +15,10 @@
   grid-template-columns: 1fr auto;
   align-items: center;
   gap: 2px 0;
-  padding-top: 4px;
-  border-top: 1px solid var(--divider);
+  /* 2026-12-08 用户拍板：分区之间不再画横线，改用留白分组。
+     同日晚间收敛：14px + 10px 行距 = 24px 被用户评「牙缝太大」，收到 6px
+     （合计约 16px）——留白足够分区，又不把侧栏拉成一截一截。 */
+  padding-top: 6px;
 }
 
 /*
@@ -48,7 +50,7 @@
   height: 36px; padding: 0 6px 0 8px;
   border: 0; border-radius: var(--r-md);
   background: transparent; color: var(--text);
-  font-size: 14px; font-weight: 600;
+  font-size: 14px; font-weight: var(--fw-emphasis);
   text-align: left;
   cursor: pointer;
 }
@@ -163,7 +165,7 @@
 .sec-menu-item:focus { outline: none; }
 .sec-menu-item:focus-visible { background: var(--surface-low); }
 .sec-menu-item:disabled { opacity: .45; cursor: default; }
-.sec-menu-label { flex: 1; min-width: 0; display: block; font-size: 13px; font-weight: 600; }
+.sec-menu-label { flex: 1; min-width: 0; display: block; font-size: 13px; font-weight: var(--fw-emphasis-sm); }
 .sec-menu-kbd { flex: none; font-size: 11px; color: var(--text-3); }
 /* 右键菜单（2026-11-16）：贴光标，不受 232px 侧栏宽度限制。
    危险项与分隔线照设置页 .proj-menu 的口径，两处菜单看起来是同一套东西。 */
@@ -196,8 +198,10 @@
   background: var(--text-3);
 }
 .task-lamp[data-lamp="fail"] { background: var(--c-error); }
-.task-lamp[data-lamp="ask"] { background: var(--c-primary); }
-.task-lamp[data-lamp="run"] { background: var(--text-3); }
+.task-lamp[data-lamp="ask"] { background: var(--warn); }
+.task-lamp[data-lamp="run"] { background: var(--c-primary); }
+/* 2026-12-08：完成不再伪装成进行中。绿点 = 已完成，主色 = 在跑，灰 = 排队/作废。 */
+.task-lamp[data-lamp="done"] { background: var(--ok); }
 
 /* 项目分区里的行：与执事行同一套 .side-item，图标槽对齐 28px 文字轴线 */
 /* 项目行（2026-11-06）：232px 侧栏里这一行要装下
@@ -333,7 +337,7 @@ body.is-drag-sorting { user-select: none; }
 }
 .titlebar-brand {
   flex: none;
-  font-size: 13px; font-weight: 600; color: var(--text);
+  font-size: 13px; font-weight: var(--fw-emphasis-sm); color: var(--text);
   letter-spacing: .01em;
 }
 .titlebar-drag { flex: 1; align-self: stretch; -webkit-app-region: drag; }

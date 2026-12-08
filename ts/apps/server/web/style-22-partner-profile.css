@@ -48,7 +48,7 @@
 
 .pf-hero-main { flex: 1; min-width: 0; }
 .pf-title {
-  margin: 0; font-size: 22px; font-weight: 500; line-height: 1.3;
+  margin: 0; font-size: 22px; font-weight: var(--fw-medium); line-height: 1.3;
   color: var(--text); letter-spacing: .01em;
   overflow-wrap: anywhere;
 }
@@ -75,7 +75,7 @@
 /* ── 分节 ── */
 .pf-sec { display: flex; flex-direction: column; margin-top: 26px; }
 .pf-sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; padding-right: 3px; }
-.pf-sec-title { margin: 0 0 0 2px; font-size: 16px; font-weight: 500; line-height: 1.2; color: var(--text); }
+.pf-sec-title { margin: 0 0 0 2px; font-size: 16px; font-weight: var(--fw-medium); line-height: 1.2; color: var(--text); }
 .pf-sec-note { font-size: 11.5px; color: var(--text-3); text-align: right; }
 
 .pf-panel { padding: 16px 18px 14px; gap: 12px; }
@@ -144,7 +144,7 @@
 /* ── ② 岗位 ── */
 .pf-block { display: flex; flex-direction: column; gap: 8px; }
 .pf-block-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-.pf-block-title { font-size: 13px; font-weight: 500; color: var(--text); }
+.pf-block-title { font-size: 13px; font-weight: var(--fw-medium); color: var(--text); }
 .pf-kv { font-family: var(--mono); font-size: 11px; color: var(--text-3); }
 .pf-mini {
   border: 0; padding: 0 1px; background: none;
@@ -180,7 +180,7 @@
   background: var(--surface);
 }
 .pf-disc-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-.pf-disc-name { font-size: 12.5px; font-weight: 500; color: var(--text); }
+.pf-disc-name { font-size: 12.5px; font-weight: var(--fw-medium); color: var(--text); }
 .pf-disc-state { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); white-space: nowrap; }
 .pf-disc-text { resize: none; }
 .pf-disc-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
@@ -334,7 +334,7 @@ a.pf-mod-card { color: inherit; text-decoration: none; }
 .pf-skills { display: flex; flex-direction: column; }
 .pf-skill { display: flex; align-items: baseline; gap: 12px; padding: 7px 0; font-size: 12px; }
 .pf-skill + .pf-skill { border-top: 1px solid var(--divider); }
-.pf-skill-name { flex: none; width: 118px; font-weight: 500; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-skill-name { flex: none; width: 118px; font-weight: var(--fw-medium); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pf-skill-sum { flex: 1; min-width: 0; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pf-skill-when { flex: none; font-family: var(--mono); font-size: 10.5px; color: var(--text-3); }
 .pf-skill-when .pf-mini { margin-left: 6px; font-family: inherit; }
@@ -535,13 +535,13 @@ a.pf-mod-card { color: inherit; text-decoration: none; }
   font-size: 12.5px; color: var(--text-2);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.pf-nav-row.is-cur .pf-nav-name { color: var(--text); font-weight: 500; }
+.pf-nav-row.is-cur .pf-nav-name { color: var(--text); font-weight: var(--fw-medium); }
 .pf-nav-row.is-off .pf-nav-name { color: var(--text-3); }
 .pf-nav-row .switch { flex: none; margin-right: -3px; transform: scale(.78); transform-origin: right center; }
 
 .pf-pane { min-width: 0; padding-top: 2px; }
 .pf-pane-head { display: flex; align-items: baseline; gap: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--divider); }
-.pf-pane-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.3; color: var(--text); }
+.pf-pane-title { margin: 0; font-size: 16px; font-weight: var(--fw-emphasis); line-height: 1.3; color: var(--text); }
 /* 只读页（印象 / 心情 / 内心生活）标题右端的 ⋯（2026-11-28）：挤在标题行里，不占额外行高 */
 .pf-pane-more {
   margin-left: auto; align-self: center;
@@ -673,7 +673,7 @@ a.pf-mod-card { color: inherit; text-decoration: none; }
 .pf-pane-about { margin: 0 0 14px; font-size: 12.5px; line-height: 1.85; color: var(--text-2); }
 .pf-pane-empty { margin: 0; font-size: 12.5px; line-height: 1.8; color: var(--text-3); }
 .pf-pane-kv { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; font-size: 12.5px; color: var(--text-3); }
-.pf-pane-kv b { font-size: 16px; font-weight: 500; color: var(--text); }
+.pf-pane-kv b { font-size: 16px; font-weight: var(--fw-medium); color: var(--text); }
 .pf-pane-sub { margin: 0 0 8px; font-size: 12px; line-height: 1.8; color: var(--text-3); }
 .pf-pane-text { margin: 0; font-size: 12.5px; line-height: 1.8; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
 .pf-pane-block { padding: 12px 14px; border: 1px solid var(--divider); border-radius: var(--r-md); background: var(--surface); }
@@ -683,7 +683,7 @@ a.pf-mod-card { color: inherit; text-decoration: none; }
   font-size: 12.5px; line-height: 1.8; color: var(--text-2);
 }
 .pf-pane-list { margin: 6px 0 0; padding-left: 16px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; line-height: 1.75; color: var(--text-2); }
-.pf-pane-list li b { margin-right: 6px; font-weight: 500; color: var(--text); }
+.pf-pane-list li b { margin-right: 6px; font-weight: var(--fw-medium); color: var(--text); }
 .pf-pane-list .pf-read-meta { margin-left: 6px; }
 .pf-pane-pre {
   margin: 0; padding: 12px 14px;
@@ -693,7 +693,7 @@ a.pf-mod-card { color: inherit; text-decoration: none; }
 }
 .pf-md { font-size: 12.5px; line-height: 1.85; color: var(--text-2); }
 .pf-md > *:first-child { margin-top: 0; }
-.pf-md h1, .pf-md h2, .pf-md h3, .pf-md h4 { margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: var(--text); }
+.pf-md h1, .pf-md h2, .pf-md h3, .pf-md h4 { margin: 14px 0 6px; font-size: 13px; font-weight: var(--fw-emphasis-sm); color: var(--text); }
 .pf-md p { margin: 0 0 8px; }
 .pf-md ul, .pf-md ol { margin: 0 0 8px; padding-left: 18px; }
 .pf-md li { margin: 2px 0; }

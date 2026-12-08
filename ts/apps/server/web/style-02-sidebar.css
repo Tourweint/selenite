@@ -84,17 +84,15 @@ html[data-sidebar="closed"] .side-rail {
   pointer-events: none;
   transition: none;
 }
-.sidebar.is-icon-flight .side-rail .rail-sep { opacity: 0; }
 /* 同时掐掉选中圈（2026-11-26）：圈是「收起轨道的当前位置」，展开侧由分区行选中表达，
    不跟着图标飞。填充与描边同一拍淡出（见 .rail-btn 的 box-shadow 过渡），
    收起方向落定后再一起淡入。 */
 .sidebar.is-icon-flight .rail-btn { background: transparent !important; box-shadow: none !important; }
 /* 收起方向的同一批压平必须无过渡（2026-11-26 用户报「从张开变收起还会闪一下」）：
    收起时轨道层是从 opacity:0 直接变可见，带过渡的话第一帧会从「满值」开始淡——
-   空的轨道槽位上先闪一圈高亮 + 两条分隔线，图标此时还在飞。收起态 = 无过渡压平，
+   空的轨道槽位上先闪一圈高亮 + 一条短分隔线（2026-12-08 已随分隔线退役），图标此时还在飞。收起态 = 无过渡压平，
    落定后再按各自的过渡淡入。展开方向（data-sidebar 不在 closed）保持上面的淡出。 */
-html[data-sidebar="closed"] .sidebar.is-icon-flight .rail-btn,
-html[data-sidebar="closed"] .sidebar.is-icon-flight .rail-sep { transition: none !important; }
+html[data-sidebar="closed"] .sidebar.is-icon-flight .rail-btn { transition: none !important; }
 .sidebar.is-icon-flight .sidebar-inner .is-flight-hidden { opacity: 0 !important; }
 /* 展开落定：轨道层钉死在不可见，避免恢复普通过渡时在轨道槽位留下一批淡出的重影。 */
 .sidebar.is-icon-flight-end .side-rail {
@@ -128,8 +126,6 @@ html[data-sidebar="closed"] .sidebar.is-icon-flight .rail-sep { transition: none
   box-shadow: inset 0 0 0 1px var(--accent-line);
 }
 .rail-btn:disabled { opacity: .38; cursor: default; }
-/* 22px 短分隔线：用 divider token，浅色主题的 card-border 是透明的 */
-.rail-sep { flex: none; width: 22px; height: 1px; margin: 2px 0; background: var(--divider); transition: opacity 140ms ease; }
 .rail-flex { flex: 1; }
 /* 收起态底栏（2026-11-08 用户口径）：状态点退役（「一收起就多一颗点，看着别扭」），
    只留齿轮；服务在线/离线信息挪进齿轮的 data-tip（setStatus 动态更新）。 */
@@ -173,7 +169,7 @@ html[data-sidebar="closed"] .sidebar.is-icon-flight .rail-sep { transition: none
   flex: none;
   display: flex; align-items: center;
   height: 24px; padding: 0 12px;
-  font-size: 12px; font-weight: 500; color: var(--text-3);
+  font-size: 12px; font-weight: var(--fw-medium); color: var(--text-3);
   letter-spacing: .02em;
 }
 
@@ -323,6 +319,21 @@ html[data-sidebar="closed"] .sidebar.is-icon-flight .rail-sep { transition: none
 .ps-del:focus-visible { opacity: 1; }
 .ps-del:hover { background: var(--card-high); color: var(--c-error); }
 .ps-del svg { width: 13px; height: 13px; }
+/* 永久删除（2026-12-08）：总管副会话行多一个紧凑文字按钮，与归档垃圾桶并排；
+   悬停才显眼，平时不抢注意力。 */
+.ps-item.ps-has-hard-del > .ps-row { padding-right: 76px; }
+.ps-hard-del {
+  position: absolute; top: 50%; right: 36px;
+  height: 24px; padding: 0 6px; transform: translateY(-50%);
+  border: 0; border-radius: var(--r-sm);
+  background: transparent; color: var(--text-3);
+  font-size: 11px; line-height: 1;
+  cursor: pointer; opacity: 0;
+  transition: opacity .12s ease, background .12s ease, color .12s ease;
+}
+.ps-item:hover .ps-hard-del,
+.ps-hard-del:focus-visible { opacity: 1; }
+.ps-hard-del:hover { background: var(--card-high); color: var(--c-error); }
 .ps-children {
   display: flex; flex-direction: column; gap: 6px;
   margin: 6px 0 0 14px; padding-left: 10px;
@@ -340,7 +351,7 @@ html[data-sidebar="closed"] .sidebar.is-icon-flight .rail-sep { transition: none
 .chat[aria-current="true"] {
   background: var(--accent-soft);
   color: var(--accent);
-  font-weight: 500;
+  font-weight: var(--fw-medium);
   /* 选中用内描边，不用真 border：真 border 会把内容挤 1px */
   box-shadow: inset 0 0 0 1px var(--accent-line);
 }
@@ -359,7 +370,7 @@ html[data-sidebar="closed"] .sidebar.is-icon-flight .rail-sep { transition: none
 }
 .side-item:hover { background: var(--card); color: var(--text); }
 .side-item[aria-current="true"] {
-  background: var(--accent-soft); color: var(--accent); font-weight: 500;
+  background: var(--accent-soft); color: var(--accent); font-weight: var(--fw-medium);
   /* 内描边，不占布局 */
   box-shadow: inset 0 0 0 1px var(--accent-line);
 }
@@ -385,10 +396,23 @@ html[data-sidebar="closed"] .sidebar.is-icon-flight .rail-sep { transition: none
   z-index: 2;
   background: var(--backdrop);
   margin-top: auto;
-  /* 2026-11-13：底行压低 4px（padding-bottom 10→6，底边钉死所以分隔线与整行一起下移），
-     行在上方分隔线与底边之间大致居中（用户口径）。 */
+  /* 2026-11-13：底行压低 4px（padding-bottom 10→6，底边钉死所以整行一起下移）。
+     2026-12-08 用户拍板：去掉底栏上方的横线，内容滚到这儿由顶部渐变罩收住
+     （见下方 .side-foot::before）。 */
   padding: 8px 12px 6px;
-  border-top: 1px solid var(--divider);
+}
+
+/* 底栏顶部外侧的渐变罩（2026-12-08）：12px 的「透明 → backdrop」，
+   盖住滚到底栏上沿的内容，替代原来的 1px divider；
+   只负责视觉收口，不接指针，避免挡住底栏按钮。 */
+.side-foot::before {
+  content: "";
+  position: absolute;
+  left: 0; right: 0;
+  top: -12px;
+  height: 12px;
+  background: linear-gradient(to bottom, transparent, var(--backdrop));
+  pointer-events: none;
 }
 
 /* 底栏齿轮：40×40 圆形命中区（同 .rail-btn），图标 22px 同导航行 */
@@ -424,9 +448,6 @@ html[data-sidebar="closed"] .sidebar.is-icon-flight .rail-sep { transition: none
 /* ── 侧栏按「人」重排（E4）：总管区 / 最近会话折叠 / 执事花名册 ──
    只用 --* 令牌，四套主题自动跟随；复用 .status-dot / .pill-tag / .side-count / .side-item。 */
 
-/* 展开态分隔线：沿用 .rail-sep 的「1px + divider 令牌」样式，宽度铺满侧栏 */
-.side-sep.rail-sep { width: 100%; }
-
 /* 首字圆形头像（无图时用，别加新图片资源）：28px，与 22px 图标同一轴线 */
 .pt-avatar {
   flex: none;
@@ -435,7 +456,7 @@ html[data-sidebar="closed"] .sidebar.is-icon-flight .rail-sep { transition: none
   border-radius: var(--r-full);
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 13px; font-weight: 600; line-height: 1;
+  font-size: 13px; font-weight: var(--fw-emphasis-sm); line-height: 1;
   overflow: hidden;
 }
 /* 自定义头像：铺满圆，不拉伸（服务端存的是 ≤256px 的 PNG） */
@@ -455,7 +476,7 @@ html[data-sidebar="closed"] .sidebar.is-icon-flight .rail-sep { transition: none
 
 /* 总管固定条目：头像 + 名字；状态点固定在最右。永在最上（行名旁的「总管」胶囊 2026-11-23 退役） */
 .chief-entry { gap: 8px; cursor: pointer; }
-.chief-entry .roster-name { font-weight: 500; }
+.chief-entry .roster-name { font-weight: var(--fw-medium); }
 /* E5：无 domain 的活跃单计数（不可点）。总管行没有 pill 可贴了，计数回到行尾，
    用 .side-count 自带的 margin-left:auto 抵住右边。 */
 .chief-count { margin-left: auto; flex: none; }
@@ -473,7 +494,7 @@ html[data-sidebar="closed"] .sidebar.is-icon-flight .rail-sep { transition: none
   width: 100%; height: 28px; padding: 0 6px 0 4px;
   border: 0; border-radius: var(--r-md);
   background: transparent; color: var(--text-3);
-  font-size: 12.5px; font-weight: 500;
+  font-size: 12.5px; font-weight: var(--fw-medium);
   cursor: pointer;
   letter-spacing: .01em;
 }

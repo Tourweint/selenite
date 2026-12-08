@@ -197,7 +197,7 @@ const PLUGIN_SETTINGS = {
   SCHEDULED_TASK_MODEL_RUN: { hint: "任务本身（时间、给谁、是否可见）在定时任务页。", links: [GO_REMINDERS] },
   ROUTINE_SELF_SERVICE: { hint: "执事自建的例行规则在定时任务页。", links: [GO_REMINDERS] },
   COMPANIONS_ENABLED: { hint: "执事档案（头像、人设、岗位、能力）在人设页。", links: [GO_PARTNERS] },
-  GROUPS_ENABLED: { hint: "群设置在群组页的设置抽屉里。", links: [{ href: "#/groups", label: "去群组" }] },
+  GROUPS_ENABLED: { hint: "群设置在群会话右上角的设置抽屉里。", links: [] },
   PARTNER_SIDE_SESSIONS: { hint: "每位执事各有自己的副会话。", links: [GO_PARTNERS] },
   PARTNER_PERSONA_MODULES: { hint: "每位执事的人格模块开关在她 / 他自己的页里。", links: [GO_PARTNERS] },
   PARTNER_CONTRACT: { hint: "每位执事的岗位契约在她 / 他自己的页里。", links: [GO_PARTNERS] },
@@ -217,11 +217,11 @@ const PLUGIN_SETTINGS = {
   },
 
   /* 普通助手（工人） */
-  WORKER_PERSONA_EDIT: { hint: "池工人的人设正文在池工人页。", links: [{ href: "#/settings/partners/pool", label: "去池工人" }] },
+  WORKER_PERSONA_EDIT: { hint: "进程外工人的人设正文在进程外工人页。", links: [{ href: "#/settings/partners/pool", label: "去进程外工人" }] },
   WORKER_TOOLS_DISPATCH: {
-    hint: "派活下发的工具面在池工人页勾选；全局常驻 / 按需在工具页。",
+    hint: "派活下发的工具面在进程外工人页勾选；全局常驻 / 按需在工具页。",
     links: [
-      { href: "#/settings/partners/pool", label: "去池工人" },
+      { href: "#/settings/partners/pool", label: "去进程外工人" },
       { href: "#/settings/tools", label: "去工具页" },
     ],
   },
