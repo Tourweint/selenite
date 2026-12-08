@@ -250,6 +250,9 @@ function toRunBody(run: QueuedRun): Record<string, unknown> {
 	if (run.tools !== undefined) body.tools = run.tools;
 	if (run.writes !== undefined) body.writes = run.writes;
 	if (run.roots !== undefined) body.roots = run.roots;
+	// 2026-12-08 P2-A：首条消息正文与收件人；不给 = 池按旧形状跑（resumeText / "开始"）。
+	if (run.messageBody !== undefined) body.messageBody = run.messageBody;
+	if (run.messageOwner !== undefined) body.messageOwner = run.messageOwner;
 	return body;
 }
 

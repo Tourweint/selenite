@@ -83,8 +83,8 @@ test("来信抬头：只写「<发件人> 发来」，不再套执事/总管前�
 
 test("派给谁：优先用服务端算好的一行，拿不到就按 label / model 拼", () => {
 	assert.equal(
-		taskWorkerLine({ kind: "pool", label: "执行器池", model: "auto/x", text: "执行器池 · 模型 auto/x" }),
-		"执行器池 · 模型 auto/x",
+		taskWorkerLine({ kind: "pool", label: "进程外运行时", model: "auto/x", text: "进程外运行时 · 模型 auto/x" }),
+		"进程外运行时 · 模型 auto/x",
 	);
 	assert.equal(taskWorkerLine({ label: "Claude Code", model: "opus" }), "Claude Code · 模型 opus");
 	assert.equal(taskWorkerLine({ label: "Claude Code" }), "Claude Code");

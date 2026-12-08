@@ -19,6 +19,7 @@ import { buildPoolRegistry, releasePoolConversation } from "../pool/pool-tools.t
 import { bashTimeoutSeconds, poolHarnessSettings } from "../pool/pool-settings.ts";
 import { createPoolModels, configurePoolModel } from "../pool/pool-models.ts";
 import { runTicketOnHarness, type TicketRunState } from "../pool/run-ticket.ts";
+import { workerMessageOf } from "../worker-message.ts";
 import { contextWindowsByRef } from "@lifediary/llm";
 import { readWorkerPersona } from "../worker-persona.ts";
 
@@ -269,6 +270,21 @@ export class HostWorkerSupervisor {
 				state.escalation.pending = true;
 				return { ok: true };
 			},
+			submitReply: (conversationId, input) => {
+				const state = conversationId === undefined ? undefined : this.states.get(conversationId);
+				if (!state) return { ok: false, message: "当前没有在跑的票" };
+				state.emit({
+					type: "agent_message",
+					message: workerMessageOf({
+						ticketId: state.ticketId,
+						messageKind: input.messageKind,
+						body: input.body,
+						...(state.messageOwner ? { owner: state.messageOwner } : {}),
+					}),
+					direction: "in",
+				});
+				return { ok: true };
+			},
 			emitWork: (conversationId, step) => {
 				if (conversationId === undefined) return;
 				this.states.get(conversationId)?.emit({ type: "work", work: step });
@@ -289,9 +305,9 @@ export class HostWorkerSupervisor {
 				// 全局设置只能取最后一次配置的窗口（与池的单票假设一致；并发不同窗口见下方注释）。
 				settings: () =>
 					poolHarnessSettings(process.env, this.lastContextWindow, this.lastModelKey),
-				onReport: (error, info) => {
-					const detail = error instanceof Error ? error.message : String(error);
-					console.error(`[host] ${info.type}: ${detail}`);
+				onReport: (report) => {
+					const detail = report.error instanceof Error ? report.error.message : String(report.error);
+					console.error(`[host] ${report.kind}: ${detail}`);
 				},
 			},
 			CTX,

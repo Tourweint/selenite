@@ -96,7 +96,8 @@ const EMPLOYEE_LABEL = {
   mcp: "MCP",
   phone: "手机",
   native: "原生（旧）",
-  pool: "池（独立进程）",
+  pool: "进程外运行时",
+  host: "进程内运行时",
   manager: "总管",
 };
 

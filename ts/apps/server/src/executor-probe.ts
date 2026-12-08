@@ -305,8 +305,8 @@ async function listModels(employee: SelectableExecutorKind): Promise<ProbeResult
 			models: [],
 			message:
 				employee === "host"
-					? "宿主内运行时和执行器池一样不在这里拉清单；干活模型在派活设置里选，留空跟随默认模型。"
-					: "本机执行器池不在这里探测；干活模型在派活设置里选，留空跟随默认模型。",
+					? "进程内运行时和进程外运行时一样不在这里拉清单；干活模型在派活设置里选，留空跟随默认模型。"
+					: "进程外运行时不在这里探测；干活模型在派活设置里选，留空跟随默认模型。",
 		};
 	}
 	if (employee === "opencode") {

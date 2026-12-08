@@ -16,6 +16,7 @@ import { buildPoolRegistry, releasePoolConversation } from "./pool-tools.ts";
 import { bashTimeoutSeconds, poolHarnessSettings } from "./pool-settings.ts";
 import { createPoolModels, configurePoolModel } from "./pool-models.ts";
 import { runTicketOnHarness, type TicketRunState } from "./run-ticket.ts";
+import { workerMessageOf } from "../worker-message.ts";
 import { readWorkerPersona } from "../worker-persona.ts";
 
 /**
@@ -78,6 +79,21 @@ async function main(): Promise<void> {
 			current.escalation.pending = true;
 			return { ok: true };
 		},
+		submitReply: (_conversationId, input) => {
+			if (!current) return { ok: false, message: "当前没有在跑的票" };
+			// 收件人由运行时绑定（线程 owner），模型改不了；消息经事件流回到宿主落库，不唤醒。
+			current.emit({
+				type: "agent_message",
+				message: workerMessageOf({
+					ticketId: current.ticketId,
+					messageKind: input.messageKind,
+					body: input.body,
+					...(current.messageOwner ? { owner: current.messageOwner } : {}),
+				}),
+				direction: "in",
+			});
+			return { ok: true };
+		},
 		emitWork: (_conversationId, step) => {
 			current?.emit({ type: "work", work: step });
 		},
@@ -96,9 +112,9 @@ async function main(): Promise<void> {
 					currentContextWindow,
 					`${currentModel.provider}/${currentModel.modelId}`,
 				),
-			onReport: (error, info) => {
-				const detail = error instanceof Error ? error.message : String(error);
-				console.error(`[pool] ${info.type}: ${detail}`);
+			onReport: (report) => {
+				const detail = report.error instanceof Error ? report.error.message : String(report.error);
+				console.error(`[pool] ${report.kind}: ${detail}`);
 			},
 		},
 		CTX,

@@ -40,6 +40,7 @@ import {
 } from "./custom-executor.ts";
 import { providerCatalog, readLlmConfig } from "@lifediary/llm";
 import { workerRuntimeAllows } from "@lifediary/core";
+import { partnerAvatarProblem } from "@lifediary/shared";
 
 /** 内置清单（2026-12-05 起是"内置"清单，不再是执行器全集）。 */
 export const EXECUTOR_KINDS = [
@@ -227,15 +228,15 @@ type ExecutorKindBaseInfo = Omit<
 const EXECUTOR_KIND_BASE_INFO: ExecutorKindBaseInfo[] = [
   {
     id: "pool",
-    // 2026-11-27：统一叫「执行器池」（与系统提示 / 回执 / 架构文档一致）。
+    // 2026-12-08：显示名改「进程外运行时」（内部 id 仍是 pool；旧票快照不回填）。
     // 它不是外部 CLI，体检等只针对 CLI 的功能都不把它算进来。
-    label: "执行器池",
+    label: "进程外运行时",
     selectable: true,
     permissions: null,
     modelHint: "留空跟随默认模型；例如 deepseek-v4.1-flash",
     note:
       "新派出去的底层工人默认都在这里跑：一进程同时只跑一票，进程跨票复用，" +
-      "并发上限由池大小决定（WORKER_POOL_SIZE）。每个池进程自带 SQLite 与工具白名单，" +
+      "并发上限由进程数决定（WORKER_POOL_SIZE）。每个进程自带 SQLite 与工具白名单，" +
       "崩了只影响在跑的那一票。前端「新建任务」和总管/执事派活都走它。",
   },
   {
@@ -347,12 +348,12 @@ const EXECUTOR_KIND_BASE_INFO: ExecutorKindBaseInfo[] = [
     //（作为默认时服务端自动写 WORKER_RUNTIME=both）。与池同一套工具面 / 提示词 / 模型分工，
     // 差别只是不另起进程（方案 §4）。
     id: "host",
-    label: "宿主内运行时",
+    label: "进程内运行时",
     selectable: false,
     permissions: null,
-    modelHint: "与执行器池同一份模型分工：留空跟随默认模型",
+    modelHint: "与进程外运行时同一份模型分工：留空跟随默认模型",
     note:
-      "本机运行时的宿主内档：与宿主同进程、独立 Harness（.data/worker-host/host.sqlite），" +
+      "本机运行时的进程内档：与宿主同进程、独立 Harness（.data/worker-host/host.sqlite），" +
       "并发由 WORKER_HOST_SIZE 控制（默认 1，1–8）。失败半径是整个服务进程。" +
       "由「派活运行时」（WORKER_RUNTIME=host / both）开启；CHANCELLOR_EMPLOYEE=host 仍可作环境播种。",
   },
@@ -427,6 +428,8 @@ export interface CustomExecutorDef {
 export interface ExecutorProfile extends EmployeeProfile {
   providerId?: string;
   bin?: string;
+  /** 2026-12-08：头像（PNG data URL，≤256px / ≤128KiB）；null / 缺省 = 用首字。 */
+  avatar?: string;
 }
 
 export interface ExecutorConfig {
@@ -440,6 +443,8 @@ export interface ExecutorConfig {
 
 export interface ExecutorView {
   enabled: boolean;
+  /** 2026-12-08：头像功能开关（EXECUTOR_AVATAR=false 时 profiles 不带 avatar）。 */
+  avatarEnabled: boolean;
   employee: ExecutorKind;
   profiles: Record<string, ExecutorProfile>;
   kinds: ExecutorKindInfo[];
@@ -473,6 +478,15 @@ let cache: CacheEntry | null = null;
 /** 回滚开关：false/0/off = 不读文件，一律 env。 */
 export function executorConfigEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = (env.EXECUTOR_CONFIG ?? "").trim().toLowerCase();
+  return !["false", "0", "off"].includes(raw);
+}
+
+/**
+ * 回滚开关（2026-12-08 头像可换）：false/0/off = 忽略 `profiles[id].avatar`
+ * （读视图不带、PUT 忽略该字段、归一化时丢弃）；默认开。
+ */
+export function executorAvatarEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = (env.EXECUTOR_AVATAR ?? "").trim().toLowerCase();
   return !["false", "0", "off"].includes(raw);
 }
 
@@ -789,10 +803,12 @@ export function executorView(env: NodeJS.ProcessEnv = process.env): ExecutorView
 
   const employee = effectiveEmployee(config, env);
   const locked = employee === "phone" || employee === "mcp";
+  const avatarEnabled = executorAvatarEnabled(env);
   return {
     enabled: executorConfigEnabled(env),
+    avatarEnabled,
     employee,
-    profiles: config.profiles,
+    profiles: avatarEnabled ? config.profiles : profilesWithoutAvatar(config.profiles),
     kinds,
     locked,
     ...(locked
@@ -951,7 +967,7 @@ export function executorLine(
     // 留在 skills/delegate.md 的「权限」一节——它既不是这次能传的参数，也不是
     // `delegate.permission` 的适用对象，写在这里与工具描述重复。
     return (
-      `派活默认交给：执行器池（${modelText}）。` +
+      `派活默认交给：${label}（${modelText}）。` +
       "换默认只影响新单；续跑沿用原单的工人。"
     );
   }
@@ -1072,9 +1088,51 @@ export function parseExecutorInput(
           return { ok: false, message: `profiles.${kind}.bin 不能包含 NUL` };
         }
       }
+      // 2026-12-08 头像可换：只收合法 PNG data URL；null = 清除。
+      // EXECUTOR_AVATAR=false 时整字段忽略（不校验，也不落盘）。
+      if (raw.avatar !== undefined && executorAvatarEnabled(env)) {
+        if (raw.avatar !== null) {
+          if (typeof raw.avatar !== "string") {
+            return {
+              ok: false,
+              message: `profiles.${kind}.avatar 必须是 PNG data URL 或 null`,
+            };
+          }
+          const problem = partnerAvatarProblem(raw.avatar);
+          if (problem) {
+            return { ok: false, message: `profiles.${kind}.avatar ${problem}` };
+          }
+        }
+      }
     }
   }
   return { ok: true, value: input };
+}
+
+/** 读视图用：EXECUTOR_AVATAR=false 时不把头像发给前端（文件里的值保留，开关恢复后还在）。 */
+function profilesWithoutAvatar(
+  profiles: Record<string, ExecutorProfile>,
+): Record<string, ExecutorProfile> {
+  const out: Record<string, ExecutorProfile> = {};
+  for (const [id, profile] of Object.entries(profiles)) {
+    if (!profile.avatar) {
+      out[id] = profile;
+      continue;
+    }
+    const { avatar: _avatar, ...rest } = profile;
+    out[id] = rest;
+  }
+  return out;
+}
+
+/** 头像归一：开关关 / 非字符串 / 不合法 → 丢弃（null / 空串 = 清除）。 */
+function normalizeExecutorAvatar(
+  value: unknown,
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  if (!executorAvatarEnabled(env)) return undefined;
+  if (typeof value !== "string" || !value) return undefined;
+  return partnerAvatarProblem(value) ? undefined : value;
 }
 
 function mergeInput(
@@ -1140,6 +1198,9 @@ function normalizeConfig(
     // 2026-12-05：命令路径覆盖；Qoder 添加时由扫描结果写入，其它内置也可手填。
     const bin = normalizeExecutorBin(rawProfile.bin);
     if (bin) profile.bin = bin;
+    // 2026-12-08：头像（只留合法 PNG data URL；EXECUTOR_AVATAR=false 时丢弃）。
+    const avatar = normalizeExecutorAvatar(rawProfile.avatar, env);
+    if (avatar) profile.avatar = avatar;
     profiles[kind] = profile;
   }
 
@@ -1159,6 +1220,8 @@ function normalizeConfig(
     if (providerId) profile.providerId = providerId;
     const bin = normalizeExecutorBin(rawProfile.bin);
     if (bin) profile.bin = bin;
+    const avatar = normalizeExecutorAvatar(rawProfile.avatar, env);
+    if (avatar) profile.avatar = avatar;
     profiles[def.id] = profile;
   }
 

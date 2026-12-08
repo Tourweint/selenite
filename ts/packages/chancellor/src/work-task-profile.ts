@@ -16,8 +16,12 @@ import path from "node:path";
 
 import { WORKER_TOOL_NAMES } from "./worker-tools-source.ts";
 
-/** 池进程的硬白名单：canonical 四件 + `write_plan`（目标卡）+ `escalate`（上报）。 */
-export const POOL_TOOL_NAMES = [...WORKER_TOOL_NAMES, "write_plan", "escalate"] as const;
+/**
+ * 池进程的硬白名单：canonical 四件 + `write_plan`（目标卡）+ `escalate`（上报，旧通道）
+ * + `reply`（2026-12-08 P2-A：progress / question / report 三类回话）。
+ * `escalate` 保留兼容与回滚，`reply(question)` 与它同义。
+ */
+export const POOL_TOOL_NAMES = [...WORKER_TOOL_NAMES, "write_plan", "escalate", "reply"] as const;
 
 /** 项目文件夹的显示名：没配 label 时按角色给默认值。 */
 export function rootLabel(root: { label?: string; role: string }): string {

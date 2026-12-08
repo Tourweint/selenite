@@ -1,4 +1,5 @@
 import { basename, isAbsolute } from "node:path";
+import type { AgentMessage, AgentParty } from "@lifediary/shared";
 import type { CliStepEvent } from "@lifediary/chancellor/employee/steps";
 import type { EscalationInput } from "./pool-tools.ts";
 
@@ -61,6 +62,11 @@ export type TicketEvent =
 	| { type: "escalation"; escalation: EscalationInput & { escalationId: string } }
 	/** 工人的真实工作过程（2026-12-01）：思考 / 工具 / 正文 / 目标卡快照。 */
 	| { type: "work"; work: CliStepEvent }
+	/**
+	 * 工人主动发回的一条消息（2026-12-08 P2-A `reply` 工具）。
+	 * `direction` 相对收件人（总管）的会话，恒为 `in`；宿主按 `threadId` 落专线、按会话落 owner。
+	 */
+	| { type: "agent_message"; message: AgentMessage; direction: "in" }
 	| { type: "report"; raw: string }
 	| { type: "settled"; ok: boolean; reason: string };
 
@@ -93,6 +99,13 @@ export interface QueuedRun {
 	resumeConversationId?: number;
 	/** 续跑时第一条输入（主人的返工说明）；缺省 = "开始"。 */
 	resumeText?: string;
+	/**
+	 * 总管发来的消息正文（2026-12-08 P2-A）：新跑的首条输入用它，不再把 instruction
+	 * 当正文重复一遍。只在**非续跑**时带——续跑的首条输入是 resumeText（总管回话）。
+	 */
+	messageBody?: string;
+	/** 工人回话的收件人（2026-12-08 P2-A `reply`）；缺省 = 总管。 */
+	messageOwner?: AgentParty;
 	/** 上一轮在哪个池槽位跑的：supervisor 优先等这个槽位，保证读到同一个 sqlite。 */
 	poolIndex?: number;
 }

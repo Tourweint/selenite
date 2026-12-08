@@ -24,9 +24,12 @@ import {
 	executorForDelegation,
 	executorPluginsEnabled,
 	executorRuntimeIssue,
+	isKnownExecutorId,
+	isLoadedExecutorId,
+	isSelectableExecutorKind,
 	readExecutorConfig,
 } from "./executor-config.ts";
-import { workerRuntime } from "@lifediary/core";
+import { taskExecutorPickerEnabled, workerRuntime } from "@lifediary/core";
 import { projectsStore, resolveDelegationProject } from "@lifediary/agent/projects.ts";
 import {
 	appendTaskEvent,
@@ -41,6 +44,12 @@ export interface DirectTaskInput {
 	requirement: string;
 	/** 项目 id；不传 = 项目登记表里的默认项目（与 delegate 工具同口径）。 */
 	projectRef?: string;
+	/** 2026-12-08 建单指定执行器 kind；不传 = 旧逻辑（全局设置 / 四档开关）。 */
+	executor?: string;
+	/** 2026-12-08 建单指定模型；留空 = 跟随设置 / CLI 配置。 */
+	model?: string;
+	/** 2026-12-08 建单指定模型所属供应商（pool/host 消歧）。 */
+	providerId?: string;
 }
 
 export type DirectTaskResponse =
@@ -148,12 +157,51 @@ export async function createDirectTask(input: DirectTaskInput): Promise<DirectTa
 		};
 	}
 
-	// 四档开关（2026-12-05 §3.2）：直派任务按档位定执行器；定出来的本机运行时没开
-	// （典型：DIRECT_TASK_POOL=false 且设置默认存着 host）→ 明确失败，不静默换档。
-	const forcedKind = directTaskExecutorKind(process.env);
-	const executor = forcedKind
-		? executorForDelegation(process.env, {}, forcedKind)
-		: executorForDelegation();
+	// 四档开关（2026-12-05 §3.2）+ 按单覆盖（2026-12-08）：
+	// - TASK_EXECUTOR_PICKER=false：三字段一律忽略，完全回到旧逻辑；
+	// - 显式 executor：用它解析（不再走 directTaskExecutorKind），未知/未加载/不可选
+	//   一律 400 executor_unavailable，绝不静默回落 pool；
+	// - 不选 executor：保留原四档 / 设置默认逻辑；model / providerId 若给了则覆盖在
+	//   解析出的 profile 上（三个字段都留空 = 与 2026-12-08 行为逐字一致）。
+	const pickerEnabled = taskExecutorPickerEnabled(process.env);
+	const wantedExecutor = pickerEnabled && typeof input.executor === "string"
+		? input.executor.trim()
+		: "";
+	let executor;
+	if (wantedExecutor) {
+		if (!isSelectableExecutorKind(wantedExecutor, process.env)) {
+			return {
+				ok: false,
+				status: 400,
+				body: {
+					ok: false,
+					error: "executor_unavailable",
+					message: `执行器「${wantedExecutor}」不可用（未知 / 未加载 / 不可选）`,
+				},
+			};
+		}
+		executor = executorForDelegation(process.env, {}, wantedExecutor);
+	} else {
+		const forcedKind = directTaskExecutorKind(process.env);
+		executor = forcedKind
+			? executorForDelegation(process.env, {}, forcedKind)
+			: executorForDelegation();
+	}
+	if (pickerEnabled) {
+		const model = typeof input.model === "string" ? input.model.trim() : "";
+		const providerId = typeof input.providerId === "string" ? input.providerId.trim() : "";
+		if (model || providerId) {
+			executor = {
+				...executor,
+				profile: {
+					...executor.profile,
+					...(model ? { model } : {}),
+					...(providerId ? { providerId } : {}),
+				},
+			};
+		}
+	}
+	// 定出来的执行器现在能不能派新单（host 未开等）→ 明确失败，不静默换档。
 	const executorIssue = executorRuntimeIssue(executor.employee);
 	if (executorIssue) {
 		return {
@@ -184,6 +232,21 @@ export async function createDirectTask(input: DirectTaskInput): Promise<DirectTa
 				void appendTaskEvent(event.ticketId, {
 					kind: "notice",
 					text: `【需要你】${event.question}`,
+				});
+			} else if (event.type === "agent_message" && event.terminal !== true) {
+				// 工人主动发回的 progress/report：直派任务没有上层会话，收件人就是主人；
+				// 专线里这条是工人说的话（direction=out）。终态汇报已由 settle 的 mirror
+				// 写过，这里跳过，避免同一 messageId 两条。
+				const message = event.message;
+				void appendTaskEvent(message.threadId, {
+					kind: "message",
+					text: message.body,
+					entryKind: "agent.message",
+					data: {
+						...message,
+						to: { kind: "human", id: "owner", name: "主人" },
+						direction: "out",
+					},
 				});
 			}
 		},

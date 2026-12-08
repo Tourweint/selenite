@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 import { GenerationTask, ToolTask, type ToolHookCall } from "@earendil-works/pi-durable";
-import { buildPoolRegistry, POOL_ALLOWED_TOOLS, pathBlockReason, poolBoundaryDirs, poolToolCatalog, type PoolToolDeps } from "./pool-tools.ts";
+import { buildPoolRegistry, POOL_ALLOWED_TOOLS, pathBlockReason, poolBoundaryDirs, poolToolCatalog, type EscalationInput, type PoolToolDeps } from "./pool-tools.ts";
 import { POOL_TOOL_NAMES } from "./task-profile.ts";
 
 /**
@@ -20,16 +20,17 @@ const TASK_DIR = path.resolve("pool-test-root", "qoder-tasks", "p2-pool-skeleton
 const WORK_DIR = path.resolve("pool-test-root", "repo");
 const DIRS = [TASK_DIR, WORK_DIR] as const;
 
-test("POOL_ALLOWED_TOOLS 恰好六件，且与 profile 那份同源", () => {
+test("POOL_ALLOWED_TOOLS 恰好七件，且与 profile 那份同源", () => {
 	assert.deepEqual([...POOL_ALLOWED_TOOLS].sort(), [
 		"bash",
 		"edit",
 		"escalate",
 		"read",
+		"reply",
 		"write",
 		"write_plan",
 	]);
-	assert.equal(POOL_ALLOWED_TOOLS.size, 6);
+	assert.equal(POOL_ALLOWED_TOOLS.size, 7);
 	// 定义层与执行层不许是两张表
 	assert.deepEqual([...POOL_ALLOWED_TOOLS].sort(), [...POOL_TOOL_NAMES].sort());
 	// 池里没有的东西：派活、跨会话、reminder 类工具一律不该在白名单上
@@ -139,6 +140,7 @@ test("dirsOf 每票现取：换票后旧票目录立刻不再放行（走真实 
 		dirsOf: () => dirs,
 		bashTimeoutSeconds: 0,
 		submitEscalation: (_conversationId, _input) => ({ ok: true }),
+		submitReply: () => ({ ok: true }),
 		emitWork: (_conversationId, _step) => undefined,
 	};
 	const beforeTool = beforeToolOf(deps);
@@ -178,6 +180,7 @@ test("dirsOf 按 conversationId 路由：同一 registry 两个会话各用各�
 			conversationId === undefined ? [] : (dirsByConversation.get(conversationId) ?? []),
 		bashTimeoutSeconds: 0,
 		submitEscalation: () => ({ ok: true }),
+		submitReply: () => ({ ok: true }),
 		emitWork: () => undefined,
 	};
 	const beforeTool = beforeToolOf(deps);
@@ -216,7 +219,7 @@ function beforeToolOf(
 	return handlers.beforeTool;
 }
 
-test("poolToolCatalog：六件与 POOL_TOOL_NAMES 同序，escalate 描述可读", () => {
+test("poolToolCatalog：七件与 POOL_TOOL_NAMES 同序，escalate / reply 描述可读", () => {
 	const catalog = poolToolCatalog();
 	assert.deepEqual(
 		catalog.map((tool) => tool.name),
@@ -228,6 +231,9 @@ test("poolToolCatalog：六件与 POOL_TOOL_NAMES 同序，escalate 描述可读
 	const writePlan = catalog.find((tool) => tool.name === "write_plan");
 	assert.ok(writePlan, "目录缺 write_plan");
 	assert.match(writePlan?.description ?? "", /目标卡|步骤/);
+	const reply = catalog.find((tool) => tool.name === "reply");
+	assert.ok(reply, "目录缺 reply");
+	assert.match(reply?.description ?? "", /progress|进度/);
 });
 
 test("工作事件：afterTool / afterResponse / write_plan 都走 emitWork", async () => {
@@ -236,6 +242,7 @@ test("工作事件：afterTool / afterResponse / write_plan 都走 emitWork", as
 		dirsOf: () => [TASK_DIR, WORK_DIR],
 		bashTimeoutSeconds: 0,
 		submitEscalation: () => ({ ok: true }),
+		submitReply: () => ({ ok: true }),
 		emitWork: (_conversationId, step) => emitted.push(step),
 	};
 	const registry = buildPoolRegistry(deps);
@@ -294,4 +301,105 @@ test("工作事件：afterTool / afterResponse / write_plan 都走 emitWork", as
 		{ text: "改去重键", status: "todo" },
 		{ text: "跑测试", status: "doing" },
 	]);
+});
+
+test("reply：progress / report 走 submitReply，question 走既有 escalation（不另写状态机）", async () => {
+	const previous = process.env.AGENT_MESSAGE_ENABLED;
+	process.env.AGENT_MESSAGE_ENABLED = "true";
+	try {
+		const replies: Array<{
+			conversationId: number | undefined;
+			input: { messageKind: "progress" | "report"; body: string };
+		}> = [];
+		const escalations: Array<{ conversationId: number | undefined; input: EscalationInput }> = [];
+		const deps: PoolToolDeps = {
+			dirsOf: () => [TASK_DIR, WORK_DIR],
+			bashTimeoutSeconds: 0,
+			submitEscalation: (conversationId, input) => {
+				escalations.push({ conversationId, input });
+				return { ok: true };
+			},
+			submitReply: (conversationId, input) => {
+				replies.push({ conversationId, input });
+				return { ok: true };
+			},
+			emitWork: () => undefined,
+		};
+		const registry = buildPoolRegistry(deps);
+		const reply = registry.snapshot().tools().find((entry) => entry.tool.name === "reply")?.tool;
+		assert.ok(reply, "registry 缺 reply 工具");
+		const api = { conversationId: 7 } as never;
+		const ctx = {} as never;
+		const textOf = (result: unknown): string =>
+			((result as { output?: Array<{ text?: string }> }).output ?? [])[0]?.text ?? "";
+
+		const progress = await reply.execute(
+			{ messageKind: "progress", body: "  已改完一半  " },
+			api,
+			ctx,
+		);
+		assert.notEqual((progress as { isError?: boolean }).isError, true);
+		assert.deepEqual(replies, [
+			{ conversationId: 7, input: { messageKind: "progress", body: "已改完一半" } },
+		]);
+		assert.equal(escalations.length, 0, "progress 不该走上报");
+
+		const report = await reply.execute({ messageKind: "report", body: "第一步完成" }, api, ctx);
+		assert.notEqual((report as { isError?: boolean }).isError, true);
+		assert.deepEqual(replies[1], {
+			conversationId: 7,
+			input: { messageKind: "report", body: "第一步完成" },
+		});
+
+		const question = await reply.execute(
+			{ messageKind: "question", body: "选 A 还是 B", options: ["A", "B"], urgency: "high" },
+			api,
+			ctx,
+		);
+		assert.equal(escalations.length, 1, "question 必须复用 escalation");
+		assert.deepEqual(escalations[0], {
+			conversationId: 7,
+			input: { question: "选 A 还是 B", context: "", urgency: "high", options: ["A", "B"] },
+		});
+		assert.match(textOf(question), /已上报/);
+		assert.equal(replies.length, 2, "question 只走 escalation，不重复写消息");
+
+		// urgency 缺省 = normal；options 空数组不进上报载荷。
+		await reply.execute({ messageKind: "question", body: "要不要现在发版？" }, api, ctx);
+		assert.deepEqual(escalations[1]?.input, {
+			question: "要不要现在发版？",
+			context: "",
+			urgency: "normal",
+		});
+
+		const empty = await reply.execute({ messageKind: "progress", body: "   " }, api, ctx);
+		assert.equal((empty as { isError?: boolean }).isError, true, "空正文必须拒");
+	} finally {
+		if (previous === undefined) delete process.env.AGENT_MESSAGE_ENABLED;
+		else process.env.AGENT_MESSAGE_ENABLED = previous;
+	}
+});
+
+test("reply：submitReply 失败时返回 isError 与原因，不假装已发送", async () => {
+	const previous = process.env.AGENT_MESSAGE_ENABLED;
+	process.env.AGENT_MESSAGE_ENABLED = "true";
+	try {
+		const deps: PoolToolDeps = {
+			dirsOf: () => [TASK_DIR, WORK_DIR],
+			bashTimeoutSeconds: 0,
+			submitEscalation: () => ({ ok: true }),
+			submitReply: () => ({ ok: false, message: "消息通道已关闭" }),
+			emitWork: () => undefined,
+		};
+		const registry = buildPoolRegistry(deps);
+		const reply = registry.snapshot().tools().find((entry) => entry.tool.name === "reply")?.tool;
+		assert.ok(reply);
+		const result = await reply.execute({ messageKind: "progress", body: "进展" }, {} as never, {} as never);
+		assert.equal((result as { isError?: boolean }).isError, true);
+		const text = ((result as { output?: Array<{ text?: string }> }).output ?? [])[0]?.text ?? "";
+		assert.match(text, /消息通道已关闭/);
+	} finally {
+		if (previous === undefined) delete process.env.AGENT_MESSAGE_ENABLED;
+		else process.env.AGENT_MESSAGE_ENABLED = previous;
+	}
 });

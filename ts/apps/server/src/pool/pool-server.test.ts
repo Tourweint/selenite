@@ -342,6 +342,44 @@ test("instruction 超上限：400，且不被截断进队列", async () => {
 	assert.equal(queue.snapshot().activeTicket, null);
 });
 
+test("messageBody / messageOwner：显式白名单放行进队列（2026-12-08 P2-A）", async () => {
+	const { server, runs } = setup();
+	const res = await postRun(
+		server.app,
+		runBody({
+			messageBody: "把登录超时改成 30s",
+			messageOwner: { kind: "chief", id: "chief", name: "总管" },
+		}),
+	);
+	assert.equal(res.status, 200);
+	assert.equal(runs.length, 1);
+	const run = runs[0]!.run;
+	assert.equal(run.messageBody, "把登录超时改成 30s");
+	assert.deepEqual(run.messageOwner, { kind: "chief", id: "chief", name: "总管" });
+});
+
+test("messageBody 非字符串 / 超上限：400，不排队", async () => {
+	const { server, runs } = setup({ maxInstructionChars: 5 });
+	const badType = await postRun(server.app, runBody({ messageBody: 42 }));
+	assert.equal(badType.status, 400);
+	const tooLong = await postRun(server.app, runBody({ messageBody: "123456" }));
+	assert.equal(tooLong.status, 400);
+	assert.equal(runs.length, 0);
+});
+
+test("messageOwner 形状不对：400（kind 非法 / id 空 / 不是对象）", async () => {
+	const { server } = setup();
+	for (const owner of [
+		{ kind: "boss", id: "x", name: "X" },
+		{ kind: "chief", id: "", name: "总管" },
+		{ kind: "chief", id: "chief" },
+		["chief"],
+	]) {
+		const res = await postRun(server.app, runBody({ messageOwner: owner }));
+		assert.equal(res.status, 400, `owner=${JSON.stringify(owner)} 必须拒`);
+	}
+});
+
 test("close()：关掉活着的 SSE 流，之后的订阅直接 503", { timeout: 5000 }, async () => {
 	const { server } = setup();
 	assert.equal((await postRun(server.app, runBody())).status, 200);

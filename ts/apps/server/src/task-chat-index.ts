@@ -46,7 +46,7 @@ export interface TaskChatEntry {
 	originStatus?: string;
 	/** 会话最近活动时间（readConversationActivity 口径，epoch 毫秒） */
 	lastAt: number;
-	/** 创建者：宿主会话是 `partner-<uuid>` → 该执事 uuid；其余（总管主会话 / 普通对话）→ "chief" */
+	/** 创建者：宿主会话是 `partner-<uuid>` → 该执事 uuid；直派单 → "direct"；其余 → "chief" */
 	dispatchedBy: string;
 	/** 执事的显示名（服务端解析好；chief 恒 null，前端用总管条目名） */
 	dispatchedByName: string | null;
@@ -138,7 +138,9 @@ export async function listTaskChats(limit = 50): Promise<TaskChatEntry[]> {
 			if (parentTicketId && ticketIdsWithChat.has(parentTicketId)) continue;
 
 			const hostExternal = hostExternalOf(ticket, ticketId);
-			const { dispatchedBy, isPartnerHost } = dispatchOwnerOf(hostExternal);
+			// 直派单特征（2026-12-08）：票的宿主就是这张单自己的任务专线。
+			const direct = Boolean(hostExternal && hostExternal === externalId);
+			const { dispatchedBy, isPartnerHost } = dispatchOwnerOf(hostExternal, direct);
 			const projected = applyCancelProjection({ status: String(ticket.status) }, canceled.has(ticketId));
 			const worker = ticketWorkerView(ticket);
 			entries.push({

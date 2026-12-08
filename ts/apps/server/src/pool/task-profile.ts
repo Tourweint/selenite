@@ -21,7 +21,7 @@ import {
  * 提示——任务里没有这三件工具，写了就是让模型去找不存在的东西。
  */
 
-/** 任务会话的硬白名单：定义层只给这六件，`beforeTool` 再拦一次。 */
+/** 任务会话的硬白名单：定义层只给 `POOL_TOOL_NAMES` 这几件，`beforeTool` 再拦一次。 */
 export { POOL_TOOL_NAMES } from "@lifediary/chancellor/work-task-profile";
 
 /** 项目文件夹（2026-11-24）：结构对齐 chancellor / 池 run payload 的 roots。 */
@@ -53,23 +53,38 @@ export interface TaskProfileInput {
 	 * 隔离形态下不含 primary；非隔离形态含全部 roots。缺省 = 旧形态。
 	 */
 	roots?: readonly TaskProjectRoot[];
+	/**
+	 * 正文是否已由首条输入承载（2026-12-08 P2-A）：true 时「任务」段不再重复
+	 * `instruction`，只留完成标准；缺省 false = 旧 run 的旧段落（逐字节不变）。
+	 */
+	hasMessageBody?: boolean;
+	/** `reply` 工具是否可用（`AGENT_MESSAGE_ENABLED` 关掉时提示词不提它）；缺省 true。 */
+	replyEnabled?: boolean;
 }
 
 /**
- * 纪律两条：与交付契约不重叠的部分。
+ * 纪律三条：与交付契约不重叠的部分。
  *
- * 原文照抄 chancellor `worker-main.ts` 的 `WORKER_RULES`，但**只留第 1 条与第 8 条**：
+ * 原文照抄 chancellor `worker-main.ts` 的 `WORKER_RULES`，但**只留第 1 / 第 8 条口径**：
  * 第 2–7 条讲的全是「REPORT.md 怎么写 / status 五值 / artifacts / 自检」，
  * 与下面的 `DELIVERY_CONTRACT` 是同一件事，两段都拼等于把同一份契约说两遍（多 700 余字前缀）。
- * 第 8 条改写：原文「你没有跟人说话的工具」在池里不成立（有 `escalate`），留着会让模型自己猜答案。
+ * 第 8 条改写：原文「你没有跟人说话的工具」在池里不成立（有 `reply` / `escalate`），
+ * 留着会让模型自己猜答案。
  */
-const WORKER_RULES = `你是 chancellor 的工人。你只做一件被交代的事。
+function workerRules(replyEnabled: boolean): string {
+	const ask = replyEnabled
+		? "需要人拍板/回答时用 reply 工具（messageKind:\"question\"）上报，不要自己猜；上报后本轮收尾，等答复回来再继续。" +
+			"\n   想让人知道进展用 reply（messageKind:\"progress\"），阶段性结果用 reply（messageKind:\"report\"）；" +
+			"这两类只落消息、不唤醒对方，适合中途同步。旧工具 escalate 与 reply(question) 同义，仍可用。"
+		: "需要人拍板/回答时用 escalate 工具上报，不要自己猜；上报后本轮收尾，等答复回来再继续。";
+	return `你是 chancellor 的工人。你只做一件被交代的事。
 
 ## 你必须遵守
 1. 只在给你的任务目录、工作目录和项目文件夹里工作（精确路径见「工作边界」）。不要读写这些位置之外的任何文件。
-2. 需要人拍板/回答时用 escalate 工具上报，不要自己猜；上报后本轮收尾，等答复回来再继续。
+2. ${ask}
 3. 多步骤任务开始时，先用 write_plan 一次写出完整步骤清单；每完成一步，再调用一次 write_plan
    把该步改成 done（整份清单照传）。单步小活可以不建目标卡。`;
+}
 
 /** 交付契约（§5.6：来源=代码、不可改）。与验证铁律不重叠：这里管 REPORT 怎么写。 */
 const DELIVERY_CONTRACT = `## 交付契约（硬性要求）
@@ -159,7 +174,12 @@ export function buildTaskProfileSections(input: TaskProfileInput): TaskProfileSe
 	const upstream = input.upstream?.trim() ?? "";
 
 	const sections: TaskProfileSection[] = [
-		{ key: "worker_rules", label: "工人纪律", text: WORKER_RULES, stability: "fixed" },
+		{
+			key: "worker_rules",
+			label: "工人纪律",
+			text: workerRules(input.replyEnabled !== false),
+			stability: "fixed",
+		},
 		{ key: "injection_guard", label: "注入防线", text: INJECTION_GUARD, stability: "fixed" },
 		{ key: "verification_iron_law", label: "验证铁律", text: VERIFICATION_IRON_LAW, stability: "fixed" },
 	];
@@ -177,7 +197,11 @@ export function buildTaskProfileSections(input: TaskProfileInput): TaskProfileSe
 	sections.push({
 		key: "task",
 		label: "任务 / 完成标准",
-		text: `## 任务\n${input.instruction.trim()}\n\n## 完成标准（done_when）\n${input.doneWhen.trim()}`,
+		// 2026-12-08 P2-A：新跑的正文已作为第一条输入发出，这里不再重复整段任务书；
+		// 老 run / 外部直接调用没有 messageBody，保留旧段落（逐字节不变）。
+		text: input.hasMessageBody
+			? `## 任务\n任务要求见本会话第一条消息（「总管」发来的那条），按它执行。\n\n## 完成标准（done_when）\n${input.doneWhen.trim()}`
+			: `## 任务\n${input.instruction.trim()}\n\n## 完成标准（done_when）\n${input.doneWhen.trim()}`,
 		stability: "session",
 	});
 

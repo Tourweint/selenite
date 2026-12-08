@@ -12,6 +12,10 @@
  */
 
 import type { EmployeeKind } from "@lifediary/chancellor/types";
+import {
+	acpControlFor,
+	parsePermissionAnswer,
+} from "@lifediary/chancellor/employee/acp/control";
 
 /** 池控制面只要这两个方法（supervisor.ts 的 WorkerPoolSupervisor 满足它）。 */
 export interface PoolControl {
@@ -130,6 +134,17 @@ export async function sayWorker(
 	text: string,
 	mode: "steer" | "followUp",
 ): Promise<WorkerControlResult> {
+	// 2026-12-07 ACP：运行中会话按单号登记在进程内控制面；命中时这句话是审批答复，
+	// 不是插话。匹配口径 fail-closed：含 allow/允许 → 允许；含 reject/拒绝 → 拒绝；
+	// 说不清 / 空串 → 拒绝。未命中保持原行为（外部 CLI 没有注入口）。
+	const acp = acpControlFor(ticketId);
+	if (acp) {
+		const delivered = acp.deliverAnswer(parsePermissionAnswer(text));
+		return delivered
+			? { ok: true }
+			: { ok: false, message: "ACP 会话在跑，但当前没有在等审批的请求" };
+	}
+
 	// 历史 ticket.json 里可能还是 "native"（2026-11-23 退役），类型上不在 EmployeeKind 里；
 	// 老 ticket（2026-11-16 多执行器之前）甚至没有 employee 字段——两者都按 pool 处理。
 	const kind: string | undefined = employee;

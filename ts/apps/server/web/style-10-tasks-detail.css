@@ -15,10 +15,10 @@
 }
 .td-card[data-attn="1"] { border-color: color-mix(in srgb, var(--c-tertiary) 55%, var(--outline)); }
 .td-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.td-head .td-domain { font-size: 12px; font-weight: 600; color: var(--accent); }
+.td-head .td-domain { font-size: 12px; font-weight: var(--fw-emphasis-sm); color: var(--accent); }
 .td-head .td-proj, .td-head .td-time { font-size: 11.5px; color: var(--text-3); }
 .td-head .td-time { margin-left: auto; }
-.td-prompt { margin: 10px 0 0; font-size: 15px; line-height: 1.6; font-weight: 600; color: var(--text); }
+.td-prompt { margin: 10px 0 0; font-size: 15px; line-height: 1.6; font-weight: var(--fw-emphasis); color: var(--text); }
 /* 阶段条（2026-11-10 批 18 §1.1）：受理 → 规划 → 执行 → 验收 → 完成 */
 .td-stages-wrap { margin-top: 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .td-stages {
@@ -47,7 +47,7 @@
 .td-stage-node[data-state="done"] { color: var(--text-2); }
 .td-stage-node[data-state="done"]::before { background: var(--text-3); }
 .td-stage-node[data-state="now"] {
-  color: var(--accent); font-weight: 600;
+  color: var(--accent); font-weight: var(--fw-emphasis);
 }
 .td-stage-node[data-state="now"]::before {
   background: var(--accent);
@@ -114,7 +114,7 @@
 .td-section { display: flex; flex-direction: column; gap: 8px; }
 .td-section h3 {
   margin: 0; padding: 0 4px;
-  font-size: 12px; font-weight: 600; color: var(--text-2);
+  font-size: 12px; font-weight: var(--fw-emphasis-sm); color: var(--text-2);
 }
 .td-section h3 span { margin-left: 6px; font-weight: 400; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .td-tasks { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
@@ -156,7 +156,7 @@
 .td-review .td-review-top { display: flex; align-items: center; gap: 8px; }
 .td-review .td-review-task {
   flex: 1 1 auto; min-width: 0;
-  font-size: 12px; font-weight: 600; color: var(--text-2);
+  font-size: 12px; font-weight: var(--fw-emphasis-sm); color: var(--text-2);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .td-review .td-stage { flex: none; font-size: 10.5px; color: var(--text-3); }
@@ -173,7 +173,7 @@
 .td-msg[data-dir="in"] { border-left-color: var(--c-ok, #3f8f5f); opacity: .92; }
 .td-msg[data-dir="system"] { border-left-style: dashed; opacity: .8; }
 .td-msg .td-msg-top { display: flex; align-items: baseline; gap: 8px; justify-content: space-between; }
-.td-msg .td-msg-who { font-size: 11.5px; font-weight: 600; color: var(--text-2); }
+.td-msg .td-msg-who { font-size: 11.5px; font-weight: var(--fw-emphasis-sm); color: var(--text-2); }
 .td-msg .td-msg-body {
   margin: 5px 0 0; font-size: 13px; line-height: 1.62; color: var(--text);
   white-space: pre-wrap; word-break: break-word;
@@ -223,7 +223,7 @@
 .use-total { display: flex; align-items: baseline; gap: 7px; }
 .use-count { margin-left: auto; font-size: 11.5px; color: var(--text-3); }
 .use-total-v {
-  font-size: 34px; font-weight: 600; line-height: 1.05; letter-spacing: -0.015em;
+  font-size: 34px; font-weight: var(--fw-emphasis); line-height: 1.05; letter-spacing: -0.015em;
   color: var(--text); font-variant-numeric: tabular-nums;
 }
 .use-total-unit { font-size: 12px; color: var(--text-3); }
@@ -237,7 +237,7 @@
 .use-cell + .use-cell { border-left: 1px solid var(--divider); }
 /* 用量格的光标不跟 data-tip 变（2026-11-14 统一）：提示出不出，光标都按页面原样 */
 .use-cell-v {
-  font-size: 14.5px; font-weight: 500; color: var(--text);
+  font-size: 14.5px; font-weight: var(--fw-medium); color: var(--text);
   font-variant-numeric: tabular-nums;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
@@ -307,7 +307,7 @@
 }
 .use-table th {
   padding-top: 10px; padding-bottom: 6px;
-  font-size: 11.5px; font-weight: 500; color: var(--text-3);
+  font-size: 11.5px; font-weight: var(--fw-medium); color: var(--text-3);
   white-space: nowrap;
 }
 .use-table th:first-child, .use-table td:first-child { padding-left: 0; }
@@ -317,7 +317,7 @@
   font-variant-numeric: tabular-nums;
 }
 .use-table td.num { color: var(--text-2); }
-.use-table td.num.is-strong { color: var(--text); font-weight: 500; }
+.use-table td.num.is-strong { color: var(--text); font-weight: var(--fw-medium); }
 .use-table td.num.is-muted { color: var(--text-3); }
 .use-table td.share { color: var(--text-3); }
 .use-table tbody tr:last-child td { border-bottom: 0; }

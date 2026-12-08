@@ -14,12 +14,12 @@
     var(--card);
 }
 .tk2-np-h { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; }
-.tk2-np-h h2 { margin: 0; font-size: 14.5px; font-weight: 600; color: var(--text); }
+.tk2-np-h h2 { margin: 0; font-size: 14.5px; font-weight: var(--fw-emphasis); color: var(--text); }
 .tk2-cnt {
   padding: 1px 8px;
   border-radius: var(--r-full);
   background: var(--warn); color: #fff;
-  font-size: 11px; line-height: 17px; font-weight: 600;
+  font-size: 11px; line-height: 17px; font-weight: var(--fw-emphasis-sm);
   font-variant-numeric: tabular-nums;
 }
 .tk2-hint { margin-left: auto; font-size: 11px; color: var(--text-3); }
@@ -48,11 +48,11 @@
 .tk2-ng-bd { flex: 1; min-width: 0; }
 .tk2-ng-bd h3 {
   margin: 0;
-  font-size: 13px; font-weight: 600; color: var(--text);
+  font-size: 13px; font-weight: var(--fw-emphasis-sm); color: var(--text);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .tk2-ng-bd p { margin: 1px 0 0; font-size: 11px; color: var(--text-3); }
-.tk2-ng-bd p b { color: var(--warn); font-weight: 600; }
+.tk2-ng-bd p b { color: var(--warn); font-weight: var(--fw-emphasis); }
 .tk2-ng-bd .tk2-ng-quote {
   margin: 3px 0 0;
   font-size: 12.5px; line-height: 1.55;
@@ -64,7 +64,7 @@
   display: grid; place-items: center;
   border-radius: 11px;
   background: var(--accent-soft); color: var(--accent);
-  font-size: 13px; font-weight: 700;
+  font-size: 13px; font-weight: var(--fw-strong);
 }
 .tk2-ava.v2 { background: var(--c-secondary-container); color: var(--c-on-secondary-container); }
 .tk2-ava.v3 {
@@ -78,7 +78,7 @@
   padding: 5px 13px;
   border: 1px solid transparent; border-radius: var(--r-md);
   background: var(--accent); color: var(--on-accent);
-  font-size: 11.5px; font-weight: 500; cursor: pointer;
+  font-size: 11.5px; font-weight: var(--fw-medium); cursor: pointer;
   transition: filter .18s ease;
 }
 .tk2-btn:hover { filter: brightness(1.06); }
@@ -101,13 +101,13 @@
   display: grid; place-items: center;
   border-radius: 9px;
   background: var(--accent-soft); color: var(--accent);
-  font-size: 12px; font-weight: 700;
+  font-size: 12px; font-weight: var(--fw-strong);
 }
 /* 「系统代发」用中性灰：别让它长得像总管亲口说的话（身份诚实） */
 .tk2-msg-ava.sys { background: var(--card-high); color: var(--text-3); }
 .tk2-msg-bd { flex: 1; min-width: 0; }
 .tk2-who { margin: 0 0 2px; font-size: 11px; color: var(--text-3); }
-.tk2-who b { color: var(--text-2); font-weight: 600; }
+.tk2-who b { color: var(--text-2); font-weight: var(--fw-emphasis); }
 .tk2-sys-tag {
   padding: 0 5px;
   border: 1px solid var(--divider); border-radius: 6px;
@@ -133,7 +133,7 @@
 .tk2-sec-h {
   display: flex; align-items: center; gap: 8px;
   margin: 0 2px 9px;
-  font-size: 12.5px; font-weight: 600; color: var(--text-2);
+  font-size: 12.5px; font-weight: var(--fw-emphasis-sm); color: var(--text-2);
 }
 .tk2-sec-cnt { font-size: 11.5px; font-weight: 400; color: var(--text-3); }
 /* 排队数（2026-11-22 M2b）：区块头右侧的小字，等宽让数字不随字体抖动 */
@@ -163,7 +163,7 @@
 .tk2-mini:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
 .tk2-mini-bd { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .tk2-mini-title {
-  font-size: 12.5px; font-weight: 600; color: var(--text);
+  font-size: 12.5px; font-weight: var(--fw-emphasis-sm); color: var(--text);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .tk2-mini-sub {
@@ -205,13 +205,13 @@
   width: 22px; height: 22px; flex: none;
   display: grid; place-items: center;
   border-radius: 8px;
-  font-size: 10px; font-weight: 700;
+  font-size: 10px; font-weight: var(--fw-strong);
 }
 .tk2-tool.cb { background: var(--accent-soft); color: var(--accent); }
 .tk2-tool.qi { background: var(--c-secondary-container); color: var(--c-on-secondary-container); }
 .tk2-tool.qc { background: var(--c-tertiary-container); color: var(--c-on-tertiary-container); }
 .tk2-tool.mg { background: color-mix(in srgb, var(--ok) 14%, var(--card)); color: var(--ok); }
-.tk2-hit-nm { font-size: 12.5px; font-weight: 600; color: var(--text-2); }
+.tk2-hit-nm { font-size: 12.5px; font-weight: var(--fw-emphasis-sm); color: var(--text-2); }
 .tk2-hit-st { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-3); }
 .tk2-hit-st i { width: 6px; height: 6px; border-radius: var(--r-full); background: var(--outline); }
 .tk2-hit-st.busy i { background: var(--c-primary); animation: breathe 2s ease-in-out infinite; }
@@ -219,7 +219,7 @@
   margin-left: auto; padding: 0 7px;
   border-radius: var(--r-full);
   background: var(--accent-soft); color: var(--accent);
-  font-size: 11px; line-height: 17px; font-weight: 600;
+  font-size: 11px; line-height: 17px; font-weight: var(--fw-emphasis-sm);
   font-variant-numeric: tabular-nums;
 }
 .tk2-caret { margin-left: auto; width: 11px; height: 11px; flex: none; color: var(--text-3); }
@@ -242,7 +242,7 @@
 .tk2-dotst.run { color: var(--text-2); } .tk2-dotst.run i { background: var(--c-primary); }
 .tk2-dotst.fail { color: var(--c-error); } .tk2-dotst.fail i { background: var(--c-error); }
 .tk2-dotst.ask { color: var(--warn); } .tk2-dotst.ask i { background: var(--warn); }
-.tk2-dotst.done { color: var(--text-3); } .tk2-dotst.done i { background: var(--divider); }
+.tk2-dotst.done { color: var(--text-2); } .tk2-dotst.done i { background: var(--ok); }
 .tk2-hit-empty { margin: 0; padding: 7px 6px; font-size: 11.5px; color: var(--text-3); }
 
 /* ── 今日回顾卡（右列入口） ─────────────────────────── */
@@ -270,7 +270,7 @@
 .tk2-recap-top { display: flex; align-items: center; gap: 8px; }
 .tk2-recap h3 {
   flex: 1; margin: 0; display: flex; align-items: center; gap: 8px;
-  font-size: 13px; font-weight: 600; color: var(--text);
+  font-size: 13px; font-weight: var(--fw-emphasis-sm); color: var(--text);
 }
 .tk2-recap h3 svg {
   width: 15px; height: 15px; flex: none;
@@ -295,7 +295,7 @@
 }
 .tk2-recap-nums b {
   display: block;
-  font-size: 17px; font-weight: 700; line-height: 1.2; color: var(--text);
+  font-size: 17px; font-weight: var(--fw-strong); line-height: 1.2; color: var(--text);
   font-variant-numeric: tabular-nums;
 }
 .tk2-recap-nums span { font-size: 10.5px; color: var(--text-3); }
@@ -308,7 +308,7 @@
   display: flex; align-items: center; gap: 8px;
   width: 100%; padding: 8px 2px;
   border: none; background: none;
-  font-size: 12.5px; font-weight: 600; color: var(--text-2);
+  font-size: 12.5px; font-weight: var(--fw-emphasis-sm); color: var(--text-2);
   text-align: left; cursor: pointer;
 }
 .tk2-hist-h:hover { color: var(--text); }
@@ -349,7 +349,7 @@
 }
 .rv-day-copy h2 {
   margin: 0;
-  font-size: 25px; font-weight: 700; line-height: 1.15; color: var(--text);
+  font-size: 25px; font-weight: var(--fw-strong); line-height: 1.15; color: var(--text);
   font-variant-numeric: tabular-nums;
 }
 .rv-day-copy p { margin: 5px 0 0; font-size: 12px; color: var(--text-3); }
@@ -397,7 +397,7 @@
 .rv-lead { display: flex; align-items: baseline; gap: 7px; flex: none; }
 .rv-lead-label { font-size: 12.5px; color: var(--text-2); }
 .rv-lead b {
-  font-size: 40px; font-weight: 700; line-height: .95; color: var(--accent);
+  font-size: 40px; font-weight: var(--fw-strong); line-height: .95; color: var(--accent);
   font-variant-numeric: tabular-nums;
 }
 .rv-lead-unit { font-size: 12.5px; color: var(--text-3); }
@@ -405,21 +405,21 @@
 .rv-split > div { flex: 1; min-width: 0; padding-left: 20px; border-left: 1px solid var(--divider); }
 .rv-split b {
   display: block;
-  font-size: 19px; font-weight: 700; line-height: 1.2; color: var(--text);
+  font-size: 19px; font-weight: var(--fw-strong); line-height: 1.2; color: var(--text);
   font-variant-numeric: tabular-nums;
 }
 .rv-split span { font-size: 11px; color: var(--text-3); }
 .rv-split .done b { color: var(--ok); }
 .rv-split .ask b { color: var(--warn); }
 .rv-split .fail b { color: var(--c-error); }
-.rv-split .zero b { color: var(--text-3); font-weight: 600; }
+.rv-split .zero b { color: var(--text-3); font-weight: var(--fw-emphasis); }
 
 /* 流水：按上午 / 下午 / 晚上分组，每组一张卡、行间一条发丝线 */
 .rv-tl { display: flex; flex-direction: column; gap: 18px; }
 .rv-grp-h {
   display: flex; align-items: center; gap: 10px;
   margin: 0 2px 8px;
-  font-size: 12px; font-weight: 600; color: var(--text-2);
+  font-size: 12px; font-weight: var(--fw-emphasis-sm); color: var(--text-2);
 }
 .rv-grp-ln { flex: 1; height: 1px; background: var(--divider); opacity: .6; }
 .rv-rows {
@@ -446,7 +446,7 @@ button.rv-row:focus-visible { outline: 2px solid var(--accent-line); outline-off
 }
 .rv-bd { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .rv-bd b {
-  font-size: 13px; font-weight: 600; color: var(--text);
+  font-size: 13px; font-weight: var(--fw-emphasis-sm); color: var(--text);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .rv-bd em {
@@ -465,7 +465,7 @@ button.rv-row:focus-visible .rv-go { opacity: 1; color: var(--accent); transform
   width: 22px; height: 22px;
   display: grid; place-items: center;
   border-radius: 8px;
-  font-size: 10px; font-weight: 700;
+  font-size: 10px; font-weight: var(--fw-strong);
   flex: none;
 }
 .rv-ic.done { background: color-mix(in srgb, var(--ok) 14%, var(--card)); color: var(--ok); }
@@ -491,7 +491,7 @@ button.rv-row:focus-visible .rv-go { opacity: 1; color: var(--accent); transform
   fill: none; stroke: currentColor; stroke-width: 1.6;
   stroke-linecap: round; stroke-linejoin: round;
 }
-.rv-empty h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text-2); }
+.rv-empty h3 { margin: 0; font-size: 14px; font-weight: var(--fw-emphasis); color: var(--text-2); }
 .rv-empty p { margin: 6px 0 0; font-size: 12px; color: var(--text-3); }
 .rv-empty-go {
   margin-top: 16px; padding: 6px 14px;
@@ -582,7 +582,7 @@ button.rv-row:focus-visible .rv-go { opacity: 1; color: var(--accent); transform
 .archive-group-caret { flex: none; width: 12px; height: 12px; color: var(--text-3); }
 .archive-group-title {
   min-width: 0;
-  font-size: 13px; font-weight: 500; color: var(--text);
+  font-size: 13px; font-weight: var(--fw-medium); color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .archive-group-count {

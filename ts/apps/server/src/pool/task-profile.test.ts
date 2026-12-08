@@ -50,8 +50,10 @@ test("拼齐人设 / 任务 / done_when / 交付契约 / 边界，且顺序正�
 	assert.ok(systemPrompt.includes(`- 工作目录：${BASE.workDir}`));
 	assert.ok(systemPrompt.includes(BASE.writes![0]), "缺本任务声明的可写路径");
 
-	// 纪律第 8 条已改口径：池里有 escalate，不许再说「没有可以询问的人」
-	assert.ok(systemPrompt.includes("需要人拍板/回答时用 escalate 工具上报"));
+	// 纪律第 8 条已改口径：池里有 reply / escalate，不许再说「没有可以询问的人」
+	assert.ok(systemPrompt.includes('需要人拍板/回答时用 reply 工具（messageKind:"question"）上报'));
+	assert.ok(systemPrompt.includes("reply（messageKind:\"progress\"）"), "缺进度回话提示");
+	assert.ok(systemPrompt.includes("旧工具 escalate"), "escalate 兼容口径丢了");
 	assert.ok(!systemPrompt.includes("你没有跟人说话的工具"), "纪律第 8 条仍是旧话");
 
 	// 段序：纪律 → 注入防线 → 验证铁律 → 人设 → 任务 → 交付契约 → 边界
@@ -86,10 +88,18 @@ test("不拼会话专属上下文：remember / recall / set_reminder / 技能索
 	}
 });
 
-test("tools 恒为六件硬白名单", () => {
+test("tools 恒为七件硬白名单（2026-12-08 加 reply）", () => {
 	const first = buildTaskProfile(BASE);
 	const second = buildTaskProfile({ ...BASE, persona: "", writes: undefined });
-	assert.deepEqual(first.tools, ["read", "write", "edit", "bash", "write_plan", "escalate"]);
+	assert.deepEqual(first.tools, [
+		"read",
+		"write",
+		"edit",
+		"bash",
+		"write_plan",
+		"escalate",
+		"reply",
+	]);
 	assert.deepEqual(second.tools, [...POOL_TOOL_NAMES]);
 	// 返回值是新数组：调用方 push 不会污染常量
 	first.tools.push("delegate");
@@ -139,4 +149,25 @@ test("没有 roots：边界段保持旧文案（逐字节不回退）", () => {
 	assert.ok(systemPrompt.includes("- 只能在上述两个目录里读写文件"));
 	assert.ok(!systemPrompt.includes("项目其他文件夹"));
 	assert.ok(!systemPrompt.includes("项目文件夹（可直接读写）"));
+});
+
+test("hasMessageBody：正文已由首条输入承载，任务段不再重复 instruction，只留 done_when", () => {
+	const { systemPrompt } = buildTaskProfile({ ...BASE, hasMessageBody: true });
+	assert.ok(!systemPrompt.includes(BASE.instruction), "instruction 不该再进任务段（首条输入已承载）");
+	assert.ok(systemPrompt.includes("任务要求见本会话第一条消息"), "缺首条输入的指路句");
+	assert.ok(systemPrompt.includes("## 完成标准（done_when）"));
+	assert.ok(systemPrompt.includes(BASE.doneWhen), "done_when 必须保留");
+});
+
+test("旧 run（没有 messageBody）：任务段保留 instruction 正文（逐字兼容）", () => {
+	const { systemPrompt } = buildTaskProfile({ ...BASE, hasMessageBody: false });
+	assert.ok(systemPrompt.includes(`## 任务\n${BASE.instruction}`));
+	const legacy = buildTaskProfile(BASE); // 缺省 = 旧形态
+	assert.ok(legacy.systemPrompt.includes(BASE.instruction));
+});
+
+test("replyEnabled=false（回滚）：纪律只说 escalate，不提 progress / report", () => {
+	const { systemPrompt } = buildTaskProfile({ ...BASE, replyEnabled: false });
+	assert.ok(systemPrompt.includes("需要人拍板/回答时用 escalate 工具上报"));
+	assert.ok(!systemPrompt.includes('messageKind:"progress"'), "回滚形态不该再提 reply 的 progress");
 });

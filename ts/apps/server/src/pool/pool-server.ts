@@ -236,6 +236,19 @@ function parseRun(
 	if (resumeText !== undefined && typeof resumeText !== "string") {
 		return { ok: false, message: "resumeText 必须是字符串" };
 	}
+	// 工人 reply 的收件人（2026-12-08 P2-A）：只收已知形状，多余键不进队列。
+	const messageOwner = parseMessageOwner(raw.messageOwner);
+	if (!messageOwner.ok) return { ok: false, message: messageOwner.message };
+	const messageBody = raw.messageBody;
+	if (messageBody !== undefined && typeof messageBody !== "string") {
+		return { ok: false, message: "messageBody 必须是字符串" };
+	}
+	if (typeof messageBody === "string" && messageBody.length > maxInstructionChars) {
+		return {
+			ok: false,
+			message: `messageBody 超过上限（${messageBody.length} > ${maxInstructionChars} 字符）`,
+		};
+	}
 	const poolIndex = raw.poolIndex;
 	if (poolIndex !== undefined && (typeof poolIndex !== "number" || !Number.isInteger(poolIndex) || poolIndex < 0)) {
 		return { ok: false, message: "poolIndex 必须是非负整数" };
@@ -283,9 +296,44 @@ function parseRun(
 			...(roots.roots ? { roots: roots.roots } : {}),
 			...(typeof resumeConversationId === "number" ? { resumeConversationId } : {}),
 			...(typeof resumeText === "string" ? { resumeText } : {}),
+			...(messageOwner.owner ? { messageOwner: messageOwner.owner } : {}),
+			...(typeof messageBody === "string" ? { messageBody } : {}),
 			...(typeof poolIndex === "number" ? { poolIndex } : {}),
 		},
 	};
+}
+
+/**
+ * 工人回话收件人（2026-12-08 P2-A）：只收 `{kind,id,name}` 三个已知键。
+ * 缺省 / 不给 = 总管；形状不对 400，不猜。
+ */
+function parseMessageOwner(
+	raw: unknown,
+): { ok: true; owner?: { kind: "human" | "chief" | "partner" | "worker" | "system"; id: string; name: string } } | { ok: false; message: string } {
+	if (raw === undefined) return { ok: true };
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		return { ok: false, message: "messageOwner 必须是对象" };
+	}
+	const record = raw as Record<string, unknown>;
+	const kind = record.kind;
+	const id = record.id;
+	const name = record.name;
+	if (
+		kind !== "human" &&
+		kind !== "chief" &&
+		kind !== "partner" &&
+		kind !== "worker" &&
+		kind !== "system"
+	) {
+		return { ok: false, message: "messageOwner.kind 取值不合法" };
+	}
+	if (typeof id !== "string" || id.trim() === "") {
+		return { ok: false, message: "messageOwner.id 必须是非空字符串" };
+	}
+	if (typeof name !== "string" || name.trim() === "") {
+		return { ok: false, message: "messageOwner.name 必须是非空字符串" };
+	}
+	return { ok: true, owner: { kind, id: id.trim(), name: name.trim() } };
 }
 
 function parseSay(

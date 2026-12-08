@@ -33,7 +33,7 @@ const { installRealAgentDelegationPort } = await import("./agent-delegation-port
 installRealAgentDelegationPort();
 
 const { CTX } = await import("@lifediary/agent/agent/shared.ts");
-const { openOrCreateChat } = await import("@lifediary/agent/agent/session.ts");
+const { chatKindOf, openOrCreateChat } = await import("@lifediary/agent/agent/session.ts");
 const { archiveChat } = await import("@lifediary/agent/agent/session-meta.ts");
 const lifecycle = await import("@lifediary/agent/agent/lifecycle.ts");
 const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
@@ -125,7 +125,7 @@ test("只有系统进度（pi.assistant）的专线也进索引：工人一句�
 	await makeTaskTicket({
 		ticketId,
 		prompt: "整理上周周报并出摘要",
-		worker: { kind: "pool", label: "执行器池", model: "auto/deepseek-v4.1-flash" },
+		worker: { kind: "pool", label: "进程外运行时", model: "auto/deepseek-v4.1-flash" },
 		employee: "pool",
 	});
 	const entries = await listTaskChats(50);
@@ -136,7 +136,7 @@ test("只有系统进度（pi.assistant）的专线也进索引：工人一句�
 	assert.ok(hit!.lastAt > 0, "lastAt 取系统那一条的时间，不是 0");
 	assert.equal(hit!.title, "整理上周周报并出摘要");
 	assert.equal(hit!.worker?.kind, "pool");
-	assert.equal(hit!.worker?.text, "执行器池 · 模型 auto/deepseek-v4.1-flash");
+	assert.equal(hit!.worker?.text, "进程外运行时 · 模型 auto/deepseek-v4.1-flash");
 	assert.equal(hit!.dispatchedBy, "chief", "没有宿主会话 → 归总管");
 });
 
@@ -177,4 +177,23 @@ test("归档排除 / 孤儿票跳过：既有过滤口径不变", async () => {
 		false,
 		"盘上没有票的孤儿会话不出现",
 	);
+});
+
+// ── 任务会话身份（2026-12-08 ChatKind 增 task）────────────────
+
+test("服务端建任务会话写 ChatKinds=task，回读 chatKind 是 task", async () => {
+	const chat = await openOrCreateChat(`task-T-kind-${Date.now()}`, undefined, "task");
+	assert.equal(await chatKindOf(chat), "task");
+});
+
+test("CHAT_KIND_TASK=false：不写 task，回读按旧规则回落 chief", async () => {
+	const saved = process.env.CHAT_KIND_TASK;
+	process.env.CHAT_KIND_TASK = "false";
+	try {
+		const chat = await openOrCreateChat(`task-T-kind-off-${Date.now()}`, undefined, "task");
+		assert.equal(await chatKindOf(chat), "chief");
+	} finally {
+		if (saved === undefined) delete process.env.CHAT_KIND_TASK;
+		else process.env.CHAT_KIND_TASK = saved;
+	}
 });

@@ -23,6 +23,8 @@ import { request } from "./net.js";
 import { currentPartnerProfileId } from "./route.js";
 import { switchMarkup, setSwitchChecked } from "./settings-atoms.js";
 import { openModal, toast, openConfirm } from "./ui-atoms.js";
+import { paintAvatar } from "./avatar.js";
+import { openAvatarPanel } from "./partner-editor.js";
 
 const PW_PERSONA = "/api/v1/agent/worker-persona";
 const PW_TOOLS = "/api/v1/agent/worker-tools";
@@ -39,20 +41,20 @@ function pwCopy(runtime) {
   const isHost = runtime === "host";
   return {
     profileId: isHost ? "host" : "pool",
-    name: isHost ? "宿主内" : "池",
-    short: isHost ? "宿" : "池",
-    title: isHost ? "派活工人（宿主内）" : "派活工人（池）",
+    name: isHost ? "进程内" : "进程外",
+    short: isHost ? "内" : "外",
+    title: isHost ? "派活工人（进程内）" : "派活工人（进程外）",
     contextRole: isHost ? "dispatch-worker-host" : "dispatch-worker",
-    syncLabel: isHost ? "从池同步" : "同步到宿主",
+    syncLabel: isHost ? "从进程外同步" : "同步到进程内",
     syncTip: isHost
-      ? "把池工人当前的人设与工具覆盖到宿主内；覆盖后不能撤销"
-      : "把池工人当前的人设与工具覆盖到宿主内；宿主内启用后下一单生效",
+      ? "把进程外工人当前的人设与工具覆盖到进程内；覆盖后不能撤销"
+      : "把进程外工人当前的人设与工具覆盖到进程内；进程内启用后下一单生效",
     personaTip: isHost
-      ? "宿主内工人单独一份「你是谁」；保存后下一单生效"
-      : "池工人与外部 CLI 共用这一份「你是谁」；保存后下一单生效",
-    toolsTip: `本机${isHost ? "宿主内" : "池"}工人的四件工具按这里勾选；外部 CLI 用它们自己的工具，不在此列。上报（escalate）恒开。`,
-    toolsAria: `调整${isHost ? "宿主内" : "池"}工人工具`,
-    toolsModal: isHost ? "宿主内工人工具" : "池工人工具",
+      ? "进程内工人单独一份「你是谁」；保存后下一单生效"
+      : "进程外工人与外部 CLI 共用这一份「你是谁」；保存后下一单生效",
+    toolsTip: `本机${isHost ? "进程内" : "进程外"}工人的四件工具按这里勾选；外部 CLI 用它们自己的工具，不在此列。上报（escalate）恒开。`,
+    toolsAria: `调整${isHost ? "进程内" : "进程外"}工人工具`,
+    toolsModal: isHost ? "进程内工人工具" : "进程外工人工具",
   };
 }
 
@@ -78,7 +80,9 @@ function pwMarkup(data, copy) {
   <div class="pf">
     <button class="pf-back" type="button" id="pw-back">← 总管与执事</button>
     <header class="pf-hero">
-      <span class="pt-avatar wf-ava" aria-hidden="true">${copy.short}</span>
+      <button class="pt-avatar wf-ava avatar-edit" type="button" id="pw-avatar"
+              aria-label="更换${esc(copy.title)}的头像"
+              data-tip="点头像换图：预设或本地图片；用于新建任务选择器与任务空态"></button>
       <div class="pf-hero-main">
         <h1 class="pf-title">${copy.title}</h1>
       </div>
@@ -191,6 +195,40 @@ async function renderPoolWorkerPage(runtime = "pool") {
   if (currentPartnerProfileId() !== copy.profileId) return;
 
   root.innerHTML = pwMarkup(data, copy);
+
+  const avatar = root.querySelector("#pw-avatar");
+  // 头像状态由 pwLoadExecutor 回填（current = 已存值；enabled = EXECUTOR_AVATAR 投影）。
+  const avatarState = { current: "", enabled: true };
+  paintAvatar(avatar, null, copy.short);
+  /** 头像保存（2026-12-08）：只发 avatar 一个字段，不冲掉 model / permission。 */
+  const saveExecutorAvatar = async (next) => {
+    const avatarValue = typeof next === "string" && next ? next : null;
+    try {
+      const response = await request(PW_EXECUTOR, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ profiles: { [runtime]: { avatar: avatarValue } } }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        toast(body.message || `头像没存成：HTTP ${response.status}`);
+        return;
+      }
+      avatarState.current = avatarValue || "";
+      paintAvatar(avatar, avatarState.current, copy.short);
+      toast(avatarValue ? "头像已保存" : "已恢复首字头像");
+    } catch (error) {
+      if (error.message !== "forbidden") toast("头像没存成，稍后再试");
+    }
+  };
+  avatar?.addEventListener("click", () => {
+    if (!avatarState.enabled) return;
+    openAvatarPanel({
+      anchor: avatar,
+      current: avatarState.current,
+      onPick: (next) => void saveExecutorAvatar(next),
+    });
+  });
 
   const text = root.querySelector("#pw-text");
   const count = root.querySelector("#pw-count");
@@ -318,7 +356,7 @@ async function renderPoolWorkerPage(runtime = "pool") {
     } catch (error) {
       button.disabled = false;
       button.textContent = syncName;
-      if (error.message !== "forbidden") toast(`读不到池配置，未同步：${error.message}`);
+      if (error.message !== "forbidden") toast(`读不到进程外配置，未同步：${error.message}`);
       return;
     }
     button.textContent = syncName;
@@ -327,8 +365,8 @@ async function renderPoolWorkerPage(runtime = "pool") {
     const personaChars = Number(sourcePersona.chars) || String(sourcePersona.persona ?? "").length;
     const toolCount = Array.isArray(sourceTools.granted) ? sourceTools.granted.length : 0;
     const proceed = await openConfirm({
-      title: runtime === "host" ? "从池同步" : "同步到宿主内",
-      message: "会用池工人当前的人设与工具覆盖宿主内工人的配置；覆盖后不能撤销。",
+      title: runtime === "host" ? "从进程外同步" : "同步到进程内",
+      message: "会用进程外工人当前的人设与工具覆盖进程内工人的配置；覆盖后不能撤销。",
       detail: `人设 ${personaChars} 字 · 工具 ${toolCount} 件`,
       confirmText: "覆盖并同步",
       cancelText: "取消",
@@ -345,7 +383,7 @@ async function renderPoolWorkerPage(runtime = "pool") {
     } catch (error) {
       button.disabled = false;
       button.textContent = syncName;
-      if (error.message !== "forbidden") toast(`同步失败（人设），宿主内未改：${error.message}`);
+      if (error.message !== "forbidden") toast(`同步失败（人设），进程内未改：${error.message}`);
       return;
     }
     try {
@@ -364,18 +402,18 @@ async function renderPoolWorkerPage(runtime = "pool") {
     button.textContent = syncName;
     // 当前页就是 host：目标配置已变，重画看新值；池页同步的是另一档，保留草稿不重画。
     if (runtime === "host") {
-      toast("已从池同步，下一单生效");
+      toast("已从进程外同步，下一单生效");
       void renderPoolWorkerPage("host");
       return;
     }
     button.disabled = false;
-    toast("已同步到宿主内；宿主内运行时启用后下一单生效");
+    toast("已同步到进程内；进程内运行时启用后下一单生效");
   }
 
   autoGrow();
   refresh();
   void pwLoadTools(root, runtime);
-  void pwLoadExecutor(root, runtime);
+  void pwLoadExecutor(root, runtime, avatarState);
   void pwLoadSections(root, runtime);
 }
 
@@ -503,7 +541,7 @@ function pwOpenToolsModal(catalog, state, paintChips, runtime, copy) {
 }
 
 /** 模型 / 权限 / 执行器：只读，读 executor 视图的 profiles[runtime]；改去派活 → 执行器。 */
-async function pwLoadExecutor(root, runtime) {
+async function pwLoadExecutor(root, runtime, avatarState) {
   const copy = pwCopy(runtime);
   const section = root.querySelector("#pw-model-sec");
   const model = root.querySelector("#pw-model");
@@ -521,6 +559,18 @@ async function pwLoadExecutor(root, runtime) {
   }
   const kinds = Array.isArray(data.kinds) ? data.kinds : [];
   const profile = (data.profiles && data.profiles[runtime]) || {};
+  // 2026-12-08 头像可换：EXECUTOR_AVATAR=false 时服务端不下发 avatar，入口也锁掉。
+  const avatarHost = root.querySelector("#pw-avatar");
+  if (avatarState) {
+    avatarState.enabled = data.avatarEnabled !== false;
+    avatarState.current = avatarState.enabled ? String(profile.avatar || "") : "";
+    paintAvatar(avatarHost, avatarState.current, copy.short);
+    if (avatarHost instanceof HTMLButtonElement && !avatarState.enabled) {
+      avatarHost.disabled = true;
+      avatarHost.classList.remove("avatar-edit");
+      avatarHost.removeAttribute("data-tip");
+    }
+  }
   const picked = String(profile.model ?? "").trim();
   model.textContent = picked || "跟随默认模型";
   model.title = picked || "留空 = 跟随「设置 → 模型」的默认模型";

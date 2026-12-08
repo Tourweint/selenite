@@ -253,7 +253,11 @@ async function openTaskConversation(ticketId: string): Promise<ResolvedChat | nu
 				return null;
 			}
 			const agent = await import("@lifediary/agent/agent/session.ts");
-			const chat = await agent.openOrCreateChat(taskConversationExternalId(ticketId));
+			const chat = await agent.openOrCreateChat(
+				taskConversationExternalId(ticketId),
+				undefined,
+				"task",
+			);
 			// 与研究回合同一套"跳过"：摘掉 lifediaryExt = 不注入记忆 / 不挂工具 / 不带人格。
 			await agent.configureTaskChat(chat, renderTaskConversationPrompt(ticketId));
 			chats.set(ticketId, chat);
@@ -297,11 +301,21 @@ function buildUserEntry(text: string): EntryDraft {
 	};
 }
 
-/** 与 `sayInChat` 同款 assistant 条目形状：带 model 才进上下文，也能被 GET messages 回读。 */
-function buildEntry(text: string): EntryDraft {
+/**
+ * 与 `sayInChat` 同款 assistant 条目形状：带 model 才进上下文，也能被 GET messages 回读。
+ *
+ * 2026-12-08 双向消息 P1：`entryKind` / `data` 有值时写成应用条目（如
+ * `agent.message`），`model` 仍按 assistant 文本——专线是展示投影，不喂模型。
+ */
+export function buildEntry(
+	text: string,
+	entryKind: string = "pi.assistant",
+	data?: Record<string, unknown>,
+): EntryDraft {
 	const at = Date.now();
 	return {
-		kind: "pi.assistant",
+		kind: entryKind,
+		...(data ? { data: data as never } : {}),
 		model: [
 			{
 				role: "assistant",
@@ -330,7 +344,10 @@ async function writeTaskEvent(ticketId: string, entry: DelegationMirrorEntry): P
 	// 还原点（批 21 §四）：压缩可能吃掉验收标准；每次写之前确认它还在。
 	await ensureBaselineOf(chat, ticketId);
 	try {
-		await chat.conversation.submit({ type: "write", entry: buildEntry(entry.text) }, CTX);
+		await chat.conversation.submit(
+			{ type: "write", entry: buildEntry(entry.text, entry.entryKind, entry.data) },
+			CTX,
+		);
 	} catch (error) {
 		// 缓存可能挂在已失效的 Harness 上：丢掉，下一次写入按自愈路径重开。
 		chats.delete(ticketId);

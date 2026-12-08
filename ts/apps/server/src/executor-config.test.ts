@@ -32,6 +32,10 @@ after(() => {
 	for (const dir of createdDirs) rmSync(dir, { recursive: true, force: true });
 });
 
+/** 一张真实的 1×1 PNG（透明像素）；头像校验与 partners 同一把尺子。 */
+const VALID_PNG =
+	"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
 function tempPath(): string {
 	const dir = mkdtempSync(join(tmpdir(), "executor-config-"));
 	createdDirs.push(dir);
@@ -499,10 +503,45 @@ test("端点：GET 读当前值，PUT 写文件并返回新视图；非法值 40
 	}
 });
 
-test("executorSummary / executorLine：派活的人和用户都能看到执行器/模型/权限", () => {
-	assert.equal(
+test("头像：存读 / 派单快照不带 / 非法拒绝 / EXECUTOR_AVATAR=false 忽略", () => {
+	const env = { EXECUTOR_CONFIG_PATH: tempPath() };
+	writeExecutorConfig(
+		{ employee: "pool", profiles: { pool: { model: "cheap", avatar: VALID_PNG } } },
+		env,
+	);
+	const config = readExecutorConfig(env);
+	assert.equal(config.profiles.pool?.avatar, VALID_PNG);
+	assert.equal(config.profiles.pool?.model, "cheap", "存头像不冲掉模型");
+	assert.deepEqual(
+		executorForDelegation(env).profile,
+		{ model: "cheap" },
+		"派单快照只重建 model/permission/bin，不复制 data URL",
+	);
+
+	const bad = parseExecutorInput(
+		{ profiles: { pool: { avatar: "data:image/png;base64,AAAA" } } },
+		config,
+		env,
+	);
+	assert.equal(bad.ok, false, "非法 PNG 必须 400");
+	const clear = parseExecutorInput({ profiles: { pool: { avatar: null } } }, config, env);
+	assert.equal(clear.ok, true, "null = 清除");
+
+	const offEnv = { EXECUTOR_CONFIG_PATH: env.EXECUTOR_CONFIG_PATH, EXECUTOR_AVATAR: "false" };
+	const offView = executorView(offEnv);
+	assert.equal(offView.avatarEnabled, false);
+	assert.equal(offView.profiles.pool?.avatar, undefined, "关时读视图不下发头像");
+	// PUT 忽略：同一路径再写一次，归一化会丢掉 avatar。
+	writeExecutorConfig(
+		{ employee: "pool", profiles: { pool: { avatar: VALID_PNG } } },
+		offEnv,
+	);
+	assert.equal(readExecutorConfig(offEnv).profiles.pool?.avatar, undefined, "关时 PUT 忽略");
+});
+
+test("executorSummary / executorLine：派活的人和用户都能看到执行器/模型/权限", () => {	assert.equal(
 		executorSummary("pool", { model: "cheap" }),
-		"执行器池（模型 cheap）",
+		"进程外运行时（模型 cheap）",
 	);
 	assert.equal(
 		executorSummary("claude-code", { model: "opus", permission: "full" }),

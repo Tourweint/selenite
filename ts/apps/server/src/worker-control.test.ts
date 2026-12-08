@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { EmployeeKind } from "@lifediary/chancellor/types";
+import { registerAcpControl } from "@lifediary/chancellor/employee/acp/control";
 import {
 	abortTicket,
 	registerTicketAbort,
@@ -88,6 +89,54 @@ test("sayWorker：历史 native 单 / 无 employee 字段的老单并入 pool", 
 		assert.deepEqual(calls, ["T-native-legacy", "T-old-ticket"]);
 	} finally {
 		setPoolControl(null);
+	}
+});
+
+test("sayWorker：ACP 会话优先，审批答复按选项名匹配（2026-12-07）", async () => {
+	const answers: boolean[] = [];
+	const unregister = registerAcpControl("T-acp-1", {
+		ticketId: "T-acp-1",
+		deliverAnswer: (allow) => {
+			answers.push(allow);
+			return true;
+		},
+		cancel: () => {},
+		hasPendingPermission: () => true,
+	});
+	try {
+		assert.deepEqual(await sayWorker("opencode", "T-acp-1", "允许", "steer"), {
+			ok: true,
+		});
+		assert.deepEqual(await sayWorker("opencode", "T-acp-1", "Reject", "steer"), {
+			ok: true,
+		});
+		// 说不清 = 拒绝（fail-closed），不是放任。
+		assert.deepEqual(await sayWorker("opencode", "T-acp-1", "你看着办", "steer"), {
+			ok: true,
+		});
+		assert.deepEqual(answers, [true, false, false]);
+	} finally {
+		unregister();
+	}
+	// 摘线后回到旧口径：一次性外部 CLI 没有注入口。
+	const after = await sayWorker("opencode", "T-acp-1", "允许", "steer");
+	assert.equal(after.ok, false);
+	assert.equal(after.message, "外部 CLI 打手没有注入口");
+});
+
+test("sayWorker：ACP 会话命中但不在等审批时如实返回错误", async () => {
+	const unregister = registerAcpControl("T-acp-2", {
+		ticketId: "T-acp-2",
+		deliverAnswer: () => false,
+		cancel: () => {},
+		hasPendingPermission: () => false,
+	});
+	try {
+		const result = await sayWorker("opencode", "T-acp-2", "允许", "steer");
+		assert.equal(result.ok, false);
+		assert.match(result.message ?? "", /没有在等审批/);
+	} finally {
+		unregister();
 	}
 });
 

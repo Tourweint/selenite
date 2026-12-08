@@ -211,7 +211,7 @@ test("host 跑票载荷：persona 原样进 instructions；run.tools 决定工�
 			'```json\n{"status":"ready","summary":"完成"}\n```\n',
 			"utf8",
 		);
-		const toolNames = ["read", "write", "edit", "bash", "escalate", "write_plan"];
+		const toolNames = ["read", "write", "edit", "bash", "escalate", "write_plan", "reply"];
 		const conversation = {
 			id: 901,
 			submit: async () => ({ wait: async () => undefined }),
@@ -265,11 +265,11 @@ test("host 跑票载荷：persona 原样进 instructions；run.tools 决定工�
 		const agent = (captured as { agent: { instructions: string; tools: Array<{ name: string }> } })
 			.agent;
 		assert.match(agent.instructions, /宿主内专用人设正文/);
-		assert.deepEqual(
-			agent.tools.map((tool) => tool.name),
-			["write", "edit", "bash", "escalate", "write_plan"],
-			"run.tools 生效，escalate / write_plan 恒开",
-		);
+			assert.deepEqual(
+				agent.tools.map((tool) => tool.name),
+				["write", "edit", "bash", "escalate", "write_plan", "reply"],
+				"run.tools 生效，escalate / reply / write_plan 恒开",
+			);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

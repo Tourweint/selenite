@@ -134,6 +134,25 @@ function renderTaskMessage(message, options = {}) {
 	resetWorkState(conversationId);
 	const ticketId = taskTicketIdOf(conversationId);
 
+	// 新 Agent 信封（2026-12-08 P1）：双向都带 `agent`，一行式消息行承载，
+	// 不再按正文前缀猜人。入站（总管→工人）挂工作锚点；汇报收掉这一轮工作块。
+	if (message.agent) {
+		const direction = message.role === "user" ? "in" : "out";
+		const shown = renderAgentMessage(options.parent || el.thread, {
+			agent: message.agent,
+			direction,
+			fresh: options.fresh,
+			at: message.at,
+			body: message.agent.body,
+		});
+		// 同一 messageId 已在屏上（SSE / 轮询叠帧）：行没新建，工作视图也不能再起一轮。
+		if (shown.created !== false) {
+			if (message.agent.messageKind === "report") noteTaskWorkReport();
+			if (direction === "in") noteTaskWorkAnchor(shown.root, options.fresh, true);
+		}
+		return shown;
+	}
+
 	// 主人自己说的话（say / steer）仍是普通 user 气泡；合成上下文由 addMessage 收行。
 	// 直派任务（POST /agent/tasks）的需求就以这条 user 条目开线——它也是「给工人的消息」，
 	// 工作块挂在它下面；总管派活的来信会在 note 分支改写锚点。
@@ -172,6 +191,7 @@ function renderTaskMessage(message, options = {}) {
 			avatar: partner?.avatar || null,
 			avatarOf: () => taskSenderPartner(taskChatMeta(ticketId).chat, sender)?.avatar || partner?.avatar || null,
 			name: sender,
+			threadId: ticketId,
 			worker: taskWorkerLine(chat && chat.worker),
 			body,
 			injected,
@@ -194,6 +214,7 @@ function renderTaskMessage(message, options = {}) {
 				direction: "out",
 				role: "worker",
 				name: "工人",
+				threadId: ticketId,
 				worker: taskWorkerLine(chat && chat.worker),
 				body,
 				at: message.endedAt || message.at,

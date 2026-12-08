@@ -1,4 +1,4 @@
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import {
 	createRegistry,
 	defineExtension,
@@ -17,6 +17,7 @@ import {
 	type PlanStep,
 } from "@lifediary/chancellor/employee/steps";
 import { pathBlockReason } from "@lifediary/chancellor/work-task-profile";
+import { agentMessageEnabled } from "@lifediary/agent/agent-message-write.ts";
 import { LOOP_GUARD_BLOCK_MESSAGE } from "@lifediary/agent/agent/turn-gate.ts";
 import { loopGuardEnabled, loopGuardFor } from "@lifediary/agent/loop-guard.ts";
 import { POOL_MAX_TURNS } from "./pool-settings.ts";
@@ -78,6 +79,15 @@ export interface PoolToolDeps {
 		input: EscalationInput,
 	) => { ok: true } | { ok: false; message: string };
 	/**
+	 * 工人中途发回一条消息（2026-12-08 P2-A `reply` 的 progress / report 两类）。
+	 * 装配层负责构造 `AgentMessage` 并把它送上宿主事件流；**不唤醒** owner。
+	 * `question` 不走这里——它复用 `submitEscalation` 的挂起 / 答复语义。
+	 */
+	submitReply: (
+		conversationId: number | undefined,
+		input: { messageKind: "progress" | "report"; body: string },
+	) => { ok: true } | { ok: false; message: string };
+	/**
 	 * 工人的工作过程出口（2026-12-01）：思考 / 工具 / 正文 / 目标卡。
 	 * 装配层接 SSE，宿主落 `work.jsonl` 并给任务线程看；**不进模型上下文**。
 	 * `conversationId` 用来路由回该票的 run handle（池串行时可忽略）。
@@ -98,7 +108,7 @@ export interface PoolToolDeps {
 
 /**
  * 工具硬白名单。与 `task-profile.ts` 的 `POOL_TOOL_NAMES`（喂 profile 的那份）同源，
- * 不是抄的第二张表：定义层给五件、执行层拦到五件，两边必须永远是同一个列表。
+ * 不是抄的第二张表：定义层给七件、执行层拦到七件，两边必须永远是同一个列表。
  */
 export const POOL_ALLOWED_TOOLS: ReadonlySet<string> = new Set<string>(POOL_TOOL_NAMES);
 
@@ -168,6 +178,88 @@ function buildEscalateTool(submitEscalation: PoolToolDeps["submitEscalation"]) {
 				? "上报已受理，正在等答复：本轮先收尾，不要自己猜答案、不要重试别的路、也不要再上报第二件事。" +
 					"答复会作为下一条消息回到本会话，收到后按它继续。"
 				: `上报没有发出：${result.message}`;
+			return {
+				output: [{ type: "text" as const, text }],
+				...(result.ok ? {} : { isError: true }),
+			};
+		},
+	});
+}
+
+/**
+ * 工人回话工具（2026-12-08 P2-A）。
+ *
+ * 三类共用一个入口，收件人由运行时绑定（线程 owner），schema 里**没有 `to`**：
+ * - `question`：投影到既有 `escalate`（挂起 / 答复 / 唤醒总管），不另写状态机；
+ * - `progress`：只落消息、不唤醒；
+ * - `report`：中途汇报投影，也不唤醒（最终权威汇报仍是 settle 的 REPORT）。
+ *
+ * `escalate` 保留：旧会话的提示词 / 工具调用仍指向它，两者 question 语义完全一致。
+ */
+function buildReplyTool(deps: Pick<PoolToolDeps, "submitEscalation" | "submitReply">) {
+	return defineTool({
+		name: "reply",
+		description:
+			"给总管回一条消息。progress=同步进展（不唤醒对方，继续干活）；" +
+			"question=需要人拍板/回答（本轮收尾、挂起等答复，答复会作为下一条消息回到本会话）；" +
+			"report=阶段性汇报（不唤醒对方；最终结论仍要写 REPORT.md，它才是验收依据）。" +
+			"一次只说一件事；能从文件、任务书、项目记忆里查到的先自己查，别拿 progress 当报备。",
+		parameters: Type.Object({
+			messageKind: Type.Union(
+				[Type.Literal("progress"), Type.Literal("question"), Type.Literal("report")],
+				{
+					description:
+						"progress=进度 / question=提问（会等答复）/ report=中途汇报；缺省必填",
+				},
+			),
+			body: Type.String({
+				description:
+					"要说的话，给人看的原话；question 时具体到对方能直接回答（例：「目录结构选 A 还是 B」）",
+			}),
+			options: Type.Optional(
+				Type.Array(Type.String(), {
+					description: "question 专用：候选答案，让人直接选；其它类型忽略",
+				}),
+			),
+			urgency: Type.Optional(
+				Type.Union([Type.Literal("low"), Type.Literal("normal"), Type.Literal("high")], {
+					description: "question 专用紧急度：high=卡着整单、normal=影响这一步、low=可以慢慢答；缺省 normal",
+				}),
+			),
+		}),
+		async execute(args, api) {
+			const conversationId = conversationIdOf(api);
+			const body = String(args.body ?? "").trim();
+			if (!body) {
+				return {
+					output: [{ type: "text" as const, text: "body 不能为空：把要对总管说的话写进 body。" }],
+					isError: true,
+				};
+			}
+			if (args.messageKind === "question") {
+				const result = deps.submitEscalation(conversationId, {
+					question: body,
+					context: "",
+					urgency: args.urgency ?? "normal",
+					...(args.options && args.options.length > 0 ? { options: args.options } : {}),
+				});
+				const text = result.ok
+					? "已上报，等待答复：本轮先收尾，不要自己猜答案、不要重试别的路、也不要再上报第二件事。" +
+						"答复会作为下一条消息回到本会话，收到后按它继续。"
+					: `上报没有发出：${result.message}`;
+				return {
+					output: [{ type: "text" as const, text }],
+					...(result.ok ? {} : { isError: true }),
+				};
+			}
+			const result = deps.submitReply(conversationId, {
+				messageKind: args.messageKind,
+				body,
+			});
+			const label = args.messageKind === "progress" ? "进度" : "汇报";
+			const text = result.ok
+				? `已发送（${label}）。这不唤醒对方，继续干活；最终结论仍要写 REPORT.md。`
+				: `消息没有发出：${result.message}`;
 			return {
 				output: [{ type: "text" as const, text }],
 				...(result.ok ? {} : { isError: true }),
@@ -275,11 +367,16 @@ export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createR
 	registry.install(
 		defineExtension({
 			name: "lifediary-worker-pool",
-			tools: [buildEscalateTool(deps.submitEscalation), buildWritePlanTool(deps.emitWork)],
+			tools: [
+				buildEscalateTool(deps.submitEscalation),
+				buildWritePlanTool(deps.emitWork),
+				// 回滚开关（设计 §11）：关掉 = 不注册 reply，工人回到只能 escalate 的旧形态。
+				...(agentMessageEnabled() ? [buildReplyTool(deps)] : []),
+			],
 			hooks: [
 				hook(ToolTask, {
 					beforeTool: (call: ToolHookCall, api) => {
-						// (a) 白名单：内核给的面比五件大（CodingTools 之外还可能有别的扩展），
+						// (a) 白名单：内核给的面比七件大（CodingTools 之外还可能有别的扩展），
 						//     不在名单里的一律不解释参数，连路径都不必看。
 						if (!POOL_ALLOWED_TOOLS.has(call.name)) {
 							return { block: `工具 ${call.name} 未获授权` };
@@ -330,7 +427,9 @@ export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createR
 						if (
 							call.parent === undefined &&
 							call.name !== "write_plan" &&
-							call.name !== "escalate"
+							call.name !== "escalate" &&
+							// reply 自己会变成一条消息行，不再占一条工具 chip（设计 §9）。
+							call.name !== "reply"
 						) {
 							const detail = toolDetail(call.name, call.arguments);
 							deps.emitWork(
@@ -398,7 +497,7 @@ export function releasePoolConversation(
 }
 
 /**
- * 只读工具目录（2026-11-22 注入页预览）：五件与真实池会话同源。
+ * 只读工具目录（2026-11-22 注入页预览）：与真实池会话同源（`POOL_TOOL_NAMES` 全量）。
  *
  * 不注册、不执行；escalate 的 submitEscalation 用永不成功的桩，只为了让
  * 设置页能看到与池进程一致的描述与参数。名字/顺序跟 `POOL_TOOL_NAMES` 一致。
@@ -407,10 +506,21 @@ export function poolToolCatalog(): ToolRegistration[] {
 	const coding = new Map((CodingTools.tools ?? []).map((tool) => [tool.name, tool]));
 	const escalate = buildEscalateTool(() => ({ ok: false, message: "preview only" }));
 	const writePlan = buildWritePlanTool(() => undefined);
+	// 预览目录恒列 reply（能力说明），真实注册才看 `AGENT_MESSAGE_ENABLED`。
+	const reply = buildReplyTool({
+		submitEscalation: () => ({ ok: false, message: "preview only" }),
+		submitReply: () => ({ ok: false, message: "preview only" }),
+	});
 	const byName = new Map<string, ToolRegistration>();
 	for (const name of POOL_TOOL_NAMES) {
 		const tool =
-			name === "escalate" ? escalate : name === "write_plan" ? writePlan : coding.get(name);
+			name === "escalate"
+				? escalate
+				: name === "write_plan"
+					? writePlan
+					: name === "reply"
+						? reply
+						: coding.get(name);
 		if (tool) byName.set(name, tool);
 	}
 	return [...byName.values()];

@@ -58,6 +58,8 @@ test("resume：读 session.json，带 conversationId / poolIndex / 返工正文"
 	assert.equal(calls[0]?.poolIndex, 3);
 	assert.equal(calls[0]?.resumeText, "再补一个边界用例");
 	assert.equal(calls[0]?.instruction, "把提醒去重键改掉");
+	// 2026-12-08 P2-A：续跑的首条输入是 resumeText，不能同时带 messageBody（否则正文被顶掉）。
+	assert.equal("messageBody" in calls[0]!, false);
 });
 
 test("run：没有 session.json 时不带续跑字段", async () => {
@@ -78,4 +80,6 @@ test("run：没有 session.json 时不带续跑字段", async () => {
 	assert.equal(calls.length, 1);
 	assert.equal("resumeConversationId" in calls[0]!, false);
 	assert.equal("resumeText" in calls[0]!, false);
+	// 2026-12-08 P2-A：新跑把任务正文作为首条消息下发。
+	assert.equal(calls[0]?.messageBody, "把提醒去重键改掉");
 });

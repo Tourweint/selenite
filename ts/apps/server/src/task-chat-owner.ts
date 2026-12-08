@@ -6,21 +6,28 @@
  *
  * 口径：宿主会话对外 id 是 `partner-<id>` / `partner-<id>-side-<hex>` /
  * `partner-<id>-group-<gid>` → 该执事 uuid（走 partner-session-role 的解析器，
- * partnerId 含 `-` 也不会被拆错）；其余（总管主会话 / 普通对话 / 解析不到的旧单）
- * → `"chief"`。真实派活落进 ticket.json 的是宿主**内部数字 id**，调用方先用
- * Chats.byExternal 换成对外 id 再进来。
+ * partnerId 含 `-` 也不会被拆错）；`direct=true`（前端直派：票的宿主就是这张单自己的
+ * 任务专线）→ `"direct"`；其余（总管主会话 / 普通对话 / 解析不到的旧单）→ `"chief"`。
+ * 真实派活落进 ticket.json 的是宿主**内部数字 id**，调用方先用 Chats.byExternal
+ * 换成对外 id 再进来。
  */
 
 // 对外 id 解析收在纯函数模块（2026-11-17 一人多会话）：canonical / side / group 三种
 // partner- 前缀都归到真正的 partnerId；顺手修掉群会话被当成 `<id>-group-<gid>` 的旧 bug。
 import { parsePartnerExternalId } from "@lifediary/agent/partner-session-role.ts";
 
-export function dispatchOwnerOf(hostExternalId: string | null): {
+export function dispatchOwnerOf(
+	hostExternalId: string | null,
+	direct = false,
+): {
 	dispatchedBy: string;
 	isPartnerHost: boolean;
 } {
 	const parsed = parsePartnerExternalId(hostExternalId);
 	if (parsed) return { dispatchedBy: parsed.partnerId, isPartnerHost: true };
+	// 直派单（2026-12-08）：宿主就是专线自己，不属于总管名下。判定由调用方传入
+	// （纯函数不读盘），保持单测可直接测。
+	if (direct) return { dispatchedBy: "direct", isPartnerHost: false };
 	return { dispatchedBy: "chief", isPartnerHost: false };
 }
 

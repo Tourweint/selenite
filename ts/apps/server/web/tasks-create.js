@@ -6,14 +6,15 @@
  * 消息、按发送时才真正建单；那条消息的正文就是任务要求。工人由服务端按现有逻辑
  * （`POST /api/v1/agent/tasks`，四档运行时）决定，前端不提供助手 / 运行时选择。
  *
- * 空白页不创建会话、不发任何网络请求（2026-12-05）：草稿只记在 state.draftTask，
+ * 空白页不创建会话、不发任何网络请求（2026-12-05）；2026-12-08 起身份是任务自己
+ * （不再借总管壳），项目草稿落 localStorage，刷新 / 切路由回来仍是任务页。
  * 提交与建单在 composer-send 的 draftTask 分支里（调本文件的 submitDraftTask）。
  *
  * 回滚：`localStorage.setItem("lifediary.taskCreateModal", "1")` 后仍走旧弹窗
  * （openLegacyTaskModal，仅此一处保留旧实现，默认不执行）。
  */
 
-import { discardDraftTask, openConversation, startNewChat } from "./chat-open.js";
+import { discardDraftTask, openConversation, startDraftTask, startNewChat } from "./chat-open.js";
 import { mainDrafts } from "./composer-drafts.js";
 import { addError } from "./chat-notice.js";
 import { el } from "./dom.js";
@@ -27,9 +28,6 @@ import { closeModal, openModal, toast } from "./ui-atoms.js";
 
 /** 回滚开关（本地偏好，非 env）：`1` = 仍走旧弹窗。 */
 const LEGACY_MODAL_KEY = "lifediary.taskCreateModal";
-
-/** 空白任务页的标题前缀；项目名跟在后面，让用户看清建到哪。 */
-const DRAFT_TITLE = "新建任务";
 
 /** 建单请求在飞：防连点 / 连按 Enter 建出两张单。 */
 let submitting = false;
@@ -77,20 +75,10 @@ function draftProject() {
   return { projectId: picked.id, projectName: picked.name || picked.id };
 }
 
-/** 空白任务页：标题 + 聚焦输入框；输入框清空，保证是"空白页"。 */
-function paintDraftPage() {
-  el.title.textContent = `${DRAFT_TITLE} · ${state.draftTask?.projectName || "项目"}`;
-  el.title.dataset.chatKind = "chief";
-  if (el.input) {
-    el.input.value = "";
-    resize();
-    el.input.focus();
-  }
-}
-
 /**
  * 新建任务（全部 5 个入口的唯一入口，2026-12-05）。
- * 不弹窗、不建会话、不发请求：只把目标项目记成草稿并切到空白对话页。
+ * 不弹窗、不建会话、不发请求：只把目标项目记成草稿并切到空白任务页。
+ * 2026-12-08：身份是任务自己（startDraftTask），不再 startNewChat("chief")。
  */
 export async function openNewTask() {
   if (legacyModalOn()) {
@@ -104,13 +92,22 @@ export async function openNewTask() {
     return;
   }
   go("chat");
-  // 先清掉上一屏的一切（含旧草稿），再把新草稿放上；startNewChat 内部会 discardDraftTask。
-  startNewChat("chief");
-  state.draftTask = project;
-  // 空白任务页还没有任务 id：刻意不存草稿（见 composer-drafts.js 的 chatDraftKey）。
-  // switchTo("") 让 controller 停止接管；上一屏恢复出来的新会话草稿留在原 key 里。
-  mainDrafts.switchTo("");
-  paintDraftPage();
+  // 回滚（CHAT_KIND_TASK=false）：回到 2026-12-08 之前借总管壳的空白页。
+  if (state.capabilities.chatKindTask === false) {
+    startNewChat("chief");
+    state.draftTask = project;
+    // 空白任务页还没有任务 id：不存输入框草稿（见 composer-drafts.js 的 chatDraftKey）。
+    mainDrafts.switchTo("");
+    el.title.textContent = `新建任务 · ${project.projectName || "项目"}`;
+    el.title.dataset.chatKind = "chief";
+    if (el.input) {
+      el.input.value = "";
+      resize();
+      el.input.focus();
+    }
+    return;
+  }
+  startDraftTask(project);
 }
 
 /**
@@ -132,9 +129,22 @@ export async function submitDraftTask(requirement) {
   submitting = true;
   toast("正在派出…");
   try {
+    // 2026-12-08 新建任务选工人与模型：草稿里的 override 三字段有才带（无则不传）。
+    const override = draft.override || {};
+    const body = {
+      requirement: text,
+      project: draft.projectId,
+      ...(state.capabilities.taskExecutorPicker === false
+        ? {}
+        : {
+            ...(override.executor ? { executor: override.executor } : {}),
+            ...(override.model ? { model: override.model } : {}),
+            ...(override.providerId ? { providerId: override.providerId } : {}),
+          }),
+    };
     const response = await request("/api/v1/agent/tasks", {
       method: "POST",
-      body: JSON.stringify({ requirement: text, project: draft.projectId }),
+      body: JSON.stringify(body),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -267,5 +277,5 @@ async function openLegacyTaskModal() {
   });
 }
 
-/* 页面卸载清草稿（2026-12-05）：草稿不持久化，离开页面时连带内存一起收掉。 */
-window.addEventListener("pagehide", () => discardDraftTask());
+/* 2026-12-08：草稿落 localStorage，页面卸载**不再**清（刷新要能回到任务页）。
+   建单成功 / 切会话 / 明确取消的收口都在 chat-open.js 的 discardDraftTask。 */

@@ -192,7 +192,12 @@ function dispatcherOfTicket(ticket) {
     return {
       id: typeof dispatcher.id === "string" ? dispatcher.id : null,
       name: dispatcher.name.trim(),
-      kind: dispatcher.kind === "partner" ? "partner" : "chief",
+      kind:
+        dispatcher.kind === "partner"
+          ? "partner"
+          : dispatcher.kind === "direct"
+            ? "direct"
+            : "chief",
     };
   }
   return { id: null, name: "总管", kind: "chief" };
@@ -202,8 +207,9 @@ function projectOfTicket(ticket) {
   return typeof ticket?.project === "string" ? ticket.project.trim() : "";
 }
 
-/** 派活人分桶 key：总管固定 `c:chief`，执事 `p:<id>`（同 id 合并）。 */
+/** 派活人分桶 key：总管固定 `c:chief`，执事 `p:<id>`（同 id 合并），直派单 `d:direct`。 */
 function personKeyOf(dispatcher) {
+  if (dispatcher.kind === "direct") return "d:direct";
   return dispatcher.kind === "partner" && dispatcher.id
     ? `p:${dispatcher.id}`
     : "c:chief";

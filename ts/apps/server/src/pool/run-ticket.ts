@@ -7,6 +7,9 @@ import type { ConversationId, Harness, ModelRef, Registry } from "@earendil-work
 import type { Context } from "@earendil-works/chord/context";
 import type { FauxResponseFactory } from "@earendil-works/pi-ai";
 
+import type { AgentParty } from "@lifediary/shared";
+import { agentMessageEnabled } from "@lifediary/agent/agent-message-write.ts";
+
 import type { QueuedRun, RunHandle, RunResult } from "./run-queue.ts";
 import { poolBoundaryDirs } from "./pool-tools.ts";
 import { buildTaskProfile } from "./task-profile.ts";
@@ -43,6 +46,10 @@ export interface TicketRunState {
 		pending: boolean;
 		wake: (() => void) | null;
 	};
+	/** 本票号；`reply` 消息的 threadId / 工人 id（2026-12-08 P2-A）。 */
+	ticketId: string;
+	/** `reply` 的收件人；缺省 = 总管（由 worker-message 兜底），装配层按 run.messageOwner 覆盖。 */
+	messageOwner?: AgentParty;
 }
 
 export interface TicketRunArgs {
@@ -81,12 +88,35 @@ export interface TicketRunArgs {
 	agentCwd?: string;
 }
 
+/**
+ * 一票的首条用户输入（2026-12-08 P2-A）。
+ *
+ * 新跑：总管发来的消息正文在前，并补一行来源说明（与 relay 来信同规，正文只放原话）；
+ * 续跑：resumeText 是总管 / 主人的回话，同样标来源；两者都没有才退回 "开始"。
+ *
+ * 顺序按方案 §8：`messageBody` 优先。装配层（chancellor 的 pool / host 雇员）保证
+ * 续跑不带 messageBody，两种输入不会同时出现。
+ */
+export function firstInputOf(run: Pick<QueuedRun, "messageBody" | "resumeText">): string {
+	const messageBody = run.messageBody?.trim();
+	if (messageBody) {
+		return `[来源] 这条来自「总管」，不是主人本人输入。\n\n${messageBody}`;
+	}
+	const resumeText = run.resumeText?.trim();
+	if (resumeText) {
+		return `[来源] 总管回话：\n\n${resumeText}`;
+	}
+	return "开始";
+}
+
 export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult> {
 	const { harness, registry, ctx, run, handle, model, persona, logPrefix, sessionExtra, armFaux, sessionDir } =
 		args;
 	const state: TicketRunState = {
 		dirs: poolBoundaryDirs(run.dir, run.workDir, run.roots ?? []),
 		escalation: { pending: false, wake: null },
+		ticketId: run.ticketId,
+		...(run.messageOwner ? { messageOwner: run.messageOwner } : {}),
 	};
 	let boundConversationId: number | undefined;
 
@@ -103,6 +133,9 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 			...(run.roots?.length ? { roots: run.roots } : {}),
 			taskDir: run.dir,
 			workDir: run.workDir,
+			// 2026-12-08 P2-A：正文由首条输入承载后，任务段不再重复整段任务书。
+			hasMessageBody: Boolean(run.messageBody?.trim()),
+			replyEnabled: agentMessageEnabled(),
 		});
 
 		// 工具面（2026-11-22）：宿主把 worker 勾选（canonical 四件）随票带下来。
@@ -119,6 +152,7 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 					(wanted === null ||
 						wanted.has(tool.name) ||
 						tool.name === "escalate" ||
+						tool.name === "reply" ||
 						tool.name === "write_plan"),
 			);
 
@@ -172,7 +206,7 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 			await submission.wait(ctx);
 		};
 
-		const first = submitAndWait(run.resumeText?.trim() || "开始");
+		const first = submitAndWait(firstInputOf(run));
 
 		// 插话走队列 → runTicket 的 onSay → 同一会话（steer 打断当前输出 / followUp 排后面）。
 		// 上报等待中的第一条消息即答复：解除等待，主循环接着判断要不要续轮。
