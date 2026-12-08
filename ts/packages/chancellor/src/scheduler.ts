@@ -84,6 +84,8 @@ export interface ScheduleOptions {
    * 由 chancellor 入口层统一发射 escalation 事件；不传 = 旧行为。
    */
   onEscalation?: (escalation: WorkerEscalation) => void;
+  /** 工人主动回话（2026-12-08 P2-A）：原样递到 dispatch，入口层包成 agent_message 事件。 */
+  onAgentMessage?: (message: unknown) => void;
   /** 外部 CLI 的步骤事件（2026-11-23 流式事件）：原样递到 dispatch。 */
   onStep?: (seq: number, slug: string, step: CliStepEvent) => void;
   /**
@@ -190,6 +192,7 @@ export async function runScheduledTasks(options: ScheduleOptions): Promise<Sched
             ...(employeeProfile ? { employeeProfile } : {}),
             runner,
             ...(options.onEscalation ? { onEscalation: options.onEscalation } : {}),
+            ...(options.onAgentMessage ? { onAgentMessage: options.onAgentMessage } : {}),
             ...(options.onStep ? { onStep: options.onStep } : {}),
             onTaskWaiting: (waitSeq, waitSlug, reason) => {
               // 车道排队复用 task-waiting：契约里 waitingOn 本来就是「在等什么」，
@@ -298,6 +301,8 @@ interface ExecuteOptions {
   runner: TaskRunner;
   /** worker 跑动中的决策上报（批2）；经 dispatchExtra 原样递给雇员。 */
   onEscalation?: (escalation: WorkerEscalation) => void;
+  /** 工人主动回话（2026-12-08 P2-A）；经 dispatchExtra 原样递给雇员。 */
+  onAgentMessage?: (message: unknown) => void;
   /** 外部 CLI 步骤（2026-11-23）；经 dispatchExtra 原样递给雇员。 */
   onStep?: (seq: number, slug: string, step: CliStepEvent) => void;
   /** 卡在执行器车道时的回调（M1a）；不传 = 静默等（续跑单）。 */
@@ -328,6 +333,8 @@ export async function runSingleTask(options: {
   resumeAnswer?: string;
   /** worker 跑动中的决策上报（批2）：续跑的单也要能上报。 */
   onEscalation?: (escalation: WorkerEscalation) => void;
+  /** 工人主动回话（2026-12-08 P2-A）：续跑的单同样带回宿主。 */
+  onAgentMessage?: (message: unknown) => void;
   /** 外部 CLI 步骤（2026-11-23）：续跑的单也要能看到过程。 */
   onStep?: (seq: number, slug: string, step: CliStepEvent) => void;
   /** 崩溃恢复：接着用上次保留下来的副本。 */
@@ -348,6 +355,7 @@ export async function runSingleTask(options: {
       ...(options.employeeProfile ? { employeeProfile: options.employeeProfile } : {}),
       runner: dispatchTask,
       ...(options.onEscalation ? { onEscalation: options.onEscalation } : {}),
+      ...(options.onAgentMessage ? { onAgentMessage: options.onAgentMessage } : {}),
       ...(options.onStep ? { onStep: options.onStep } : {}),
       gitIsolated:
         (options.isolation ?? TASK_ISOLATION) === "worktree" &&
@@ -506,6 +514,7 @@ async function executeAttempt(
       employeeKind,
       ...(projectRoots ? { projectRoots } : {}),
       ...(options.onEscalation ? { onEscalation: options.onEscalation } : {}),
+      ...(options.onAgentMessage ? { onAgentMessage: options.onAgentMessage } : {}),
       ...(options.onStep ? { onStep: options.onStep } : {}),
       ...(options.employeeProfile ? { employeeProfile: options.employeeProfile } : {}),
     });
@@ -565,6 +574,7 @@ async function executeAttempt(
       employeeKind,
       ...(projectRoots ? { projectRoots } : {}),
       ...(options.onEscalation ? { onEscalation: options.onEscalation } : {}),
+      ...(options.onAgentMessage ? { onAgentMessage: options.onAgentMessage } : {}),
       ...(options.onStep ? { onStep: options.onStep } : {}),
       ...(options.employeeProfile ? { employeeProfile: options.employeeProfile } : {}),
       ...(workDir ? { workDir } : {}),

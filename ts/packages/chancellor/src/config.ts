@@ -233,10 +233,13 @@ export function resolveProfile(
   if (custom && custom.id === kind) {
     const model = profile?.model !== undefined ? profile.model.trim() : "";
     const bin = profile?.bin?.trim();
+    const withProvider = profile?.providerId?.trim();
     const out: EmployeeProfile = {};
     if (model) out.model = model;
     if (profile?.permission) out.permission = profile.permission;
     if (bin) out.bin = bin;
+    // 2026-12-08 建单指定模型所属供应商：纯透传落票面快照，chancellor 不解读。
+    if (withProvider) out.providerId = withProvider;
     return out;
   }
   // mcp / phone 是部署形态，不吃 profile：别把空 model / 固定权限塞进 ticket 快照。
@@ -246,13 +249,16 @@ export function resolveProfile(
   // 2026-12-05：host 运行时与池同一套模型分工（同进程、同一个模型层），口径一致。
   if (kind === "pool" || kind === "host") {
     const model = profile?.model !== undefined ? profile.model.trim() : "";
+    const withProvider = profile?.providerId?.trim();
     const out: EmployeeProfile = {};
     if (model) out.model = model;
     if (profile?.modelRoute && model) out.modelRoute = profile.modelRoute;
+    if (withProvider) out.providerId = withProvider;
     return out;
   }
   const bin = profile?.bin?.trim();
   const withBin = bin ? { bin } : {};
+  const withProvider = profile?.providerId?.trim();
   const fallback = defaultProfileFor(kind);
   const model =
     profile?.model !== undefined ? profile.model.trim() : fallback.model ?? "";
@@ -270,11 +276,12 @@ export function resolveProfile(
   ) {
     return {
       model,
+      ...(withProvider ? { providerId: withProvider } : {}),
       permission: profile?.permission ?? fallback.permission ?? "full",
       ...withBin,
     };
   }
-  return { model };
+  return { model, ...(withProvider ? { providerId: withProvider } : {}) };
 }
 
 /**
@@ -378,6 +385,44 @@ export function cliStreamEventsEnabled(env: NodeJS.ProcessEnv = process.env): bo
   return readBool(env.CHANCELLOR_CLI_STREAM_EVENTS, true);
 }
 
+/**
+ * ACP 协议驱动总开关（2026-12-07 协议型工人 P1）：默认 **false**。
+ * 关闭时 createEmployee / capabilitiesOf 完全走 2026-12-07 之前的一次性实现；
+ * 打开后只有 `EXECUTOR_ACP_KINDS` 里列出的档位换成 ACP。
+ */
+export function executorAcpEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return readBool(env.EXECUTOR_ACP, false);
+}
+
+/**
+ * 允许走 ACP 的档位（逗号分隔，默认 `opencode`）。
+ * CodeBuddy / Qoder CN 实测通过前只能显式配置，不进默认值。
+ */
+export function executorAcpKinds(env: NodeJS.ProcessEnv = process.env): string[] {
+  const raw = env.EXECUTOR_ACP_KINDS;
+  if (raw === undefined || raw.trim() === "") return ["opencode"];
+  const kinds = raw
+    .split(",")
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+  return kinds.length > 0 ? kinds : ["opencode"];
+}
+
+/** 某档是否应走 ACP：总开关 + 允许列表双闸。 */
+export function acpEnabledFor(kind: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  return executorAcpEnabled(env) && executorAcpKinds(env).includes(kind.trim().toLowerCase());
+}
+
+/** 每轮 watchdog：默认 600 秒；到点先 session/cancel，5 秒不退再杀树。 */
+export function acpTurnTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  return readSecondsMs(env.CHANCELLOR_ACP_TURN_TIMEOUT_S, 600);
+}
+
+/** 审批等待：默认 300 秒；到点按 cancelled（fail-closed）。 */
+export function acpPermissionTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  return readSecondsMs(env.CHANCELLOR_ACP_PERMISSION_TIMEOUT_S, 300);
+}
+
 /** 默认最大任务数。 */
 export const MAX_TASKS_DEFAULT = 5;
 
@@ -429,6 +474,15 @@ function readPositiveInt(raw: string | undefined, fallback: number): number {
   if (!raw) return fallback;
   const value = Number(raw);
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
+}
+
+/** 秒 → 毫秒；允许小数（单测用 0.05 秒），0 / 负数 / 非数字回落默认值。 */
+function readSecondsMs(raw: string | undefined, fallbackS: number): number {
+  if (raw === undefined || raw.trim() === "") return fallbackS * 1000;
+  const seconds = Number(raw);
+  return Number.isFinite(seconds) && seconds > 0
+    ? Math.floor(seconds * 1000)
+    : fallbackS * 1000;
 }
 
 /** E 批 O2：编排总闸（chancellor 侧读裸 env；apps/server 侧用 flagEnabled 活读）。 */

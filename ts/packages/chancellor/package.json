@@ -9,6 +9,7 @@
 		"./admission": "./src/admission.ts",
 		"./config": "./src/config.ts",
 		"./dispatch": "./src/dispatch.ts",
+		"./employee/acp/control": "./src/employee/acp/control.ts",
 		"./employee/claude": "./src/employee/claude.ts",
 		"./employee/cli": "./src/employee/cli.ts",
 		"./employee/codebuddy": "./src/employee/codebuddy.ts",
@@ -47,9 +48,9 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"dependencies": {
-		"@earendil-works/chord": "1.4.0",
-		"@earendil-works/pi-ai": "1.4.0",
-		"@earendil-works/pi-durable": "1.4.0",
+		"@earendil-works/chord": "1.8.0",
+		"@earendil-works/pi-ai": "1.8.0",
+		"@earendil-works/pi-durable": "1.8.0",
 		"@modelcontextprotocol/sdk": "^1.32.2"
 	},
 	"devDependencies": {

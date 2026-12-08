@@ -39,7 +39,7 @@ export interface PoolClient {
       modelRoute?: { baseUrl: string; keyEnv: string };
       /**
        * 这一票可用的工具（2026-11-22 工具面统一）：canonical 四件的补集 + escalate。
-       * 不传 = 池默认五件全开（旧行为）。
+       * 不传 = 池默认全开（含 write_plan / escalate / reply；旧行为）。
        */
       tools?: string[];
       /** 本任务声明的可写路径（项目内相对路径）；不传 = 池按只读渲染边界。 */
@@ -53,6 +53,17 @@ export interface PoolClient {
       resumeConversationId?: number;
       /** 续跑时第一条输入（主人的返工说明）；缺省 = "开始"。 */
       resumeText?: string;
+      /**
+       * 总管发来的消息正文（2026-12-08 P2-A）：新跑的首条输入用它。
+       * 只在非续跑时带；续跑的首条输入是 resumeText。
+       */
+      messageBody?: string;
+      /** 工人回话的收件人（`reply` 工具）；缺省 = 总管。 */
+      messageOwner?: {
+        kind: "human" | "chief" | "partner" | "worker" | "system";
+        id: string;
+        name: string;
+      };
       /** 上一轮的池槽位：supervisor 优先等它，保证读到同一个 sqlite。 */
       poolIndex?: number;
     },
@@ -81,8 +92,9 @@ export function poolAvailable(): boolean {
 function selectedPoolTools(): string[] | undefined {
   const allowed = workerAllowedTools("pool");
   if (allowed === null) return undefined;
-  // canonical 四件按勾选过滤；escalate / write_plan 是池工人的通信与目标卡通道，恒开。
-  return [...effectiveWorkerTools(allowed), "write_plan", "escalate"];
+  // canonical 四件按勾选过滤；escalate / reply / write_plan 是池工人的通信与目标卡通道，恒开。
+  // reply 与 escalate 同义（question），保留 escalate 兼容旧会话与回滚。
+  return [...effectiveWorkerTools(allowed), "write_plan", "escalate", "reply"];
 }
 
 function routeFromEnv(): { baseUrl: string; keyEnv: string } | undefined {
@@ -181,12 +193,19 @@ export function createPoolEmployee(): Employee {
               ? { resumeConversationId: resume.session.conversationId }
               : {}),
             ...(resume ? { resumeText: resume.answer } : {}),
+            // 2026-12-08 P2-A：新跑的首条输入是总管发来的消息正文；续跑不覆盖 resumeText。
+            ...(resume ? {} : { messageBody: task.instruction }),
             ...(resume?.session?.poolIndex !== undefined ? { poolIndex: resume.session.poolIndex } : {}),
           },
           (event) => {
             if (event.type === "escalation") {
               const escalation = (event as { escalation?: WorkerEscalation }).escalation;
               if (escalation) task.onEscalation?.(escalation);
+              return;
+            }
+            // 工人主动回话（2026-12-08 P2-A）：只透传，落点由宿主决定。
+            if (event.type === "agent_message") {
+              task.onAgentMessage?.((event as { message?: unknown }).message);
               return;
             }
             // 工人的真实工作过程（2026-12-01）：池进程的 work 事件统一映射成 CliStepEvent，

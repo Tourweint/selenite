@@ -8,7 +8,9 @@ import type {
   WorkerKind,
 } from "../types.ts";
 import type { CliStepEvent } from "./steps.ts";
-import { assertMcpConfigured } from "../config.ts";
+import { acpEnabledFor, assertMcpConfigured } from "../config.ts";
+import { createAcpEmployee, ACP_CAPABILITIES } from "./acp/employee.ts";
+import { isAcpTargetKind, type AcpTargetKind } from "./acp/targets.ts";
 import { CODEBUDDY_CAPABILITIES, createCodeBuddyEmployee } from "./codebuddy.ts";
 import { CLAUDE_CAPABILITIES, createClaudeEmployee } from "./claude.ts";
 import { CODEX_CAPABILITIES, createCodexEmployee } from "./codex.ts";
@@ -31,6 +33,11 @@ export interface EmployeeTask {
   upstream: string;
   /** 任务目录，绝对路径；REPORT.md 与 artifacts 落在这里。 */
   dir: string;
+  /**
+   * 所属任务单号（2026-12-07 ACP）：控制面按 ticketId 找运行中会话，
+   * 审批答复（sayWorker）靠它投递。旧调用方 / 一次性 CLI 不读，不传等于没有控制面。
+   */
+  ticketId?: string;
   /** 实际执行 cwd（项目副本 / 项目根）；不传等于 dir。 */
   workDir?: string;
   /**
@@ -63,6 +70,13 @@ export interface EmployeeTask {
    */
   onStep?: (step: CliStepEvent) => void;
   /**
+   * 工人主动发回的消息（2026-12-08 P2-A `reply` 工具）。
+   *
+   * 只有池 / host 运行时能调用（SSE 事件上送）；外部 CLI 没有工具注入口，不传。
+   * 载荷形状由宿主按 shared 的 `AgentMessage` 校验，chancellor 只透传、不解读。
+   */
+  onAgentMessage?: (message: unknown) => void;
+  /**
    * 本任务声明的可写路径（项目内相对路径，只读任务为空数组）。
    * 本机池用它渲染「工作边界」；外部 CLI 走 TASK.md，不读这个字段。
    */
@@ -81,6 +95,11 @@ export interface EmployeeOutcome {
   sessionId?: string | null;
   /** 起进程/解析失败时的说明；成功时为 null。 */
   error?: string | null;
+  /**
+   * 非致命提醒（2026-12-07 ACP）：例如 session/load 失败已重派新单。
+   * 只在 ACP 雇员上出现；旧实现不填。
+   */
+  notice?: string | null;
 }
 
 export interface Employee {
@@ -106,6 +125,12 @@ export function resumeEmployee(
     : employee.run(task, signal);
 }
 
+/** ACP 档判定：总开关 + 允许列表 + 已知目标三闸都过才算。 */
+function acpKindFor(kind: WorkerKind): AcpTargetKind | null {
+  if (!isAcpTargetKind(kind)) return null;
+  return acpEnabledFor(kind) ? kind : null;
+}
+
 /** 只读能力声明，不连 MCP；doctor 缺配置时也能打印。 */
 export function capabilitiesOf(
   kind: WorkerKind,
@@ -113,6 +138,8 @@ export function capabilitiesOf(
 ): EmployeeCapabilities {
   // 2026-12-05 自定义 CLI：命中自定义定义才走通用适配器；未知 id 仍然报错。
   if (custom && custom.id === kind) return CUSTOM_CAPABILITIES;
+  // 2026-12-07 ACP：开关关闭 / 不在允许列表时，下面全部走旧能力表。
+  if (acpKindFor(kind)) return ACP_CAPABILITIES;
   if (kind === "mcp") return MCP_CAPABILITIES;
   if (kind === "phone") return PHONE_CAPABILITIES;
   if (kind === "mercenary") return MERCENARY_CAPABILITIES;
@@ -129,6 +156,9 @@ export function capabilitiesOf(
 
 /** 按配置挑一个 worker 雇员；所有实现产出同一个契约：干完有 REPORT.md。 */
 export function createEmployee(kind: WorkerKind): Employee {
+  // 2026-12-07 ACP：只有开关打开且档位在允许列表里才换实现；否则与旧行为完全一致。
+  const acpKind = acpKindFor(kind);
+  if (acpKind) return createAcpEmployee(acpKind);
   if (kind === "pool") return createPoolEmployee();
   if (kind === "host") return createHostEmployee();
   if (kind === "mcp") {
@@ -279,3 +309,25 @@ export {
   setHostClient,
   type HostClient,
 } from "./host.ts";
+export {
+  ACP_CAPABILITIES,
+  createAcpEmployee,
+  type AcpEmployeeDeps,
+} from "./acp/employee.ts";
+export {
+  acpControlFor,
+  cancel as cancelAcpSession,
+  deliverAnswer as deliverAcpAnswer,
+  hasAcpSession,
+  parsePermissionAnswer,
+  registerAcpControl,
+  type AcpSessionControl,
+} from "./acp/control.ts";
+export {
+  acpTargetFor,
+  acpTargetKinds,
+  isAcpTargetKind,
+  resolveAcpLaunch,
+  type AcpTarget,
+  type AcpTargetKind,
+} from "./acp/targets.ts";

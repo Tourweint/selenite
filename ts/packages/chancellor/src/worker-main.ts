@@ -10,12 +10,12 @@ import {
   fauxAssistantMessage,
   fauxProvider,
   fauxToolCall,
-  Type,
   type FauxResponseFactory,
   type Message,
   type Model,
   type Models,
 } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import {
   createRegistry,
@@ -229,8 +229,9 @@ async function runWorkerMain(
         models,
         registry,
         env: () => new NodeExecutionEnv({ cwd: workDir }),
-        onReport: (error, info) => {
-          log(`[worker] ${info.type}: ${messageOf(error)}`);
+        // pi 1.8：onReport 收单个 Report（= ReportInfo & { error }）。
+        onReport: (report) => {
+          log(`[worker] ${report.kind}: ${messageOf(report.error)}`);
         },
       },
       CTX,

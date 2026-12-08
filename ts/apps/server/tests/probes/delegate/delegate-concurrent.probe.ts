@@ -102,7 +102,7 @@ check(
 	`calls=${fake.calls.length}`,
 );
 check(
-	replyA.includes("已受理") && replyB.includes("已受理") && replyA !== replyB,
+	replyA.includes("派活成功") && replyB.includes("派活成功") && replyA !== replyB,
 	"两单各自受理、返回不同单号",
 	`${replyA.slice(0, 28)} / ${replyB.slice(0, 28)}`,
 );

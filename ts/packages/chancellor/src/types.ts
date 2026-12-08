@@ -106,6 +106,11 @@ export type EmployeePermission = "read" | "edit" | "full";
  */
 export interface EmployeeProfile {
   model?: string;
+  /**
+   * 模型所属供应商 id（2026-12-08 建单选模型）：pool/host 清单选择时带，用于消歧；
+   * 纯增量可选字段，续跑按票面快照走。chancellor 不解读它，只随 employeeProfile 落盘。
+   */
+  providerId?: string;
   permission?: EmployeePermission;
   /**
    * 命令路径覆盖（2026-12-05 可插拔执行器）：给内置外部 CLI 换非标准安装路径。
@@ -167,6 +172,16 @@ export interface EmployeeCapabilities {
    * 只是能力声明：怎么续由雇员自己的 `resume` 实现决定；不支持的一律重派新单。
    */
   resumeWithSession?: boolean;
+  /**
+   * 是否支持运行中步骤流（2026-12-07 ACP）：ACP 为 true；一次性 CLI 缺省 false。
+   * 只给调度 / 测试 / 文档看，不改变现有调用方行为。
+   */
+  liveSteps?: boolean;
+  /**
+   * 是否支持运行中取消（2026-12-07 ACP）：ACP 走 `session/cancel`；
+   * 一次性 CLI 只能杀进程，缺省 false。
+   */
+  interactiveCancel?: boolean;
 }
 
 export interface PlannedTask {
@@ -589,7 +604,9 @@ export type ChancellorEventType =
   | "step"
   | "finished"
   /** worker 跑动中的决策上报（2026-11-19 批2）：escalation 专用类型。 */
-  | "escalation";
+  | "escalation"
+  /** worker 主动发回的一条消息（2026-12-08 P2-A `reply`）：chancellor 只透传。 */
+  | "agent_message";
 
 export interface ChancellorEvent {
   type: ChancellorEventType;
@@ -605,6 +622,12 @@ export interface ChancellorEvent {
   escalation?: WorkerEscalation;
   /** 只有 step 事件带：统一的 CLI 步骤（2026-11-23）。 */
   step?: CliStepEvent;
+  /**
+   * 只有 agent_message 事件带：工人发回的消息原样透传（2026-12-08 P2-A）。
+   * **刻意是 `unknown`**：消息契约只有 `@lifediary/shared` 一份，chancellor 不依赖 shared、
+   * 也不解读正文；宿主收口时按 `AgentMessageSchema` 校验，形状不对只忽略。
+   */
+  agentMessage?: unknown;
 }
 
 export interface ChancellorTaskResult {

@@ -70,6 +70,11 @@ export interface DispatchOptions {
    * chancellor 不解读内容，只透传给雇员。
    */
   onEscalation?: (escalation: WorkerEscalation) => void;
+  /**
+   * 工人主动发回的消息（2026-12-08 P2-A `reply`）：池 / host 运行时经 SSE 上送。
+   * chancellor 不解读形状，原样递给雇员回调、由入口层包成 `agent_message` 事件。
+   */
+  onAgentMessage?: (message: unknown) => void;
   /** 测试注入：给假雇员；默认按 kind 建真雇员。 */
   employeeFactory?: (kind: WorkerKind) => Employee;
   /**
@@ -247,6 +252,8 @@ export async function dispatchTask(
     upstream: deps.length === 0 ? "" : renderUpstream(deps),
     writes: task.writes,
     dir,
+    // 2026-12-07 ACP：控制面按单号投递审批答复；旧雇员不读这个字段。
+    ticketId: ticket.id,
     ...(workDir ? { workDir } : {}),
     ...(options.projectRoots?.length ? { projectRoots: [...options.projectRoots] } : {}),
     // 只有分档判成真续接才把会话号交给雇员；重派时故意不传，避免假续接。
@@ -258,6 +265,8 @@ export async function dispatchTask(
     // 决策上报（2026-11-19 批2）：池 worker 跑动中的上报经 SSE 事件回到这里，
     // 再沿 onEscalation 上送；续跑（resume）同样带上。
     ...(options.onEscalation ? { onEscalation: options.onEscalation } : {}),
+    // 工人回话（2026-12-08 P2-A）：只有池 / host 运行时会调用；不传 = 旧行为。
+    ...(options.onAgentMessage ? { onAgentMessage: options.onAgentMessage } : {}),
     // 流式步骤（2026-11-23）：只有四档外部 CLI 会调用；不传 = 旧行为。
     ...(stepSink ? { onStep: stepSink } : {}),
   };

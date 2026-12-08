@@ -122,7 +122,11 @@ ${renderPersonaInner(persona)}
 `
     : "";
 
-  return `# TASK ${dirName}
+  // 2026-12-08 P2-A：外部 CLI 仍然没有 reply 通道，这里只标一句发件人；
+  // 池 / host 的来源说明在首条输入（run-ticket 的 firstInputOf），不靠 TASK.md。
+  return `[From 总管]
+
+# TASK ${dirName}
 
 你是 chancellor 派出的独立 worker。${whereSection}${rootsSection}
 你没有任何可以询问的人，必须自己把活干完，或者明确报告卡住。

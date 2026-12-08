@@ -36,8 +36,8 @@ export function hostAvailable(): boolean {
 function selectedHostTools(): string[] | undefined {
   const allowed = workerAllowedTools("host");
   if (allowed === null) return undefined;
-  // 与池同一份口径：canonical 四件按勾选过滤；escalate / write_plan 恒开。
-  return [...effectiveWorkerTools(allowed), "write_plan", "escalate"];
+  // 与池同一份口径：canonical 四件按勾选过滤；escalate / reply / write_plan 恒开。
+  return [...effectiveWorkerTools(allowed), "write_plan", "escalate", "reply"];
 }
 
 function routeFromEnv(): { baseUrl: string; keyEnv: string } | undefined {
@@ -130,11 +130,18 @@ export function createHostEmployee(): Employee {
             ? { resumeConversationId: resume.session.conversationId }
             : {}),
           ...(resume ? { resumeText: resume.answer } : {}),
+          // 2026-12-08 P2-A：新跑的首条输入是总管发来的消息正文；续跑不覆盖 resumeText。
+          ...(resume ? {} : { messageBody: task.instruction }),
         },
         (event) => {
           if (event.type === "escalation") {
             const escalation = (event as { escalation?: WorkerEscalation }).escalation;
             if (escalation) task.onEscalation?.(escalation);
+            return;
+          }
+          // 工人主动回话（2026-12-08 P2-A）：只透传，落点由宿主决定。
+          if (event.type === "agent_message") {
+            task.onAgentMessage?.((event as { message?: unknown }).message);
             return;
           }
           if (event.type === "work") {
