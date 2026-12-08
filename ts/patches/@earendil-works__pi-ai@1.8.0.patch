@@ -1,15 +1,21 @@
 diff --git a/dist/api/openai-responses-shared.js b/dist/api/openai-responses-shared.js
-index b7b27ca98c8f4069a806a01913632a2d9200379c..0dbedcdae6de3f112f05c7eec7b14c55dba5274d 100644
+index 7b58756cfedf129d62d479dc894492b45824ca10..e84754f61f1bf357f42de144518e44b25bc89e68 100644
 --- a/dist/api/openai-responses-shared.js
 +++ b/dist/api/openai-responses-shared.js
-@@ -447,6 +447,27 @@ export async function processResponsesStream(openaiStream, output, stream, model
+@@ -462,6 +462,35 @@ export async function processResponsesStream(openaiStream, output, stream, model
              stream.push({ type: "toolcall_start", contentIndex: slot.contentIndex, partial: output });
              return slot;
          }
 +        // [lifediary patch] Native DeepSeek/OpenCode tool search returns its own
 +        // `tool_search_call` output item; treat it as the harness `tool_search`
 +        // tool call so pi-durable executes it and appends the loaded tools.
++        // 2026-12-08: the upstream also streams `response.function_call_arguments.delta`
++        // for this item, and those generic handlers read `slot.input.kind`. Without an
++        // `input` the slot threw "Cannot read properties of undefined (reading 'kind')"
++        // on every argument delta, failing the whole generation as `model_error`.
++        // The slot now carries the same `input` a `function_call` slot does.
 +        if (item.type === "tool_search_call") {
++            const args = new ToolCallArgumentsStream();
 +            const block = {
 +                type: "toolCall",
 +                id: `${item.call_id}|${item.id}`,
@@ -18,10 +24,12 @@ index b7b27ca98c8f4069a806a01913632a2d9200379c..0dbedcdae6de3f112f05c7eec7b14c55
 +                partialJson: "",
 +            };
 +            output.content.push(block);
++            unfinishedToolCalls.add(block);
 +            const slot = {
 +                type: "toolCall",
 +                block,
 +                contentIndex: output.content.length - 1,
++                input: { kind: "json", arguments: args },
 +            };
 +            outputSlots.set(outputIndex, slot);
 +            stream.push({ type: "toolcall_start", contentIndex: slot.contentIndex, partial: output });
@@ -30,17 +38,28 @@ index b7b27ca98c8f4069a806a01913632a2d9200379c..0dbedcdae6de3f112f05c7eec7b14c55
          if (item.type === "custom_tool_call") {
              const inputProperty = options?.grammarToolInputProperties?.get(item.name) ?? "input";
              const input = item.input || "";
-@@ -687,6 +708,21 @@ export async function processResponsesStream(openaiStream, output, stream, model
+@@ -707,6 +736,32 @@ export async function processResponsesStream(openaiStream, output, stream, model
                  });
                  outputSlots.delete(event.output_index);
              }
-+            // [lifediary patch] `tool_search_call` has no argument deltas on some
-+            // upstreams: `response.output_item.done` carries the complete arguments.
++            // [lifediary patch] `tool_search_call` arguments arrive either as
++            // `response.function_call_arguments.delta` events or complete on
++            // `response.output_item.done`. Prefer the streamed text when there is any:
++            // the done item can carry `arguments: {}` even after complete deltas.
 +            else if (item.type === "tool_search_call" &&
 +                slot?.type === "toolCall" &&
 +                slot.block.partialJson !== undefined) {
-+                slot.block.arguments = item.arguments ?? slot.block.arguments ?? {};
++                const streamed = slot.input?.kind === "json" ? slot.input.arguments.text : "";
++                if (streamed.length > 0) {
++                    // `finish()` re-parses the complete text and returns `{ arguments, argumentsError? }`;
++                    // assign it the same way the `function_call` branch does.
++                    Object.assign(slot.block, slot.input.arguments.finish());
++                }
++                else if (item.arguments && Object.keys(item.arguments).length > 0) {
++                    slot.block.arguments = item.arguments;
++                }
 +                delete slot.block.partialJson;
++                unfinishedToolCalls.delete(slot.block);
 +                stream.push({
 +                    type: "toolcall_end",
 +                    contentIndex: slot.contentIndex,
@@ -49,6 +68,6 @@ index b7b27ca98c8f4069a806a01913632a2d9200379c..0dbedcdae6de3f112f05c7eec7b14c55
 +                });
 +                outputSlots.delete(event.output_index);
 +            }
-             else if (item.type === "custom_tool_call" && slot?.type === "toolCall" && slot.block.customInput) {
-                 pushToolCallDelta(slot, appendCustomToolCallInput(slot.block, item.input ?? getCustomToolCallInput(slot.block), true));
-                 if (item.namespace !== undefined)
+         }
+         else if (event.type === "response.completed" || event.type === "response.incomplete") {
+             finalizeResponse(event.response);

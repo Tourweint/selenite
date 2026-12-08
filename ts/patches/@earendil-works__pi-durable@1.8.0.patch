@@ -1,0 +1,71 @@
+diff --git a/dist/harness/harness.js b/dist/harness/harness.js
+index 0d2d784019ed1d09e622dfe1b74571129ffe5111..f773b85dc6789325812e00ffc75899bca5fde536 100644
+--- a/dist/harness/harness.js
++++ b/dist/harness/harness.js
+@@ -319,32 +319,35 @@ class HarnessImpl extends SessionImpl {
+ function safeReport(onReport, telemetry) {
+     const reports = createTypedMetrics(telemetry.metrics ?? NOOP_TELEMETRY_METRICS, [DURABLE_TELEMETRY_SCHEMA]).counter("pi.durable.reports");
+     return (error, info, context) => {
++        // lifediary patch (2026-12-08): a caller may pass no info; reading `info.kind` then threw
++        // "Cannot read properties of undefined (reading 'kind')" and turned a failure path into a crash.
++        const report = info ?? {};
+         if (onReport !== undefined) {
+-            contained(() => onReport({ ...info, error }), () => { });
++            contained(() => onReport({ ...report, error }), () => { });
+         }
+         const attributes = {
+-            type: info.kind,
++            type: report.kind,
+         };
+-        switch (info.kind) {
++        switch (report.kind) {
+             case "task_faulted":
+             case "task_interrupted":
+             case "task_outdated":
+-                attributes.reason = info.reason;
+-                attributes.extension = info.extension;
+-                attributes["task.id"] = info.task.id;
++                attributes.reason = report.reason;
++                attributes.extension = report.extension;
++                attributes["task.id"] = report.task?.id;
+                 break;
+             case "migration_failed":
+             case "task_error":
+             case "extension_error":
+-                attributes.extension = info.extension;
+-                attributes["task.id"] = info.task?.id;
++                attributes.extension = report.extension;
++                attributes["task.id"] = report.task?.id;
+                 break;
+             case "host_error":
+-                attributes["task.id"] = info.task?.id;
++                attributes["task.id"] = report.task?.id;
+                 break;
+         }
+         try {
+-            reports.add(1, { type: info.kind });
++            reports.add(1, { type: report.kind });
+             context?.telemetry.addEvent("pi.durable.report", attributes);
+         }
+         catch {
+@@ -435,4 +438,6 @@ export const Harness = {
+         return harness;
+     },
+ };
++// lifediary patch (2026-12-08): exported for the regression test.
++export { safeReport };
+ //# sourceMappingURL=harness.js.map
+\ No newline at end of file
+diff --git a/dist/harness/tool.js b/dist/harness/tool.js
+index 83571ac4fc60e7675e73267a30a2c77ea23c9e91..187b653d3be0e84d580ffa4421d7df2c1eb3bfd9 100644
+--- a/dist/harness/tool.js
++++ b/dist/harness/tool.js
+@@ -1137,7 +1137,7 @@ export async function appendToolResult(tx, conversationId, call, result, meta) {
+     return tx.appendEntry(ToolResultEntry, conversationId, { model: [message], data: { diagnostics } });
+ }
+ function renderDiagnostics(diagnostics) {
+-    return `<harness>\n${diagnostics.map((diagnostic) => `[${diagnostic.severity}] ${diagnostic.message}`).join("\n")}\n</harness>`;
++    return diagnostics.map((diagnostic) => `[${diagnostic.severity}] ${diagnostic.message}`).join("\n");
+ }
+ /**
+  * Bound the text of result content. When the joined text exceeds the limits, the text items are replaced by one bounded

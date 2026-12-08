@@ -44,3 +44,15 @@ desktop/*.lnk
 
 # 手机端 bugreport 包（体积大、含设备信息），不入库
 bugreport-*.zip
+
+# 界面字体（2026-12-07）：体积大且部分许可证禁止再分发，不入库；
+# 本地用 `pnpm fonts:fetch`（ts/apps/server/scripts/fetch-ui-fonts.mjs）拉取
+ts/apps/server/web/fonts/
+
+# 本地验证/对比稿一次性产物（2026-12-08 登记）：浏览器截图、临时导出的会话 JSON、
+# 探针复现脚本与临时目录，都是当次用完即弃，不入库
+.tmp/
+ts/.tmp-live-repro/
+ts/apps/server/.tmp/
+/tmp-*.json
+/verify-*.png
