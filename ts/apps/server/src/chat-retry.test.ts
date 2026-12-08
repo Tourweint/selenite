@@ -8,8 +8,8 @@ import {
 	fauxAssistantMessage,
 	fauxProvider,
 	getCurrentTools,
-	Type,
 } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import {
 	createRegistry,
 	defineExtension,
@@ -29,6 +29,11 @@ import {
 } from "@lifediary/agent/chat-retry.ts";
 import { queryEvents } from "./event-log.ts";
 import { resetStorageDbForTest } from "./storage-tables.ts";
+import { installRealAgentRuntimePorts } from "./agent-runtime-port.test-support.ts";
+
+// 2026-12-07 修复既有红（拆包遗留）：`retryingModels` 的留痕路径会 emitEvent / 记时间线，
+// 装配层没接线就直接抛「未注入 AgentToolsPort」。测试不是发布代码，装 server 侧真实实现。
+installRealAgentRuntimePorts();
 
 /**
  * 路径 1.2 错误自愈的钉子：

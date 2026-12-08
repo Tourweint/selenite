@@ -48,6 +48,7 @@ import {
 	type Usage,
 } from "@earendil-works/pi-ai";
 import { describeStreamError } from "@lifediary/llm";
+import { firstStackFrame } from "./agent/error-log.ts";
 import { emitEvent } from "./agent-tools-port.ts";
 import { readCompactionConfig } from "./compaction-settings.ts";
 
@@ -646,6 +647,12 @@ function retryingStream(
 				}
 				result = terminal ?? (await source.result());
 			} catch (error) {
+				// 2026-12-08：模型调用层抛出的异常会被转成 errorMessage（接下来按 model_error 记账），
+				// 原文与栈第一帧只进服务端日志，方便把“看起来像上游错误”的崩溃钉到文件:行号。
+				const frame = firstStackFrame(error);
+				console.warn(
+					`[agent] 模型调用抛错: ${error instanceof Error ? error.message : String(error)}${frame ? ` @ ${frame}` : ""}`,
+				);
 				result = errorMessageFor(model, error);
 			}
 
