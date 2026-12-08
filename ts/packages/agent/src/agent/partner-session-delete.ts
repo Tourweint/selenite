@@ -1,11 +1,12 @@
 /**
- * 分支会话删除（2026-11-18，方案 docs/设计方案/2026-11-18-分支会话删除与选择器二级菜单.md）。
+ * 分支会话删除（2026-11-18，方案 docs/设计方案/2026-11-18-分支会话删除与选择器二级菜单.md；
+ * 2026-12-08 总管副会话放开，方案 docs/设计方案/2026-12-08-总管副会话永久删除.md）。
  *
  * 只删「选择器里的分支/副会话」：
  * - 执事的 `role='side'` 副会话；
- * - 总管带 `ChatOrigins` 的分支副本。
+ * - 总管的非主会话（2026-12-08 起不论有没有 `ChatOrigins` 来源；主对话永远拒绝）。
  *
- * canonical 主对话、总管无来源的主对话、普通 worker 会话都不走这里（worker 仍走归档 → 永久删除）。
+ * canonical 主对话、普通 worker 会话都不走这里（worker 仍走归档 → 永久删除）。
  * 有子分支的先拦下：分支关系只存 `ChatOrigins`（durable 没有 parent），直接删会留下孤儿。
  *
  * 清理范围与 durable-delete 对齐：会话行 / entries / tasks / submissions / documents、
@@ -14,6 +15,7 @@
  */
 
 import { partnersStore } from "../partner-rows.ts";
+import { chiefSideDeleteEnabled } from "../partner-session-role.ts";
 import {
 	closeHarnessForMaintenance,
 	deleteCompactionArchives,
@@ -30,8 +32,16 @@ import {
 	type DeletionEstimate,
 } from "./durable-delete-delete-subtree-rows.ts";
 import { chatKindOfInternal } from "./session-open.ts";
+import { readChatStats } from "./session-index.ts";
 import { purgeChatMetaEntries, readChatMeta } from "./session-meta.ts";
-import { CTX, ChatKinds, ChatOrigins, Chats, DB_PATH } from "./shared.ts";
+import {
+	CTX,
+	ChatKinds,
+	ChatOrigins,
+	Chats,
+	DB_PATH,
+	TASK_CONVERSATION_PREFIX,
+} from "./shared.ts";
 import type { PartnerSessionLinkRow } from "../partner-types.ts";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { type Harness, LiveDoc } from "@earendil-works/pi-durable";
@@ -99,7 +109,45 @@ function partnerOwnsOriginChain(
 	);
 }
 
-/** 目标校验：存在 / 是这个执事的 side（或总管的分支副本）/ 没有子分支 / 不忙。 */
+/** 总管主会话 id（2026-12-08，与 `companion-api.ts` 的 `GET /partners/chief/sessions` 完全同口径）：
+ *  listChats(200,true) → 只留 chatKind==="chief" 且非 partner- 前缀 → turns>0 或已有标题
+ *  → lastAt 倒序 → 第一条没有 ChatOrigins 来源的会话。存在性判定与列表共用一份口径，
+ *  避免「列表说不是主对话、删除端点说是」的两套规则。
+ *  这里不能直接调 listChats：维护窗口内它内部的 getHarness() 会等维护结束（自锁），
+ *  所以用调用方给的 harness 复刻同一套筛选；字段来源与 listChats 一致。 */
+async function chiefMainConversationId(
+	harness: Harness,
+	origins: OriginMap,
+): Promise<string | undefined> {
+	const chats = (await harness.snapshot(Chats, CTX))?.byExternal ?? {};
+	const meta = readChatMeta();
+	const archived = new Set(meta.archived);
+	const kinds = (await harness.snapshot(ChatKinds, CTX))?.byInternal ?? {};
+	// 先按 listChats 的顺序排除任务专线 / 已归档，再取最后 200 条（同一截断口径）。
+	const pairs = Object.entries(chats)
+		.filter(([externalId]) => !externalId.startsWith(TASK_CONVERSATION_PREFIX))
+		.filter(([externalId]) => !archived.has(externalId))
+		.slice(-200);
+	const sessions: Array<{ conversationId: string; lastAt: number }> = [];
+	for (const [externalId, internalId] of pairs) {
+		if (externalId.startsWith("partner-")) continue;
+		if (chatKindOfInternal(Number(internalId), kinds) !== "chief") continue;
+		let stats: Awaited<ReturnType<typeof readChatStats>>;
+		try {
+			stats = await readChatStats(harness, Number(internalId));
+		} catch {
+			continue; // 与 listChats 一致：单条读失败不该让整张索引失败
+		}
+		const turns = stats?.turns ?? 0;
+		const title = meta.titles[externalId];
+		if (turns <= 0 && !title) continue;
+		sessions.push({ conversationId: externalId, lastAt: stats?.lastAt ?? 0 });
+	}
+	sessions.sort((a, b) => b.lastAt - a.lastAt);
+	return sessions.find((session) => !origins[session.conversationId])?.conversationId;
+}
+
+/** 目标校验：存在 / 是这个执事的 side（或总管的副会话）/ 没有子分支 / 不忙。 */
 async function inspectTarget(
 	harness: Harness,
 	partnerId: string,
@@ -118,7 +166,15 @@ async function inspectTarget(
 		if (chatKindOfInternal(Number(internalId), kinds) !== "chief") {
 			return fail(409, "not_side_session", "这条不是总管的分支副本，不能在这里删除");
 		}
-		if (!origin) {
+		if (chiefSideDeleteEnabled()) {
+			// 2026-12-08：非主会话一律放行（旧数据没有 ChatOrigins 来源也能清掉）；
+			// 主会话仍拒绝——判定与列表端点同一份。
+			const mainId = await chiefMainConversationId(harness, origins);
+			if (mainId === externalId) {
+				return fail(409, "not_side_session", "总管的主对话不能删；副会话可以删");
+			}
+		} else if (!origin) {
+			// 回滚形态：总管无来源的会话一律按主对话处理。
 			return fail(409, "not_side_session", "总管的主对话不能删；只有分叉出来的副本可以删");
 		}
 	} else {

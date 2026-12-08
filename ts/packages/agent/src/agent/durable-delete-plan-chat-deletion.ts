@@ -9,7 +9,7 @@ import { readLlmConfig } from "@lifediary/llm";
 import { partnersStore } from "../partner-rows.ts";
 import { closeHarnessForMaintenance, deleteCompactionArchives, getHarness, getHarnessForMaintenance, runExclusiveMaintenance } from "./lifecycle.ts";
 import { chatKindOfInternal, purgeChatMetaEntries, readChatMeta, readChatStats } from "./session.ts";
-import { CTX, ChatKinds, ChatOrigins, ChatProjects, Chats, DB_PATH, TASK_CONVERSATION_PREFIX } from "./shared.ts";
+import { CTX, ChatErrors, ChatKinds, ChatOrigins, ChatProjects, Chats, DB_PATH, TASK_CONVERSATION_PREFIX } from "./shared.ts";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { Harness, LiveDoc } from "@earendil-works/pi-durable";
 import { KIND_LABEL, buildForkChildrenIndex, chatHardDeleteEnabled, deleteSubtreeRows, estimateSubtree, forkSubtreeOf } from "./durable-delete-delete-subtree-rows.ts";
@@ -306,6 +306,9 @@ async function purgeChatMappings(harness: Harness, internalIds: readonly number[
 		for (const id of internalIds) delete kinds.byInternal[String(id)];
 		const projects = await tx.doc(ChatProjects);
 		for (const id of internalIds) delete projects.byInternal[String(id)];
+		// 2026-12-08 错误持久化：会话没了，最后一条错误也没有意义（否则留孤儿条目）。
+		const errors = await tx.doc(ChatErrors);
+		for (const id of internalIds) delete errors.byInternal[String(id)];
 	}, CTX);
 }
 

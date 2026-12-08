@@ -17,6 +17,16 @@ export function parsePartnerExternalId(externalId) {
   return null;
 }
 
+/**
+ * canonical 外部 id 的构造器（parsePartnerExternalId 的逆运算，2026-12-07）。
+ * 与服务端 `partnerCanonicalExternalId()`（partner-runtime-run-partner-turn.ts:54）
+ * 同一规则：`partner-<partnerId>`。只给"已知目标执事"的入口用；side / group 不在这里构造。
+ */
+export function partnerCanonicalExternalId(partnerId) {
+  const id = typeof partnerId === "string" ? partnerId.trim() : "";
+  return id ? `partner-${id}` : "";
+}
+
 /** 当前会话属于哪个执事；canonical + side → partnerId；group → ""（不是执事专线入口）。 */
 export function partnerIdOfConversation(externalId) {
   const parsed = parsePartnerExternalId(externalId);
@@ -81,6 +91,16 @@ export function buildSessionTree(sessions) {
 
 /** 选择器每页行数（2026-11-21）：母会话 + 子副本一起数，10 行一页。 */
 export const SESSION_PAGE_SIZE = 10;
+
+/**
+ * 选择器行能不能显示「永久删除」（2026-12-08）：
+ * 只对总管、且服务端标了 `deletable`（非主会话）的行开放。
+ * 执事行（包括 role=side）、总管主对话、群 / 任务会话一律不给这个入口。
+ * 纯函数，无 DOM；与服务端 `decorateSessionBranchInfo` 的 deletable 同一判定。
+ */
+export function canHardDelete(isChief, session) {
+  return Boolean(isChief) && Boolean(session?.deletable);
+}
 
 /**
  * 把会话树切成页（2026-11-21）：子树不拆——母会话在第几页，它的副本就跟着在第几页。

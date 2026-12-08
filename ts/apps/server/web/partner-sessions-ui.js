@@ -11,7 +11,12 @@ import { request } from "./net.js";
 import { go } from "./route.js";
 import { state } from "./state.js";
 import { closeModal, modalOpen, openModal, toast } from "./ui-atoms.js";
-import { buildSessionTree, paginateSessionTree, partnerSessionLabel } from "./partner-sessions.js";
+import {
+  buildSessionTree,
+  canHardDelete,
+  paginateSessionTree,
+  partnerSessionLabel,
+} from "./partner-sessions.js";
 
 const SIDE_SESSIONS_KEY = "PARTNER_SIDE_SESSIONS";
 
@@ -152,13 +157,16 @@ const PAGER_NEXT_ICON =
 
 /** 选择器行：当前会话精确按 conversationId 匹配（不靠前缀猜）。
  *  2026-11-18：包一层 .ps-item，垃圾桶是行的兄弟（button 不能套 button）；
- *  有 origin 的副本名前置「↳」，配合缩进表达"挂在母会话下面"。 */
+ *  有 origin 的副本名前置「↳」，配合缩进表达"挂在母会话下面"。
+ *  2026-12-08：总管副会话多一个「删除」（永久删除）动作，与归档并存。 */
 function sessionRow(
   session,
   {
     main = false,
     archivable = false,
+    deletable = false,
     onArchive = null,
+    onDelete = null,
     onOpen = null,
     currentId = "",
     disableCurrent = true,
@@ -166,6 +174,7 @@ function sessionRow(
 ) {
   const item = document.createElement("div");
   item.className = "ps-item";
+  if (deletable && typeof onDelete === "function") item.classList.add("ps-has-hard-del");
 
   const row = document.createElement("button");
   row.type = "button";
@@ -201,6 +210,20 @@ function sessionRow(
     else openExistingConversation(session.conversationId);
   });
   item.append(row);
+
+  if (deletable && typeof onDelete === "function") {
+    const hard = document.createElement("button");
+    hard.type = "button";
+    hard.className = "ps-hard-del";
+    hard.textContent = "删除";
+    hard.setAttribute("aria-label", "永久删除这条会话（不可恢复）");
+    hard.setAttribute("data-tip", "永久删除这条会话（不可恢复）");
+    hard.addEventListener("click", (event) => {
+      event.stopPropagation();
+      onDelete(session);
+    });
+    item.append(hard);
+  }
 
   if (archivable && typeof onArchive === "function") {
     const del = document.createElement("button");
@@ -289,6 +312,7 @@ function renderSessionRows(
   isChief,
   {
     onArchive = null,
+    onDelete = null,
     destination = "chat",
     onDestinationChange = null,
     pager = { page: 0 },
@@ -338,7 +362,9 @@ function renderSessionRows(
       const item = sessionRow(node.session, {
         main: isMain,
         archivable: Boolean(node.session.archivable),
+        deletable: canHardDelete(isChief, node.session),
         onArchive,
+        onDelete,
         onOpen,
         currentId,
       });
@@ -411,6 +437,51 @@ function renderArchiveConfirm(body, session, { onCancel, onConfirm }) {
   body.append(desc, note, hint, actions);
 }
 
+/** 永久删除确认视图（2026-12-08）：占用同一个弹层 body；与归档确认分开，不共用文案。 */
+function renderDeleteConfirm(body, session, { onCancel, onConfirm }) {
+  body.replaceChildren();
+  const title = partnerSessionLabel(session);
+  const desc = document.createElement("p");
+  desc.className = "modal-desc";
+  desc.textContent = `永久删除「${title}」？`;
+  const note = document.createElement("p");
+  note.className = "modal-hint";
+  note.textContent = "不可恢复；人设、记忆与项目不受影响。";
+  const hint = document.createElement("p");
+  hint.className = "modal-hint is-error";
+  hint.hidden = true;
+
+  const actions = document.createElement("div");
+  actions.className = "modal-actions";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "ghost";
+  cancel.textContent = "取消";
+  cancel.addEventListener("click", () => onCancel());
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "modal-danger";
+  remove.textContent = "永久删除";
+  remove.addEventListener("click", async () => {
+    remove.disabled = true;
+    cancel.disabled = true;
+    hint.hidden = true;
+    try {
+      await onConfirm();
+    } catch (error) {
+      hint.textContent =
+        error.message === "forbidden"
+          ? "鉴权失败"
+          : error.message || "删除没成功，稍后再试";
+      hint.hidden = false;
+      remove.disabled = false;
+      cancel.disabled = false;
+    }
+  });
+  actions.append(cancel, remove);
+  body.append(desc, note, hint, actions);
+}
+
 async function fetchSessions(partnerId) {
   const response = await request(`/api/v1/partners/${encodeURIComponent(partnerId)}/sessions`, {
     cache: "no-store",
@@ -434,6 +505,19 @@ async function archiveSession(session) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(data.message || data.error || `归档没成功：HTTP ${response.status}`);
+  }
+  return data;
+}
+
+/** 选择器里的永久删除（2026-12-08）：只给总管非主会话用；主对话 / 有分支 / 忙由服务端拒绝。 */
+async function deleteSession(session) {
+  const response = await request(
+    `/api/v1/partners/chief/sessions/${encodeURIComponent(session.conversationId)}/delete`,
+    { method: "POST" },
+  );
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message || data.error || `删除没成功：HTTP ${response.status}`);
   }
   return data;
 }
@@ -533,6 +617,51 @@ function openPartnerSessions(partnerId, { target } = {}) {
                 if (stale()) return;
                 closeModal();
                 toast("已归档，但列表刷新失败，重开一次就能看到");
+              }
+            },
+          });
+        },
+        onDelete: (session) => {
+          renderDeleteConfirm(body, session, {
+            onCancel: render,
+            onConfirm: async () => {
+              await deleteSession(session);
+              toast("已永久删除");
+              await loadChats().catch(() => undefined);
+              // 删的是当前地图：落到主对话的地图（没有就新开 chief），不然地图会 404。
+              if (destination === "map" && session.conversationId === mapRouteIdFromHash()) {
+                const remaining = (current.sessions || []).filter(
+                  (item) => item.conversationId !== session.conversationId,
+                );
+                const fallback = remaining.find((item) =>
+                  isChief ? !item?.origin : item?.role === "canonical",
+                );
+                closeModal();
+                if (fallback) {
+                  location.hash = `#/map/${encodeURIComponent(fallback.conversationId)}`;
+                } else if (isChief) {
+                  startNewChat("chief");
+                } else {
+                  void openPartnerMain(partnerId);
+                }
+                return;
+              }
+              // 删的是当前正在看的会话：弹层收起，切回主对话（不然屏幕上还是已删内容）。
+              if (destination === "chat" && session.conversationId === state.conversationId) {
+                closeModal();
+                openAfterArchived(partnerId, isChief, current, session.conversationId);
+                return;
+              }
+              // 已经删掉：列表刷新失败只提示，不把确认按钮放回去（再点就是重复删除）。
+              try {
+                const next = await fetchSessions(partnerId);
+                if (stale()) return;
+                current = next;
+                render();
+              } catch {
+                if (stale()) return;
+                closeModal();
+                toast("已永久删除，但列表刷新失败，重开一次就能看到");
               }
             },
           });

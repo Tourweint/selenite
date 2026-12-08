@@ -126,15 +126,15 @@ function renderPartnerList(box, partners) {
   workerCard.className = "card pt-card";
   workerCard.setAttribute("role", "button");
   workerCard.tabIndex = 0;
-  workerCard.setAttribute("aria-label", "打开派活工人（池）设置");
+  workerCard.setAttribute("aria-label", "打开派活工人（进程外）设置");
   workerCard.innerHTML = `
     <span class="pt-avatar pt-card-avatar" data-worker-avatar aria-hidden="true"></span>
     <div class="pt-card-main">
       <div class="pt-card-name-row">
-        <span class="row-label pt-name">派活工人（池）</span>
+        <span class="row-label pt-name">派活工人（进程外）</span>
       </div>
     </div>`;
-  paintAvatar(workerCard.querySelector("[data-worker-avatar]"), null, "池");
+  paintAvatar(workerCard.querySelector("[data-worker-avatar]"), null, "外");
   const openWorker = () => { location.hash = "#/settings/partners/pool"; };
   workerCard.addEventListener("click", openWorker);
   workerCard.addEventListener("keydown", (event) => {
@@ -151,15 +151,15 @@ function renderPartnerList(box, partners) {
   hostCard.className = "card pt-card";
   hostCard.setAttribute("role", "button");
   hostCard.tabIndex = 0;
-  hostCard.setAttribute("aria-label", "打开派活工人（宿主内）设置");
+  hostCard.setAttribute("aria-label", "打开派活工人（进程内）设置");
   hostCard.innerHTML = `
     <span class="pt-avatar pt-card-avatar" data-worker-avatar aria-hidden="true"></span>
     <div class="pt-card-main">
       <div class="pt-card-name-row">
-        <span class="row-label pt-name">派活工人（宿主内）</span>
+        <span class="row-label pt-name">派活工人（进程内）</span>
       </div>
     </div>`;
-  paintAvatar(hostCard.querySelector("[data-worker-avatar]"), null, "宿");
+  paintAvatar(hostCard.querySelector("[data-worker-avatar]"), null, "内");
   const openHost = () => { location.hash = "#/settings/partners/host"; };
   hostCard.addEventListener("click", openHost);
   hostCard.addEventListener("keydown", (event) => {

@@ -115,7 +115,7 @@ async function setFakeBusy(internalId: number): Promise<void> {
   const harness = await lifecycle.getHarness();
   await harness.commit(async (tx) => {
     const live = await tx.doc(LiveDoc, internalId as never);
-    live.run = { taskId: 9_000_002 as never, inputs: [] as never };
+    live.run = { taskId: 9_000_002 as never, inputs: [] as never, turns: 0 };
   }, CTX);
 }
 
@@ -188,14 +188,65 @@ test("canonical 主对话拒绝：409 not_side_session", async () => {
 });
 
 test("总管无来源的会话拒绝：409 not_side_session", async () => {
-  const { externalId } = await createChat("chief");
-  const result = await deletePartnerSession("chief", externalId);
-  assert.equal(result.ok, false);
-  if (result.ok) return;
-  assert.equal(result.status, 409);
-  assert.equal(result.error, "not_side_session");
-  assert.ok(await session.openChat(externalId), "主对话还在");
+	const { externalId } = await createChat("chief");
+	const result = await deletePartnerSession("chief", externalId);
+	assert.equal(result.ok, false);
+	if (result.ok) return;
+	assert.equal(result.status, 409);
+	assert.equal(result.error, "not_side_session");
+	assert.ok(await session.openChat(externalId), "主对话还在");
 });
+
+test("总管两条会话：删较旧的无来源副会话成功，主会话保留（2026-12-08）", async () => {
+	// 主对话 = 按 lastAt 倒序第一条无来源会话；先建副、后建主，主对话就是较新的那条。
+	const side = await createChat("chief");
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	const main = await createChat("chief");
+
+	const result = await deletePartnerSession("chief", side.externalId);
+	assert.equal(result.ok, true, JSON.stringify(result));
+	if (!result.ok) return;
+	assert.equal(result.conversationId, side.externalId);
+	assert.ok(result.deleted.conversations >= 1);
+	assert.equal(await session.openChat(side.externalId), null, "旧副会话已删");
+	assert.ok(await session.openChat(main.externalId), "主会话保留");
+});
+
+test("总管主会话仍是拒绝：409 not_side_session（2026-12-08）", async () => {
+	const side = await createChat("chief");
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	const main = await createChat("chief");
+
+	const result = await deletePartnerSession("chief", main.externalId);
+	assert.equal(result.ok, false);
+	if (result.ok) return;
+	assert.equal(result.status, 409);
+	assert.equal(result.error, "not_side_session");
+	assert.match(result.message, /主对话不能删/);
+	assert.ok(await session.openChat(main.externalId), "主会话还在");
+	assert.ok(await session.openChat(side.externalId), "同批副会话不受影响");
+});
+
+test("CHIEF_SIDE_DELETE=off：总管无来源会话退回旧规则，拒绝", async () => {
+	const side = await createChat("chief");
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	await createChat("chief");
+
+	const previous = process.env.CHIEF_SIDE_DELETE;
+	process.env.CHIEF_SIDE_DELETE = "off";
+	try {
+		const result = await deletePartnerSession("chief", side.externalId);
+		assert.equal(result.ok, false);
+		if (result.ok) return;
+		assert.equal(result.status, 409);
+		assert.equal(result.error, "not_side_session");
+		assert.ok(await session.openChat(side.externalId), "开关关时无来源会话不删");
+	} finally {
+		if (previous === undefined) delete process.env.CHIEF_SIDE_DELETE;
+		else process.env.CHIEF_SIDE_DELETE = previous;
+	}
+});
+
 
 test("有子分支拒绝：400 has_branches，母会话原样保留", async () => {
   const partnerId = nextPartnerId();

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   buildSessionTree,
+  canHardDelete,
   paginateSessionTree,
   parsePartnerExternalId,
   partnerIdOfConversation,
@@ -105,4 +106,14 @@ test("paginateSessionTree：10 行一页，子树不拆页，超页子树独占"
   assert.equal(paginateSessionTree(flat, 20).length, 2);
   assert.equal(paginateSessionTree([node("x")], 0).length, 1);
   assert.equal(SESSION_PAGE_SIZE, 10);
+});
+
+test("canHardDelete：只有总管且服务端 deletable 的行才显示永久删除（2026-12-08）", () => {
+  assert.equal(canHardDelete(true, { conversationId: "a", deletable: true }), true);
+  assert.equal(canHardDelete(true, { conversationId: "main", deletable: false }), false);
+  assert.equal(canHardDelete(true, { conversationId: "b" }), false);
+  // 执事 / 群 / 任务行即使服务端误标了 deletable 也不给入口
+  assert.equal(canHardDelete(false, { conversationId: "partner-x-side-1a2b3c4d", deletable: true }), false);
+  assert.equal(canHardDelete(false, { conversationId: "task-1", deletable: true }), false);
+  assert.equal(canHardDelete(true, null), false);
 });

@@ -95,7 +95,7 @@ async function setFakeBusy(internalId: number, busy: boolean): Promise<void> {
   const harness = await lifecycle.getHarness();
   await harness.commit(async (tx) => {
     const live = await tx.doc(LiveDoc, internalId as never);
-    if (busy) live.run = { taskId: 9_000_002 as never, inputs: [] as never };
+    if (busy) live.run = { taskId: 9_000_002 as never, inputs: [] as never, turns: 0 };
     else delete live.run;
   }, CTX);
 }
