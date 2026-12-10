@@ -147,13 +147,24 @@ test("ACP 雇员：握手 / session-new / prompt，tool/plan 落步骤，最终�
   assert.equal(promptTextOf(promptRequest), TASK_TEXT);
 
   const tools = steps.filter((step) => step.type === "tool");
-  assert.equal(tools.length, 2, "每个 toolCallId 只落一条终态步骤");
+  assert.equal(tools.length, 4, "每个 toolCallId 一条 run + 一条终态");
+  assert.deepEqual(
+    tools.map((step) => [step.id, step.state]),
+    [
+      ["t1", "run"],
+      ["t1", "done"],
+      ["t2", "run"],
+      ["t2", "failed"],
+    ],
+    "run 与终态必须同 id 配对，重复 completed 不落第二条终态",
+  );
   assert.equal(tools[0]?.name, "write");
   assert.equal(tools[0]?.detail, "probe.txt", "路径只留末段");
   assert.equal(tools[0]?.failed, undefined);
-  assert.equal(tools[1]?.name, "bash");
-  assert.equal(tools[1]?.detail, "命令被拒绝");
-  assert.equal(tools[1]?.failed, true);
+  assert.equal(tools[1]?.detail, "probe.txt");
+  assert.equal(tools[2]?.name, "bash");
+  assert.equal(tools[3]?.detail, "命令被拒绝");
+  assert.equal(tools[3]?.failed, true);
 
   const plan = steps.find((step) => step.type === "plan");
   assert.ok(plan);
@@ -174,6 +185,112 @@ test("ACP 雇员：握手 / session-new / prompt，tool/plan 落步骤，最终�
     fs.readFileSync(path.join(dir, "REPORT.md"), "utf8"),
     "完成：probe.txt 已创建",
     "worker 没写 REPORT.md 时，最终文本兜底落盘",
+  );
+});
+
+test("步骤起点：pending 发 run、in_progress 不重复、completed 合并同一 id", async (t) => {
+  const dir = tmpDir("run-start");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  writeTask(dir);
+
+  const fake = new FakeAcp({ sessionId: "sess-run-start" });
+  fake.on("session/prompt", (message) => {
+    fake.update("sess-run-start", {
+      sessionUpdate: "tool_call",
+      toolCallId: "r1",
+      name: "read",
+      title: "a.ts",
+      kind: "read",
+      status: "pending",
+      rawInput: { path: "C:\\work\\a.ts" },
+    });
+    // 同一次调用两次 in_progress：起步只报一条。
+    for (let index = 0; index < 2; index += 1) {
+      fake.update("sess-run-start", {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "r1",
+        status: "in_progress",
+      });
+    }
+    fake.update("sess-run-start", {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "r1",
+      status: "completed",
+    });
+    // 空 toolCallId 无法与终态配对：不发 run。
+    fake.update("sess-run-start", {
+      sessionUpdate: "tool_call",
+      name: "glob",
+      title: "*.ts",
+      kind: "read",
+      status: "pending",
+      rawInput: { pattern: "*.ts" },
+    });
+    fake.respond(message.id!, { stopReason: "end_turn" });
+  });
+
+  const steps: CliStepEvent[] = [];
+  const employee = createAcpEmployee("opencode", {
+    spawn: fake.spawn,
+    killTree: () => {},
+    cancelGraceMs: 10,
+    shutdownGraceMs: 10,
+  });
+  await employee.run(makeTask(dir, { onStep: (step) => steps.push(step) }));
+
+  assert.deepEqual(
+    steps
+      .filter((step) => step.type === "tool")
+      .map((step) => ({ id: step.id, state: step.state, name: step.name, detail: step.detail })),
+    [
+      { id: "r1", state: "run", name: "read", detail: "a.ts" },
+      { id: "r1", state: "done", name: "read", detail: "a.ts" },
+    ],
+    "pending → run，in_progress 不重复，completed 用同一 id 落终态；空 id 不发 run",
+  );
+});
+
+test("WORK_STEP_RUN_EVENTS=false：不发起步事件，只留终态", async (t) => {
+  const restore = setEnv("WORK_STEP_RUN_EVENTS", "false");
+  t.after(restore);
+  const dir = tmpDir("run-off");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  writeTask(dir);
+
+  const fake = new FakeAcp({ sessionId: "sess-run-off" });
+  fake.on("session/prompt", (message) => {
+    fake.update("sess-run-off", {
+      sessionUpdate: "tool_call",
+      toolCallId: "r2",
+      name: "read",
+      title: "b.ts",
+      kind: "read",
+      status: "pending",
+      rawInput: { path: "C:\\work\\b.ts" },
+    });
+    fake.update("sess-run-off", {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "r2",
+      status: "completed",
+    });
+    fake.respond(message.id!, { stopReason: "end_turn" });
+  });
+
+  const steps: CliStepEvent[] = [];
+  const employee = createAcpEmployee("opencode", {
+    spawn: fake.spawn,
+    killTree: () => {},
+    cancelGraceMs: 10,
+    shutdownGraceMs: 10,
+  });
+  await employee.run(makeTask(dir, { onStep: (step) => steps.push(step) }));
+
+  assert.deepEqual(
+    steps
+      .filter((step) => step.type === "tool")
+      .map((step) => [step.id, step.state]),
+    [["r2", "done"]],
+    "开关关着时回到旧口径：只有终态，没有 run",
   );
 });
 
@@ -463,4 +580,38 @@ test("开关：EXECUTOR_ACP=false / 不在允许列表时能力位与旧实现�
 
   process.env.EXECUTOR_ACP = "off";
   assert.equal(capabilitiesOf("codebuddy").liveSteps, undefined);
+});
+
+test("ACP-only 三档：开关关闭时能力声明照给、创建抛明确错误", (t) => {
+  const restoreEnabled = setEnv("EXECUTOR_ACP", "false");
+  const restoreKinds = setEnv("EXECUTOR_ACP_KINDS", "opencode");
+  t.after(() => {
+    restoreKinds();
+    restoreEnabled();
+  });
+
+  for (const kind of ["qwen", "kimi", "minimax"]) {
+    assert.deepEqual(
+      capabilitiesOf(kind),
+      ACP_CAPABILITIES,
+      `${kind} 关着也要让设置页读到能力声明`,
+    );
+    assert.throws(
+      () => createEmployee(kind),
+      new RegExp(`${kind} 只支持 ACP：请设 EXECUTOR_ACP=true`),
+      `${kind} 没有一次性实现，必须报清楚`,
+    );
+  }
+
+  process.env.EXECUTOR_ACP = "true";
+  // 允许列表没含它们时仍不切 ACP：能力声明一直给，但创建必须报错而不是悄悄走旧实现。
+  for (const kind of ["qwen", "kimi", "minimax"]) {
+    assert.throws(() => createEmployee(kind), /只支持 ACP/);
+  }
+
+  process.env.EXECUTOR_ACP_KINDS = "qwen,kimi,minimax";
+  for (const kind of ["qwen", "kimi", "minimax"]) {
+    assert.deepEqual(capabilitiesOf(kind), ACP_CAPABILITIES);
+    assert.equal(createEmployee(kind).capabilities.liveSteps, true);
+  }
 });

@@ -13,7 +13,7 @@ import { serve } from "@hono/node-server";
 import { RunQueue, type QueuedRun, type RunHandle, type RunResult, type TicketEvent } from "./run-queue.ts";
 import { createPoolServer } from "./pool-server.ts";
 import { buildPoolRegistry, releasePoolConversation } from "./pool-tools.ts";
-import { bashTimeoutSeconds, poolHarnessSettings } from "./pool-settings.ts";
+import { bashTimeoutSeconds, poolHarnessSettings, questionEndsTurn } from "./pool-settings.ts";
 import { createPoolModels, configurePoolModel } from "./pool-models.ts";
 import { runTicketOnHarness, type TicketRunState } from "./run-ticket.ts";
 import { workerMessageOf } from "../worker-message.ts";
@@ -71,11 +71,19 @@ async function main(): Promise<void> {
 		bashTimeoutSeconds: bashTimeoutSeconds(process.env),
 		submitEscalation: (_conversationId, input) => {
 			if (!current) return { ok: false, message: "当前没有在跑的票" };
+			// 2026-12-10 收敛：默认「发消息 + 结束本轮」——事件照发（宿主路由 / 唤醒不变），
+			// 但不再让 worker 挂起等答复；工具据 endsTurn 带 control.terminate 收掉本轮，
+			// 主循环补 blocked REPORT 后释放槽位。答复由宿主投回、同一会话新起一轮。
+			const endsTurn = questionEndsTurn(process.env);
 			current.emit({
 				type: "escalation",
-				escalation: { ...input, escalationId: randomUUID() },
+				escalation: { ...input, escalationId: randomUUID(), ...(endsTurn ? { endsTurn: true } : {}) },
 			});
-			// 主循环看到这个标记就停在"等答复"，不自动接续轮（与 worker-main 同语义）。
+			if (endsTurn) {
+				current.escalation.asked = { question: input.question, context: input.context };
+				return { ok: true, endsTurn: true };
+			}
+			// 回滚形态：主循环停在"等答复"，不自动接续轮（与 worker-main 同语义）。
 			current.escalation.pending = true;
 			return { ok: true };
 		},

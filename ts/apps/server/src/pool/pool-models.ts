@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import {
 	createModels,
 	createProvider,
@@ -171,6 +172,8 @@ export function createPoolModels(
  */
 export function poolFauxResponseFactory(taskDirOf: () => string): FauxResponseFactory {
 	let step = 0;
+	/** 本 run 是不是「提问结束本轮」后的续跑（escalate 模式用；工厂每票新建一次）。 */
+	let resumedRun = false;
 	const writeReport = (status: string, summary: string): ReturnType<typeof fauxAssistantMessage> => {
 		const report = ["```json", JSON.stringify({ status, summary, artifacts: [] }), "```", ""].join("\n");
 		return fauxAssistantMessage(
@@ -189,9 +192,44 @@ export function poolFauxResponseFactory(taskDirOf: () => string): FauxResponseFa
 			return fauxAssistantMessage("（faux）续行脚本收尾");
 		}
 
-		// 上报自测：先 escalate → 写 waiting REPORT → 收尾等答复；
-		// 答复（say）进来后主循环继续 → 第 4 步写 ready。
+		// 发消息自测（2026-12-10 question-vs-message A/B）：先 reply 发一条带问题的消息，
+		// 再写 blocked REPORT 结束本轮（释放池槽位）；宿主 /say 答复后会**新起一个 run**，
+		// 而每个 run 都会重新 armFaux（步数从 1 开始）——用任务目录里有没有 REPORT.md
+		// 区分「首次执行」与「答复后续跑」，避免续跑又发一次问题。
+		if (mode === "message") {
+			// 首次执行与「答复后续跑」靠任务目录里有没有 REPORT.md 区分：首次没有，
+			// 续跑那一趟上一次已写了 blocked。不能用本轮自己写的标记文件——同一轮里
+			// reply 之后紧接着就是下一次模型调用，标记会让它误判成续跑（2026-12-10 踩到）。
+			const reported = existsSync(`${taskDirOf()}/REPORT.md`);
+			if (reported) {
+				if (step === 1) return writeReport("ready", "收到答复后按 A 完成");
+				return fauxAssistantMessage("（faux）答复后收尾");
+			}
+			if (step === 1) {
+				return fauxAssistantMessage(
+					[
+						fauxToolCall("reply", {
+							messageKind: "progress",
+							body: "目录结构选 A 还是 B？",
+						}),
+					],
+					{ stopReason: "toolUse" },
+				);
+			}
+			if (step === 2) return writeReport("blocked", "已发消息问目录结构，等答复");
+			return fauxAssistantMessage("（faux）已发消息，本轮收尾等答复");
+		}
+
+		// 上报自测：先 escalate；默认（2026-12-10 收敛）工具带 terminate，本轮直接结束，
+		// 宿主补 blocked REPORT、答复后续跑。续跑那一趟 step 1 看到 REPORT.md 就写 ready。
+		// 回滚形态（WORKER_QUESTION_ENDS_TURN=false）：step 2 写 waiting、step 3 收尾等答复，
+		// 答复 steer 回同一轮 → step 4 写 ready。
 		if (mode === "escalate") {
+			if (step === 1) resumedRun = existsSync(`${taskDirOf()}/REPORT.md`);
+			if (resumedRun) {
+				if (step === 1) return writeReport("ready", "收到答复后按 A 完成");
+				return fauxAssistantMessage("（faux）答复后收尾");
+			}
 			if (step === 1) {
 				return fauxAssistantMessage(
 					[

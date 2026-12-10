@@ -81,6 +81,11 @@ function asWorkItem(raw: unknown): TaskWorkItem | null {
 	if (typeof record.name === "string") item.name = record.name;
 	if (typeof record.detail === "string") item.detail = record.detail;
 	if (record.failed === true) item.failed = true;
+	// 2026-12-09 步骤起点上报：id / state 是纯增量字段，旧行没有就保持缺省。
+	if (typeof record.id === "string") item.id = record.id;
+	if (record.state === "run" || record.state === "done" || record.state === "failed") {
+		item.state = record.state;
+	}
 	if (Array.isArray(record.steps)) item.steps = record.steps as NonNullable<CliStepEvent["steps"]>;
 	return item;
 }

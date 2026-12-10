@@ -59,7 +59,10 @@ export function parsePoolRoots(
 /** 一票的事件。SSE 按顺序推给宿主，同时进缓冲供后连的订阅者回放。 */
 export type TicketEvent =
 	| { type: "progress"; message: string }
-	| { type: "escalation"; escalation: EscalationInput & { escalationId: string } }
+	| {
+			type: "escalation";
+			escalation: EscalationInput & { escalationId: string; endsTurn?: boolean };
+	  }
 	/** 工人的真实工作过程（2026-12-01）：思考 / 工具 / 正文 / 目标卡快照。 */
 	| { type: "work"; work: CliStepEvent }
 	/**

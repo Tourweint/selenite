@@ -20,6 +20,7 @@ import {
 	formatStatsLine,
 	readSteps,
 	stepLineOf,
+	stepRunEventsEnabled,
 	STEPS_FILE,
 	summarizeSteps,
 	type CliStepEvent,
@@ -270,9 +271,11 @@ test("豆包：tool_calls 转步骤；失败照实标；没有 tool_calls 就不
 
 /* ── 统计行 / steps.jsonl ───────────────────────────────────────────── */
 
-test("统计：读 / 命令 / 写 / 失败各算一类；空事件不硬凑一行", () => {
+test("统计：读 / 命令 / 写 / 失败各算一类；state=run 不重复计数；空事件不硬凑一行", () => {
 	const steps: CliStepEvent[] = [
-		{ type: "tool", name: "read", detail: "a.txt", at: "" },
+		// 2026-12-09 起点上报：run 与终态是同一次调用，只算终态。
+		{ type: "tool", id: "t1", state: "run", name: "read", detail: "a.txt", at: "" },
+		{ type: "tool", id: "t1", state: "done", name: "read", detail: "a.txt", at: "" },
 		{ type: "tool", name: "bash", detail: "ls", at: "" },
 		{ type: "tool", name: "write", detail: "b.txt", at: "" },
 		{ type: "status", name: "bash", detail: "退出码 1", failed: true, at: "" },
@@ -292,7 +295,17 @@ test("统计：读 / 命令 / 写 / 失败各算一类；空事件不硬凑一�
 	);
 	assert.equal(formatStatsLine(emptyToolStats()), null);
 	assert.equal(stepLineOf(steps[0]!), "读取 a.txt");
-	assert.equal(stepLineOf(steps[3]!), "退出码 1（失败）");
+	assert.equal(stepLineOf(steps[4]!), "退出码 1（失败）");
+});
+
+test("WORK_STEP_RUN_EVENTS：默认开，false/0/off 才关", () => {
+	assert.equal(stepRunEventsEnabled({}), true);
+	assert.equal(stepRunEventsEnabled({ WORK_STEP_RUN_EVENTS: "true" }), true);
+	for (const value of ["false", "0", "off", "FALSE", " off "]) {
+		assert.equal(stepRunEventsEnabled({ WORK_STEP_RUN_EVENTS: value }), false, value);
+	}
+	// 只认这三档；其它值（含 "no"）保持默认开。
+	assert.equal(stepRunEventsEnabled({ WORK_STEP_RUN_EVENTS: "no" }), true);
 });
 
 test("runCliProcess：onLine 按行回调，末行无换行也补发", async () => {

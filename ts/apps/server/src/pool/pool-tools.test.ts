@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 import { GenerationTask, ToolTask, type ToolHookCall } from "@earendil-works/pi-durable";
-import { buildPoolRegistry, POOL_ALLOWED_TOOLS, pathBlockReason, poolBoundaryDirs, poolToolCatalog, type EscalationInput, type PoolToolDeps } from "./pool-tools.ts";
+import { buildPoolRegistry, POOL_ALLOWED_TOOLS, pathBlockReason, poolBoundaryDirs, poolToolCatalog, resetPoolTurnCalls, type EscalationInput, type PoolToolDeps } from "./pool-tools.ts";
 import { POOL_TOOL_NAMES } from "./task-profile.ts";
 
 /**
@@ -166,6 +166,41 @@ test("dirsOf 每票现取：换票后旧票目录立刻不再放行（走真实 
 	assert.ok(beforeTool(read("REPORT.md"))?.block, "空闲时路径工具必须全拦");
 });
 
+test("工具额度：每轮独立；额度用尽后仍允许写 REPORT.md（2026-12-10）", () => {
+	const deps: PoolToolDeps = {
+		dirsOf: () => [TASK_DIR, WORK_DIR],
+		bashTimeoutSeconds: 0,
+		submitEscalation: () => ({ ok: true }),
+		submitReply: () => ({ ok: true }),
+		emitWork: () => undefined,
+		maxTurns: 2,
+	};
+	const registry = buildPoolRegistry(deps);
+	const before = beforeToolOfRegistry(registry);
+	const api = { conversationId: 7 };
+	const call = (name: string, args: ToolHookCall["arguments"], id: string): ToolHookCall => ({
+		type: "toolCall",
+		id,
+		name,
+		arguments: args,
+	});
+
+	assert.equal(before(call("read", { path: path.join(TASK_DIR, "a.md") }, "c1"), api), undefined);
+	assert.equal(before(call("read", { path: path.join(TASK_DIR, "b.md") }, "c2"), api), undefined);
+	const blocked = before(call("read", { path: path.join(TASK_DIR, "c.md") }, "c3"), api);
+	assert.match(blocked?.block ?? "", /工具调用已达上限（2 次）/);
+
+	// 收尾通道：额度用尽也不能拦 REPORT——否则「收尾并写 REPORT」是句空话。
+	assert.equal(
+		before(call("write", { path: path.join(TASK_DIR, "REPORT.md"), content: "{}" }, "c4"), api),
+		undefined,
+	);
+
+	// 新一轮重置：续行轮 / 答复后的提交各自有独立额度。
+	resetPoolTurnCalls(registry, 7);
+	assert.equal(before(call("read", { path: path.join(TASK_DIR, "d.md") }, "c5"), api), undefined);
+});
+
 test("dirsOf 按 conversationId 路由：同一 registry 两个会话各用各的边界", () => {
 	// host 运行时并发多票：registry 只建一次，边界必须由会话号决定，不能取"进程当前票"。
 	// 直接从真实 registry 取 beforeTool 调，假 deps 按会话号返回不同目录（不起 Harness）。
@@ -205,7 +240,13 @@ test("dirsOf 按 conversationId 路由：同一 registry 两个会话各用各�
 function beforeToolOf(
 	deps: PoolToolDeps,
 ): (call: ToolHookCall, api?: { conversationId?: number }) => { block?: string } | undefined {
-	const extension = buildPoolRegistry(deps).snapshot().extension("lifediary-worker-pool");
+	return beforeToolOfRegistry(buildPoolRegistry(deps));
+}
+
+function beforeToolOfRegistry(
+	registry: ReturnType<typeof buildPoolRegistry>,
+): (call: ToolHookCall, api?: { conversationId?: number }) => { block?: string } | undefined {
+	const extension = registry.snapshot().extension("lifediary-worker-pool");
 	assert.ok(extension, "registry 里缺 lifediary-worker-pool 扩展");
 	const registration = extension.hooks?.find((entry) => entry.task === ToolTask.definition.name);
 	assert.ok(registration, "pi.tool 上缺钩子注册");
@@ -237,7 +278,7 @@ test("poolToolCatalog：七件与 POOL_TOOL_NAMES 同序，escalate / reply 描�
 });
 
 test("工作事件：afterTool / afterResponse / write_plan 都走 emitWork", async () => {
-	const emitted: Array<{ type: string; name?: string; detail?: string; steps?: unknown }> = [];
+	const emitted: Array<{ type: string; id?: string; state?: string; name?: string; detail?: string; steps?: unknown }> = [];
 	const deps: PoolToolDeps = {
 		dirsOf: () => [TASK_DIR, WORK_DIR],
 		bashTimeoutSeconds: 0,
@@ -259,9 +300,9 @@ test("工作事件：afterTool / afterResponse / write_plan 都走 emitWork", as
 	afterTool({ type: "toolCall", id: "c1", name: "read", arguments: { path: "a.ts" } }, { isError: false });
 	afterTool({ type: "toolCall", id: "c2", name: "write_plan", arguments: {} }, { isError: false });
 	assert.deepEqual(
-		emitted.map((item) => [item.type, item.name]),
-		[["tool", "read"]],
-		"write_plan 不该再占一条工具行",
+		emitted.map((item) => [item.type, item.name, item.id, item.state]),
+		[["tool", "read", "c1", "done"]],
+		"write_plan 不该再占一条工具行；终态带调用 id 与 state",
 	);
 
 	const afterResponse = (genHook.handlers as unknown as {
@@ -303,6 +344,109 @@ test("工作事件：afterTool / afterResponse / write_plan 都走 emitWork", as
 	]);
 });
 
+test("步骤起点：beforeTool 发 run，afterTool 发同一 id 的终态；被拦 / 嵌套 / 排除工具不发", () => {
+	const emitted: Array<{
+		type: string;
+		id?: string;
+		state?: string;
+		name?: string;
+		detail?: string;
+		failed?: boolean;
+	}> = [];
+	const deps: PoolToolDeps = {
+		dirsOf: () => [TASK_DIR, WORK_DIR],
+		bashTimeoutSeconds: 0,
+		submitEscalation: () => ({ ok: true }),
+		submitReply: () => ({ ok: true }),
+		emitWork: (_conversationId, step) => emitted.push(step),
+	};
+	const registry = buildPoolRegistry(deps);
+	const extension = registry.snapshot().extension("lifediary-worker-pool");
+	assert.ok(extension);
+	const toolHook = extension.hooks?.find((entry) => entry.task === ToolTask.definition.name);
+	assert.ok(toolHook);
+	const handlers = toolHook.handlers as unknown as {
+		beforeTool?: (
+			call: ToolHookCall,
+			api?: { conversationId?: number; taskId?: number },
+		) => unknown;
+		afterTool?: (
+			call: ToolHookCall,
+			result: { isError?: boolean },
+			api?: { conversationId?: number; taskId?: number },
+		) => unknown;
+	};
+	const beforeTool = handlers.beforeTool;
+	const afterTool = handlers.afterTool;
+	assert.ok(beforeTool && afterTool, "工作事件钩子缺 beforeTool / afterTool");
+	const summary = () =>
+		emitted.map((item) => [item.type, item.id, item.state, item.name]);
+	const read = (target: string, id = "call-1"): ToolHookCall => ({
+		type: "toolCall",
+		id,
+		name: "read",
+		arguments: { path: target },
+	});
+
+	// 被拦下的调用不报开始（路径界外）：被拦 = 根本没跑，界面不该出现方块。
+	assert.ok(beforeTool(read(path.resolve("pool-test-root", "outside", "x.txt")), { conversationId: 9, taskId: 40 }));
+	assert.equal(emitted.length, 0, "被拦的调用不发 run");
+
+	// 嵌套 / write_plan / escalate / reply：与 afterTool 同一套排除规则，不发 run。
+	beforeTool(
+		{ ...read(path.join(TASK_DIR, "a.ts")), parent: { taskId: 1 as never, callId: "p" } },
+		{ conversationId: 9, taskId: 41 },
+	);
+	for (const name of ["write_plan", "escalate", "reply"]) {
+		beforeTool(
+			{ type: "toolCall", id: `skip-${name}`, name, arguments: {} },
+			{ conversationId: 9, taskId: 41 },
+		);
+	}
+	assert.equal(emitted.length, 0, "嵌套与 write_plan / escalate / reply 不报开始");
+
+	// 正常一次调用：run → done 用同一个 id（优先 HookApi.taskId）。
+	const call = read(path.join(TASK_DIR, "a.ts"));
+	beforeTool(call, { conversationId: 9, taskId: 42 });
+	afterTool(call, { isError: false }, { conversationId: 9, taskId: 42 });
+	assert.deepEqual(summary(), [
+		["tool", "t42", "run", "read"],
+		["tool", "t42", "done", "read"],
+	]);
+
+	// 失败终态：同 id，state=failed + failed:true。
+	const failedCall = read(path.join(TASK_DIR, "b.ts"), "call-2");
+	beforeTool(failedCall, { conversationId: 9, taskId: 43 });
+	afterTool(failedCall, { isError: true }, { conversationId: 9, taskId: 43 });
+	assert.deepEqual(summary().slice(2), [
+		["tool", "t43", "run", "read"],
+		["tool", "t43", "failed", "read"],
+	]);
+	assert.equal(emitted.at(-1)?.failed, true);
+
+	// 拿不到 taskId（单测 / 旧内核）：退回模型下发的 ToolCall.id，仍能配对。
+	const fallbackCall = read(path.join(TASK_DIR, "c.ts"), "call-3");
+	beforeTool(fallbackCall, { conversationId: 9 });
+	afterTool(fallbackCall, { isError: false }, { conversationId: 9 });
+	assert.deepEqual(summary().slice(4), [
+		["tool", "call-3", "run", "read"],
+		["tool", "call-3", "done", "read"],
+	]);
+
+	// 回滚开关：关 = 不发 run，终态照常（读端 / 前端自动回到旧口径）。
+	const previous = process.env.WORK_STEP_RUN_EVENTS;
+	process.env.WORK_STEP_RUN_EVENTS = "false";
+	try {
+		const offCall = read(path.join(TASK_DIR, "d.ts"), "call-4");
+		beforeTool(offCall, { conversationId: 9, taskId: 44 });
+		afterTool(offCall, { isError: false }, { conversationId: 9, taskId: 44 });
+		assert.deepEqual(summary().slice(6), [["tool", "t44", "done", "read"]]);
+	} finally {
+		if (previous === undefined) delete process.env.WORK_STEP_RUN_EVENTS;
+		else process.env.WORK_STEP_RUN_EVENTS = previous;
+	}
+});
+
 test("reply：progress / report 走 submitReply，question 走既有 escalation（不另写状态机）", async () => {
 	const previous = process.env.AGENT_MESSAGE_ENABLED;
 	process.env.AGENT_MESSAGE_ENABLED = "true";
@@ -317,7 +461,8 @@ test("reply：progress / report 走 submitReply，question 走既有 escalation�
 			bashTimeoutSeconds: 0,
 			submitEscalation: (conversationId, input) => {
 				escalations.push({ conversationId, input });
-				return { ok: true };
+				// 2026-12-10 收敛：默认「发消息 + 结束本轮」，工具据此带 control.terminate。
+				return { ok: true, endsTurn: true };
 			},
 			submitReply: (conversationId, input) => {
 				replies.push({ conversationId, input });
@@ -351,6 +496,14 @@ test("reply：progress / report 走 submitReply，question 走既有 escalation�
 			input: { messageKind: "report", body: "第一步完成" },
 		});
 
+		// messageKind 可省（2026-12-10）：缺省 progress，worker 只发文字也能走。
+		const plain = await reply.execute({ body: "顺手说一句" }, api, ctx);
+		assert.notEqual((plain as { isError?: boolean }).isError, true);
+		assert.deepEqual(replies[2], {
+			conversationId: 7,
+			input: { messageKind: "progress", body: "顺手说一句" },
+		});
+
 		const question = await reply.execute(
 			{ messageKind: "question", body: "选 A 还是 B", options: ["A", "B"], urgency: "high" },
 			api,
@@ -362,7 +515,12 @@ test("reply：progress / report 走 submitReply，question 走既有 escalation�
 			input: { question: "选 A 还是 B", context: "", urgency: "high", options: ["A", "B"] },
 		});
 		assert.match(textOf(question), /已上报/);
-		assert.equal(replies.length, 2, "question 只走 escalation，不重复写消息");
+		assert.deepEqual(
+			(question as { control?: unknown }).control,
+			{ terminate: true },
+			"endsTurn 的提问必须结束本轮（不等模型自觉）",
+		);
+		assert.equal(replies.length, 3, "question 只走 escalation，不重复写消息");
 
 		// urgency 缺省 = normal；options 空数组不进上报载荷。
 		await reply.execute({ messageKind: "question", body: "要不要现在发版？" }, api, ctx);
@@ -371,6 +529,19 @@ test("reply：progress / report 走 submitReply，question 走既有 escalation�
 			context: "",
 			urgency: "normal",
 		});
+
+		// 旧 escalate 工具同语义：成功即结束本轮。
+		const escalate = registry
+			.snapshot()
+			.tools()
+			.find((entry) => entry.tool.name === "escalate")?.tool;
+		assert.ok(escalate);
+		const escalated = await escalate.execute(
+			{ question: "选 A 还是 B", context: "两路都可行" },
+			api,
+			ctx,
+		);
+		assert.deepEqual((escalated as { control?: unknown }).control, { terminate: true });
 
 		const empty = await reply.execute({ messageKind: "progress", body: "   " }, api, ctx);
 		assert.equal((empty as { isError?: boolean }).isError, true, "空正文必须拒");

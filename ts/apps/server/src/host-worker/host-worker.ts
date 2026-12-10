@@ -16,7 +16,7 @@ import type {
 } from "../pool/run-queue.ts";
 import { RunQueue } from "../pool/run-queue.ts";
 import { buildPoolRegistry, releasePoolConversation } from "../pool/pool-tools.ts";
-import { bashTimeoutSeconds, poolHarnessSettings } from "../pool/pool-settings.ts";
+import { bashTimeoutSeconds, poolHarnessSettings, questionEndsTurn } from "../pool/pool-settings.ts";
 import { createPoolModels, configurePoolModel } from "../pool/pool-models.ts";
 import { runTicketOnHarness, type TicketRunState } from "../pool/run-ticket.ts";
 import { workerMessageOf } from "../worker-message.ts";
@@ -262,11 +262,17 @@ export class HostWorkerSupervisor {
 			submitEscalation: (conversationId, input) => {
 				const state = conversationId === undefined ? undefined : this.states.get(conversationId);
 				if (!state) return { ok: false, message: "当前没有在跑的票" };
+				// 2026-12-10 收敛：默认「发消息 + 结束本轮」，与池同语义。
+				const endsTurn = questionEndsTurn(process.env);
 				state.emit({
 					type: "escalation",
-					escalation: { ...input, escalationId: randomUUID() },
+					escalation: { ...input, escalationId: randomUUID(), ...(endsTurn ? { endsTurn: true } : {}) },
 				});
-				// 主循环看到这个标记就停在"等答复"，不自动接续轮（与池同语义）。
+				if (endsTurn) {
+					state.escalation.asked = { question: input.question, context: input.context };
+					return { ok: true, endsTurn: true };
+				}
+				// 回滚形态：主循环停在"等答复"，不自动接续轮（与池同语义）。
 				state.escalation.pending = true;
 				return { ok: true };
 			},

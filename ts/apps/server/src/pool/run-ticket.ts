@@ -11,7 +11,7 @@ import type { AgentParty } from "@lifediary/shared";
 import { agentMessageEnabled } from "@lifediary/agent/agent-message-write.ts";
 
 import type { QueuedRun, RunHandle, RunResult } from "./run-queue.ts";
-import { poolBoundaryDirs } from "./pool-tools.ts";
+import { poolBoundaryDirs, resetPoolTurnCalls } from "./pool-tools.ts";
 import { buildTaskProfile } from "./task-profile.ts";
 import { poolEscalationWaitMs } from "./pool-settings.ts";
 import { poolFauxResponseFactory } from "./pool-models.ts";
@@ -41,9 +41,12 @@ import { workerTurnBudget } from "@lifediary/chancellor/escalation-payload";
 export interface TicketRunState {
 	/** 本票边界目录；registry 的 dirsOf(cid) 读它 */
 	dirs: readonly string[];
-	/** 上报等待状态；registry 的 submitEscalation(cid, input) 写它 */
+	/** 上报状态；registry 的 submitEscalation(cid, input) 写它 */
 	escalation: {
+		/** 旧形态（WORKER_QUESTION_ENDS_TURN=false）：worker 挂起等答复。 */
 		pending: boolean;
+		/** 新形态（默认）：本轮已发问题、即将结束；宿主答复后新起一轮。 */
+		asked: { question: string; context?: string } | null;
 		wake: (() => void) | null;
 	};
 	/** 本票号；`reply` 消息的 threadId / 工人 id（2026-12-08 P2-A）。 */
@@ -114,7 +117,7 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 		args;
 	const state: TicketRunState = {
 		dirs: poolBoundaryDirs(run.dir, run.workDir, run.roots ?? []),
-		escalation: { pending: false, wake: null },
+		escalation: { pending: false, asked: null, wake: null },
 		ticketId: run.ticketId,
 		...(run.messageOwner ? { messageOwner: run.messageOwner } : {}),
 	};
@@ -197,6 +200,9 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 		}
 
 		const submitAndWait = async (content: string, whenBusy?: "steer" | "followUp"): Promise<void> => {
+			// 每轮工具额度独立（2026-12-10）：宿主 AGENT_MAX_TURNS 的口径是"每轮"，
+			// 续行轮 / 答复后的新一轮都不该继承上一轮已用次数。
+			if (boundConversationId !== undefined) resetPoolTurnCalls(registry, boundConversationId);
 			const submission = await conversation.submit(
 				whenBusy === undefined
 					? { type: "input", content }
@@ -237,15 +243,24 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 
 		await first;
 
+		// 2026-12-10 收敛：提问 = 发消息 + 结束本轮。工具已用 `control.terminate` 收掉这一轮；
+		// 这里补一份 blocked REPORT（status=needs_you、槽位释放），既不接续轮、也不等答复。
+		// 答复由宿主投回后在同一会话新起一轮（见 escalation.ts 的 forward→resume 兜底）。
+		if (state.escalation.asked) {
+			writeQuestionEndedReport(run.dir, state.escalation.asked);
+			console.log(`${logPrefix} ticket=${run.ticketId} 已发出问题，本轮结束（答复后从任务会话续跑）`);
+		}
+
 		// ── 续行主循环（与 worker-main 同口径，2026-11-22 P6）─────────
 		// 上报等待中：不接续轮；答复（say）或 abort 唤醒后再判断。
 		// 2026-11-23 M4：等待有上限（默认 10 分钟）。超时把 REPORT 改 blocked 后正常退场，
 		// 槽位让给下一票；人回来在任务线程回话走宿主既有 resume 链路续跑。
+		// 2026-12-10：默认走「提问结束本轮」，这一整段只在 WORKER_QUESTION_ENDS_TURN=false 时生效。
 		const maxBudget = workerTurnBudget(process.env);
 		const escalationWaitMs = poolEscalationWaitMs(process.env);
 		let usedBudget = 0;
 		let noProgressStreak = 0;
-		while (true) {
+		while (state.escalation.asked === null) {
 			if (handle.signal.aborted) break;
 			if (state.escalation.pending) {
 				console.log(`${logPrefix} ticket=${run.ticketId} 上报等待答复中`);
@@ -306,6 +321,12 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 			console.log(
 				`${logPrefix} ticket=${run.ticketId} 续行轮 ${usedBudget}/${maxBudget} 无进展连击=${noProgressStreak}`,
 			);
+			// 续行轮里也可能提问：同样是「结束本轮」，补 blocked REPORT 后直接退场。
+			if (state.escalation.asked) {
+				writeQuestionEndedReport(run.dir, state.escalation.asked);
+				console.log(`${logPrefix} ticket=${run.ticketId} 已发出问题，本轮结束（答复后从任务会话续跑）`);
+				break;
+			}
 		}
 
 		// 读 REPORT 发给宿主；正文只进事件与宿主日志，这里只记字数。
@@ -350,6 +371,49 @@ function readReportJson(taskDir: string): { status: string | null; summary: stri
 		};
 	} catch {
 		return { status: null, summary: null };
+	}
+}
+
+/**
+ * 「提问结束本轮」的 REPORT 兜底（2026-12-10 收敛）。
+ *
+ * 提问的语义事实已经是会话里的 `agent.message`（question）；这里只补执行层需要的结论：
+ * - 没写 / 解析不出 → 写最小 blocked（不带 attention——问题已有自己的消息，不再挂第二张卡）；
+ * - waiting / progress → 改成 blocked（都不是终局结论，本轮确实在等答复）；
+ * - ready / failed / dropped / blocked → 保留（worker 已给出终局结论，不覆盖）。
+ */
+function writeQuestionEndedReport(
+	taskDir: string,
+	asked: { question: string; context?: string },
+): void {
+	const existing = readReportJson(taskDir);
+	if (existing.status === null) {
+		const json = JSON.stringify(
+			{ status: "blocked", summary: "已发出问题，等答复", artifacts: [] },
+			null,
+			2,
+		);
+		const body = [
+			"## 结论",
+			"",
+			"已发出问题，本轮结束，等答复后继续。",
+			"",
+			`问题：${asked.question}`,
+			"",
+			"```json",
+			json,
+			"```",
+			"",
+		].join("\n");
+		try {
+			writeFileSync(path.join(taskDir, "REPORT.md"), body, "utf8");
+		} catch {
+			// 写不进去就按缺报告走：宿主会如实报 failed，不静默当成完成。
+		}
+		return;
+	}
+	if (existing.status === "waiting" || existing.status === "progress") {
+		markReportBlocked(taskDir, "工人已发出问题并结束本轮，等答复。");
 	}
 }
 

@@ -43,6 +43,9 @@ test("追加计划 / 思考 / 工具，read 按 after 增量并带回最新 plan
 	);
 	assert.equal(all.lastN, 3);
 	assert.deepEqual(all.plan?.steps?.[1], { text: "改代码", status: "doing" });
+	// 旧行没有 id / state：读回来保持缺省，行为不变。
+	assert.equal(all.items[2]?.id, undefined);
+	assert.equal(all.items[2]?.state, undefined);
 
 	const tail = readTaskWork("T-1", 2);
 	assert.deepEqual(
@@ -62,6 +65,52 @@ test("重启后 n 从文件末行续上，不覆盖旧事件", () => {
 	assert.deepEqual(
 		all.items.map((item) => item.n),
 		[1, 2],
+	);
+});
+
+test("2026-12-09 起点上报：id / state 透出，非法 state 忽略", () => {
+	resetTaskWorkSeq();
+	appendTaskWork("T-4", {
+		type: "tool",
+		id: "t42",
+		state: "run",
+		name: "bash",
+		detail: "sleep 1",
+		at: "2026-12-09T10:00:00.000Z",
+	});
+	appendTaskWork("T-4", {
+		type: "tool",
+		id: "t42",
+		state: "done",
+		name: "bash",
+		detail: "sleep 1",
+		at: "2026-12-09T10:00:01.000Z",
+	});
+	appendTaskWork("T-4", {
+		type: "tool",
+		id: "x",
+		state: "weird" as unknown as "run",
+		name: "read",
+		at: "2026-12-09T10:00:02.000Z",
+	});
+
+	const all = readTaskWork("T-4", 0);
+	assert.deepEqual(
+		all.items.map((item) => [item.id, item.state, item.name]),
+		[
+			["t42", "run", "bash"],
+			["t42", "done", "bash"],
+			["x", undefined, "read"],
+		],
+		"同一 id 的 run 与终态都要透出；state 只认 run/done/failed",
+	);
+	const tail = readTaskWork("T-4", 1);
+	assert.deepEqual(
+		tail.items.map((item) => [item.id, item.state]),
+		[
+			["t42", "done"],
+			["x", undefined],
+		],
 	);
 });
 

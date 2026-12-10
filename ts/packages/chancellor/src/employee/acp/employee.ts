@@ -7,8 +7,9 @@
  * - 运行中取消走 `session/cancel`，5 秒不退再杀进程树。
  *
  * 步骤映射严格按方案 §6：
- * - `tool_call` 只按 toolCallId 缓存，不落步骤；
- * - `tool_call_update` 在 completed / failed 各落一条，detail 只放路径末段 / 命令摘要 /
+ * - `tool_call` 按 toolCallId 缓存；pending / in_progress 发一条 state:"run" 起点
+ *   （2026-12-09，同一 id 只发一次），completed / failed 仍等 `tool_call_update`；
+ * - `tool_call_update` 在 completed / failed 各落一条终态，detail 只放路径末段 / 命令摘要 /
  *   失败原因，限 120 字；
  * - `plan` 落 type=plan（pending→todo、in_progress→doing、completed→done）；
  * - `agent_thought_chunk` / `agent_message_chunk` 不进步骤；message 文本聚合后作为
@@ -26,7 +27,7 @@ import { acpPermissionTimeoutMs, acpTurnTimeoutMs, resolveProfile } from "../../
 import type { EmployeeCapabilities } from "../../types.ts";
 import type { WorkerEscalation } from "../../escalation-payload.ts";
 import { readReportFile } from "../cli.ts";
-import { compact, makeStep, toolDetail, type CliStepEvent, type PlanStep } from "../steps.ts";
+import { compact, makeStep, stepRunEventsEnabled, toolDetail, type CliStepEvent, type PlanStep } from "../steps.ts";
 import { buildResumePrompt, readTaskPrompt } from "../task-prompt.ts";
 import type { Employee, EmployeeOutcome, EmployeeTask } from "../index.ts";
 import {
@@ -364,6 +365,8 @@ async function askPermission(
 class AcpStepMapper {
   private readonly tools = new Map<string, ToolState>();
   private readonly finished = new Set<string>();
+  /** 已发过 state:"run" 的 toolCallId（2026-12-09）：pending 与后续 in_progress 只报一次开始。 */
+  private readonly started = new Set<string>();
 
   constructor(private readonly emit: ((step: CliStepEvent) => void) | undefined) {}
 
@@ -392,11 +395,37 @@ class AcpStepMapper {
       rawInput: update.rawInput !== undefined ? update.rawInput : existing?.rawInput,
     };
     if (id !== "") this.tools.set(id, state);
+    const status = stringOf(update.status);
+
+    // 起点上报（2026-12-09）：tool_call 的 pending / in_progress，或首次
+    // tool_call_update 的 in_progress 发一条 state:"run"。同一个 toolCallId 只发一次
+    // （started）；空 id 无法与终态配对，不发。`session/load` 的回放仍由
+    // execute 里的 updatesEnabled 挡在 mapper 之外。
+    if (
+      id !== "" &&
+      stepRunEventsEnabled() &&
+      !this.started.has(id) &&
+      ((kind === "tool_call" && (status === "pending" || status === "in_progress")) ||
+        (kind === "tool_call_update" && status === "in_progress"))
+    ) {
+      this.started.add(id);
+      const detail = successDetailOf(state);
+      if (this.emit) {
+        this.emit(
+          makeStep({
+            type: "tool",
+            id,
+            state: "run",
+            name: state.name,
+            ...(detail ? { detail } : {}),
+          }),
+        );
+      }
+    }
 
     // tool_call 只缓存；落步骤等 completed / failed。
     if (kind === "tool_call") return;
 
-    const status = stringOf(update.status);
     if (status !== "completed" && status !== "failed") return;
     if (id !== "" && this.finished.has(id)) return;
     if (id !== "") this.finished.add(id);
@@ -407,6 +436,8 @@ class AcpStepMapper {
     this.emit(
       makeStep({
         type: "tool",
+        ...(id !== "" ? { id } : {}),
+        state: failed ? "failed" : "done",
         name: state.name,
         ...(detail ? { detail } : {}),
         ...(failed ? { failed: true } : {}),

@@ -52,26 +52,21 @@ test("modelOverrides 用真实 modelKey，不用内核匹配不了的 \"*\"", ()
 	assert.ok(!("*" in overrides), '不许用 "*" 当 modelOverrides 的键');
 });
 
-test("POOL_MAX_TURNS 常量存在且等于缺省；poolMaxTurns 按 env 算", () => {
-	assert.equal(POOL_MAX_TURNS_DEFAULT, 100);
+test("POOL_MAX_TURNS 默认不限；只有 WORKER_POOL_MAX_TURNS 能设上限", () => {
+	assert.equal(POOL_MAX_TURNS_DEFAULT, 0, "2026-12-10 起缺省 0 = 不限");
 	assert.equal(POOL_MAX_TURNS, poolMaxTurns());
-	assert.ok(Number.isInteger(POOL_MAX_TURNS) && POOL_MAX_TURNS > 0);
+	assert.equal(POOL_MAX_TURNS, 0);
 
-	assert.equal(poolMaxTurns({}), 100, "未设 AGENT_MAX_TURNS = 100");
-	assert.equal(poolMaxTurns({ AGENT_MAX_TURNS: "50" }), 50);
-	assert.equal(poolMaxTurns({ AGENT_MAX_TURNS: "12.9" }), 12, "取整向下");
-	assert.equal(poolMaxTurns({ AGENT_MAX_TURNS: "abc" }), 100, "非数字回落 100");
-	assert.equal(poolMaxTurns({ AGENT_MAX_TURNS: "-1" }), 100, "<0 回落 100");
-	// 0 是合法取值 = "不限回合"，与宿主 turn-gate.ts 同语义
-	assert.equal(poolMaxTurns({ AGENT_MAX_TURNS: "0" }), 0);
-	// 2026-11-23：池单独一条覆盖；不设仍沿用 AGENT_MAX_TURNS（探针压宿主 faux 不影响池）。
+	assert.equal(poolMaxTurns({}), 0, "未设 = 不限");
+	// 宿主那条不再影响池：探针把 AGENT_MAX_TURNS 压到 1，池照样不限。
+	assert.equal(poolMaxTurns({ AGENT_MAX_TURNS: "1" }), 0);
 	assert.equal(poolMaxTurns({ WORKER_POOL_MAX_TURNS: "100", AGENT_MAX_TURNS: "1" }), 100);
 	assert.equal(poolMaxTurns({ WORKER_POOL_MAX_TURNS: "7" }), 7);
-	assert.equal(
-		poolMaxTurns({ WORKER_POOL_MAX_TURNS: "abc", AGENT_MAX_TURNS: "1" }),
-		100,
-		"池的覆盖值非法也回落 100，不偷偷用宿主的 1",
-	);
+	assert.equal(poolMaxTurns({ WORKER_POOL_MAX_TURNS: "12.9" }), 12, "取整向下");
+	assert.equal(poolMaxTurns({ WORKER_POOL_MAX_TURNS: "0" }), 0, "显式 0 = 不限");
+	assert.equal(poolMaxTurns({ WORKER_POOL_MAX_TURNS: "abc" }), 0, "非法值回落不限");
+	assert.equal(poolMaxTurns({ WORKER_POOL_MAX_TURNS: "-1" }), 0, "<0 回落不限");
+	assert.equal(poolMaxTurns({ WORKER_POOL_MAX_TURNS: "" }), 0, "空串 = 没设");
 });
 
 test("bashTimeoutSeconds 与宿主 reliability.ts 同判据", () => {

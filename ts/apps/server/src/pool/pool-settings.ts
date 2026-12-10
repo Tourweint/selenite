@@ -22,8 +22,13 @@ import { bashTimeoutSeconds as hostBashTimeoutSeconds } from "@lifediary/agent/r
 
 type Env = Record<string, string | undefined>;
 
-/** `AGENT_MAX_TURNS` 缺省值，与宿主 `turn-gate.ts:64` 同值。 */
-export const POOL_MAX_TURNS_DEFAULT = 100;
+/**
+ * 池工具调用上限缺省值：**0 = 不限**（2026-12-10 用户口径「工具调用上限不要限制了」）。
+ *
+ * 不再继承宿主 `AGENT_MAX_TURNS`：那条是给宿主模型循环压轮次用的（探针常压到 1），
+ * 池跟着被压会在干活干一半时被拦。要设上限只认 `WORKER_POOL_MAX_TURNS`。
+ */
+export const POOL_MAX_TURNS_DEFAULT = 0;
 
 /**
  * 等上报答复的上限（2026-11-23 M4 收口）：默认 10 分钟。
@@ -46,31 +51,45 @@ export function poolEscalationWaitMs(env: Env = process.env): number {
 const MIN_RESERVE_TOKENS = 1024;
 
 /**
- * 单轮工具回合上限（`WORKER_POOL_MAX_TURNS` > `AGENT_MAX_TURNS`，默认 100；
- * 非法或 <0 回落 100，取整）。
+ * 单轮工具回合上限（只认 `WORKER_POOL_MAX_TURNS`；不设 = 0 = 不限，非法或 <0 也回落 0）。
  *
- * 宿主与池共用一份 env 时，`AGENT_MAX_TURNS` 原本是给宿主模型循环压轮次用的
- * （很多探针会把它压到 1）；池进程继承同一份 env 就会跟着被压，干活干一半被拦。
- * 2026-11-23 起给池单独一条覆盖：不设 = 沿用 `AGENT_MAX_TURNS`（旧口径），
- * 探针 / 部署可以只调池的回合上限。
+ * 2026-12-10 起默认不限：实测一张 UI 检查单用了 97 条命令就被 100 次上限拦在
+ * REPORT 之前，宿主按 report_missing 判失败——上限挡掉的是正常干活的单，不是失控。
+ * 要防失控（无人值守的成本兜底）就显式给 `WORKER_POOL_MAX_TURNS`，例如 300。
  *
  * 这是宿主 `turn-gate.ts` **自己实现**的机制：内核 1.4.0 没有 `maxTurns`，
  * 所以这里只导出读数，由 `beforeTool` 的 hook 数回合用，
  * 不许塞进 `Harness.open` 的 agent 配置（塞了会被无声忽略）。
  */
 export function poolMaxTurns(env: Env = process.env): number {
-	const raw = Number(
-		env.WORKER_POOL_MAX_TURNS ?? env.AGENT_MAX_TURNS ?? POOL_MAX_TURNS_DEFAULT,
-	);
+	const rawText = env.WORKER_POOL_MAX_TURNS;
+	if (rawText === undefined || rawText.trim() === "") return POOL_MAX_TURNS_DEFAULT;
+	const raw = Number(rawText);
 	if (!Number.isFinite(raw) || raw < 0) return POOL_MAX_TURNS_DEFAULT;
 	return Math.floor(raw);
 }
 
 /**
- * 模块级常量：装配层直接读它，语义与宿主的 `MAX_TURNS` 一致（进程启动时冻结）。
+ * 模块级常量：装配层直接读它（进程启动时冻结）。
  * 要按 env 夹具算（比如单测）就用 `poolMaxTurns(env)`。
  */
 export const POOL_MAX_TURNS: number = poolMaxTurns();
+
+/**
+ * 工人提问 / 上报是否「结束本轮」（2026-12-10 收敛，`WORKER_QUESTION_ENDS_TURN`）。
+ *
+ * 默认开：`reply(question)` / `escalate` 走「发消息 + 结束本轮」，run 立即收尾、
+ * 写 blocked REPORT（needs_you）、释放池槽位；答复由宿主投回后在同一会话新起一轮。
+ * 关（false / 0 / off）= 回到旧形态：worker 挂起等答复（占槽位，`WORKER_POOL_ESCALATION_WAIT_MS` 兜底）。
+ *
+ * 为什么默认开：等待是执行事实，不该用进程内状态表达——占槽位、重启即丢；
+ * 改成「本轮结束 + REPORT blocked」后状态全在会话与 REPORT 里（2026-12-10 A/B 结论）。
+ */
+export function questionEndsTurn(env: Env = process.env): boolean {
+	const raw = env.WORKER_QUESTION_ENDS_TURN?.trim().toLowerCase();
+	if (!raw) return true;
+	return raw !== "false" && raw !== "0" && raw !== "off";
+}
 
 /**
  * bash 默认超时（秒，`AGENT_BASH_TIMEOUT_S`，默认 300；2026-12-01 起由 900 降到 300）。

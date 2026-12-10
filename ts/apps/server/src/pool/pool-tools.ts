@@ -1,4 +1,5 @@
 import { Type } from "typebox";
+import path from "node:path";
 import {
 	createRegistry,
 	defineExtension,
@@ -12,6 +13,7 @@ import {
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import {
 	makeStep,
+	stepRunEventsEnabled,
 	toolDetail,
 	type CliStepEvent,
 	type PlanStep,
@@ -77,7 +79,7 @@ export interface PoolToolDeps {
 	submitEscalation: (
 		conversationId: number | undefined,
 		input: EscalationInput,
-	) => { ok: true } | { ok: false; message: string };
+	) => { ok: true; endsTurn?: boolean } | { ok: false; message: string };
 	/**
 	 * 工人中途发回一条消息（2026-12-08 P2-A `reply` 的 progress / report 两类）。
 	 * 装配层负责构造 `AgentMessage` 并把它送上宿主事件流；**不唤醒** owner。
@@ -99,9 +101,8 @@ export interface PoolToolDeps {
 	 */
 	releaseConversation?: (conversationId: number) => void;
 	/**
-	 * 单轮工具调用上限（宿主 `AGENT_MAX_TURNS` 同口径，默认 `POOL_MAX_TURNS`）。
-	 * 池内一票 = 一次提交 = 一轮，所以"每会话累计"就等于"每轮"。
-	 * `<=0` = 不限。
+	 * 单轮工具调用上限（只认 `WORKER_POOL_MAX_TURNS`；缺省 0 = 不限）。
+	 * `<=0` = 不限，因此默认情况下这段计数不生效；显式设了上限才拦。
 	 */
 	maxTurns?: number;
 }
@@ -137,15 +138,46 @@ function conversationIdOf(api: unknown): number | undefined {
 }
 
 /**
+ * 工作过程只报顶层调用：nested 是工具内部的实现细节；write_plan / escalate 各有
+ * 自己的事件 / 上报，不再重复占一行；reply 自己会变成一条消息行，不再占一条工具
+ * chip（设计 §9）。beforeTool 的起点与 afterTool 的终态必须共用这一条，否则会出现
+ * 有开始没结束（或反过来）的悬空块。
+ */
+function reportsToolWork(call: ToolHookCall): boolean {
+	return (
+		call.parent === undefined &&
+		call.name !== "write_plan" &&
+		call.name !== "escalate" &&
+		call.name !== "reply"
+	);
+}
+
+/**
+ * 工作事件的调用 id（2026-12-09 步骤起点上报）。
+ *
+ * 优先用内核的 `HookApi.taskId`：一次工具调用一个任务号，beforeTool / afterTool
+ * 拿到的是同一个，跨轮也不会重号。拿不到（单测只给 conversationId、旧内核）时退回
+ * 模型下发的 `ToolHookCall.id`（pi-ai `ToolCall.id`）；这个号只保证同一轮内唯一
+ * （供应商可能每轮从 call_0 重数），跨轮复用是它已知的限制。两者都没有 = 无法与
+ * 终态配对，调用方不发 `state:"run"`；afterTool 的终态照常发，读端按无 id 的旧口径处理。
+ */
+function stepCallIdOf(api: unknown, call: ToolHookCall): string {
+	const taskId = (api as { taskId?: unknown } | undefined)?.taskId;
+	if (typeof taskId === "number" && Number.isFinite(taskId)) return `t${taskId}`;
+	return typeof call.id === "string" ? call.id.trim() : "";
+}
+
+/**
  * 决策上报工具。签名与 chancellor 的同名工具一致（question / context / urgency / options），
  * 差别只在出口：这里调 `deps.submitEscalation`，不走 stderr。
- * 立即返回、不退场：模型本轮收尾，答复由装配层以下一条 input 送回同一会话。
+ * 2026-12-10 收敛：`submitEscalation` 回 `endsTurn` 时工具带 `control.terminate`，
+ * 由内核在工具轮结束时收掉本轮（不等模型自己决定）；答复稍后由宿主投回、同一会话新起一轮。
  */
 function buildEscalateTool(submitEscalation: PoolToolDeps["submitEscalation"]) {
 	return defineTool({
 		name: "escalate",
 		description:
-			"把一个需要人拍板 / 需要人回答的问题上报，然后本轮收尾等答复。" +
+			"把一个需要人拍板 / 需要人回答的问题上报，发完本轮立刻结束、释放执行槽位。" +
 			"只在**真有分叉**时用：两条都合理的路线要人选、缺一个只有人知道的事实、" +
 			"要不要做一件不可逆 / 花钱的事。能从文件、任务书、项目记忆里查到的先自己查，别上报。" +
 			"**一次只报一件事**；发出后不要自己猜答案、不要另找路子——答复会作为下一条消息回到本会话。",
@@ -175,12 +207,13 @@ function buildEscalateTool(submitEscalation: PoolToolDeps["submitEscalation"]) {
 				...(args.options ? { options: args.options } : {}),
 			});
 			const text = result.ok
-				? "上报已受理，正在等答复：本轮先收尾，不要自己猜答案、不要重试别的路、也不要再上报第二件事。" +
+				? "上报已受理，本轮到此结束（不要再调用工具）：不要自己猜答案、不要重试别的路、也不要再上报第二件事。" +
 					"答复会作为下一条消息回到本会话，收到后按它继续。"
 				: `上报没有发出：${result.message}`;
 			return {
 				output: [{ type: "text" as const, text }],
 				...(result.ok ? {} : { isError: true }),
+				...(result.ok && result.endsTurn ? { control: { terminate: true } } : {}),
 			};
 		},
 	});
@@ -192,7 +225,7 @@ function buildEscalateTool(submitEscalation: PoolToolDeps["submitEscalation"]) {
  * 三类共用一个入口，收件人由运行时绑定（线程 owner），schema 里**没有 `to`**：
  * - `question`：投影到既有 `escalate`（挂起 / 答复 / 唤醒总管），不另写状态机；
  * - `progress`：只落消息、不唤醒；
- * - `report`：中途汇报投影，也不唤醒（最终权威汇报仍是 settle 的 REPORT）。
+ * - `report`：终态交接（不唤醒；结算复用这条消息，不再补第二条汇报）。
  *
  * `escalate` 保留：旧会话的提示词 / 工具调用仍指向它，两者 question 语义完全一致。
  */
@@ -200,17 +233,20 @@ function buildReplyTool(deps: Pick<PoolToolDeps, "submitEscalation" | "submitRep
 	return defineTool({
 		name: "reply",
 		description:
-			"给总管回一条消息。progress=同步进展（不唤醒对方，继续干活）；" +
-			"question=需要人拍板/回答（本轮收尾、挂起等答复，答复会作为下一条消息回到本会话）；" +
-			"report=阶段性汇报（不唤醒对方；最终结论仍要写 REPORT.md，它才是验收依据）。" +
+			"给总管回一条消息。messageKind 可省，缺省 progress=同步进展（不唤醒对方，继续干活）；" +
+			"question=需要人拍板/回答（发完本轮立刻结束、释放执行槽位，答复会作为下一条消息回到本会话）；" +
+			"report=最终汇报（干完时发一次：运行层仍以 REPORT.md 结算，这条就是结算的汇报消息，不会再补第二条；" +
+			"中途进展用 progress）。" +
 			"一次只说一件事；能从文件、任务书、项目记忆里查到的先自己查，别拿 progress 当报备。",
 		parameters: Type.Object({
-			messageKind: Type.Union(
-				[Type.Literal("progress"), Type.Literal("question"), Type.Literal("report")],
-				{
-					description:
-						"progress=进度 / question=提问（会等答复）/ report=中途汇报；缺省必填",
-				},
+			messageKind: Type.Optional(
+				Type.Union(
+					[Type.Literal("progress"), Type.Literal("question"), Type.Literal("report")],
+					{
+						description:
+							"progress=进度 / question=提问（会等答复）/ report=最终汇报；缺省 progress",
+					},
+				),
 			),
 			body: Type.String({
 				description:
@@ -236,7 +272,8 @@ function buildReplyTool(deps: Pick<PoolToolDeps, "submitEscalation" | "submitRep
 					isError: true,
 				};
 			}
-			if (args.messageKind === "question") {
+			const kind = args.messageKind ?? "progress";
+			if (kind === "question") {
 				const result = deps.submitEscalation(conversationId, {
 					question: body,
 					context: "",
@@ -244,21 +281,24 @@ function buildReplyTool(deps: Pick<PoolToolDeps, "submitEscalation" | "submitRep
 					...(args.options && args.options.length > 0 ? { options: args.options } : {}),
 				});
 				const text = result.ok
-					? "已上报，等待答复：本轮先收尾，不要自己猜答案、不要重试别的路、也不要再上报第二件事。" +
+					? "已上报，本轮到此结束（不要再调用工具）：不要自己猜答案、不要重试别的路、也不要再上报第二件事。" +
 						"答复会作为下一条消息回到本会话，收到后按它继续。"
 					: `上报没有发出：${result.message}`;
 				return {
 					output: [{ type: "text" as const, text }],
 					...(result.ok ? {} : { isError: true }),
+					...(result.ok && result.endsTurn ? { control: { terminate: true } } : {}),
 				};
 			}
 			const result = deps.submitReply(conversationId, {
-				messageKind: args.messageKind,
+				messageKind: kind,
 				body,
 			});
-			const label = args.messageKind === "progress" ? "进度" : "汇报";
+			const label = kind === "progress" ? "进度" : "汇报";
 			const text = result.ok
-				? `已发送（${label}）。这不唤醒对方，继续干活；最终结论仍要写 REPORT.md。`
+				? kind === "report"
+					? "已发送（最终汇报）。结论仍要写进 REPORT.md；结算会复用这条消息，不会再补一条。"
+					: `已发送（${label}）。这不唤醒对方，继续干活；干完时把结论写进 REPORT.md。`
 				: `消息没有发出：${result.message}`;
 			return {
 				output: [{ type: "text" as const, text }],
@@ -358,9 +398,9 @@ const registryStates = new WeakMap<object, PoolRegistryState>();
 /** 装配层的形状：`Harness.open(..., { registry: buildPoolRegistry(deps), ... }, CTX)`。 */
 export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createRegistry> {
 	const registry = createRegistry();
-	// 每会话已用工具回合数。池内一票 = 一个新会话 = 一轮，所以不需要按轮重置；
-	// 池进程每 N 票回收一次，天然有界。host Harness 长活，票结束由 releasePoolConversation
-	// 删条目，否则按会话泄漏（2026-12-05 双运行时方案 §4.3）。
+	// 每会话已用工具回合数（仅在显式设了 `WORKER_POOL_MAX_TURNS` 上限时计数）。
+	// 池进程每 N 票回收一次，天然有界；host Harness 长活，票结束由
+	// releasePoolConversation 删条目，否则按会话泄漏（2026-12-05 双运行时方案 §4.3）。
 	const turnCalls = new Map<number, number>();
 	registryStates.set(registry, { turnCalls, deps });
 	registry.install(CodingTools);
@@ -389,9 +429,20 @@ export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createR
 						if (budget > 0 && call.parent === undefined && conversationId !== undefined) {
 							const used = turnCalls.get(conversationId) ?? 0;
 							if (used >= budget) {
-								return { block: `工具调用已达上限（${budget} 次），请用已有信息收尾并写 REPORT` };
+								// 收尾通道（2026-12-10）：额度用尽后仍允许写 REPORT.md。
+								// 否则「请用已有信息收尾并写 REPORT」是句空话——连 write 都被拦，
+								// worker 只能空手退场，宿主按 report_missing 判失败（实测踩到）。
+								const target = (call.arguments as { path?: unknown }).path;
+								const reportWrite =
+									call.name === "write" &&
+									typeof target === "string" &&
+									path.basename(target) === "REPORT.md";
+								if (!reportWrite) {
+									return { block: `工具调用已达上限（${budget} 次），请用已有信息收尾并写 REPORT` };
+								}
+							} else {
+								turnCalls.set(conversationId, used + 1);
 							}
-							turnCalls.set(conversationId, used + 1);
 						}
 						// (c) 写入边界：只读工具同样受限——读到别人的配置也是越界。
 						//     目录每次现取（deps.dirsOf(conversationId)），不闭包：registry 是进程级单例，
@@ -405,7 +456,27 @@ export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createR
 							const hit = loopGuardFor(conversationId).before(call.name, call.arguments);
 							if (hit !== "ok") return { block: LOOP_GUARD_BLOCK_MESSAGE };
 						}
-						// (e) bash 默认超时：只补模型没传的 timeout。
+						// (e) 工作步骤起点（2026-12-09）：被拦下的调用不报开始，所以放在所有
+						//     拦截判断之后、改参数（bash 默认超时）之前。排除规则与 afterTool
+						//     共用 reportsToolWork；id 必须能和 afterTool 配对（见 stepCallIdOf），
+						//     配不上就不发 run，终态仍照常上报。
+						if (stepRunEventsEnabled() && reportsToolWork(call)) {
+							const stepId = stepCallIdOf(api, call);
+							if (stepId !== "") {
+								const detail = toolDetail(call.name, call.arguments);
+								deps.emitWork(
+									conversationId,
+									makeStep({
+										type: "tool",
+										id: stepId,
+										state: "run",
+										name: call.name,
+										...(detail ? { detail } : {}),
+									}),
+								);
+							}
+						}
+						// (f) bash 默认超时：只补模型没传的 timeout。
 						//     `timeout=0` 绝不能注入——内核 validateTimeout 对 <=0 直接抛错，
 						//     所以 deps.bashTimeoutSeconds<=0（"不设默认超时"）时整段跳过。
 						//     这是唯一改参数的一步，放在最后：被拦的调用不该拿到补过的参数。
@@ -424,18 +495,16 @@ export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createR
 						const conversationId = conversationIdOf(api);
 						// 工作过程（2026-12-01）：只报顶层调用，nested 是工具内部的实现细节；
 						// write_plan / escalate 各有自己的事件/上报，不再重复占一行。
-						if (
-							call.parent === undefined &&
-							call.name !== "write_plan" &&
-							call.name !== "escalate" &&
-							// reply 自己会变成一条消息行，不再占一条工具 chip（设计 §9）。
-							call.name !== "reply"
-						) {
+						// 2026-12-09：终态带 beforeTool 发的同一 id 与 state，前端合并成一枚块。
+						if (reportsToolWork(call)) {
 							const detail = toolDetail(call.name, call.arguments);
+							const stepId = stepCallIdOf(api, call);
 							deps.emitWork(
 								conversationId,
 								makeStep({
 									type: "tool",
+									...(stepId !== "" ? { id: stepId } : {}),
+									state: result.isError === true ? "failed" : "done",
 									name: call.name,
 									...(detail ? { detail } : {}),
 									...(result.isError === true ? { failed: true } : {}),
@@ -494,6 +563,21 @@ export function releasePoolConversation(
 	if (!state) return;
 	state.turnCalls.delete(conversationId);
 	state.deps.releaseConversation?.(conversationId);
+}
+
+/**
+ * 新一轮开始：清零该会话的工具回合计数（2026-12-10）。
+ *
+ * 口径修正：这里的 `budget` 是**每轮**工具调用上限（宿主 `AGENT_MAX_TURNS` 同义），
+ * 不是每票总量。此前只在票结束时清，续行轮与后续 submit 都继承上一轮的计数，
+ * 一张长票用满 100 次后连 `write REPORT.md` 都被拦，最终 report_missing 失败
+ * （2026-12-10 真跑踩到）。每轮 submit 前重置；被拦的调用不计数，重置只发生在轮边界。
+ */
+export function resetPoolTurnCalls(
+	registry: ReturnType<typeof createRegistry>,
+	conversationId: number,
+): void {
+	registryStates.get(registry)?.turnCalls.delete(conversationId);
 }
 
 /**

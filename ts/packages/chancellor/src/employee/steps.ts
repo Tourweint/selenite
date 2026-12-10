@@ -18,6 +18,17 @@ export interface PlanStep {
 
 export interface CliStepEvent {
   type: CliStepType;
+  /**
+   * 同一次工具调用的稳定标识（2026-12-09 工作步骤起点上报）。
+   * `state:"run"` 与随后同一 id 的 `done/failed` 由读端 / 前端合并成一枚方块；
+   * 没有 id 的旧事件行为不变（一条事件即一个终态步骤）。
+   */
+  id?: string;
+  /**
+   * 事件阶段（2026-12-09）：`run` = 工具刚开始，`done/failed` = 终态。
+   * 缺省 = 旧口径（一条事件即一个终态步骤）。`run` 不参与 `summarizeSteps` 的工具统计。
+   */
+  state?: "run" | "done" | "failed";
   /** 工具名（read / write / bash / …）或状态名。 */
   name?: string;
   /** 一句话细节：文件名 / 命令 / 成败原因摘要，不含结果全文。 */
@@ -46,6 +57,17 @@ export interface ToolStats {
 }
 
 export const STEPS_FILE = "steps.jsonl";
+
+/**
+ * 步骤起点上报（2026-12-09）：默认开；
+ * `WORK_STEP_RUN_EVENTS=false/0/off` 时池 / 宿主 `beforeTool` 与 ACP 都不发
+ * `state:"run"`，读端与前端自动回到旧口径（没有 run 事件就没有可合并的开始块）。
+ * 每次调用懒读 env（与 chancellor 其他回滚开关同款），测试可在同一进程里翻开关。
+ */
+export function stepRunEventsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = (env.WORK_STEP_RUN_EVENTS ?? "").trim().toLowerCase();
+  return !(raw === "false" || raw === "0" || raw === "off");
+}
 
 /** 事件时间戳统一在构造处填，适配器只关心语义字段。 */
 export function makeStep(
@@ -198,7 +220,8 @@ export function emptyToolStats(): ToolStats {
 export function summarizeSteps(steps: readonly CliStepEvent[]): ToolStats {
   const stats = emptyToolStats();
   for (const step of steps) {
-    if (step.type === "tool") {
+    // 起点事件与终态是同一个工具调用（state:"run" 只是提前占位）：只算终态，统计不翻倍。
+    if (step.type === "tool" && step.state !== "run") {
       stats.total += 1;
       const category = toolCategory(step.name);
       if (category === "read") stats.reads += 1;
@@ -271,6 +294,12 @@ export function readSteps(file: string, limit = 500): CliStepEvent[] {
       }
       out.push({
         type: record.type,
+        // 2026-12-09 步骤起点上报：id / 合法 state 原样回读；旧行缺字段保持缺省，
+        // 这样回读结果直接进 summarizeSteps 时 run 仍会被跳过（不重复计数）。
+        ...(typeof record.id === "string" ? { id: record.id } : {}),
+        ...(record.state === "run" || record.state === "done" || record.state === "failed"
+          ? { state: record.state }
+          : {}),
         ...(typeof record.name === "string" ? { name: record.name } : {}),
         ...(typeof record.detail === "string" ? { detail: record.detail } : {}),
         ...(record.failed === true ? { failed: true } : {}),
