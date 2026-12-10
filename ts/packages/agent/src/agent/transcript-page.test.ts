@@ -401,6 +401,42 @@ test("agent 消息：入站没有模型正文时退回 agent.body，时间用 cr
 	assert.equal(letter.at, at);
 });
 
+test("历史汇报去重：工人 reply(report) 后紧跟 settle 验收行，只投影前一条（2026-12-11）", async () => {
+	const at = noonOf(11, 13);
+	const chat = fakeChat([
+		userEntry(1, "只读排查", at),
+		agentEntry(2, "in", at + 1_000, { body: "排查完了，四行回报……" }),
+		agentEntry(3, "in", at + 4_000, { body: "✓ 1/1 过。只读查明……（过程：读了 12 个文件）" }),
+	]);
+	const page = await readTranscriptPage(chat, { limit: 10 });
+	const reports = page.messages.filter((message) => message.agent);
+	assert.equal(reports.length, 1, "同一事实只留工人原话那一条");
+	assert.equal(reports[0]?.text, "排查完了，四行回报……");
+});
+
+test("历史汇报去重：不是验收行 / 隔得太久 / 不同线程都不折叠（2026-12-11）", async () => {
+	const at = noonOf(11, 13);
+	const normal = await readTranscriptPage(
+		fakeChat([
+			userEntry(1, "只读排查", at),
+			agentEntry(2, "in", at + 1_000, { body: "第一段" }),
+			agentEntry(3, "in", at + 4_000, { body: "补充：第二段" }),
+		]),
+		{ limit: 10 },
+	);
+	assert.equal(normal.messages.filter((message) => message.agent).length, 2, "普通连续汇报不折叠");
+
+	const late = await readTranscriptPage(
+		fakeChat([
+			userEntry(1, "只读排查", at),
+			agentEntry(2, "in", at + 1_000, { body: "第一段" }),
+			agentEntry(3, "in", at + 10 * 60_000, { body: "✓ 1/1 过。很久以后" }),
+		]),
+		{ limit: 10 },
+	);
+	assert.equal(late.messages.filter((message) => message.agent).length, 2, "隔了 10 分钟不折叠");
+});
+
 test("agent 消息：出站不进轮开头", async () => {
 	const at = noonOf(11, 13);
 	// 若出站被当成轮开头，limit=2 时这一页只剩它自己（倒扫先闭合一个单条菜轮）；

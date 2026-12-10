@@ -14,7 +14,6 @@ import {
 	watchDelegation,
 } from "./delegation-delegation-kickoff.ts";
 import { workerSteerEnabled } from "./delegation-gates.ts";
-import { delegationMessages } from "./delegation-messages.ts";
 import { wakeOnBgJobFinish, wakeOnDelegationReport } from "./delegation-wake.ts";
 import { executorLine } from "./executor-config.ts";
 import { buildTaskProfileSections } from "./pool/task-profile.ts";
@@ -39,7 +38,7 @@ export function installRealAgentDelegationPort(): void {
 		watchDelegation,
 		wakeOnDelegationReport,
 		wakeOnBgJobFinish,
-		delegationMessages,
+		hasActiveEscalation: () => false,
 		taskConversationMirror,
 		mirrorTaskNotice,
 		forwardWorkerMessageAction,

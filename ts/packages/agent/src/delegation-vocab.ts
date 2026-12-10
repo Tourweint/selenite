@@ -88,6 +88,11 @@ export type DelegationEvent =
 			context: string;
 			options?: string[];
 			urgency: "low" | "normal" | "high";
+			/**
+			 * 2026-12-10 收敛：true = worker 发完提问已结束本轮（池 / host 运行时），
+			 * 答复要续跑会话而不是插话。缺省 / false = 旧形态（worker 挂起等答复）。
+			 */
+			endsTurn?: boolean;
 	  }
 	/**
 	 * Agent 消息现场推送（2026-12-08 双向消息 P1）。
@@ -139,13 +144,6 @@ export interface DelegationReport {
 		timedOut?: boolean;
 	};
 	/**
-	 * 送达记账行 id（2026-11-15 回信送达兜底，方案 §A）：settle 落 in 留言时的
-	 * delegation_messages 自增 id。reportDelegationResult 写回成功销 1、会话已
-	 * 不存在销 2、写回异常留 0（启动补送兜底）。缺省 = 这份汇报没有待送达行
-	 * （fail 路径 / 重试直报），不参与记账。服务端内部字段，不进对外契约。
-	 */
-	deliveryMessageId?: number;
-	/**
 	 * 这条汇报对应的 Agent 消息 id（2026-12-08 双向消息 P1，纯增量）。
 	 * 旧路径 / 外部调用可能没有——`reportDelegationResult` 缺省退回文本写回，
 	 * 保证汇报不丢。
@@ -163,6 +161,13 @@ export interface DelegationReport {
 	 * 补投都用这一封（同一个 messageId），`to` 以它为准；缺省退回 P1 的组装。
 	 */
 	agent?: AgentMessage;
+	/**
+	 * 这份终态汇报已经由工人 `reply(report)` 自己落库（2026-12-11）。
+	 *
+	 * 结算复用那条消息去唤醒，`reportDelegationResult` 见到本标记直接返回：
+	 * 再写一次就是同一事实的第二个消息条目（用户实测：底部出现两条汇报）。
+	 */
+	alreadyDelivered?: boolean;
 }
 
 export interface DelegationMirrorEntry {

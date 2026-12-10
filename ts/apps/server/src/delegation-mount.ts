@@ -16,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { delegationCancelEnabled, fanoutGroupEnabled, ticketsHideArchived } from "./delegation-gates.ts";
 import { projectTicketBgJobs, ticketBgJobsEnabled } from "./delegation-checks.ts";
-import { applyCancelProjection, deadLetterStore, messagesOf, runSourceOfTicket } from "./delegation-jobs.ts";
+import { applyCancelProjection, deadLetterStore, messagesOf, runSourceOfTicket, runStateOf } from "./delegation-jobs.ts";
 import type { TicketLocation, TicketSummary } from "./delegation-jobs.ts";
 import { chiefNamesLoader, conversationIdOf, conversationTitlesLoader, externalChatIdsLoader, summarizeFanoutGroup, summarizeTickets } from "./delegation-summary.ts";
 import type { DelegationApiOptions } from "./delegation-summary.ts";
@@ -214,6 +214,9 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 			return c.json({
 				ok: true,
 				ticket: projected,
+				// 2026-12-10 任务即会话：ticket 号就是会话 id；runState 只表示执行状态。
+				sessionId: found.ticket.id,
+				runState: runStateOf(found.ticket.status),
 				domain: found.domain,
 				conversationId,
 				conversationTitle: conversationId ? titles.get(conversationId) ?? null : null,
@@ -235,7 +238,8 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 				taskConversationEnabled: true,
 				taskConversationId: getTaskConversation(found.ticket.id)?.conversationId ?? null,
 				// 派活留言（2026-11-07）：谁在什么时候说了什么。老单没有记录 = 空数组。
-				messages: messagesOf(found.ticket.id),
+				// 2026-12-10：新单从 task-<票号> 会话投影，旧留言表只给存量单兜底。
+				messages: await messagesOf(found.ticket.id),
 				// 路径只给相对项目信息，不把 workRoot 绝对路径下发给客户端。
 				project: found.ticket.options.project ?? null,
 				// 计划附件（2026-11-09 §2.3）：可选字段，不出现 = 前端零影响。
@@ -367,7 +371,7 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 		app.post("/api/v1/tickets/:id/report-to-chief", async (c) => {
 			if (!chiefChatReportEnabled()) {
 				return c.json(
-					{ ok: false, error: "disabled", message: "DELEGATION_REPORT_TO_CHIEF_CHAT=false" },
+					{ ok: false, error: "disabled", message: "DELEGATION_REPORT_TO_CHIEF_CHAT 未开启（缺省关）" },
 					400,
 				);
 			}

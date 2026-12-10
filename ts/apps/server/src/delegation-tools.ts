@@ -80,6 +80,8 @@ export interface DelegationToolDeps {
 	projects?: ProjectsStore | null;
 	memory: MemoryEngine | null;
 	reportDelegation?: (conversationId: number, report: DelegationReport) => void;
+	/** 2026-12-10 收敛：settle 时判断这张单是否在等上报答复（问题已单独唤醒过）。 */
+	hasActiveEscalation?: (ticketId: string) => boolean;
 	mirrorDelegation?: (ticketId: string, entry: DelegationMirrorEntry) => void;
 	receipts?: DelegationReceipts | null;
 	delegateRun?: typeof runChancellor;
@@ -160,8 +162,8 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 				"给某个工人（执行者）发一条消息；`to` 用来找人，`execution` 才是开单。" +
 				"适合：改多个文件、跑命令、查证之后再动手、在手机上操作 App；" +
 				"不适合：闲聊、一次 read 就能答的事、需要边做边问对方的事。" +
-				"**派出去立即返回任务单号与消息 id、后台汇报，不要等结果、不要重复派**；" +
-				"**先看工具结果的第一句**：写「派活成功」才是发出去了，可以告诉用户「已派发，完成后会汇报」；" +
+				"**发出去立即返回任务单号与消息 id；对方回话时会写进本会话，不要等、不要重复发**；" +
+				"**先看工具结果的第一句**：写「派活成功」才是发出去了，可以告诉用户「已发出，对方回话时会通知你」；" +
 				"写「派活失败」/「派活已提交」就照实告诉用户没派成（或还在受理）与下一步，不要嘴上说已派出。" +
 				"`body` 是要说的话（与旧 `requirement` 同义，优先用 body）；续线程用 `threadId` 或 `to:\"t-…\"`，" +
 				"续线程缺省意图是 answer；旧 `resume: true` 仍然可用（接上一张单）。" +
@@ -535,7 +537,7 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 							].filter(Boolean);
 							return delegateResult(
 								`派活成功：已交由设备「${result.deviceName}」${tags.length > 0 ? `（${tags.join("，")}）` : ""}执行（远端请求 ${result.requestId.slice(0, 8)}）。` +
-									"它在后台跑，完成后我会把汇报写进本会话。不要重复派、不要轮询。",
+									"它在后台跑，对方回消息时会写进本会话。不要重复派、不要轮询。",
 								{
 									deviceName: result.deviceName,
 									requestId: result.requestId,
@@ -816,6 +818,9 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 						emit: emitDelegation,
 						report: deps.reportDelegation,
 						autoReport,
+						...(deps.hasActiveEscalation
+							? { hasActiveEscalation: deps.hasActiveEscalation }
+							: {}),
 						// 双写（8g）：进度 / REPORT / 留言同步进这张单的专线会话。
 						// 不传 = 旧行为（探针/单测不碰 durable）。
 						...(deps.mirrorDelegation ? { mirror: deps.mirrorDelegation } : {}),
@@ -921,14 +926,14 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 						`${ticketId ? "派活成功" : "派活已提交"}（没有可续的单，已按新活派）：` +
 							`已发给「${targetLabel}」：${ticketText}${messageText}${fallbackNotice}` +
 							`${domain ? `（领域：${domain}）` : ""}${executorText ? `；交给 ${executorText}` : ""}。` +
-							"它在后台执行，完成后我会汇报。",
+							"它在后台执行，对方回消息时会写进本会话。",
 						{ ...ticket, ...domainField, ...messageField },
 					);
 				}
 				if (resumeTicketId) {
 					return delegateResult(
 						`派活成功：已发给「${targetLabel}」：${ticketId || resumeTicketId}${messageText}` +
-							`${fallbackNotice}；已把回答交回原单（续跑沿用原单的工人），它继续在后台跑，完成后我会汇报。`,
+							`${fallbackNotice}；已把回答交回原单（续跑沿用原单的工人），它继续在后台跑，对方回消息时会写进本会话。`,
 						{ ...ticket, ...messageField },
 					);
 				}
@@ -936,7 +941,7 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 					`${ticketId ? "派活成功" : "派活已提交"}：已发给「${targetLabel}」：` +
 						`${ticketText}${messageText}${fallbackNotice}` +
 						`${domain ? `（领域：${domain}）` : ""}。` +
-						"它在后台执行，完成后我会汇报；不要等，也不要重复派。",
+						"它在后台执行，对方回消息时会写进本会话；不要等，也不要重复派。",
 					{ ...ticket, ...domainField, ...messageField },
 				);
 			},

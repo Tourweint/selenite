@@ -18,13 +18,18 @@ import {
 	type CustomExecutorDef,
 	type ExecutorKind,
 } from "./executor-config.ts";
-import type { DelegationSenderKind } from "./delegation-messages.ts";
-import { delegationMessages } from "./delegation-messages.ts";
 import { failureStreak, takeoverHintEnabled } from "@lifediary/core";
 import { noteWorkSettlementForConversation } from "@lifediary/agent/partner-living.ts";
 import { WorkStatus } from "@lifediary/agent/work-record.ts";
 import { AgentMessageSchema, DelegationPhase, type AgentMessage } from "@lifediary/shared";
-import { chancellorWorkRoot, formatMessageLine, formatProgressLine, formatReport, truncate } from "./delegation-delegation-kickoff.ts";
+import {
+	chancellorWorkRoot,
+	formatMessageLine,
+	formatProgressLine,
+	formatReport,
+	truncate,
+	type DelegationSenderKind,
+} from "./delegation-delegation-kickoff.ts";
 import type { DelegationKickoff, DelegationReport, DelegationRuntime } from "./delegation-delegation-kickoff.ts";
 import { registerTicketAbort, unregisterTicketAbort } from "./worker-control.ts";
 import { flagEnabled } from "@lifediary/core";
@@ -62,6 +67,12 @@ export function startDelegation(
 	let createdEmitted = false;
 	/** 出站消息 id（2026-12-08 P1）：建好后挂到后续 delegate 帧上，旧路径恒空。 */
 	let outMessageId: string | undefined;
+	/**
+	 * 工人在本轮用 `reply(report)` 发回的终态汇报（2026-12-11）。
+	 * 设计口径：`reply(report)` 就是终态交接的即时消息投影；结算时若已有这条，
+	 * 不再新建第二条汇报消息，只复用它去唤醒（见 settle 的 reusedReport）。
+	 */
+	let lastWorkerReport: AgentMessage | null = null;
 	// M0 取消语义（2026-11-22 合并方案 §5.3）：每次派单一个控制器，只由"取消这张单"触发，
 	// 不跟聊天轮次结束挂钩；signal 经 runtime.run 传到 supervisor / employee.run。
 	const ticketAbort = new AbortController();
@@ -199,6 +210,7 @@ export function startDelegation(
 							? { options: event.escalation.options }
 							: {}),
 						urgency: event.escalation.urgency,
+						...(event.escalation.endsTurn ? { endsTurn: true } : {}),
 					});
 				}
 				break;
@@ -213,6 +225,10 @@ export function startDelegation(
 						`[delegate] 工人消息形状不对，已忽略 ticket=${event.ticketId.slice(0, 12)}`,
 					);
 					break;
+				}
+				// 记下最后一条工人主动汇报：settle 时若已有它，就不再补第二条终态汇报。
+				if (parsed.data.from.kind === "worker" && parsed.data.messageKind === "report") {
+					lastWorkerReport = parsed.data;
 				}
 				runtime.emit(kick.conversationId, {
 					type: "agent_message",
@@ -295,7 +311,7 @@ export function startDelegation(
 			// 与履历落账同一处结算点、同一判据认执事；模块关着时内部直接返回。
 			noteWorkSettlementForConversation(kick.conversationId, workStatus);
 		}
-		// 作废单点 1：已取消的单既不写回会话（不 recordMessage、不发 report），
+		// 作废单点 1：已取消的单既不写回会话（不发 agent.message、不发 report），
 		// 也不为它发任何事件（作废单点 4：SSE 不再为该单发事件）。
 		// 执行端照常跑完、产物照常落盘——只是 harness 不再搬运结果。
 		if (canceled) return;
@@ -319,18 +335,29 @@ export function startDelegation(
 			takeover = streak.suggestTakeover && takeoverHintEnabled();
 		}
 		const report = formatReport(result, kick.domain, { takeover });
-		// 结论也落成一条留言：任务详情里 out / in 成对，读起来就是一段经过
-		// 送达记账（2026-11-15 回信送达兜底）：in 行落库记"待送达"，行 id 随汇报
-		// 交给 reportDelegationResult 销账；终态落盘到写回会话之间进程崩溃的话，
-		// 这行就是启动补送的依据（方案 §A）。
 		const reportBody = (result.line || report.text).slice(0, 20_000);
+		// 2026-12-10 收敛：提问结束本轮的单，settle 只更新执行状态（ticket → needs_you），
+		// 不再造"汇报"消息、不再挂 attention、不再唤醒——问题已经作为 agent.message
+		// 由 escalation 路由唤醒过总管；再做一份就是同一条事实的第二次投影。
+		const questionPending = runtime.hasActiveEscalation?.(ticketId) === true;
+		// 2026-12-11 用户口径：工人已经用 `reply(report)` 把终态汇报发回来了，
+		// 结算就不再补第二条（会话里一条汇报就够）。只在正常 done 时复用；
+		// failed / aborted 仍要写一条失败汇报，不能让一条"看起来成功"的旧消息当终态。
+		const reusedReport =
+			result.status === "done" &&
+			!questionPending &&
+			agentMessageEnabled() &&
+			lastWorkerReport &&
+			(!ticketId || lastWorkerReport.threadId === ticketId)
+				? lastWorkerReport
+				: null;
 		// 新消息路径（2026-12-08 P1）：一条 worker → 总管的 report 消息，
-		// 与 agent.message / 留言表 / 任务专线 / 回执共享同一个 messageId。
+		// 与 agent.message / 任务专线 / 回执共享同一个 messageId。
 		// 2026-12-08 P2-B：`to` 按派单方定——执事派的活汇报回执事，其余仍是总管。
 		// 可见总管补投仍用这同一封消息（to=执事在总管聊天里是一条通知，不改收件人）。
 		const partnerSender = kick.sender?.kind === "partner" ? kick.sender : null;
 		const inbound =
-			agentMessageEnabled() && ticketId
+			!questionPending && !reusedReport && agentMessageEnabled() && ticketId
 				? ({
 						messageId: randomUUID(),
 						threadId: ticketId,
@@ -348,8 +375,6 @@ export function startDelegation(
 						createdAt: new Date().toISOString(),
 					} satisfies AgentMessage)
 				: null;
-		let deliveryMessageId: number | undefined;
-		let reportWithDelivery: DelegationReport;
 		// 终止回执（2026-11-23）：失败 / 中止的结构化原因附在旧文本汇报尾部；
 		// 新消息路径由 messageKind/status 结构承载，不再往正文里塞。
 		const failureText = result.failure
@@ -357,17 +382,22 @@ export function startDelegation(
 					result.failure.timedOut ? "，超时" : ""
 				}${result.failure.canceled ? "，已中止" : ""}）`
 			: "";
-		if (inbound) {
-			deliveryMessageId = recordMessage(
-				"in",
-				inbound.body,
-				{ kind: "worker", name: "工人" },
-				ticketId,
-				{ trackDelivery: true, messageId: inbound.messageId },
-			);
-			reportWithDelivery = {
+		let reportPayload: DelegationReport;
+		if (reusedReport) {
+			// 汇报已经由 worker-message 写进 owner 会话与任务专线；这里只把它交给唤醒链路，
+			// `alreadyDelivered` 让 reportDelegationResult 跳过第二次写入。
+			reportPayload = {
 				...report,
-				...(deliveryMessageId ? { deliveryMessageId } : {}),
+				messageId: reusedReport.messageId,
+				messageKind: "report",
+				// 唤醒提示词直接用工人原话；与旧路径一样截 20k，别让一条超长汇报顶爆上下文。
+				body: reusedReport.body.slice(0, 20_000),
+				agent: reusedReport,
+				alreadyDelivered: true,
+			};
+		} else if (inbound) {
+			reportPayload = {
+				...report,
 				messageId: inbound.messageId,
 				messageKind: "report",
 				body: inbound.body,
@@ -391,23 +421,15 @@ export function startDelegation(
 				terminal: true,
 			});
 		} else {
-			deliveryMessageId = recordMessage(
-				"in",
-				reportBody,
-				{ kind: "system", name: "执行端" },
-				ticketId,
-				{ trackDelivery: true },
-			);
-			reportWithDelivery = {
-				...report,
-				...(deliveryMessageId ? { deliveryMessageId } : {}),
-			};
+			reportPayload = { ...report };
 			// 双写（8g）：REPORT 落 assistant 条目，语义 = 执行端向主人汇报。
-			// 用完整的那句 result.line（留言表同源），不是 80 字截断的 report.text。
-			runtime.mirror?.(ticketId, {
-				kind: "report",
-				text: `【汇报】${reportBody}${failureText}`,
-			});
+			// 用完整的那句 result.line，不是 80 字截断的 report.text。
+			if (!questionPending) {
+				runtime.mirror?.(ticketId, {
+					kind: "report",
+					text: `【汇报】${reportBody}${failureText}`,
+				});
+			}
 		}
 		runtime.emit(kick.conversationId, {
 			type: "delegate",
@@ -424,13 +446,15 @@ export function startDelegation(
 			// 新消息路径标记（2026-12-08 P1）：优先用这条汇报消息的 id。
 			...(inbound
 				? { messageId: inbound.messageId }
-				: outMessageId
-					? { messageId: outMessageId }
-					: {}),
+				: reusedReport
+					? { messageId: reusedReport.messageId }
+					: outMessageId
+						? { messageId: outMessageId }
+						: {}),
 			...(messagePathOn ? { messagePath: true } : {}),
 			message: result.line,
 		});
-		if (result.attention) {
+		if (!questionPending && result.attention) {
 			runtime.emit(kick.conversationId, {
 				type: "attention",
 				ticketId,
@@ -443,18 +467,8 @@ export function startDelegation(
 			});
 		}
 		// idle = 父单还有子任务没终态，或等下一个触发：只更新事件，不汇报。
-		if (runtime.autoReport && runtime.report && result.status !== "idle") {
-			runtime.report(kick.conversationId, reportWithDelivery);
-		} else if (deliveryMessageId) {
-			// 按设计没往宿主会话写汇报（idle 中间态 / autoReport 关 / 无 report 通道）：
-			// 这不是"丢了"，销账为跳过，防止启动补送把设计内不发的汇报再发一遍。
-			try {
-				delegationMessages().markDelivery(deliveryMessageId, 2);
-			} catch (error) {
-				runtime.log?.(
-					`[delegate] 送达销账失败（留 0，下次启动重扫）: ${error instanceof Error ? error.message : String(error)}`,
-				);
-			}
+		if (!questionPending && runtime.autoReport && runtime.report && result.status !== "idle") {
+			runtime.report(kick.conversationId, reportPayload);
 		}
 	};
 
@@ -580,58 +594,26 @@ export function startDelegation(
 	};
 
 	/**
-	 * 记一条派活留言（2026-11-07）。
+	 * 旧文本路径的旁路镜像（2026-11-07 派活留言）。
 	 *
-	 * 写失败**不挡派单**：留言是簿记，派单是主链路。丢了留言最多是任务详情少一段
-	 * 来历，丢了一张单才是真事故。所以这里 catch 后只告警。
+	 * 2026-12-10 留言表退役：新消息路径的 out 消息由 `emitOutboundMessage` 写成
+	 * `agent.message`（发送方会话 + 任务专线），不再经过这里；本函数只在
+	 * `AGENT_MESSAGE_ENABLED=false` 的回滚形态下补一条 `【留言】` 文本镜像。
+	 * in 方向（settle 的结论文）由 REPORT 镜像覆盖，这里跳过，避免同一句话两份。
 	 */
-	const recordMessage = (
+	const mirrorLegacyMessage = (
 		direction: "out" | "in" | "system",
 		body: string,
 		sender?: { kind: DelegationSenderKind; name: string },
 		ticket = ticketId,
-		options: {
-			trackDelivery?: boolean;
-			/** 新消息路径（2026-12-08 P1）：与 `agent.message` 共享的 id。 */
-			messageId?: string;
-			/** 调用方已经用 `entryKind` 镜像过，不再抄一条 `【留言】`。 */
-			skipMirror?: boolean;
-		} = {},
-	): number | undefined => {
-		if (!sender || !ticket) return undefined;
-		let rowId: number | undefined;
-		try {
-			rowId = delegationMessages().append(
-				{
-					ticketId: ticket,
-					direction,
-					fromKind: sender.kind,
-					fromName: sender.name,
-					body,
-					createdAt: new Date().toISOString(),
-					...(options.messageId ? { messageId: options.messageId } : {}),
-				},
-				{
-					// 送达记账（2026-11-15 回信送达兜底）：只有 settle 的结论文 in 行参与
-					// 补送，落行时先记"待送达"；写回成功由 reportDelegationResult 销账。
-					...(options.trackDelivery ? { delivered: 0 as const } : {}),
-					...(options.messageId ? { messageId: options.messageId } : {}),
-				},
-			);
-		} catch (error) {
-			runtime.log?.(
-				`[delegate] 留言落库失败（不挡派单）：${error instanceof Error ? error.message : String(error)}`,
-			);
-		}
-		// 双写（8g）：留言表之外同步抄一份进专线会话。
-		// in 方向（settle 的结论文）由 REPORT 镜像覆盖，这里跳过，避免同一句话两份。
-		if (direction !== "in" && !kick.skipMessageMirror && !options.skipMirror) {
-			runtime.mirror?.(ticket, {
-				kind: "message",
-				text: formatMessageLine(sender.name, body),
-			});
-		}
-		return rowId;
+		options: { skipMirror?: boolean } = {},
+	): void => {
+		if (!sender || !ticket || direction === "in") return;
+		if (kick.skipMessageMirror || options.skipMirror) return;
+		runtime.mirror?.(ticket, {
+			kind: "message",
+			text: formatMessageLine(sender.name, body),
+		});
 	};
 
 	const projectField = kick.project ? { project: kick.project } : {};
@@ -799,19 +781,15 @@ export function startDelegation(
 			entryKind: "agent.message",
 			data: { ...agent, direction: "in" },
 		});
-		recordMessage("out", agent.body, kick.sender, targetThread, {
-			messageId: agent.messageId,
-			skipMirror: true,
-		});
 		runtime.emit(kick.conversationId, { type: "agent_message", message: agent, direction: "out" });
 	};
 	if (kick.sender && !kick.resumeTicketId) {
 		// 主人自己的话（直派任务 / 任务回话）已经以 pi.user 写进专线，不造 Agent 消息；
-		// 与旧路径逐字一致：只落留言表，skipMessageMirror 继续压住镜像。
+		// 回滚形态（AGENT_MESSAGE_ENABLED=false）只补一条旧文本镜像。
 		if (messagePathOn && !kick.skipMessageMirror) {
 			emitOutboundMessage(kick.body ?? kick.requirement, kick.messageKind ?? "request");
 		} else {
-			recordMessage("out", kick.requirement, kick.sender, accepted.id || ticketId);
+			mirrorLegacyMessage("out", kick.requirement, kick.sender, accepted.id || ticketId);
 		}
 	}
 	if (kick.sender && kick.resumeTicketId) {
@@ -820,7 +798,7 @@ export function startDelegation(
 			// 续线程的消息意图缺省是 answer（旧前缀 `（回答上一轮的提问）` 不再进正文）。
 			emitOutboundMessage(kick.body ?? kick.requirement, kick.messageKind ?? "answer");
 		} else {
-			recordMessage(
+			mirrorLegacyMessage(
 				"out",
 				`（回答上一轮的提问）${kick.requirement}`,
 				kick.sender,

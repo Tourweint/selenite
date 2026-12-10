@@ -13,7 +13,6 @@ import {
 	writeExecutorConfigFull,
 	type CustomExecutorDef,
 } from "./executor-config.ts";
-import { resetDelegationMessages } from "./delegation-messages.ts";
 import { startDelegation } from "./delegation-start-delegation.ts";
 
 /**
@@ -414,7 +413,6 @@ test("自定义执行器：startDelegation 把完整定义带进 ChancellorReque
 	const dir = mkdtempSync(join(tmpdir(), "lifediary-custom-dispatch-"));
 	const dbPath = join(dir, "delegations.sqlite");
 	// 结算会写派活留言表：换到临时库，不碰真实 `.data/`。
-	resetDelegationMessages(dbPath);
 	try {
 		process.env.WORKER_RUNTIME = "pool";
 		delete process.env.CHANCELLOR_EMPLOYEE;
@@ -476,7 +474,6 @@ test("自定义执行器：startDelegation 把完整定义带进 ChancellorReque
 		assert.equal("worker" in (resumeSent ?? {}), false, "续跑不重写工人快照");
 		assert.equal(resumed.executor, undefined, "续跑不回传执行器");
 	} finally {
-		resetDelegationMessages();
 		restoreEnv(saved);
 		rmSync(dir, { recursive: true, force: true });
 	}

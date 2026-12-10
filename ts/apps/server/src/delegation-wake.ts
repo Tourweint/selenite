@@ -521,16 +521,20 @@ export function buildWakePrompt(reports: DelegationReport[]): string {
 		"[Delegation wake context]",
 		"turnAuthority: autonomous",
 		"",
-		"以下后台任务刚到终态，执行端汇报已写进本会话。逐条接住：",
-		"- 完成了：一两句向主人转述结果与落点，不复读执行端原文；",
-		"- 失败了：说清原因与下一步建议；",
-		"- 需要主人拿主意的：把问题明确提出来。",
+		"以下后台任务有新的消息，已写进本会话。逐条读，不要假设完成：",
+		"- 对方说做完了：一两句向主人转述结果与落点，不复读原文；",
+		"- 对方说没做完 / 卡住 / 要你拍板：按内容决定再发一条消息，或把问题转述给主人；",
+		"- 对方失败了：说清原因与下一步建议。",
 		"不要重新派同样的活。没有要补充的就一句话收尾。",
 		"",
-		"本批终态：",
+		"本批消息：",
 	].join("\n");
 	const lines = reports.map((report) => {
-		const line = `- 单 ${report.ticketId.slice(0, 6)}（${report.phase}）：${report.text}`;
+		// 正文优先用完整消息体（新路径 = 工人原话）；老报告没有 body 才退回 80 字摘要。
+		// 摘要带「【任务 …】已完成：」语义头，是系统替工人下结论——新路径不再往
+		// 唤醒上下文里塞这个头（2026-12-10 三类事实分开）。
+		const body = report.body ?? report.text;
+		const line = `- 会话 ${report.ticketId.slice(0, 6)}（${report.phase}）：${body}`;
 		// 批 31：有产物目录才追加落点行；无指针时逐字节与改动前一致。
 		let out = report.productDirs?.length ? `${line}\n  落点：${report.productDirs.join("、")}` : line;
 		// 批次二（2026-11-13 工具层结果契约化）：失败 / 中断单带可续接信息，

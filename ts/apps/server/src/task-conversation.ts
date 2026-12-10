@@ -16,6 +16,10 @@
  * 回滚：`TASK_AS_CONVERSATION=false` 时 ensure/get/append 全部旁路，
  * delegation 仍只写留言表、`POST /tickets/:id/say` 不挂（404）。
  *
+ * 2026-12-10 任务即会话：`task-<id>` 是 worker 的可视会话；新消息写 `agent.message`，
+ * `readTaskMessages` 从它投影（`pi.user` 作为主人插话一起带上）。旧 `pi.assistant`
+ * 镜像保留兼容，不再作为新票的展示事实源。
+ *
  * 键控基线（2026-11-10 批 21 §四）：验收标准（ticket.steps + 计划任务的 writes）以
  * `[[keyed:task:acceptance]]` 块随专线双写，压缩吃掉后在下次写消息前整块补回。
  * 回滚 `TASK_KEYED_BASELINE=false`（默认开）。
@@ -285,13 +289,74 @@ export function getTaskConversation(ticketId: string): { conversationId: string 
 	return { conversationId: taskConversationExternalId(ticketId) };
 }
 
+/** 一条会话消息的只读投影（任务详情 / 兼容端点用；不落第二份账本）。 */
+export interface TaskSessionMessage {
+	direction: "out" | "in" | "system";
+	fromKind: string;
+	fromName: string;
+	body: string;
+	createdAt: string;
+	messageId?: string;
+}
+
+/**
+ * 从 `task-<ticketId>` 会话回读消息（2026-12-10 任务即会话）。
+ *
+ * 只读；不建会话、不拉起模型。`agent.message` 是主事实，`pi.user` 是主人插话，
+ * 两者按出现顺序合成一份投影。没有会话 / 读不到 → 空数组，调用方回退旧留言表。
+ */
+export async function readTaskMessages(
+	ticketId: string,
+	limit = 200,
+): Promise<TaskSessionMessage[]> {
+	try {
+		const session = await import("@lifediary/agent/agent/session.ts");
+		const chat = await session.openChat(taskConversationExternalId(ticketId));
+		if (!chat) return [];
+		const messages = await session.readTranscript(chat, Math.max(1, limit));
+		const out: TaskSessionMessage[] = [];
+		const seen = new Set<string>();
+		for (const message of messages) {
+			const agent = message.agent;
+			if (agent) {
+				if (seen.has(agent.messageId)) continue;
+				seen.add(agent.messageId);
+				out.push({
+					direction: agent.from.kind === "worker" ? "in" : "out",
+					fromKind: agent.from.kind,
+					fromName: agent.from.name,
+					body: agent.body,
+					createdAt: agent.createdAt,
+					messageId: agent.messageId,
+				});
+				continue;
+			}
+			if (message.role !== "user" || !message.text.trim()) continue;
+			const at = new Date(message.at || Date.now()).toISOString();
+			const key = message.id ? `id:${message.id}` : `user:${at}:${message.text}`;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			out.push({
+				direction: "out",
+				fromKind: "human",
+				fromName: "主人",
+				body: message.text,
+				createdAt: at,
+			});
+		}
+		return out.length > limit ? out.slice(out.length - limit) : out;
+	} catch {
+		return [];
+	}
+}
+
 /**
  * 真用户条目的形状（2026-11-22 前端直派任务）。
  *
  * 为什么不用 `submit({type:"input"})`：那会触发专线的投影模型跑一轮——
  * 对“新建任务”来说就是又复用了一次宿主进程，与“执行在池”口径冲突。
  * 这里写的是主人**真实说出口**的那句话（调用点只接受已鉴权的用户输入），
- * 不是把系统消息伪装成用户发言（那条纪律见 delegation-messages.ts 头注）。
+ * 不是把系统消息伪装成用户发言（与派活留言时代的纪律一致，留言表 2026-12-10 已退役）。
  */
 function buildUserEntry(text: string): EntryDraft {
 	const at = Date.now();

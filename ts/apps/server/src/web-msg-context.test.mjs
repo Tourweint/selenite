@@ -43,11 +43,11 @@ test("五种唤醒前缀都认，清理后只剩汇报正文（无中括号）",
 		"[Delegation wake context]",
 		"turnAuthority: autonomous",
 		"",
-		"以下后台任务刚到终态，执行端汇报已写进本会话。逐条接住：",
+		"以下后台任务有新的消息，已写进本会话。逐条读，不要假设完成：",
 		"",
-		"本批终态：",
-		"- 单 3f2a91（done）：【任务 t-3f2a91ffffff】已完成：示例汇报一",
-		"- 单 8c04d2（failed）：【任务 t-8c04d2abcdef】未完成：示例汇报二",
+		"本批消息：",
+		"- 会话 3f2a91（done）：【任务 t-3f2a91ffffff】已完成：示例汇报一",
+		"- 会话 8c04d2（failed）：【任务 t-8c04d2abcdef】未完成：示例汇报二",
 		"  落点：runs/3f2a91/task-1",
 	].join("\n");
 	const cleaned = syntheticContextClean(prompt);
@@ -66,7 +66,7 @@ test("定时轮没有工单时按「后台任务」正文清理；没有汇报�
 	assert.equal(scheduled.body, "到点看看天气");
 
 	const emptyDelegation = syntheticContextClean(
-		"[Delegation wake context]\nturnAuthority: autonomous\n\n以下后台任务刚到终态。\n\n本批终态：",
+		"[Delegation wake context]\nturnAuthority: autonomous\n\n以下后台任务有新的消息。\n\n本批消息：",
 	);
 	assert.equal(emptyDelegation.body, "", "没有汇报就不该生成来信");
 });
@@ -81,7 +81,9 @@ test("assistant 汇报镜像：抽正文 + 抽工单号，非镜像不动", () =
 	assert.equal(taskReportMirrorBody("【任务 t-1】"), null);
 	assert.deepEqual(taskTicketIdsOfText("【任务 t-1 · 前端】x；【任务 t-2】y"), ["t-1", "t-2"]);
 	assert.deepEqual(
-		taskTicketIdsOfText("[Delegation wake context]\n本批终态：\n- 单 3f2a91（done）：x\n- 单 8c04d2（failed）：y"),
+		taskTicketIdsOfText("[Delegation wake context]\n本批消息：\n- 会话 3f2a91（done）：x\n- 会话 8c04d2（failed）：y"),
 		["3f2a91", "8c04d2"],
 	);
+	// 旧唤醒正文的 `- 单 …` 仍认（存量消息不回填）。
+	assert.deepEqual(taskTicketIdsOfText("- 单 3f2a91（done）：x"), ["3f2a91"]);
 });

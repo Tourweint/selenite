@@ -3,7 +3,7 @@ import type { Cursor, EntryRecord } from "@earendil-works/pi-durable";
 import { agentMessageOfEntry, isAgentMessageEntryKind } from "../agent-message.ts";
 import { isRelayEntryKind } from "../partner-relay.ts";
 import { CTX, type ResolvedChat } from "./shared.ts";
-import { foldTranscriptEntries, type TranscriptMessage } from "./session.ts";
+import { collapseSettlementReports, foldTranscriptEntries, type TranscriptMessage } from "./session.ts";
 
 /**
  * 一轮的开头（2026-11-15 作者标记方案 D6；2026-12-08 双向消息扩 `agent.message` 入站）。
@@ -203,7 +203,8 @@ export async function readTranscriptPage(
 	if (reachedHead) hasMore = false;
 
 	const ordered = turns.slice().reverse();
-	const messages = ordered.flatMap((turn) => turn.messages);
+	// 历史 settle 汇报去重：同一事实在旧数据里是两条相邻 agent 消息，投影时折成一条。
+	const messages = collapseSettlementReports(ordered.flatMap((turn) => turn.messages));
 	const oldest = ordered[0]?.entries[0];
 	const nextBefore =
 		hasMore && oldest !== undefined && Number(oldest.id) > 1

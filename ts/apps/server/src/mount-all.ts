@@ -264,7 +264,6 @@ import {
 } from "@lifediary/agent/agent/session-search.ts";
 import { chancellorWorkRoot, clarifyContractEnabled, clarifyContractFor, emitDelegation, watchDelegation } from "./delegation-delegation-kickoff.ts";
 import { DelegationReceipts } from "./delegation-receipts.ts";
-import { delegationMessages } from "./delegation-messages.ts";
 import { findTicket } from "./delegation-mount.ts";
 import { restoreDelegationWakeQueue, wakeOnBgJobFinish, wakeOnDelegationReport } from "./delegation-wake.ts";
 import { setApprovalLevelSource } from "./delegation-authority.ts";
@@ -294,9 +293,7 @@ import { setAgentDelegationPort } from "@lifediary/agent/agent-delegation-port.t
 import { listTaskChats } from "./task-chat-index.ts";
 import {
 	collectDeadLetters,
-	redeliverUndeliveredReports,
 	recoverReportEnabled,
-	reportRedeliveryEnabled,
 	reportRecoveredTickets,
 	type DeadLetterChild,
 } from "./recovery-report.ts";
@@ -340,7 +337,7 @@ import { mountAgentUsageApi, mountAgentMiscApi, mountAgentSearchApi, mountAgentS
 import { mountAgentReminderApi } from "./agent-reminder-api.ts";
 import { mountRelayApi, bindRelayApp, initRelay, relayClientOf, homeControllerOf } from "./relay-lifecycle.ts";
 import { startPairAdvertiser } from "./pair-advertiser.ts";
-import { reportRecoveries, recordDeadLetters, redeliverReports, restoreWakeQueue } from "./recovery-tasks.ts";
+import { reportRecoveries, recordDeadLetters, restoreWakeQueue } from "./recovery-tasks.ts";
 import { chatEventStoreOf } from "./chat-event-store.ts";
 import { SERVER_VERSION } from "./server-version.ts";
 

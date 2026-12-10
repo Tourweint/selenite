@@ -17,7 +17,6 @@ import { watchDelegation } from "../../../src/delegation-delegation-kickoff.ts";
 import type { DelegationEvent, DelegationReport, DelegationRuntime } from "../../../src/delegation-delegation-kickoff.ts";
 import { createTools } from "../../../src/tools.ts";
 import { DelegationReceipts } from "../../../src/delegation-receipts.ts";
-import { DelegationMessages } from "../../../src/delegation-messages.ts";
 import {
 	applyCancelProjection,
 	cancelTicketAction,
@@ -423,15 +422,8 @@ function watch(conversationId: number): { events: DelegationEvent[]; stop: () =>
 	);
 	resolveSettle({ ticketId: "T-cancel-settle", status: "done", line: "完成了", tasks: [] });
 	await new Promise((resolve) => setTimeout(resolve, 30));
-	const messageStore = new DelegationMessages(DB);
-	const settleMessages = messageStore.list("T-cancel-settle");
-	messageStore.close();
 	check(settleReports.length === 0, "取消后 settle 不回写会话（report 不调用）");
 	check(settleEmits.length === 0, "取消后 emitProgress / settle 都不发事件（SSE 安静）");
-	check(
-		settleMessages.every((message) => message.direction !== "in"),
-		"取消后 settle 不 recordMessage('in') 回写",
-	);
 
 	// 7.5 重试：产出新单、挂原会话、新 requestId 防撞、回执带原单 conversation_id
 	function makeRetryRuntime(): {

@@ -1,18 +1,13 @@
 import type { RecoveredTicket } from "@lifediary/chancellor";
-import type { DelegationPhase } from "@lifediary/shared";
 import { readLlmConfig } from "@lifediary/llm";
 import { sayInConversation } from "@lifediary/agent/agent/lifecycle.ts";
 import { DelegationReceipts } from "./delegation-receipts.ts";
-import { delegationMessages } from "./delegation-messages.ts";
-import { findTicket } from "./delegation-mount.ts";
 import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
-import { restoreDelegationWakeQueue, wakeOnDelegationReport } from "./delegation-wake.ts";
+import { restoreDelegationWakeQueue } from "./delegation-wake.ts";
 import { markRecoverResume, recoverNoteEnabled } from "@lifediary/agent/agent/recover-note.ts";
 import {
   collectDeadLetters,
-  redeliverUndeliveredReports,
   recoverReportEnabled,
-  reportRedeliveryEnabled,
   reportRecoveredTickets,
   type DeadLetterChild,
 } from "./recovery-report.ts";
@@ -78,63 +73,6 @@ export async function recordDeadLetters(entries: RecoveredTicket[]): Promise<voi
   } catch (error) {
     console.warn(
       `[恢复] 死信扫描失败（不影响服务）: ${error instanceof Error ? error.message : error}`,
-    );
-  } finally {
-    receipts.close();
-  }
-}
-
-/**
- * 待送达汇报的启动补送（2026-11-15 回信送达兜底，方案 §A）。
- *
- * 终态落盘到汇报写回之间进程崩溃的话，in 留言停在 delivered=0——恢复扫描
- * （inflight 口径）看不到它们。这里启动时补送一次：写回成功销 1 并走"完成即唤醒"，
- * 宿主会话已不存在销 2，写回异常留 0 下次启动再试。留言表 + 任务专线里始终有
- * 结论原文，补送只是把宿主会话里缺的那份补齐。开关 DELEGATION_REPORT_REDELIVERY。
- */
-export async function redeliverReports(): Promise<void> {
-  if (!reportRedeliveryEnabled() || !readLlmConfig()) return;
-  const receipts = new DelegationReceipts();
-  try {
-    const sent = await redeliverUndeliveredReports({
-      undelivered: () => delegationMessages().listUndelivered(),
-      // 票已被清掉的行（探针残留 / 老单清理）直接销账，不进补送也不反复 warn
-      ticketExists: (ticketId) => findTicket(chancellorWorkRoot(), ticketId) !== null,
-      hostConversationId: (ticketId) => {
-        const receipt = receipts.lookupByTicket(ticketId);
-        if (typeof receipt?.conversationId === "number") return receipt.conversationId;
-        // 回执缺失退 ticket.json：originConversationId 记的是宿主内部 id（数字串）
-        const raw = findTicket(chancellorWorkRoot(), ticketId)?.ticket.originConversationId;
-        return raw !== undefined && raw !== null && /^\d+$/.test(String(raw)) ? Number(raw) : null;
-      },
-      phaseOf: (ticketId) => {
-        const status = String(findTicket(chancellorWorkRoot(), ticketId)?.ticket.status ?? "");
-        if (status === "done" || status === "needs_you" || status === "aborted") return status;
-        return status ? "failed" : null;
-      },
-      // sayInConversation 返回 false = 会话已不存在 → 行销 2（补送永远不会再成功）
-      say: async (conversationId, text) => {
-        const ok = await sayInConversation(conversationId, text);
-        if (!ok) {
-          console.warn(`[补送] 会话 ${conversationId} 已不存在，销账跳过`);
-        }
-        return ok;
-      },
-      settle: (id, state) => delegationMessages().markDelivery(id, state),
-      wake: (conversationId, ticketId, text, phase) => {
-        wakeOnDelegationReport(conversationId, {
-          ticketId,
-          domain: "",
-          phase: phase as DelegationPhase,
-          text: `（重启补送）${text}`,
-        });
-      },
-      log: (line) => console.warn(line),
-    });
-    if (sent > 0) console.log(`[恢复] 补送待送达汇报 ${sent} 条`);
-  } catch (error) {
-    console.warn(
-      `[恢复] 补送扫描失败（不影响服务）: ${error instanceof Error ? error.message : error}`,
     );
   } finally {
     receipts.close();

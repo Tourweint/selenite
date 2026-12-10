@@ -15,7 +15,6 @@
 import { ChancellorEvent, ChancellorRequest, TicketResult } from "@lifediary/chancellor";
 import type { EmployeeProfile } from "@lifediary/chancellor/types";
 import { TAKEOVER_HINT } from "@lifediary/agent/agent/turn-gate.ts";
-import type { DelegationSenderKind } from "./delegation-messages.ts";
 import type { CustomExecutorDef, ExecutorKind } from "./executor-config.ts";
 import { CHIEF_PARTNER_ID } from "@lifediary/agent/partner-contract.ts";
 import { ProjectRef } from "@lifediary/agent/projects.ts";
@@ -89,6 +88,14 @@ export interface DelegationRuntime {
 	}) => Promise<boolean>;
 	/** `DELEGATION_AUTO_REPORT`，默认 true */
 		autoReport: boolean;
+	/**
+	 * 这张单当前有没有活跃上报（2026-12-10 收敛）。
+	 *
+	 * settle 时用它区分「正常结束」与「提问结束本轮」：后者的问题已经作为
+	 * `agent.message` 唤醒过总管，settle 不再造汇报消息 / attention / 第二次唤醒。
+	 * 不传 = 旧行为（单测与旧装配零改动）。
+	 */
+	hasActiveEscalation?: (ticketId: string) => boolean;
 		/**
 		 * 作废位查询（2026-11-07 扫尾批 1 A1）：单子被取消后，进度与终局都不再外发/回写。
 		 * 不传 = 没有作废概念（单测与旧调用方零改动）。由装配层读 delegations 库现查，
@@ -110,6 +117,12 @@ export interface DelegationRuntime {
 		approvalLevelNow?: () => string | null;
 		log?: (line: string) => void;
 	}
+
+/**
+ * 派活方类型（原 delegation-messages 的 `DelegationSenderKind`，2026-12-10 随留言表退役
+ * 搬到这里）：只用于出站消息的 `from` 与旧文本镜像的署名，不参与路由。
+ */
+export type DelegationSenderKind = "chief" | "partner" | "worker" | "system";
 
 export interface DelegationKickoff {
 	conversationId: number;

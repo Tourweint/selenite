@@ -5,10 +5,8 @@
  */
 
 import type { DelegationReport } from "../delegation-vocab.ts";
-import { getAgentDelegationPort } from "../agent-delegation-port.ts";
 import { agentMessageEnabled, writeAgentMessageInConversation } from "../agent-message-write.ts";
 import { CHIEF_PARTNER_ID } from "../partner-contract.ts";
-import { deliverReportToVisibleChiefChat } from "./chief-chat-report.ts";
 import { chatModelRef, clampThinkingLevel, currentThinkingLevels, readLlmConfig } from "@lifediary/llm";
 import { CTX, ResolvedChat } from "./shared.ts";
 import { Context } from "@earendil-works/chord/context";
@@ -144,6 +142,8 @@ export async function reportDelegationResult(
 	conversationId: number,
 	report: DelegationReport,
 ): Promise<"ok" | "missing" | "error"> {
+	// 工人已用 reply(report) 把终态汇报发回：复用那条消息，不再写第二条（2026-12-11）。
+	if (report.alreadyDelivered) return "ok";
 	const agent = agentMessageEnabled() ? reportAgentMessageOf(report) : null;
 	let status: "ok" | "missing" | "error";
 	try {
@@ -152,19 +152,15 @@ export async function reportDelegationResult(
 			: await sayInConversation(conversationId, report.text);
 		if (!delivered) {
 			console.warn(`[agent] 任务 ${report.ticketId} 的会话 ${conversationId} 已不存在，跳过汇报`);
-			settleReportDelivery(report, 2);
 			status = "missing";
 		} else {
-			settleReportDelivery(report, 1);
 			status = "ok";
 		}
 	} catch (error) {
 		const detail = error instanceof Error ? error.message : String(error);
 		console.warn(`[agent] 任务 ${report.ticketId} 写回会话失败: ${detail}`);
-		// 留 0 不销账：正文没写进去，下次启动的补送扫描会再试一次。
 		status = "error";
 	}
-	await forwardToVisibleChiefChat(conversationId, report, agent);
 	return status;
 }
 
@@ -188,58 +184,6 @@ export function reportAgentMessageOf(report: DelegationReport): AgentMessage | n
 		status: "delivered",
 		createdAt: new Date().toISOString(),
 	};
-}
-
-/**
- * 汇报补投到可见总管聊天（2026-12-08）。
- *
- * 与写回原会话并列、不是它的替代：原会话写失败也照投（那正是需要兜底的场景）。
- * 任何异常都在这里收口——投递是旁路，不能影响任务结算。
- * 新消息路径用同一个 `agent`（同一个 messageId）写同一封消息，不再复制正文。
- */
-async function forwardToVisibleChiefChat(
-	conversationId: number,
-	report: DelegationReport,
-	agent: AgentMessage | null,
-): Promise<void> {
-	try {
-		const outcome = await deliverReportToVisibleChiefChat(
-			{
-				originConversationId: conversationId,
-				ticketId: report.ticketId,
-				phase: report.phase,
-				text: report.text,
-				...(agent ? { agent } : {}),
-			},
-			agent
-				? {
-						writeMessage: (id, message) =>
-							writeAgentMessageInConversation(id, { agent: message, direction: "in" }),
-					}
-				: {},
-		);
-		if (outcome === "missing" || outcome === "error" || outcome === "no_target" || outcome === "empty") {
-			// 只记枚举与单号；正文不落日志。
-			console.warn(`[agent] 任务 ${report.ticketId} 汇报到可见总管聊天：${outcome}`);
-		}
-	} catch (error) {
-		const detail = error instanceof Error ? error.message : String(error);
-		console.warn(`[agent] 任务 ${report.ticketId} 汇报到可见总管聊天失败: ${detail.slice(0, 200)}`);
-	}
-}
-
-/** 送达销账（簿记失败只 warn，不拖累汇报主流程）。 */
-function settleReportDelivery(report: DelegationReport, state: 1 | 2): void {
-	if (report.deliveryMessageId == null) return;
-	try {
-		getAgentDelegationPort().delegationMessages().markDelivery(report.deliveryMessageId, state);
-	} catch (error) {
-		console.warn(
-			`[agent] 任务 ${report.ticketId} 送达销账失败（留待启动重扫）: ${
-				error instanceof Error ? error.message : String(error)
-			}`,
-		);
-	}
 }
 
 export async function sayInChat(chat: ResolvedChat, text: string): Promise<void> {

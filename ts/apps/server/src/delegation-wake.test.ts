@@ -139,18 +139,39 @@ test("buildWakePrompt：固定头逐字、单号截 6 位、多单合并", () =>
 		"[Delegation wake context]",
 		"turnAuthority: autonomous",
 		"",
-		"以下后台任务刚到终态，执行端汇报已写进本会话。逐条接住：",
-		"- 完成了：一两句向主人转述结果与落点，不复读执行端原文；",
-		"- 失败了：说清原因与下一步建议；",
-		"- 需要主人拿主意的：把问题明确提出来。",
+		"以下后台任务有新的消息，已写进本会话。逐条读，不要假设完成：",
+		"- 对方说做完了：一两句向主人转述结果与落点，不复读原文；",
+		"- 对方说没做完 / 卡住 / 要你拍板：按内容决定再发一条消息，或把问题转述给主人；",
+		"- 对方失败了：说清原因与下一步建议。",
 		"不要重新派同样的活。没有要补充的就一句话收尾。",
 		"",
-		"本批终态：",
-		"- 单 3f2a91（done）：示例汇报一",
-		"- 单 8c04d2（failed）：示例汇报二",
+		"本批消息：",
+		"- 会话 3f2a91（done）：示例汇报一",
+		"- 会话 8c04d2（failed）：示例汇报二",
 	].join("\n");
 	assert.equal(prompt, expected);
 	assert.ok(!prompt.includes("3f2a91f"), "单号只取前 6 位");
+});
+
+test("buildWakePrompt：有 body 用工人原话，不把系统语义头塞进唤醒上下文", () => {
+	// 新路径：text 是 80 字摘要（可能带「【任务 …】已完成：」头），body 是原话。
+	const prompt = buildWakePrompt([
+		{
+			ticketId: "3f2a91ffffff",
+			domain: "前端",
+			phase: "done",
+			text: "【任务 3f2a91ff · 前端】已完成：还剩一步没验",
+			body: "还剩一步没验，先回来同步一下",
+		},
+	]);
+	assert.ok(prompt.includes("- 会话 3f2a91（done）：还剩一步没验，先回来同步一下"));
+	assert.ok(!prompt.includes("【任务"), "语义头不出现");
+	assert.ok(!prompt.includes("已完成"), "系统不替工人宣布完成");
+	// 老报告没有 body：退回 text（只读兼容）。
+	const legacy = buildWakePrompt([
+		{ ticketId: "8c04d2", domain: "后端", phase: "done", text: "示例汇报" },
+	]);
+	assert.ok(legacy.endsWith("- 会话 8c04d2（done）：示例汇报"));
 });
 
 test("buildWakePrompt：带产物指针追加落点行，无指针逐字节同旧（批 31）", () => {
@@ -165,14 +186,14 @@ test("buildWakePrompt：带产物指针追加落点行，无指针逐字节同�
 		},
 	]);
 	assert.ok(
-		withDirs.includes("- 单 3f2a91（done）：示例汇报一\n  落点：runs/3f2a91/task-1、runs/3f2a91/task-2"),
+		withDirs.includes("- 会话 3f2a91（done）：示例汇报一\n  落点：runs/3f2a91/task-1、runs/3f2a91/task-2"),
 		"落点行紧跟单行、缩进两格",
 	);
 	// 无指针：与固定头 + 裸单行的旧形态逐字节一致（既有测试 104 行同款断言兜回归）
 	const legacy = buildWakePrompt([
 		{ ticketId: "8c04d2", domain: "后端", phase: "failed", text: "示例汇报二" },
 	]);
-	assert.ok(legacy.endsWith("- 单 8c04d2（failed）：示例汇报二"), "无指针不加落点行");
+	assert.ok(legacy.endsWith("- 会话 8c04d2（failed）：示例汇报二"), "无指针不加落点行");
 	assert.ok(!legacy.includes("\n  落点："), "无指针不出现落点续行（固定头里的「落点」二字除外）");
 });
 
@@ -285,8 +306,8 @@ test("防抖合并：同会话 2 秒合成一轮，跨会话各跑各的，quiet
 	assert.equal(sessionCalls.length, 0, "有 canonical 归属时不走会话路径（批5-C 回归）");
 	assert.equal(calls.length, 2, "两个会话各一轮");
 	const merged = calls.find((call) => call.partnerId === "partner-11");
-	assert.ok(merged?.prompt.includes("单 t1"), "合并里有第一张单");
-	assert.ok(merged?.prompt.includes("单 t2"), "合并里有第二张单");
+	assert.ok(merged?.prompt.includes("会话 t1"), "合并里有第一张单");
+	assert.ok(merged?.prompt.includes("会话 t2"), "合并里有第二张单");
 	assert.deepEqual(
 		merged?.opts,
 		{ authority: "autonomous", quiet: false, sessionMode: "persistent" },
@@ -677,7 +698,7 @@ test("wakeOnDelegationReport：无 canonical 归属 → 唤醒派活的会话自
 	assert.equal(sessionCalls.length, 1, "续跑派活的会话本身");
 	assert.equal(sessionCalls[0]!.conversationId, 101);
 	assert.ok(sessionCalls[0]!.prompt.includes("[Delegation wake context]"), "提示词仍走汇报类");
-	assert.ok(sessionCalls[0]!.prompt.includes("单 sess-d（done）：汇报-sess-del"));
+	assert.ok(sessionCalls[0]!.prompt.includes("会话 sess-d（done）：汇报-sess-del"));
 });
 
 test("wakeOnDelegationReport：有 canonical 归属仍走执事（批5-C 回归）", async () => {
@@ -689,7 +710,7 @@ test("wakeOnDelegationReport：有 canonical 归属仍走执事（批5-C 回归�
 	assert.equal(calls.length, 1);
 	assert.equal(calls[0]!.partnerId, "partner-c");
 	assert.equal(sessionCalls.length, 0, "不落会话路径");
-	assert.ok(calls[0]!.prompt.includes("单 canon（done）"));
+	assert.ok(calls[0]!.prompt.includes("会话 canon（done）"));
 });
 
 test("canonical 存在但停用：不回落会话路径（只有解析为 null 才回落）", async () => {
@@ -871,7 +892,7 @@ test("混批：delegation 与 bgjob 同会话合并一轮，prompt 既有汇报�
 	assert.equal(clock.size, 1, "同会话一个防抖定时器");
 	await clock.runAll();
 	assert.equal(calls.length, 1);
-	assert.ok(calls[0]!.prompt.includes("单 mix-a（done）：汇报-mix-a"), "delegation 段在");
+	assert.ok(calls[0]!.prompt.includes("会话 mix-a（done）：汇报-mix-a"), "delegation 段在");
 	assert.ok(calls[0]!.prompt.includes("- 任务 bg-mix-1（failed，退出码 2）：long task"), "bgjob 段在");
 });
 
@@ -912,7 +933,7 @@ test("队列落盘与启动恢复（批3）：新形状 envelopes 恢复后照�
 	await legacy.clock.runAll();
 	assert.equal(legacy.calls.length, 1);
 	assert.ok(
-		legacy.calls[0]!.prompt.includes("单 legacy（done）：旧文件里的汇报"),
+		legacy.calls[0]!.prompt.includes("会话 legacy（done）：旧文件里的汇报"),
 		"旧记录走 delegation 提示词",
 	);
 });

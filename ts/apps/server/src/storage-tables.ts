@@ -223,8 +223,6 @@ function sanitizeDelegationPayload(payload: Record<string, unknown>): Record<str
 			};
 		}
 	}
-	const deliveryMessageId = nonNegativeInt(payload.deliveryMessageId);
-	if (deliveryMessageId !== undefined) out.deliveryMessageId = deliveryMessageId;
 	return out;
 }
 

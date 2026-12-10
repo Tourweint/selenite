@@ -6,8 +6,9 @@
 
 import { Store } from "@lifediary/chancellor/store";
 import { Ticket } from "@lifediary/chancellor/types";
-import { DelegationMessages } from "./delegation-messages.ts";
+import { agentMessageEnabled } from "@lifediary/agent/agent-message-write.ts";
 import { DelegationReceipts } from "./delegation-receipts.ts";
+import { readTaskMessages } from "./task-conversation.ts";
 import type { RunSource } from "./run-source.ts";
 import { projectRunSource } from "./run-source.ts";
 
@@ -46,29 +47,47 @@ function runSourceOfTicket(ticketId: string): RunSource | undefined {
 	}
 }
 
-let messagesStoreInstance: DelegationMessages | null = null;
-
-function messagesOf(ticketId: string): Array<{
+/**
+ * 任务详情的消息投影（2026-12-10 任务即会话）。
+ *
+ * 直接读 `task-<ticketId>` 会话（Agent 消息 + 主人插话）。旧留言表随第二批退役，
+ * 不再回退——存量单的历史消息不再从本接口展示（表与历史行原样留在库里）。
+ */
+async function messagesOf(ticketId: string): Promise<Array<{
 	direction: string;
 	fromKind: string;
 	fromName: string;
 	body: string;
 	createdAt: string;
 	messageId?: string;
-}> {
-	try {
-		messagesStoreInstance ??= new DelegationMessages();
-		return messagesStoreInstance.list(ticketId).map((message) => ({
-			direction: message.direction,
-			fromKind: message.fromKind,
-			fromName: message.fromName,
-			body: message.body,
-			createdAt: message.createdAt,
-			// 纯增量（2026-12-08 P1）：老行 / 旧路径不带，手机老版忽略。
-			...(message.messageId ? { messageId: message.messageId } : {}),
-		}));
-	} catch {
-		return [];
+}>> {
+	if (!agentMessageEnabled()) return [];
+	return readTaskMessages(ticketId);
+}
+
+/** 执行状态投影：只表示在跑 / 停了，不表示业务完成（完成看消息内容）。 */
+export type SessionRunState = "queued" | "running" | "waiting" | "stopped" | "failed";
+
+export function runStateOf(status: string): SessionRunState {
+	switch (String(status || "")) {
+		case "received":
+		case "planned":
+			return "queued";
+		case "planning":
+		case "dispatching":
+		case "reviewing":
+		case "running":
+			return "running";
+		case "needs_you":
+		case "idle":
+			return "waiting";
+		case "failed":
+		case "aborted":
+			return "failed";
+		case "done":
+		case "canceled":
+		default:
+			return "stopped";
 	}
 }
 
@@ -76,6 +95,10 @@ import type { TaskWorkerView } from "./ticket-worker.ts";
 
 interface TicketSummary {
 	id: string;
+	/** 会话 id（= ticket 号；2026-12-10 任务即会话）。 */
+	sessionId: string;
+	/** 执行状态；只表示在跑 / 停了，不表示业务完成。 */
+	runState: SessionRunState;
 	prompt: string;
 	status: string;
 	domain: string | null;
@@ -115,5 +138,5 @@ interface TicketSummary {
 	worker?: TaskWorkerView;
 }
 
-export { deadLetterStore, deadLetterStoreInstance, messagesOf, messagesStoreInstance, runSourceOfTicket };
+export { deadLetterStore, deadLetterStoreInstance, messagesOf, runSourceOfTicket };
 export type { TicketLocation, TicketSummary };

@@ -891,6 +891,9 @@ async function openHarness(): Promise<Harness> {
 			// 汇报写了就唤醒（批 29）：两条结算路径都汇到这个回调，结构保证不漏。
 			void getAgentDelegationPort().wakeOnDelegationReport(conversationId, report);
 		},
+		// 2026-12-10 收敛：提问结束本轮的单，settle 不再重复汇报 / 唤醒。
+		hasActiveEscalation: (ticketId: string) =>
+			getAgentDelegationPort().hasActiveEscalation(ticketId),
 		// 任务专线双写（2026-11-08 扫尾批 8g）：进度 / REPORT / out 留言同步一份
 		// 进 `task-<票号>` 会话。开关在 task-conversation 内部（TASK_AS_CONVERSATION）。
 		mirrorDelegation: getAgentDelegationPort().taskConversationMirror,

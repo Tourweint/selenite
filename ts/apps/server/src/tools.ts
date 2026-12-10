@@ -101,6 +101,8 @@ export interface ToolDeps {
 	 * 会话忙时 durable 会把这条写入排到本轮结束，不打断当前对话。
 	 */
 	reportDelegation?: (conversationId: number, report: DelegationReport) => void;
+	/** 2026-12-10 收敛：这张单是否在等上报答复（settle 不再重复造汇报 / 唤醒）。 */
+	hasActiveEscalation?: (ticketId: string) => boolean;
 	/**
 	 * 任务专线双写（2026-11-08 扫尾批 8g）。
 	 *
@@ -236,6 +238,7 @@ export function createTools(deps: ToolDeps) {
 		projects: deps.projects,
 		memory,
 		reportDelegation: deps.reportDelegation,
+		hasActiveEscalation: deps.hasActiveEscalation,
 		mirrorDelegation: deps.mirrorDelegation,
 		receipts: deps.receipts,
 		delegateRun: deps.delegateRun,

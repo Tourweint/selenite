@@ -258,6 +258,20 @@ export function foldTranscriptEntries(
 	let turnStartAt: number | undefined;
 	/** 已发出、还没补成正文的提问（读到答案时插回它该在的位置） */
 	let pendingQuestion: { text: string; at: number; index: number } | null = null;
+	/**
+	 * 本轮发出的 Agent 消息（2026-12-10）。
+	 *
+	 * 出站 `agent.message` 是在工具调用里写进账本的：它落在「模型这一轮的 assistant 条目」
+	 * 之前，回读按条目顺序排就会把「发出去的那条消息」排到工作步骤和正文上面
+	 * （用户实测顺序反了）。这些消息属于本轮的工具结果，等本轮结束（下一条 user /
+	 * 入站消息 / 账本结尾）再吐出来，顺序才是：工作步骤 → 思考 → 正文 → 发出的消息。
+	 */
+	const deferredOutbound: TranscriptMessage[] = [];
+	const flushDeferredOutbound = (): void => {
+		if (deferredOutbound.length === 0) return;
+		messages.push(...deferredOutbound);
+		deferredOutbound.length = 0;
+	};
 
 	// 2026-12-02 编辑重发：截断标记用 `edits.omit` 把被编辑消息及其后内容切掉。
 	// 模型上下文由内核按同一份 edits 过滤，回读/搜索也必须同判据，否则旧分支会"复活"。
@@ -284,6 +298,8 @@ export function foldTranscriptEntries(
 				// 不能漏到界面上，否则展开后先看到一句系统说明。
 				const text = parsed.agent.body;
 				if (parsed.direction === "in") {
+					// 新的一轮（来信 / 唤醒）开始：上一轮还没吐出的出站消息先归位。
+					flushDeferredOutbound();
 					pending = [];
 					byCallId.clear();
 					pendingQuestion = null;
@@ -299,8 +315,9 @@ export function foldTranscriptEntries(
 					if (author) outgoing.author = author;
 					messages.push(outgoing);
 				} else {
-					// 出站：本会话发出的消息，role = assistant，不带 author（不是外来人说的）
-					messages.push({ role: "assistant", text, at, agent: parsed.agent });
+					// 出站：本会话发出的消息，role = assistant，不带 author（不是外来人说的）。
+					// 先压住，等本轮收尾再吐——见 deferredOutbound 的说明。
+					deferredOutbound.push({ role: "assistant", text, at, agent: parsed.agent });
 				}
 				continue;
 			}
@@ -320,6 +337,8 @@ export function foldTranscriptEntries(
 		// 不认它的话，`relay.message` 会落进下面所有分支的 continue 里——整条从历史消失。
 		const isRelay = isRelayEntryKind(entry.kind);
 		if (entry.kind === "pi.user" || isRelay) {
+			// 新一轮：上一轮还没吐出的出站消息先归位（它在正文/步骤之后）。
+			flushDeferredOutbound();
 			// 新一轮：上一轮没等到回答的步骤没有挂靠点，直接丢掉（见函数头注释）
 			pending = [];
 			byCallId.clear();
@@ -509,7 +528,43 @@ export function foldTranscriptEntries(
 		messages.push(outgoing);
 	}
 
-	return messages;
+	// 账本最后一条是出站消息（没等到下一轮 / 没有正文收尾）：也要吐出来，不能丢。
+	flushDeferredOutbound();
+
+	return collapseSettlementReports(messages);
+}
+
+/**
+ * 旧数据兼容（2026-12-11）：2026-12-11 之前，工人 `reply(report)` 之后 settle 还会
+ * 再写一条「✓ n/m 过…」的系统汇报，会话里同一事实显示成两条。新路径已经改成
+ * 复用工人那条、不再写第二条；这里只折叠历史投影：
+ * 相邻两条同线程的工人 report，后一条是验收行且相隔不超过 2 分钟 → 只留前一条
+ * （工人原话）。**不改存储、不改模型上下文**，只影响回读 / 分页的展示。
+ */
+export function collapseSettlementReports(messages: FoldedTranscriptMessage[]): FoldedTranscriptMessage[] {
+	if (messages.length < 2) return messages;
+	const out: FoldedTranscriptMessage[] = [];
+	for (const message of messages) {
+		const prev = out.at(-1);
+		if (prev && isSettlementFollowUp(prev, message)) continue;
+		out.push(message);
+	}
+	return out;
+}
+
+/** 后一条是不是 settle 自动补的验收汇报（历史数据没有标记，只能按形状 + 时间认）。 */
+function isSettlementFollowUp(prev: FoldedTranscriptMessage, next: FoldedTranscriptMessage): boolean {
+	const a = prev.agent;
+	const b = next.agent;
+	if (!a || !b) return false;
+	if (a.from?.kind !== "worker" || b.from?.kind !== "worker") return false;
+	if (a.messageKind !== "report" || b.messageKind !== "report") return false;
+	if (!a.threadId || a.threadId !== b.threadId) return false;
+	const gap = Math.abs((next.at || 0) - (prev.at || 0));
+	if (!(gap >= 0 && gap <= 120_000)) return false;
+	const text = String(next.text || "").trimStart();
+	// report.ts 的验收行：`✓ n/m 过。…` / `✗ n/m 过。卡在 …` / `✗ 卡在 …`。
+	return /^[✓✗]\s*\d+\/\d+\s*过[。.]/u.test(text) || /^✗\s*卡在/u.test(text);
 }
 
 export async function readTranscript(

@@ -8,7 +8,7 @@ export { chatStream, conversationIsBusy, stopChat } from "./session-stream.ts";
 export type { ChatStreamEvent, ChatStreamInput } from "./session-stream.ts";
 // 会话最后一次错误（2026-12-08 方案《会话错误持久化》）：GET /messages 下发 + 关闭错误卡时清除。
 export { chatLastErrorEnabled, clearChatLastError, readChatLastError, sanitizeLastError, saveChatLastError } from "./chat-last-error.ts";
-export { addReminder, cancelReminder, contextUsageOf, continueConversation, conversationExists, foldTranscriptEntries, listReminders, messageIdOf, readTranscript, reminderTaskById, rescheduleReminder, usageSummary } from "./session-transcript.ts";
+export { addReminder, cancelReminder, collapseSettlementReports, contextUsageOf, continueConversation, conversationExists, foldTranscriptEntries, listReminders, messageIdOf, readTranscript, reminderTaskById, rescheduleReminder, usageSummary } from "./session-transcript.ts";
 export type { ReminderSummary, ReminderTaskDetail, TranscriptMessage, UsageSummary } from "./session-transcript.ts";
 export { archiveChat, archiveChatGuarded, chatMetaSummary, hideChat, pinChat, pruneChatMetaOrphans, purgeChatMetaEntries, readChatMeta, renameChat, restoreArchivedChats, restoreChats, unarchiveChat } from "./session-meta.ts";
 export type { ChatIndexEntry, ChatMeta } from "./session-meta.ts";

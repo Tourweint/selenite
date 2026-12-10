@@ -25,6 +25,7 @@ function escalationEvent(overrides: Partial<Extract<DelegationEvent, { type: "es
 		context: overrides.context ?? "两种都可行",
 		options: overrides.options ?? ["A", "B"],
 		urgency: overrides.urgency ?? ("normal" as const),
+		...(overrides.endsTurn ? { endsTurn: true } : {}),
 	};
 }
 
@@ -32,6 +33,13 @@ interface FakeCalls {
 	wake: Array<{ partnerId: string; payload: Record<string, unknown> }>;
 	continueTurn: Array<{ conversationId: number; text: string }>;
 	forward: Array<{ ticketId: string; text: string }>;
+	resume: Array<{
+		ticketId: string;
+		conversationId: number;
+		domain: string;
+		answer: string;
+		answeredBy: "chief" | "user";
+	}>;
 	ask: Array<{ conversationId: number; question: string; options?: string[] }>;
 	messages: Array<{ conversationId: number; agent: Record<string, unknown>; direction: "in" | "out" }>;
 	mirrors: Array<{ ticketId: string; entry: Record<string, unknown> }>;
@@ -46,6 +54,7 @@ function fakeDeps(overrides: Partial<EscalationRoutingDeps> = {}): EscalationRou
 		wake: [],
 		continueTurn: [],
 		forward: [],
+		resume: [],
 		ask: [],
 		messages: [],
 		mirrors: [],
@@ -65,6 +74,10 @@ function fakeDeps(overrides: Partial<EscalationRoutingDeps> = {}): EscalationRou
 		},
 		forwardToWorker: (ticketId, text) => {
 			calls.forward.push({ ticketId, text });
+			return Promise.resolve({ ok: true });
+		},
+		resumeWorker: (input) => {
+			calls.resume.push(input);
 			return Promise.resolve({ ok: true });
 		},
 		writeAgentMessage: (conversationId, input) => {
@@ -249,7 +262,7 @@ test("限流二：答复清活跃后计数保留，超过上限 → 跳过总管
 test("答复台账与投回：署名进 steer 正文；worker 不在跑也照清活跃", async () => {
 	resetEscalationState();
 	const deps = fakeDeps({
-		// 记录 + 返回失败：worker 已退场时答案照常记账、活跃照清（老通道接管）。
+		// 记录 + 返回失败：worker 已退场时走续跑兜底（2026-12-10）。
 		forwardToWorker: (ticketId, text) => {
 			deps.calls.forward.push({ ticketId, text });
 			return Promise.resolve({ ok: false, error: "worker_not_running" });
@@ -261,10 +274,46 @@ test("答复台账与投回：署名进 steer 正文；worker 不在跑也照清
 	assert.deepEqual(deps.calls.forward, [
 		{ ticketId: "ticket-1", text: "[上报答复·主人] 用 A。" },
 	]);
+	assert.deepEqual(deps.calls.resume, [
+		{
+			ticketId: "ticket-1",
+			conversationId: 42,
+			domain: "frontend",
+			answer: "用 A。",
+			answeredBy: "user",
+		},
+	]);
 	// 清了活跃：再答一次 → no_active_escalation
 	const again = await answerEscalation("ticket-1", "再答", "chief", deps);
 	assert.equal(again.ok, false);
 	assert.equal(again.error, "no_active_escalation");
+});
+
+test("收敛：endsTurn 的提问答复直接续跑同一会话，不再插话", async () => {
+	resetEscalationState();
+	const { calls, ...deps } = fakeDeps();
+	onEscalationEvent(escalationEvent({ endsTurn: true }), 42, deps);
+	const result = await answerEscalation("ticket-1", "用 A。", "chief", deps);
+	assert.equal(result.ok, true);
+	assert.equal(calls.forward.length, 0, "worker 已结束本轮，没有可插话的进程");
+	assert.deepEqual(calls.resume, [
+		{
+			ticketId: "ticket-1",
+			conversationId: 42,
+			domain: "frontend",
+			answer: "用 A。",
+			answeredBy: "chief",
+		},
+	]);
+});
+
+test("收敛：续跑也拒了 → 答复如实报失败（不再假装已送达）", async () => {
+	resetEscalationState();
+	const deps = fakeDeps({ resumeWorker: () => Promise.resolve({ ok: false, error: "resume_rejected" }) });
+	onEscalationEvent(escalationEvent({ endsTurn: true }), 42, deps);
+	const result = await answerEscalation("ticket-1", "用 A。", "chief", deps);
+	assert.equal(result.ok, false);
+	assert.equal(result.error, "worker_not_running");
 });
 
 test("escalateToUser / triggerChiefTurn：已升级后总管代答被拒；无活跃 → 404 形错误", () => {

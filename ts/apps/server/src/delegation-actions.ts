@@ -7,6 +7,8 @@
 import { runChancellor } from "@lifediary/chancellor";
 import { listManagers } from "@lifediary/chancellor/manager/registry";
 import { Store } from "@lifediary/chancellor/store";
+import { randomUUID } from "node:crypto";
+import { agentMessageEnabled, writeAgentMessageInConversation } from "@lifediary/agent/agent-message-write.ts";
 import { cancellationOrder, emitOrchestrationState } from "./orchestrate.ts";
 import { Ticket } from "@lifediary/chancellor/types";
 import { currentApprovalLevel, currentAuthority } from "./delegation-authority.ts";
@@ -27,6 +29,7 @@ import { readTicketJson } from "./delegation-summary.ts";
 import { findTicket } from "./delegation-mount.ts";
 import { abortWorkerTicket, abortTicket, sayWorker } from "./worker-control.ts";
 import { flagEnabled } from "@lifediary/core";
+import { activeEscalationOf } from "./escalation.ts";
 
 function internalConversationId(
 	ticket: Ticket,
@@ -86,7 +89,9 @@ function defaultRetryRuntime(store: DelegationReceipts): DelegationRuntime {
 					if (originTaskTicket) {
 						taskConversationMirror(originTaskTicket, {
 							kind: "report",
-							text: `【汇报】${report.text}`,
+							// 正文优先用完整消息体（新路径 = 工人原话）；没有 body 的老报告
+							// 才退回 80 字摘要（含系统语义头，只读兼容）。
+							text: `【汇报】${report.body ?? report.text}`,
 						});
 						return;
 					}
@@ -106,6 +111,8 @@ function defaultRetryRuntime(store: DelegationReceipts): DelegationRuntime {
 				});
 		},
 		autoReport: (process.env.DELEGATION_AUTO_REPORT?.trim() || "true").toLowerCase() !== "false",
+		// 2026-12-10 收敛：提问结束本轮的单，settle 只更新状态，不再重复汇报 / 唤醒。
+		hasActiveEscalation: (ticketId) => activeEscalationOf(ticketId) !== null,
 		isCanceled: (id) => store.isCanceled(id),
 		// 重派 / 回话续跑出来的新单也是一张真单，终态照样结算落履历（刀二 E2）。
 		recordWork: recordWorkSettlement,
@@ -447,6 +454,30 @@ export async function continueTaskReplyAction(
 				},
 			};
 		}
+		// 人插嘴也进来源会话（2026-12-10 任务即会话）：总管看得见这句是谁说的，
+		// 不用等工人回复才知道。收件人仍是工人；写失败不挡回话。
+		if (agentMessageEnabled() && host !== chat.internalId) {
+			const humanMessage = {
+				messageId: randomUUID(),
+				threadId: ticket.id,
+				from: { kind: "human" as const, id: "owner", name: "主人" },
+				to: { kind: "worker" as const, id: ticket.id, name: "工人" },
+				messageKind: "answer" as const,
+				body: text,
+				status: "delivered" as const,
+				createdAt: new Date().toISOString(),
+			};
+			void writeAgentMessageInConversation(host, {
+				agent: humanMessage,
+				direction: "out",
+			}).catch((error: unknown) => {
+				console.warn(
+					`[ticket] 人插话写入来源会话失败 ticket=${ticket.id.slice(0, 12)}: ${
+						error instanceof Error ? error.message.slice(0, 120) : String(error)
+					}`,
+				);
+			});
+		}
 		const { fellBack } = startDelegation(
 			{
 				conversationId: host,
@@ -491,6 +522,41 @@ export async function continueTaskReplyAction(
 	} finally {
 		found.store.close();
 	}
+}
+
+/**
+ * 上报答复的续跑入口（2026-12-10 收敛）：worker 发完提问已结束本轮，答复作为
+ * 同一会话新一轮的输入。与 `/tickets/:id/say` 的区别：不写第二条人类消息
+ * （答复已由 escalation.ts 投影成 `agent.message`），只负责"续跑"这一半。
+ */
+export function resumeTicketFromEscalation(input: {
+	ticketId: string;
+	conversationId: number;
+	domain: string;
+	answer: string;
+	answeredBy: "chief" | "user";
+}): { ok: boolean; error?: string } {
+	const { fellBack } = startDelegation(
+		{
+			conversationId: input.conversationId,
+			domain: input.domain,
+			requirement: input.answer,
+			resumeTicketId: input.ticketId,
+			resumeOnly: true,
+			skipMessageMirror: true,
+			sender:
+				input.answeredBy === "chief"
+					? { kind: "chief", name: "总管" }
+					: { kind: "chief", name: "主人" },
+		},
+		defaultRetryRuntime(deadLetterStore()),
+	);
+	if (fellBack) return { ok: false, error: "resume_rejected" };
+	// 日志只记单号 / 字数，不记正文（日志不含对话内容）。
+	console.log(
+		`[ticket] 上报答复续跑 ticket=${input.ticketId.slice(0, 12)} chars=${input.answer.length}`,
+	);
+	return { ok: true };
 }
 
 export { defaultRetryRuntime, internalConversationId, toProjectRef };

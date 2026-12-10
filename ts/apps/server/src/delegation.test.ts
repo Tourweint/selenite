@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { formatMessageLine, formatProgressLine, formatReport } from "./delegation-delegation-kickoff.ts";
 import { startDelegation } from "./delegation-start-delegation.ts";
 import type { DelegationEvent, DelegationMirrorEntry, DelegationReport } from "./delegation-delegation-kickoff.ts";
-import { DelegationMessages } from "./delegation-messages.ts";
 import type {
 	ChancellorEvent,
 	ChancellorRequest,
@@ -116,120 +115,157 @@ test("domain 只作标签随票透传，不再带 managers / managerIdentity", a
 	assert.equal("managerIdentity" in raw, false, "不再注入领域负责人身份");
 });
 
-test("派活留言：受理落一条 out（带发送者），终态落一条 in", async () => {
-	// 2026-11-07 派活留言：任务详情要能回答"谁让我干这个"。
-	const dir = mkdtempSync(join(tmpdir(), "lifediary-msg-"));
-	const messages = new DelegationMessages(join(dir, "delegations.sqlite"));
-	const realPath = process.env.DELEGATIONS_DB_PATH;
-	process.env.DELEGATIONS_DB_PATH = join(dir, "delegations.sqlite");
-	// delegation.ts 用模块级单例；探针里换落点，别写进真实 .data
-	const { resetDelegationMessages } = await import("./delegation-messages.ts");
-	resetDelegationMessages(join(dir, "delegations.sqlite"));
-	try {
-		const mirrored: DelegationMirrorEntry[] = [];
-		const events: DelegationEvent[] = [];
-		const { outcome, messageId } = startDelegation(
-			{
-				conversationId: 21,
-				domain: "frontend",
-				requirement: "把登录页的按钮对齐",
-				sender: { kind: "chief", name: "总管" },
+test("派活消息：out 与终态 in 都走 agent.message（专线 + 现场推送）", async () => {
+	// 2026-11-07 派活留言的替代形态：任务线程要能回答"谁让我干这个"。
+	const mirrored: DelegationMirrorEntry[] = [];
+	const events: DelegationEvent[] = [];
+	const { outcome, messageId } = startDelegation(
+		{
+			conversationId: 21,
+			domain: "frontend",
+			requirement: "把登录页的按钮对齐",
+			sender: { kind: "chief", name: "总管" },
+		},
+		{
+			run: (_request, options) => {
+				options.onEvent?.({ type: "ticket", ticketId: "T-MSG", message: "已受理" });
+				return Promise.resolve(result({ ticketId: "T-MSG", line: "对齐了，三个文件" }));
 			},
-			{
-				run: (_request, options) => {
-					options.onEvent?.({ type: "ticket", ticketId: "T-MSG", message: "已受理" });
-					return Promise.resolve(result({ ticketId: "T-MSG", line: "对齐了，三个文件" }));
-				},
-				emit: (_conversationId, event) => events.push(event),
-				mirror: (_ticketId, entry) => mirrored.push(entry),
-				report: () => undefined,
-				autoReport: false,
-			},
-		);
-		await outcome;
+			emit: (_conversationId, event) => events.push(event),
+			mirror: (_ticketId, entry) => mirrored.push(entry),
+			report: () => undefined,
+			autoReport: false,
+		},
+	);
+	await outcome;
 
-		const stored = messages.list("T-MSG");
-		assert.equal(stored.length >= 2, true, `至少 out + in 两条，实际 ${stored.length}`);
-		const out = stored.find((m) => m.direction === "out");
-		const back = stored.find((m) => m.direction === "in");
-		assert.ok(out, "必须有派出去的那条");
-		assert.equal(out?.fromKind, "chief");
-		assert.equal(out?.fromName, "总管");
-		assert.match(out?.body ?? "", /按钮对齐/);
-		assert.ok(back, "必须有交回来的那条");
-		assert.match(back?.body ?? "", /三个文件/);
-		assert.equal(back?.fromKind, "worker", "新消息路径的汇报来自工人，不是执行端");
-		assert.equal(back?.fromName, "工人");
-		// 2026-12-08 P1：出站 messageId 在工具返回值 / 留言行 / 专线条目三处共享。
-		assert.ok(messageId, "工具返回值必须带 messageId");
-		assert.equal(out?.messageId, messageId);
-		const outMirror = mirrored.find(
-			(entry) => (entry.data as { messageId?: string } | undefined)?.messageId === messageId,
-		);
-		assert.ok(outMirror, "专线里必须有同一 messageId 的出站消息");
-		assert.equal(outMirror?.entryKind, "agent.message");
-		assert.equal((outMirror?.data as { direction?: string } | undefined)?.direction, "in");
-		// 入站汇报：留言行与专线条目共享另一个 messageId。
-		assert.ok(back?.messageId, "汇报留言必须带 messageId");
-		const backMirror = mirrored.find(
-			(entry) => (entry.data as { messageId?: string } | undefined)?.messageId === back?.messageId,
-		);
-		assert.ok(backMirror, "专线里必须有同一 messageId 的汇报消息");
-		assert.equal(backMirror?.entryKind, "agent.message");
-		assert.equal((backMirror?.data as { direction?: string } | undefined)?.direction, "out");
-		// 现场推送：出站与入站各一帧 agent_message，方向相对本会话。
-		const agentFrames = events.filter((event) => event.type === "agent_message");
-		assert.equal(agentFrames.length, 2, "出站 + 入站两条现场推送");
-		const outFrame = agentFrames.find((event) => event.type === "agent_message" && event.direction === "out");
-		const inFrame = agentFrames.find((event) => event.type === "agent_message" && event.direction === "in");
-		assert.equal(outFrame?.type === "agent_message" ? outFrame.message.from.kind : "", "chief");
-		assert.equal(outFrame?.type === "agent_message" ? outFrame.message.messageId : "", messageId);
-		assert.equal(inFrame?.type === "agent_message" ? inFrame.message.from.kind : "", "worker");
-		assert.equal(inFrame?.type === "agent_message" ? inFrame.message.messageId : "", back?.messageId);
-		// 终态汇报带 terminal：worker-message 的全局订阅靠它跳过，避免同一 messageId 写两遍。
-		assert.equal(
-			inFrame?.type === "agent_message" ? inFrame.terminal : undefined,
-			true,
-			"settle 的入站汇报必须标 terminal",
-		);
-		// delegate 帧带上新消息路径的 messageId（前端据此不画旧派活 chip）。
-		// accepted 帧在单号刚出来时发出，早于消息创建，允许没有；终态帧必须有。
-		const delegateFrames = events.filter((event) => event.type === "delegate");
-		assert.ok(delegateFrames.length > 0);
-		assert.ok(
-			delegateFrames.some((event) => event.type === "delegate" && Boolean(event.messageId)),
-			"至少一帧 delegate 带消息 id",
-		);
-		// P2-B：所有 delegate 帧都标明走新消息路径（accepted 帧还没有 messageId）
-		assert.ok(
-			delegateFrames.every((event) => event.type === "delegate" && event.messagePath === true),
-			"delegate 帧全部带 messagePath",
-		);
-		const settleFrame = delegateFrames.at(-1);
-		assert.equal(
-			settleFrame?.type === "delegate" ? settleFrame.messageId : "",
-			back?.messageId,
-			"终态帧带汇报消息 id",
-		);
-		assert.equal(messages.list("T-NOT-EXIST").length, 0, "没有记录 = 空数组，不是错误");
-	} finally {
-		resetDelegationMessages();
-		if (realPath === undefined) delete process.env.DELEGATIONS_DB_PATH;
-		else process.env.DELEGATIONS_DB_PATH = realPath;
-		messages.close();
-		rmSync(dir, { recursive: true, force: true });
-	}
+	// 2026-12-08 P1：出站 messageId 在工具返回值与专线条目共享。
+	assert.ok(messageId, "工具返回值必须带 messageId");
+	const outMirror = mirrored.find(
+		(entry) => (entry.data as { messageId?: string } | undefined)?.messageId === messageId,
+	);
+	assert.ok(outMirror, "专线里必须有同一 messageId 的出站消息");
+	assert.equal(outMirror?.entryKind, "agent.message");
+	assert.equal((outMirror?.data as { direction?: string } | undefined)?.direction, "in");
+	// 现场推送：出站与入站各一帧 agent_message，方向相对本会话。
+	const agentFrames = events.filter((event) => event.type === "agent_message");
+	assert.equal(agentFrames.length, 2, "出站 + 入站两条现场推送");
+	const outFrame = agentFrames.find((event) => event.type === "agent_message" && event.direction === "out");
+	const inFrame = agentFrames.find((event) => event.type === "agent_message" && event.direction === "in");
+	assert.equal(outFrame?.type === "agent_message" ? outFrame.message.from.kind : "", "chief");
+	assert.equal(outFrame?.type === "agent_message" ? outFrame.message.messageId : "", messageId);
+	assert.equal(inFrame?.type === "agent_message" ? inFrame.message.from.kind : "", "worker");
+	const backMessageId =
+		inFrame?.type === "agent_message" ? inFrame.message.messageId : "";
+	assert.ok(backMessageId, "入站汇报必须带 messageId");
+	assert.equal(
+		inFrame?.type === "agent_message" ? inFrame.message.body : "",
+		"对齐了，三个文件",
+		"汇报正文 = 工人原话",
+	);
+	// 任务专线里入站汇报是同一 messageId 的 out 视角。
+	const backMirror = mirrored.find(
+		(entry) => (entry.data as { messageId?: string } | undefined)?.messageId === backMessageId,
+	);
+	assert.ok(backMirror, "专线里必须有同一 messageId 的汇报消息");
+	assert.equal(backMirror?.entryKind, "agent.message");
+	assert.equal((backMirror?.data as { direction?: string } | undefined)?.direction, "out");
+	// 终态汇报带 terminal：worker-message 的全局订阅靠它跳过，避免同一 messageId 写两遍。
+	assert.equal(
+		inFrame?.type === "agent_message" ? inFrame.terminal : undefined,
+		true,
+		"settle 的入站汇报必须标 terminal",
+	);
+	// delegate 帧带上新消息路径的 messageId（前端据此不画旧派活 chip）。
+	// accepted 帧在单号刚出来时发出，早于消息创建，允许没有；终态帧必须有。
+	const delegateFrames = events.filter((event) => event.type === "delegate");
+	assert.ok(delegateFrames.length > 0);
+	assert.ok(
+		delegateFrames.some((event) => event.type === "delegate" && Boolean(event.messageId)),
+		"至少一帧 delegate 带消息 id",
+	);
+	// P2-B：所有 delegate 帧都标明走新消息路径（accepted 帧还没有 messageId）
+	assert.ok(
+		delegateFrames.every((event) => event.type === "delegate" && event.messagePath === true),
+		"delegate 帧全部带 messagePath",
+	);
+	const settleFrame = delegateFrames.at(-1);
+	assert.equal(
+		settleFrame?.type === "delegate" ? settleFrame.messageId : "",
+		backMessageId,
+		"终态帧带汇报消息 id",
+	);
+});
+
+test("工人 reply(report) 已是终态汇报：settle 只唤醒，不再补第二条消息（2026-12-11）", async () => {
+	const events: DelegationEvent[] = [];
+	const mirrored: DelegationMirrorEntry[] = [];
+	const reports: DelegationReport[] = [];
+	const workerReport = {
+		messageId: "m-worker-report",
+		threadId: "T-R",
+		from: { kind: "worker" as const, id: "T-R", name: "工人" },
+		to: { kind: "chief" as const, id: "chief", name: "总管" },
+		messageKind: "report" as const,
+		body: "排查完了，四行回报：……",
+		status: "delivered" as const,
+		createdAt: "2026-12-11T01:02:03.000Z",
+	};
+	const { outcome } = startDelegation(
+		{ conversationId: 23, domain: "frontend", requirement: "只读排查" },
+		{
+			run: (_request, options) => {
+				options.onEvent?.({ type: "ticket", ticketId: "T-R", message: "已受理" });
+				// 工人在本轮里用 reply(report) 发了终态汇报。
+				options.onEvent?.({ type: "agent_message", ticketId: "T-R", agentMessage: workerReport });
+				return Promise.resolve(result({ ticketId: "T-R", line: "✓ 1/1 过。" }));
+			},
+			emit: (_conversationId, event) => events.push(event),
+			mirror: (_ticketId, entry) => mirrored.push(entry),
+			report: (_conversationId, report) => reports.push(report),
+			autoReport: true,
+		},
+	);
+	await outcome;
+
+	// 只有工人自己那一条入站汇报，没有 settle 造的第二条。
+	const inFrames = events.filter(
+		(event): event is Extract<DelegationEvent, { type: "agent_message" }> =>
+			event.type === "agent_message" && event.direction === "in",
+	);
+	assert.equal(inFrames.length, 1, "会话里只应出现一条工人汇报");
+	assert.equal(inFrames[0]?.message.messageId, workerReport.messageId);
+	assert.equal(inFrames[0]?.terminal, undefined, "复用工人汇报，不再发 terminal 第二条");
+
+	// 唤醒仍走同一条消息：report 拿到 alreadyDelivered，写入端据此跳过第二次落库。
+	const settleReport = reports.at(-1);
+	assert.equal(settleReport?.alreadyDelivered, true);
+	assert.equal(settleReport?.messageId, workerReport.messageId);
+	assert.equal(settleReport?.body, workerReport.body);
+	assert.deepEqual(settleReport?.agent, workerReport);
+
+	// 结算不再往任务专线补一条汇报镜像（worker-message 已按工人消息写过）。
+	assert.equal(
+		mirrored.some(
+			(entry) =>
+				entry.kind === "report" &&
+				(entry.data as { messageId?: string } | undefined)?.messageId === workerReport.messageId,
+		),
+		false,
+		"结算不再重复镜像工人汇报",
+	);
+
+	// 终态 delegate 帧仍带这条汇报的 id，前端用它归并。
+	const settleFrame = events.filter((event) => event.type === "delegate").at(-1);
+	assert.equal(
+		settleFrame?.type === "delegate" ? settleFrame.messageId : "",
+		workerReport.messageId,
+	);
 });
 
 test("回滚：AGENT_MESSAGE_ENABLED=false 回到纯文本回执与旧镜像", async () => {
-	const dir = mkdtempSync(join(tmpdir(), "lifediary-msg-off-"));
-	const messages = new DelegationMessages(join(dir, "delegations.sqlite"));
-	const realPath = process.env.DELEGATIONS_DB_PATH;
 	const realFlag = process.env.AGENT_MESSAGE_ENABLED;
-	process.env.DELEGATIONS_DB_PATH = join(dir, "delegations.sqlite");
 	process.env.AGENT_MESSAGE_ENABLED = "false";
-	const { resetDelegationMessages } = await import("./delegation-messages.ts");
-	resetDelegationMessages(join(dir, "delegations.sqlite"));
 	try {
 		const mirrored: DelegationMirrorEntry[] = [];
 		const events: DelegationEvent[] = [];
@@ -273,34 +309,19 @@ test("回滚：AGENT_MESSAGE_ENABLED=false 回到纯文本回执与旧镜像", a
 			true,
 			"关掉后 delegate 帧不带 messagePath（旧 chip 路径）",
 		);
-		const stored = messages.list("T-OFF");
-		assert.equal(stored.length, 2);
-		assert.ok(stored.every((row) => row.messageId === undefined), "旧路径留言行不带 messageId");
 		assert.equal(mirrored[0]?.entryKind, undefined);
 		assert.equal(mirrored[0]?.text, "【留言】总管：把按钮改蓝");
 		assert.equal(mirrored[1]?.entryKind, undefined);
 		assert.equal(mirrored[1]?.text, "【汇报】改完了");
-		assert.equal(stored.find((row) => row.direction === "in")?.fromKind, "system");
 	} finally {
-		resetDelegationMessages();
-		if (realPath === undefined) delete process.env.DELEGATIONS_DB_PATH;
-		else process.env.DELEGATIONS_DB_PATH = realPath;
 		if (realFlag === undefined) delete process.env.AGENT_MESSAGE_ENABLED;
 		else process.env.AGENT_MESSAGE_ENABLED = realFlag;
-		messages.close();
-		rmSync(dir, { recursive: true, force: true });
 	}
 });
 
-test("派活汇报：执事派单方 → 汇报 to=partner（与留言行同一 messageId）", async () => {
+test("派活汇报：执事派单方 → 汇报 to=partner（同一 messageId）", async () => {
 	// 2026-12-08 P2-B：P1 把汇报 to 硬编码成总管，执事派的活汇报会投错人。
-	const dir = mkdtempSync(join(tmpdir(), "lifediary-msg-partner-"));
-	const messages = new DelegationMessages(join(dir, "delegations.sqlite"));
-	const realPath = process.env.DELEGATIONS_DB_PATH;
-	process.env.DELEGATIONS_DB_PATH = join(dir, "delegations.sqlite");
-	const { resetDelegationMessages } = await import("./delegation-messages.ts");
-	resetDelegationMessages(join(dir, "delegations.sqlite"));
-	try {
+	{
 		const reports: DelegationReport[] = [];
 		const events: DelegationEvent[] = [];
 		const { outcome } = startDelegation(
@@ -334,8 +355,7 @@ test("派活汇报：执事派单方 → 汇报 to=partner（与留言行同一 
 			{ kind: "partner", id: "p-1", name: "信使甲" },
 			"执事派的活汇报回执事，不是总管",
 		);
-		const back = messages.list("T-P").find((row) => row.direction === "in");
-		assert.equal(back?.messageId, report.agent.messageId, "留言行与消息共享 id");
+		assert.equal(report.body, "对齐了，三个文件", "汇报正文 = 工人原话");
 
 		const frames = events.filter(
 			(event): event is Extract<DelegationEvent, { type: "delegate" }> => event.type === "delegate",
@@ -346,12 +366,6 @@ test("派活汇报：执事派单方 → 汇报 to=partner（与留言行同一 
 			"每一帧 delegate 都标明走新消息路径",
 		);
 		assert.equal(frames.at(-1)?.messageId, report.agent.messageId, "终态帧带汇报消息 id");
-	} finally {
-		resetDelegationMessages();
-		if (realPath === undefined) delete process.env.DELEGATIONS_DB_PATH;
-		else process.env.DELEGATIONS_DB_PATH = realPath;
-		messages.close();
-		rmSync(dir, { recursive: true, force: true });
 	}
 });
 
@@ -576,13 +590,8 @@ test("formatProgressLine / formatMessageLine 是单行、带阶段与计数", ()
 });
 
 test("双写：工作视图开着时进度不镜像，只留言+汇报", async () => {
-	const dir = mkdtempSync(join(tmpdir(), "lifediary-mirror-"));
-	const realPath = process.env.DELEGATIONS_DB_PATH;
 	const realFlag = process.env.WORKER_WORK_VIEW;
-	process.env.DELEGATIONS_DB_PATH = join(dir, "delegations.sqlite");
 	process.env.WORKER_WORK_VIEW = "true";
-	const { resetDelegationMessages } = await import("./delegation-messages.ts");
-	resetDelegationMessages(join(dir, "delegations.sqlite"));
 	try {
 		const mirrored: Array<{ ticketId: string; entry: DelegationMirrorEntry }> = [];
 		const { outcome } = startDelegation(
@@ -637,23 +646,14 @@ test("双写：工作视图开着时进度不镜像，只留言+汇报", async (
 		assert.ok(outMessageId, "出站消息必须带 messageId");
 		assert.ok(inMessageId, "入站汇报必须带 messageId");
 	} finally {
-		resetDelegationMessages();
-		if (realPath === undefined) delete process.env.DELEGATIONS_DB_PATH;
-		else process.env.DELEGATIONS_DB_PATH = realPath;
 		if (realFlag === undefined) delete process.env.WORKER_WORK_VIEW;
 		else process.env.WORKER_WORK_VIEW = realFlag;
-		rmSync(dir, { recursive: true, force: true });
 	}
 });
 
 test("回滚：WORKER_WORK_VIEW=false 时进度照旧镜像进专线", async () => {
-	const dir = mkdtempSync(join(tmpdir(), "lifediary-mirror-off-"));
-	const realPath = process.env.DELEGATIONS_DB_PATH;
 	const realFlag = process.env.WORKER_WORK_VIEW;
-	process.env.DELEGATIONS_DB_PATH = join(dir, "delegations.sqlite");
 	process.env.WORKER_WORK_VIEW = "false";
-	const { resetDelegationMessages } = await import("./delegation-messages.ts");
-	resetDelegationMessages(join(dir, "delegations.sqlite"));
 	try {
 		const mirrored: Array<{ ticketId: string; entry: DelegationMirrorEntry }> = [];
 		const { outcome } = startDelegation(
@@ -681,12 +681,8 @@ test("回滚：WORKER_WORK_VIEW=false 时进度照旧镜像进专线", async () 
 		);
 		assert.equal(mirrored[0]?.entry.text, "【进度】已受理：已受理");
 	} finally {
-		resetDelegationMessages();
-		if (realPath === undefined) delete process.env.DELEGATIONS_DB_PATH;
-		else process.env.DELEGATIONS_DB_PATH = realPath;
 		if (realFlag === undefined) delete process.env.WORKER_WORK_VIEW;
 		else process.env.WORKER_WORK_VIEW = realFlag;
-		rmSync(dir, { recursive: true, force: true });
 	}
 });
 
@@ -721,70 +717,6 @@ test("resumeOnly：续跑被拒不改派新单，也不发失败播报", async (
 	assert.equal(fellBack, true);
 	assert.equal(ticketId, "");
 	await assert.rejects(outcome);
-});
-
-// ── 送达记账（2026-11-15 回信送达兜底，方案 §A.2）────────────────
-
-test("settle 落待送达行并把行 id 随汇报带出；idle 单销为跳过", async () => {
-	const dir = mkdtempSync(join(tmpdir(), "lifediary-delivery-"));
-	const realPath = process.env.DELEGATIONS_DB_PATH;
-	process.env.DELEGATIONS_DB_PATH = join(dir, "delegations.sqlite");
-	// 模块级单例要重指到临时库（照上一条留言测试的口径），否则 rm 会被打开的句柄卡住；
-	// import 放 try 外面：try 块里的 const 在 finally 不可见。
-	const { delegationMessages, resetDelegationMessages } = await import("./delegation-messages.ts");
-	resetDelegationMessages(join(dir, "delegations.sqlite"));
-	const reports: DelegationReport[] = [];
-	try {
-		// needs_you（非 idle）：汇报会写回 → in 行留 0，行 id 随 report 带出
-		const { outcome } = startDelegation(
-			{ conversationId: 9, domain: "文档", requirement: "整理变更记录" },
-			{
-				run: fakeRun(
-					(emit) => emit({ type: "ticket", ticketId: "T-delivery", message: "已受理" }),
-					Promise.resolve(
-						result({ ticketId: "T-delivery", status: "needs_you", line: "缺一份素材" }),
-					),
-				),
-				emit: () => undefined,
-				report: (_conversationId, report) => reports.push(report),
-				autoReport: true,
-			},
-		);
-		await outcome;
-		const tracked = reports[0]?.deliveryMessageId;
-		assert.equal(typeof tracked, "number", "汇报带 deliveryMessageId");
-		const undelivered = delegationMessages().listUndelivered();
-		assert.deepEqual(
-			undelivered.map((row) => row.id),
-			[tracked],
-			"in 行留 0，等写回成功销账",
-		);
-		delegationMessages().markDelivery(tracked as number, 1);
-		assert.deepEqual(delegationMessages().listUndelivered(), [], "销账后清零");
-
-		// idle（父单等子单）：按设计不写回 → 行直接销 2，不进补送扫描
-		reports.length = 0;
-		const { outcome: idleOutcome } = startDelegation(
-			{ conversationId: 9, domain: "文档", requirement: "等子单" },
-			{
-				run: fakeRun(
-					(emit) => emit({ type: "ticket", ticketId: "T-idle", message: "已受理" }),
-					Promise.resolve(result({ ticketId: "T-idle", status: "idle", line: "等下一单" })),
-				),
-				emit: () => undefined,
-				report: () => reports.push({} as DelegationReport),
-				autoReport: true,
-			},
-		);
-		await idleOutcome;
-		assert.equal(reports.length, 0, "idle 不发汇报");
-		assert.deepEqual(delegationMessages().listUndelivered(), [], "idle 的行已销为跳过");
-	} finally {
-		resetDelegationMessages();
-		if (realPath === undefined) delete process.env.DELEGATIONS_DB_PATH;
-		else process.env.DELEGATIONS_DB_PATH = realPath;
-		rmSync(dir, { recursive: true, force: true });
-	}
 });
 
 test("按单指定的工作目录与权限档会进 ChancellorRequest（2026-11-17）", async () => {

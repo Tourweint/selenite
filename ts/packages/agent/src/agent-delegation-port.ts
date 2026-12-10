@@ -5,8 +5,7 @@
  * 装配层（index.ts）在启动时把 delegation 的真实实现注入进来。agent 侧对
  * delegation 域的值导入因此只剩「端口 -> 装配层 -> delegation」一条。
  *
- * 类型口径：事件 / 汇报 / 镜像类型在 `delegation-vocab.ts`（纯类型，双方共享）；
- * `DelegationMessages` 是 `import type`（编译期擦除，不产生运行期依赖）。
+ * 类型口径：事件 / 汇报 / 镜像类型在 `delegation-vocab.ts`（纯类型，双方共享）。
  */
 
 import type {
@@ -18,8 +17,6 @@ import type {
 
 /** 后台任务唤醒载荷的消费侧形状（实现侧有自己的完整类型）。 */
 export type DelegationBgJobWakePayload = any;
-/** 派活留言队列的消费侧形状（agent 只在端口签名里出现）。 */
-export type DelegationMessages = any;
 
 export interface AgentDelegationPort {
 	/** 审批档位来源（delegation-authority 的 setter）。 */
@@ -34,8 +31,12 @@ export interface AgentDelegationPort {
 	emitDelegation(conversationId: number, event: DelegationEvent): void;
 	watchDelegation(conversationId: number, sink: (event: DelegationEvent) => void): () => void;
 	wakeOnDelegationReport(conversationId: number, report: DelegationReport): void;
+	/**
+	 * 2026-12-10 收敛：这张单当前有没有活跃上报。
+	 * settle 时用它避免为「提问结束本轮」的单再写一条汇报、再唤醒一次（问题已单独送达）。
+	 */
+	hasActiveEscalation(ticketId: string): boolean;
 	wakeOnBgJobFinish(conversationId: number, payload: DelegationBgJobWakePayload): void;
-	delegationMessages(): DelegationMessages;
 	taskConversationMirror(ticketId: string, entry: DelegationMirrorEntry): void;
 	mirrorTaskNotice(conversationId: number, text: string): void;
 	forwardWorkerMessageAction(

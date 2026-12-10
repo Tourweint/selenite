@@ -91,11 +91,48 @@ test("落点：没有可见总管会话返回 null（不新建）", () => {
 	assert.equal(pickVisibleChiefChat([], {}), null);
 });
 
-test("开关：false / 0 / off 关闭，缺省开", () => {
-	assert.equal(chiefChatReportEnabled({}), true);
-	assert.equal(chiefChatReportEnabled({ DELEGATION_REPORT_TO_CHIEF_CHAT: "true" }), true);
-	for (const raw of ["false", "0", "off", " FALSE "]) {
+test("开关：缺省关；显式 true / 1 / on 才开", () => {
+	assert.equal(chiefChatReportEnabled({}), false);
+	for (const raw of ["true", "1", "on", " TRUE ", "On"]) {
+		assert.equal(chiefChatReportEnabled({ DELEGATION_REPORT_TO_CHIEF_CHAT: raw }), true, raw);
+	}
+	for (const raw of ["false", "0", "off", "yes", "ture", ""]) {
 		assert.equal(chiefChatReportEnabled({ DELEGATION_REPORT_TO_CHIEF_CHAT: raw }), false, raw);
+	}
+});
+
+test("投递：默认环境（未设开关）不写消息；显式 true 仍可投（回滚路径）", async () => {
+	const { receipts, cleanup } = tempDir();
+	const previous = process.env.DELEGATION_REPORT_TO_CHIEF_CHAT;
+	try {
+		delete process.env.DELEGATION_REPORT_TO_CHIEF_CHAT;
+		const calls: Array<{ id: number; text: string }> = [];
+		const deps = {
+			resolve: async () => ({ externalId: "chief-main", internalId: 3971 }),
+			say: async (id: number, text: string) => {
+				calls.push({ id, text });
+				return true;
+			},
+			receiptsPath: () => receipts,
+		};
+		const input = {
+			originConversationId: 4328,
+			ticketId: "t-default-off",
+			phase: "done",
+			text: "【任务 t-default-off】已完成：x",
+		};
+		assert.equal(await deliverReportToVisibleChiefChat(input, deps), "disabled");
+		assert.equal(calls.length, 0, "默认环境不补投、不写消息");
+		assert.equal(readChiefReportReceipts(receipts).length, 0);
+
+		process.env.DELEGATION_REPORT_TO_CHIEF_CHAT = "true";
+		assert.equal(await deliverReportToVisibleChiefChat(input, deps), "delivered");
+		assert.equal(calls.length, 1, "显式 true = 仍可补投（手动维修 / 回滚路径）");
+		assert.equal(calls[0]?.id, 3971);
+	} finally {
+		if (previous === undefined) delete process.env.DELEGATION_REPORT_TO_CHIEF_CHAT;
+		else process.env.DELEGATION_REPORT_TO_CHIEF_CHAT = previous;
+		cleanup();
 	}
 });
 

@@ -262,7 +262,6 @@ import {
 } from "@lifediary/agent/agent/session-search.ts";
 import { chancellorWorkRoot, clarifyContractEnabled, clarifyContractFor, emitDelegation, watchDelegation } from "./delegation-delegation-kickoff.ts";
 import { DelegationReceipts } from "./delegation-receipts.ts";
-import { delegationMessages } from "./delegation-messages.ts";
 import { findTicket } from "./delegation-mount.ts";
 import { restoreDelegationWakeQueue, wakeOnBgJobFinish, wakeOnDelegationReport } from "./delegation-wake.ts";
 import { setApprovalLevelSource } from "./delegation-authority.ts";
@@ -292,9 +291,7 @@ import { setAgentDelegationPort } from "@lifediary/agent/agent-delegation-port.t
 import { listTaskChats } from "./task-chat-index.ts";
 import {
 	collectDeadLetters,
-	redeliverUndeliveredReports,
 	recoverReportEnabled,
-	reportRedeliveryEnabled,
 	reportRecoveredTickets,
 	type DeadLetterChild,
 } from "./recovery-report.ts";

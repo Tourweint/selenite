@@ -9,13 +9,15 @@
  *    kind=escalation）唤起一轮；派活方是总管主对话（执事体系外的普通会话）→
  *    `continueConversation` 直接起一轮。两者都让上级用 `respond_escalation` 工具
  *    决定"我答"还是"升级给主人"；
- * 3. **答复回 worker**：answer 经批1 插话通道（`forwardWorkerMessageAction` → steer）
- *    投回 worker，worker 续跑；升级 = 现有 ask_user 问答链，用户答复后同路投回。
+ * 3. **答复回 worker**：worker 发完提问已结束本轮（2026-12-10 收敛，默认）→
+ *    `resumeTicketFromEscalation` 在同一会话新起一轮；旧形态（外部 CLI / 回滚开关）→
+ *    批1 插话通道（`forwardWorkerMessageAction` → steer），插不进去同样落续跑兜底。
+ *    升级 = 现有 ask_user 问答链，用户答复后同路投回。
  *
  * 限流：每张单同时 1 条活跃上报（重复直接拒给 worker 一句"继续干"）；
  * 每张单上限 `ESCALATION_MAX_PER_TASK`（默认 5），超限**跳过总管**直达用户。
- * 台账：谁答的（总管/主人）写进 delegation_messages 现有留言表（direction=in），
- * 答复正文带署名进 worker 上下文，最终汇报自然带出。
+ * 审计：谁答的（总管/主人）由 messageKind=answer 的 `agent.message` 承载
+ * （2026-12-10 留言表退役），答复正文带署名进 worker 上下文，最终汇报自然带出。
  *
  * 刻意不做（方案 §明确不做）：持久化状态机 / 投递结算——注册表是**进程内存**，
  * 重启丢活跃记录（worker 侧等待由"宿主管道关闭即退场"兜底）；上报列表读 SSE
@@ -25,7 +27,7 @@
  * agent.ts / delegation-actions.ts / delegation-wake.ts 都**懒加载动态 import**
  * （它们的加载面会拉回 tools.ts，静态引就成环；delegation-actions 的 report
  * 回调、lifecycle-harness 的 workerSteer 注入是同一先例）。ask-user /
- * delegation-messages / delegation-delegation-kickoff 无环，静态引。
+ * delegation-delegation-kickoff 无环，静态引。
  */
 
 import { randomUUID } from "node:crypto";
@@ -36,7 +38,6 @@ import type { AgentMessage, AgentParty } from "@lifediary/shared";
 import { agentMessageEnabled, writeAgentMessageInConversation } from "@lifediary/agent/agent-message-write.ts";
 import { watchAllDelegationEvents } from "./delegation-delegation-kickoff.ts";
 import type { DelegationEvent, DelegationMirrorEntry } from "./delegation-delegation-kickoff.ts";
-import { delegationMessages } from "./delegation-messages.ts";
 import { taskConversationMirror, taskTicketIdOfConversation } from "./task-conversation.ts";
 import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
@@ -82,6 +83,11 @@ export interface ActiveEscalation {
 	at: string;
 	/** true = 已升级给用户（ask 卡已挂，等 /answer）；总管代答轮不再重复起。 */
 	escalatedToUser: boolean;
+	/**
+	 * true = worker 发完提问已结束本轮（2026-12-10 收敛，池 / host 运行时的默认）。
+	 * 答复直接续跑同一会话；false / 缺省 = 旧形态，先往还在跑的 worker 里插话。
+	 */
+	endsTurn: boolean;
 }
 
 const activeByTicket = new Map<string, ActiveEscalation>();
@@ -132,11 +138,22 @@ export interface EscalationRoutingDeps {
 		question: string;
 		options?: string[];
 	}): { ok: true; callId: string } | { ok: false; message: string };
-	/** 批1 插话通道：答复投回 worker。 */
+	/** 批1 插话通道：答复投回还在跑的 worker。 */
 	forwardToWorker(
 		ticketId: string,
 		text: string,
 	): Promise<{ ok: boolean; error?: string; message?: string }>;
+	/**
+	 * 2026-12-10 收敛：worker 已结束本轮时，答复改为**续跑同一会话**（新起一轮）。
+	 * 实现方懒加载 delegation-actions，避免 tools.ts 的静态环。
+	 */
+	resumeWorker(input: {
+		ticketId: string;
+		conversationId: number;
+		domain: string;
+		answer: string;
+		answeredBy: "chief" | "user";
+	}): Promise<{ ok: boolean; error?: string }>;
 	/**
 	 * 消息投影写入（2026-12-08 P2-B）：把 question / answer 写成 `agent.message`
 	 * 进 owner 会话。会话不存在返回 false；失败只记日志，不影响上报主流程。
@@ -200,6 +217,17 @@ export const defaultEscalationDeps: EscalationRoutingDeps = {
 				const body = result.body as { ok?: boolean; error?: string; message?: string };
 				return { ok: body.ok === true, error: body.error, message: body.message };
 			}),
+	resumeWorker: async (input) => {
+		try {
+			const { resumeTicketFromEscalation } = await import("./delegation-actions.ts");
+			return resumeTicketFromEscalation(input);
+		} catch (error) {
+			return {
+				ok: false,
+				error: error instanceof Error ? error.message.slice(0, 200) : String(error),
+			};
+		}
+	},
 	writeAgentMessage: (conversationId, input) => writeAgentMessageInConversation(conversationId, input),
 	mirrorTaskConversation: (ticketId, entry) => taskConversationMirror(ticketId, entry),
 	log: (line) => console.log(line),
@@ -429,6 +457,7 @@ function register(
 		urgency: event.urgency,
 		at: new Date().toISOString(),
 		escalatedToUser: false,
+		endsTurn: event.endsTurn === true,
 	});
 	// 消息投影（P2-B）：工人提问 → owner。owner 会话是入站，任务专线按 owner 视角是出站。
 	projectEscalationMessage(deps, {
@@ -525,26 +554,29 @@ export async function answerEscalation(
 ): Promise<{ ok: boolean; error?: string }> {
 	const record = activeByTicket.get(ticketId);
 	if (!record) return { ok: false, error: "no_active_escalation" };
-	if (answer.trim() === "") return { ok: false, error: "bad_request" };
+	const answerText = answer.trim();
+	if (answerText === "") return { ok: false, error: "bad_request" };
 	const label = answeredBy === "chief" ? "总管" : "主人";
-	const steerText = `[上报答复·${label}] ${answer.trim()}`;
-	const result = await deps.forwardToWorker(ticketId, steerText);
-	// 台账（批2 审计口径）：谁答的、答了什么，落 delegation_messages（direction=in），
-	// 任务详情的留言流里与 out/in 成对可读；正文照留言表惯例原样入库。
-	try {
-		delegationMessages().append({
-			ticketId,
-			direction: "in",
-			fromKind: "system",
-			fromName: label,
-			body: steerText,
-			createdAt: new Date().toISOString(),
-		});
-	} catch (error) {
-		deps.log(
-			`[escalation] 台账落库失败（不挡答复）: ${error instanceof Error ? error.message : String(error)}`,
-		);
+	// 2026-12-10 收敛：worker 发完提问就结束本轮（默认），答复只能续跑同一会话；
+	// 旧形态（外部 CLI / 回滚开关）才先试插话，插不进去（进程已退）再续跑兜底。
+	let delivery: "steer" | "resume" | "fail" = "fail";
+	if (!record.endsTurn) {
+		const steerText = `[上报答复·${label}] ${answerText}`;
+		const result = await deps.forwardToWorker(ticketId, steerText);
+		if (result.ok) delivery = "steer";
 	}
+	if (delivery === "fail") {
+		const resumed = await deps.resumeWorker({
+			ticketId,
+			conversationId: record.conversationId,
+			domain: record.domain,
+			answer: answerText,
+			answeredBy,
+		});
+		if (resumed.ok) delivery = "resume";
+	}
+	// 2026-12-10 留言表退役：答复的审计事实由下面的 `agent.message`（messageKind=answer）
+	// 承载，不再写 `delegation_messages`。
 	clearEscalation(ticketId);
 	// 消息投影（P2-B）：owner 答复工人。owner 会话是出站（自己发的），
 	// 任务专线按 owner 视角是入站（工人收到）；与 question 使用同一 threadId。
@@ -558,15 +590,15 @@ export async function answerEscalation(
 			from: ownerPartyOf(record.conversationId, deps),
 			to: { kind: "worker", id: ticketId, name: "工人" },
 			messageKind: "answer",
-			body: answer.trim(),
+			body: answerText,
 			status: "delivered",
 			createdAt: new Date().toISOString(),
 		},
 	});
 	deps.log(
-		`[escalation] 答复 ticket=${ticketId.slice(0, 12)} by=${label} chars=${answer.trim().length} 投回=${result.ok ? "ok" : "fail"}`,
+		`[escalation] 答复 ticket=${ticketId.slice(0, 12)} by=${label} chars=${answerText.length} 投回=${delivery}`,
 	);
-	return { ok: true, ...(result.ok ? {} : { error: result.error ?? "worker_not_running" }) };
+	return delivery === "fail" ? { ok: false, error: "worker_not_running" } : { ok: true };
 }
 
 /**
@@ -726,10 +758,7 @@ export function createRespondEscalationTool(): ToolRegistration {
 					ok({
 						status: "answered",
 						by: "chief",
-						message:
-							result.error === "worker_not_running"
-								? "答复已记账；工人此刻不在跑（可能已退场），这条答复没有插进它的上下文。"
-								: "答复已投给工人，它会继续跑。",
+						message: "答复已投回工人：它会在同一会话继续跑（已结束本轮的就从那里续跑）。",
 					}),
 				);
 			}

@@ -14,7 +14,7 @@ import { TASK_CONVERSATION_PREFIX } from "@lifediary/agent/agent/shared.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { fanoutGroupEnabled } from "./delegation-gates.ts";
-import { applyCancelProjection, deadLetterStore } from "./delegation-jobs.ts";
+import { applyCancelProjection, deadLetterStore, runStateOf } from "./delegation-jobs.ts";
 import type { TicketSummary } from "./delegation-jobs.ts";
 import { ticketWorkerView } from "./ticket-worker.ts";
 
@@ -174,6 +174,8 @@ async function summarizeTickets(
 				const conversationId = ticket ? await conversationIdOf(ticket, loadExternal) : null;
 				return {
 					id: row.id,
+					sessionId: row.id,
+					runState: runStateOf(row.status),
 					prompt: row.prompt,
 					status: row.status,
 					domain,

@@ -9,7 +9,6 @@ import { runChancellor } from "@lifediary/chancellor";
 import { intake } from "@lifediary/chancellor/intake";
 import { appendPlanSteps } from "@lifediary/chancellor/plan";
 import { Store } from "@lifediary/chancellor/store";
-import { resetDelegationMessages } from "./delegation-messages.ts";
 import type {
 	ChancellorEvent,
 	ChancellorRequest,
@@ -111,7 +110,6 @@ test("isolation 校验：auto / worktree / direct 三种；非法值明确拒绝
 test("isolation 透传：worktree / direct 进 ChancellorRequest；auto / 不传 / 续跑都不带", async () => {
 	// settle 会落「交回结论」留言：指到临时库，别污染工作区的 .data。
 	const dbDir = mkdtempSync(join(tmpdir(), "isolation-db-"));
-	resetDelegationMessages(join(dbDir, "delegations.sqlite"));
 	try {
 		const seen: ChancellorRequest[] = [];
 		const finish = (ticketId: string): TicketResult => ({
@@ -168,7 +166,6 @@ test("isolation 透传：worktree / direct 进 ChancellorRequest；auto / 不传
 		assert.equal(seen[3]?.resumeTicketId, "T-old");
 		assert.equal(seen[3]?.isolation, undefined, "续跑沿用原单快照，不接受新参数");
 	} finally {
-		resetDelegationMessages();
 		rmSync(dbDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 	}
 });
@@ -216,7 +213,6 @@ test("isolation 快照：chancellor 把 worktree 写进 ticket.options；auto �
 
 test("step 事件：只更新任务中心最近动作，不 mirror 进专线 / 模型上下文", async () => {
 	const dbDir = mkdtempSync(join(tmpdir(), "steps-event-db-"));
-	resetDelegationMessages(join(dbDir, "delegations.sqlite"));
 	try {
 		const emitted: Array<Record<string, unknown>> = [];
 		const mirrored: string[] = [];
@@ -268,7 +264,6 @@ test("step 事件：只更新任务中心最近动作，不 mirror 进专线 / �
 			"步骤不许 mirror 成专线消息（那会变成模型可见上下文）",
 		);
 	} finally {
-		resetDelegationMessages();
 		rmSync(dbDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 	}
 });

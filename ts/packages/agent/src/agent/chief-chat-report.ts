@@ -7,6 +7,10 @@
  * `partner-chief`（内部 4328）——它不在用户可见的总管会话列表里，汇报等于没送到。
  * 这里在原有写回之外，把同一段汇报文本再写进一条**既有**的可见总管会话。
  *
+ * 2026-12-09 用户拍板「各回各会话」：本旁路**缺省关**，不再自动补投
+ * （副本会丢失原始时间与派活人）；只有显式 `DELEGATION_REPORT_TO_CHIEF_CHAT=true`
+ * （`1` / `on`）才开，供手动维修 / 临时回滚。
+ *
  * 落点规则（确定性，不按"最近活跃"）：
  *   1. 外部 id 不以 `task-` / `partner-` 开头；
  *   2. chatKind === "chief"（与侧栏同一套种类推导）；
@@ -88,12 +92,13 @@ export interface ChiefReportDeliveryDeps {
 }
 
 /**
- * 回滚开关：缺省开；`false` / `0` / `off`（大小写不敏感）才关。
- * 每次调用懒读 env，改完即生效（与 `DELEGATION_AUTO_REPORT` 同款）。
+ * 维修开关：**缺省关**（2026-12-09 用户拍板「各回各会话」，不再自动补投）。
+ * 只有显式 `true` / `1` / `on`（大小写不敏感）才补投；其余（含未设置）一律不投。
+ * 每次调用懒读 env，改完即生效。
  */
 export function chiefChatReportEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	const raw = (env.DELEGATION_REPORT_TO_CHIEF_CHAT ?? "").trim().toLowerCase();
-	return !(raw === "false" || raw === "0" || raw === "off");
+	return raw === "true" || raw === "1" || raw === "on";
 }
 
 export function chiefReportReceiptsPath(env: NodeJS.ProcessEnv = process.env): string {

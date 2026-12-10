@@ -427,9 +427,17 @@ test("详情：启用时带回 taskConversationEnabled 与确定性专线 id", a
 			const body = (await response.json()) as {
 				taskConversationEnabled?: boolean;
 				taskConversationId?: string | null;
+				sessionId?: string;
+				runState?: string;
 			};
 			assert.equal(body.taskConversationEnabled, true);
 			assert.equal(body.taskConversationId, "task-T-conv", "id 是 task-<票号>，不需要读 Harness");
+			// 2026-12-10 任务即会话：票号就是会话 id；runState 只表示执行状态。
+			assert.equal(body.sessionId, "T-conv");
+			assert.ok(
+				["queued", "running", "waiting", "stopped", "failed"].includes(String(body.runState)),
+				`runState 必须是执行状态枚举，实际 ${String(body.runState)}`,
+			);
 		});
 	} finally {
 		// Windows 上 sqlite 句柄回收有延迟：删除带重试。

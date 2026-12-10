@@ -138,6 +138,7 @@ import type { Tx } from "@earendil-works/pi-durable";
 import { mountAppearanceWallpaper, wallpaperEnabled } from "@lifediary/core";
 import { mountDelegationApi } from "./delegation-api.ts";
 import { initEscalationRouting, mountEscalationApi } from "./escalation-api.ts";
+import { activeEscalationOf } from "./escalation.ts";
 // 执行器设置（2026-11-16 多 CLI 打手适配）：任务中心派活用哪个 CLI + 模型/权限。
 import { mountExecutorApi } from "./executor-mount.ts";
 // 内部质检（2026-11-16）：拆单/验收/目标核对用核心模型，不再借 Qoder CLI。
@@ -262,7 +263,6 @@ import {
 } from "@lifediary/agent/agent/session-search.ts";
 import { chancellorWorkRoot, clarifyContractEnabled, clarifyContractFor, emitDelegation, watchDelegation } from "./delegation-delegation-kickoff.ts";
 import { DelegationReceipts } from "./delegation-receipts.ts";
-import { delegationMessages } from "./delegation-messages.ts";
 import { findTicket } from "./delegation-mount.ts";
 import { restoreDelegationWakeQueue, wakeOnBgJobFinish, wakeOnDelegationReport } from "./delegation-wake.ts";
 import { setApprovalLevelSource } from "./delegation-authority.ts";
@@ -292,9 +292,7 @@ import { setAgentDelegationPort } from "@lifediary/agent/agent-delegation-port.t
 import { listTaskChats } from "./task-chat-index.ts";
 import {
 	collectDeadLetters,
-	redeliverUndeliveredReports,
 	recoverReportEnabled,
-	reportRedeliveryEnabled,
 	reportRecoveredTickets,
 	type DeadLetterChild,
 } from "./recovery-report.ts";
@@ -338,7 +336,7 @@ import { mountAgentUsageApi, mountAgentMiscApi, mountAgentSearchApi, mountAgentS
 import { mountAgentReminderApi } from "./agent-reminder-api.ts";
 import { mountRelayApi, bindRelayApp, initRelay, relayClientOf, homeControllerOf } from "./relay-lifecycle.ts";
 import { startPairAdvertiser } from "./pair-advertiser.ts";
-import { reportRecoveries, recordDeadLetters, redeliverReports, restoreWakeQueue } from "./recovery-tasks.ts";
+import { reportRecoveries, recordDeadLetters, restoreWakeQueue } from "./recovery-tasks.ts";
 import { chatEventStoreOf } from "./chat-event-store.ts";
 import { SERVER_VERSION } from "./server-version.ts";
 import { mountAllRoutes } from "./mount-all.ts";
@@ -465,7 +463,7 @@ setAgentDelegationPort({
 	watchDelegation,
 	wakeOnDelegationReport,
 	wakeOnBgJobFinish,
-	delegationMessages,
+	hasActiveEscalation: (ticketId: string) => activeEscalationOf(ticketId) !== null,
 	taskConversationMirror,
 	mirrorTaskNotice,
 	forwardWorkerMessageAction,
@@ -1031,8 +1029,6 @@ serve({ fetch: app.fetch, port }, (info) => {
       }
       await reportRecoveries(recovered);
       await recordDeadLetters(recovered);
-      // 补送（2026-11-15 送达兜底）：与恢复扫描独立——没有恢复单也可能有待送达行。
-      await redeliverReports();
     })
     .catch((error: unknown) => {
       console.warn(
