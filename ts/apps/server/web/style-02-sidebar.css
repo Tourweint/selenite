@@ -527,7 +527,8 @@ html[data-sidebar="closed"] .sidebar.is-icon-flight .rail-btn { transition: none
   transition: opacity 180ms var(--ease-standard) 30ms;
 }
 /* 组内「查看更多」（2026-12-05）：每组默认露前 3 行，其余行收在 .chat-folder-more，
-   按钮固定在组底；视觉与任务中心的 .tk2-more 对齐（同色阶、同箭头族），按侧栏行距收窄。 */
+   按钮固定在组底；视觉与任务中心的 .tk2-more 对齐（同色阶、同行距），按侧栏行距收窄。
+   2026-12-09：按钮左侧箭头与「还有 N 条」计数都去掉。 */
 .chat-folder-more { display: none; }
 .chat-folder-more:not([hidden]) { display: flex; flex-direction: column; gap: 2px; }
 .chat-folder-more-btn {
@@ -539,7 +540,6 @@ html[data-sidebar="closed"] .sidebar.is-icon-flight .rail-btn { transition: none
 }
 .chat-folder-more-btn:hover { background: var(--card); color: var(--text-2); }
 .chat-folder-more-btn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
-.chat-folder-more-caret { width: 11px; height: 11px; flex: none; }
 .chat-folder-more-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-folder.is-closed .chat-folder-fold {
   grid-template-rows: 0fr;

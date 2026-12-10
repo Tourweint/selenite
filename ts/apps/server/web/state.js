@@ -98,8 +98,6 @@ const state = {
   // 调度状态投影（2026-11-22 M2b）：GET /api/v1/scheduler 的原样数据；null = 还没拉过 / 端点不可用。
   // 只用来显示「排队 N」；读不到就当 0，不挡任务中心。
   scheduler: null,
-  // 派活行内「子单 N」展开态：Set of 派活行（父单）id，同样只记会话内存
-  tasksChildrenOpen: new Set(),
   // 运行时开关投影：null = 还没拉过；Map(key → flag 行)。只拉一次 GET /api/v1/agent/flags。
   flagsCache: null,
   // 副会话入口（2026-11-17 批2）：花名册首次加载时读 PARTNER_SIDE_SESSIONS 写这里；
@@ -113,18 +111,9 @@ const state = {
   // 历史翻页状态（2026-11-13 按天分组·上滑加载）：只对当前会话有效，切会话即重置。
   // started=false 时滚动监听不触发；cursor=null 且 hasMore=false 表示已经到最早。
   history: { started: false, cursor: null, hasMore: false, loading: false, pages: 0, top: null },
-  // 「等你回话」按派活人分组后，每个人「还有更早的」展开态：
-  // Set of person key（`c:chief` / `p:<partnerId>`），只记会话内存（刷新回默认收起）
-  tasksNeedsOlderOpen: new Set(),
-  // 侧栏「任务」各文件夹「查看更多」展开态（2026-12-05）：
-  // Set of folder key（other / chief / partner-<id>），同样只记会话内存，刷新回默认收起
-  chatFoldersMoreOpen: new Set(),
-  // 打手手风琴展开态：Set of employee id，只记会话内存
-  tasksHitterOpen: new Set(),
-  // 「已完结」历史折叠区展开态（2026-11-30）：整区一把开关，刷新回默认收起
-  tasksHistoryOpen: false,
-  // 是否已经替用户默认展开过一次第一个在跑的打手（之后用户的开关说了算）
-  tasksHitterSettled: false,
+  // 侧栏「任务」各文件夹「查看更多」已多露的行数（2026-12-09 起每次 +3；2026-12-05 初版是整组展开）：
+  // Map(folder key → 条数)，key = other / chief / partner-<id>；只记会话内存，刷新回默认收起
+  chatFoldersMoreCount: new Map(),
   // 今日回顾当前看的那天（本地 YYYY-MM-DD）；空 = 还没进过页面
   reviewDay: "",
   // SSE 断点重放（2026-11-04 seq 方案）：当前会话已收到的最大事件序号。
