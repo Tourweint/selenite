@@ -116,26 +116,72 @@ async function loadPartners() {
   }
 }
 
+/** 合并卡上的两枚小头像（2026-12-09）：执行器配置按 id 分开存（executor-config 的
+ *  profiles.pool / profiles.host 各一份），这里只读各自那一份，不合成一张全局头像。
+ *  先用 state.executorView 的缓存画一版，再拉一次最新配置补上（改完头像回到列表能立刻看到）；
+ *  读不到 / 关了头像开关就保留原来的首字回落（外 / 内）。 */
+function paintWorkerCardAvatars(box) {
+  const slots = [...box.querySelectorAll("[data-worker-avatar]")];
+  if (!slots.length) return;
+  const paint = () => {
+    const view = state.executorView;
+    const enabled = view && view.avatarEnabled !== false;
+    for (const slot of slots) {
+      const kind = slot.dataset.workerAvatar === "host" ? "host" : "pool";
+      const avatar = enabled ? String(view.profiles?.[kind]?.avatar || "") : "";
+      paintAvatar(slot, avatar || null, kind === "host" ? "内" : "外");
+    }
+  };
+  paint();
+  void (async () => {
+    try {
+      const response = await request("/api/v1/agent/executor", { cache: "no-store" });
+      if (!response.ok) return;
+      state.executorView = await response.json();
+      paint();
+    } catch {
+      /* 头像读不到不是设置页的错误：保留首字 */
+    }
+  })();
+}
+
+/** 合并卡点开哪一档：取执行器视图的默认 employee；host 不可选时落回 pool（2026-12-09）。 */
+function workerDefaultRuntime() {
+  const view = state.executorView;
+  if (!view || view.employee !== "host") return "pool";
+  const host = (view.kinds || []).find((item) => item && item.id === "host");
+  return host && host.selectable === false ? "pool" : "host";
+}
+
 function renderPartnerList(box, partners) {
   box.replaceChildren();
 
-  // 派活工人（池 / 宿主内）（2026-11-23；2026-12-05 双运行时）：普通助手（worker 会话）
-  // 退役后，置顶这两张卡就是本机两档工人的配置入口。全局各一份人设 / 工具 / 模型，不是执事行
-  // ——不进 hasButlers、没有 ⋯ / 暂停 / 状态徽章。两张卡都不受 WORKER_RUNTIME 限制。
+  // 派活工人（池 / 宿主内）（2026-11-23；2026-12-05 双运行时；2026-12-09 合并入口）：
+  // 普通助手（worker 会话）退役后，这张卡就是本机两档工人的配置入口。两档的
+  // 人设 / 工具 / 模型 / 头像各存一份，卡面用两枚小头像（外 / 内）交代这件事；
+  // 点开进详情页，默认档取执行器视图的 employee（host 不可选时落 pool）。
+  // 它不是执事行——不进 hasButlers、没有 ⋯ / 暂停 / 状态徽章，也不受 WORKER_RUNTIME 限制。
   const workerCard = document.createElement("div");
-  workerCard.className = "card pt-card";
+  workerCard.className = "card pt-card pt-worker-card";
   workerCard.setAttribute("role", "button");
   workerCard.tabIndex = 0;
-  workerCard.setAttribute("aria-label", "打开派活工人（进程外）设置");
+  workerCard.setAttribute("aria-label", "打开派活工人设置");
   workerCard.innerHTML = `
-    <span class="pt-avatar pt-card-avatar" data-worker-avatar aria-hidden="true"></span>
+    <span class="pt-worker-avatars" aria-hidden="true">
+      <span class="pt-avatar pt-card-avatar" data-worker-avatar="pool"></span>
+      <span class="pt-avatar pt-card-avatar" data-worker-avatar="host"></span>
+    </span>
     <div class="pt-card-main">
       <div class="pt-card-name-row">
-        <span class="row-label pt-name">派活工人（进程外）</span>
+        <span class="row-label pt-name">派活工人</span>
       </div>
+      <div class="pt-meta"><span class="pt-worker-runtimes">进程外 / 进程内</span></div>
     </div>`;
-  paintAvatar(workerCard.querySelector("[data-worker-avatar]"), null, "外");
-  const openWorker = () => { location.hash = "#/settings/partners/pool"; };
+  paintAvatar(workerCard.querySelector('[data-worker-avatar="pool"]'), null, "外");
+  paintAvatar(workerCard.querySelector('[data-worker-avatar="host"]'), null, "内");
+  const openWorker = () => {
+    location.hash = `#/settings/partners/${workerDefaultRuntime()}`;
+  };
   workerCard.addEventListener("click", openWorker);
   workerCard.addEventListener("keydown", (event) => {
     if (event.target !== workerCard) return;
@@ -145,30 +191,8 @@ function renderPartnerList(box, partners) {
   });
   box.append(workerCard);
 
-  // 派活工人（宿主内）（2026-12-05 双运行时）：池卡旁边第二张，不受 WORKER_RUNTIME
-  // 限制——没启用也能先改配置；池卡与它都不是执事行，不进 hasButlers。
-  const hostCard = document.createElement("div");
-  hostCard.className = "card pt-card";
-  hostCard.setAttribute("role", "button");
-  hostCard.tabIndex = 0;
-  hostCard.setAttribute("aria-label", "打开派活工人（进程内）设置");
-  hostCard.innerHTML = `
-    <span class="pt-avatar pt-card-avatar" data-worker-avatar aria-hidden="true"></span>
-    <div class="pt-card-main">
-      <div class="pt-card-name-row">
-        <span class="row-label pt-name">派活工人（进程内）</span>
-      </div>
-    </div>`;
-  paintAvatar(hostCard.querySelector("[data-worker-avatar]"), null, "内");
-  const openHost = () => { location.hash = "#/settings/partners/host"; };
-  hostCard.addEventListener("click", openHost);
-  hostCard.addEventListener("keydown", (event) => {
-    if (event.target !== hostCard) return;
-    if (event.key !== "Enter" && event.key !== " ") return;
-    event.preventDefault();
-    openHost();
-  });
-  box.append(hostCard);
+  // 合并卡的两枚头像取自执行器配置（pool / host 各一份），不是执事档案
+  paintWorkerCardAvatars(box);
 
   if (!partners.length) {
     const empty = document.createElement("div");

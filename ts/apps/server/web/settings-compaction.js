@@ -30,46 +30,56 @@ const COMPACT_KEYS = {
 /** 与服务端 `compaction-settings.ts` 的 DEFAULT_PERCENT 必须一致 */
 const COMPACT_DEFAULT_PERCENT = 70;
 
-/** 一节 = 标题在卡片外、卡片里三行（开关 / 怎么算 / 到多少压） */
+/**
+ * 三行内容（开关 / 怎么算 / 到多少压）。
+ * 2026-12-09：会话页改成二级菜单后，行直接铺在右详情 pane 里，不再套 .card，
+ * 因此行间不再放 .divider；`.compact-card` 类仍保留（zoom 反缩放选择器依赖它）。
+ */
+function compactionRowsMarkup() {
+  return `${rowMarkup(
+    "自动压缩",
+    "上下文到了下面这个点，先压成摘要再接着跑这一轮；关掉后只能手动 /compact。",
+    switchMarkup(true, { label: "自动压缩", attrs: "data-compact-enabled" }),
+  )}
+    <div class="compact-lock set-hint" data-compact-lock hidden>自动压缩关闭时，下面两行不生效；重新打开后按原值恢复。</div>
+    ${rowMarkup(
+      "按什么算",
+      "百分比按每个模型自己的窗口换算（100K 的窗口填 70 = 70K 时压）；按 token 是写死的绝对量，对所有模型一样。",
+      `<div class="segmented slide" role="radiogroup" aria-label="压缩触发点" data-compact-mode>
+         <button type="button" data-value="percent" aria-checked="true">按百分比</button>
+         <button type="button" data-value="token" aria-checked="false">按 token</button>
+       </div>`,
+    )}
+    ${rowMarkup(
+      "到多少压一次",
+      "压完接着跑这一轮，不是压完就停。按 token 填得超过窗口时会夹到「窗口减 1K」，等于几乎每轮都压。",
+      `<div class="compact-start">
+         <label class="compact-start-row" data-compact-unit="percent">
+           <input class="set-input compact-num" id="compact-percent" type="number" min="5" max="95" step="1"
+                  placeholder="70" aria-label="压缩触发百分比" />
+           <span class="compact-suffix">% 窗口</span>
+         </label>
+         <label class="compact-start-row" data-compact-unit="token" hidden>
+           <input class="set-input compact-num" id="compact-trigger-k" type="number" min="1" step="1"
+                  placeholder="例如 70" aria-label="压缩触发的 token 数（千）" />
+           <span class="compact-suffix">K token</span>
+         </label>
+       </div>`,
+    )}`;
+}
+
+/** 一节 = 标题在卡片外、卡片里三行（仍供非会话页/旧锚点复用） */
 function compactionSectionMarkup() {
   return sectionMarkup(
     "上下文压缩",
-    `<div class="card">
-      ${rowMarkup(
-        "自动压缩",
-        "上下文到了下面这个点，先压成摘要再接着跑这一轮；关掉后只能手动 /compact。",
-        switchMarkup(true, { label: "自动压缩", attrs: "data-compact-enabled" }),
-      )}
-      <div class="compact-lock set-hint" data-compact-lock hidden>自动压缩关闭时，下面两行不生效；重新打开后按原值恢复。</div>
-      <div class="divider"></div>
-      ${rowMarkup(
-        "按什么算",
-        "百分比按每个模型自己的窗口换算（100K 的窗口填 70 = 70K 时压）；按 token 是写死的绝对量，对所有模型一样。",
-        `<div class="segmented slide" role="radiogroup" aria-label="压缩触发点" data-compact-mode>
-           <button type="button" data-value="percent" aria-checked="true">按百分比</button>
-           <button type="button" data-value="token" aria-checked="false">按 token</button>
-         </div>`,
-      )}
-      <div class="divider"></div>
-      ${rowMarkup(
-        "到多少压一次",
-        "压完接着跑这一轮，不是压完就停。按 token 填得超过窗口时会夹到「窗口减 1K」，等于几乎每轮都压。",
-        `<div class="compact-start">
-           <label class="compact-start-row" data-compact-unit="percent">
-             <input class="set-input compact-num" id="compact-percent" type="number" min="5" max="95" step="1"
-                    placeholder="70" aria-label="压缩触发百分比" />
-             <span class="compact-suffix">% 窗口</span>
-           </label>
-           <label class="compact-start-row" data-compact-unit="token" hidden>
-             <input class="set-input compact-num" id="compact-trigger-k" type="number" min="1" step="1"
-                    placeholder="例如 70" aria-label="压缩触发的 token 数（千）" />
-             <span class="compact-suffix">K token</span>
-           </label>
-         </div>`,
-      )}
-    </div>`,
+    `<div class="card compact-card">${compactionRowsMarkup()}</div>`,
     "data-compact-sec",
   );
+}
+
+/** 会话页右详情 pane 用的裸内容：不套 section / card，只保留选择器依赖的两个标记。 */
+function compactionPaneMarkup() {
+  return `<div class="compact-card chats-pane-body" data-compact-sec>${compactionRowsMarkup()}</div>`;
 }
 
 /** 只显示当前档的那一个输入框（两选一，别把用不上的晾在旁边当摆设） */
@@ -292,7 +302,8 @@ async function saveCompactNumber(input, key, { min, max }) {
 /** 挂事件 + 回填；设置页每次进「会话」都会重新渲染，事件只在这一份 DOM 上绑 */
 function wireCompactionSection(root = document) {
   const box = root.querySelector("[data-compact-sec]");
-  if (!box) return;
+  // 返回回填 Promise：会话页卡片头要等真实值回来再整体抄状态（2026-12-10）。
+  if (!box) return Promise.resolve();
   const modeEl = box.querySelector("[data-compact-mode]");
   const switchEl = box.querySelector("[data-compact-enabled]");
 
@@ -361,7 +372,7 @@ function wireCompactionSection(root = document) {
     );
   }
 
-  void loadCompactionSettings(document);
+  return loadCompactionSettings(document);
 }
 
-export { COMPACT_KEYS, compactionSectionMarkup, wireCompactionSection };
+export { COMPACT_KEYS, compactionPaneMarkup, compactionSectionMarkup, wireCompactionSection };

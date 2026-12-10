@@ -27,7 +27,7 @@ import { currentInjectTab, currentPartnerProfileId, currentRoute, currentSetting
 import { openAddSearchSourceModal } from "./search-sources.js";
 import { mountSegmented, replayPageEnter, rowMarkup, sectionMarkup, switchMarkup, syncSegmented } from "./settings-atoms.js";
 import { ACCENTS, INJECT_TABS, injectTabsMarkup, renderSettingsNav } from "./settings-base.js";
-import { compactionSectionMarkup, wireCompactionSection } from "./settings-compaction.js";
+import { compactionPaneMarkup, wireCompactionSection } from "./settings-compaction.js";
 import { contextSettingsMarkup, wireContextSettings } from "./settings-context.js";
 import { toolPoolMarkup, wireToolPool } from "./settings-tools.js";
 import { mcpMarkup, wireMcp } from "./settings-mcp.js";
@@ -131,7 +131,8 @@ async function renderSettings() {
   // 记忆页整理轮询：一离开设置页就停；回来由 wireMemorySettings 重新按服务端状态接上。
   stopMemoryPolling();
   // 人设二级页会自己收窄内容列；换到别的分区必须摘掉这个标记（同一个 #settings-inner 实例）
-  el.settingsInner.classList.remove("is-partner-profile");
+  // 派活工人页另加 is-worker-profile 放宽到 1040，离开时一并摘掉。
+  el.settingsInner.classList.remove("is-partner-profile", "is-worker-profile");
   renderSettingsNav(page);
   el.settingsInner.setAttribute("role", "tabpanel");
   el.settingsInner.setAttribute("aria-labelledby", `settings-tab-${page}`);
@@ -269,121 +270,180 @@ async function renderSettings() {
       mountSegmented(detailBox);
     }
   } else if (page === "chats") {
-    // 2026-11-18 归档并入本页（用户口径：设置分区太多）：上半是行为设置，
-    // 底部「自动归档 → 已归档的会话 → 已归档的项目目录」收成一个归档组。
-    // 旧路由 #/settings/archive 由 SETTINGS_ALIASES 别名到 chats，老书签不空页。
+    // 2026-12-10 A 版（单页分栏）：左栏导航退役——四项短设置只有两三行，
+    // 硬做「目录 + 详情」会空掉一整列。短设置改成 2×2 卡片，归档在下方整宽展开；
+    // 归档两个 pane 都留在 DOM（hidden 切换），搜索 / 排序 / 项目筛选 / 展开态不丢。
+    // 旧路由 #/settings/archive 仍由 SETTINGS_ALIASES 落到本页，默认选中「已归档的会话」。
     const sendKey = localStorage.getItem(KEY_SEND) || "enter";
-    el.settingsInner.innerHTML = `${sectionMarkup(
+    const legacyArchive = /^#\/settings\/archive(?:$|[/?#])/.test(location.hash);
+    const iconChat =
+      '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>';
+    const iconShield =
+      '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>';
+    const iconCompact =
+      '<path d="m14 10 7-7"/><path d="M20 10h-6V4"/><path d="m3 21 7-7"/><path d="M4 14h6v6"/>';
+    const iconArchive =
+      '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>';
+    const chatsIcon = (icon) =>
+      `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg>`;
+    const chatsCard = (title, icon, body) => `
+      <section class="card chats-card">
+        <header class="chats-card-head">
+          <span class="chats-card-icon">${chatsIcon(icon)}</span>
+          <h3 class="chats-card-title">${title}</h3>
+        </header>
+        <div class="chats-card-body">${body}</div>
+      </section>`;
+    el.settingsInner.innerHTML = sectionMarkup(
       "会话",
-      `<div class="card">
-        ${rowMarkup(
-          "搜索旧对话",
-          "标题和原文一起搜，覆盖全部会话（含任务专线与已归档的）。搜索是独立一页，点右边进去",
-          `<button class="ghost" type="button" id="open-search">打开搜索</button>`,
-        )}
-        <div class="divider"></div>
-        ${rowMarkup(
-          "回车发送",
-          "开启后回车直接发送；关掉则回车换行、Ctrl+Enter 发送",
-          switchMarkup(sendKey === "enter", {
-            label: "回车发送",
-            attrs: 'data-send-key-switch',
-          }),
-        )}
-        <div class="divider"></div>
-        ${rowMarkup(
-          "导出数据",
-          "勾选要带哪几块，打成 zip 压缩包；每块是独立目录，包根上有 README 与清单（不含密钥）",
-          `<button class="ghost" type="button" id="settings-export-all">导出…</button>`,
-        )}
-      </div>`,
-    )}
-    ${sectionMarkup(
-      "权限",
-      `<div class="card">
-        ${rowMarkup(
-          "Agent 权限",
-          "决定它能替你动到什么程度。只读 = 能看能查（ls / cat / grep 这类查看命令），不改文件，查看也限工作区和项目里；在工作区内修改 = 文件读写和查看都限工作区和项目里，命令只放行查看类；完全访问 = 文件读写和命令都不受工作区限制。改完立刻生效。",
-          // 方向从左到右 = 从最保守到最放开，完全访问恒在右端（2026-11-14）
-          `<div class="segmented slide" role="radiogroup" aria-label="权限" id="policy-switch">
-             <button type="button" data-policy="read-only" aria-checked="false">只读</button>
-             <button type="button" data-policy="no-shell" aria-checked="false">在工作区内修改</button>
-             <button type="button" data-policy="full" aria-checked="false">完全访问</button>
-           </div>`,
-        )}
-        <div class="divider"></div>
-        ${rowMarkup(
-          "审批档",
-          "全部问我 = 改文件 / 跑命令 / 派活前都问一句；只问重要的 = 只拦命令执行、派活等会起执行的动作；全不问 = 直接做。审批会直接弹在界面右下角，不用来这里找。",
-          `<div class="segmented slide" role="radiogroup" aria-label="审批档" id="policy-approval-level">
-             <button type="button" data-approval="ask-all" aria-checked="false">全部问我</button>
-             <button type="button" data-approval="ask-critical" aria-checked="false">只问重要的</button>
-             <button type="button" data-approval="none" aria-checked="false">全不问</button>
-           </div>`,
-        )}
-      </div>`,
-    )}
-    ${compactionSectionMarkup()}
-    ${sectionMarkup(
-      "自动归档",
-      `<div class="card">
-        ${rowMarkup(
-          "自动归档旧会话",
-          "",
-          switchMarkup(true, { label: "自动归档", attrs: "data-archive-auto-switch" }),
-        )}
-        <div class="divider"></div>
-        ${rowMarkup(
-          "保留天数",
-          "多少天没动静算旧（1–365，默认 30）。收两类：普通对话、单已结束的任务专线；总管、执事/群、置顶的、正在跑的一律不动。",
-          `<input class="set-input archive-days" id="archive-auto-days" type="number" min="1" max="365"
-                  value="30" aria-label="自动归档保留天数" />`,
-        )}
-        ${
-          // 提示行只在有状态/错误时存在；分隔线必须和它同生共死——
-          // 早先两者拆开写，空提示时那根 1px 线就贴在卡片底边上，看起来像两根、颜色还被叠深。
-          `<div id="archive-auto-hint-wrap" hidden>
-             <div class="divider"></div>
-             <div class="row"><div class="row-main"><div class="row-hint" id="archive-auto-hint"></div></div></div>
-           </div>`
-        }
-      </div>`,
-    )}
-    ${sectionMarkup(
-      `已归档的会话<span class="archive-count" id="archive-chat-count"></span>`,
-      `<div class="card">
-        <div class="set-card-body">
-          <div class="archive-card-head">
-            <div class="archive-filter">
-              <svg class="archive-filter-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-              <input class="set-input" id="archive-filter" type="search" spellcheck="false"
-                     placeholder="搜索标题或首句" aria-label="筛选已归档的会话" />
+      `<div class="chats-home-grid">
+        <div class="chats-home-col">
+          ${chatsCard(
+            "会话行为",
+            iconChat,
+            `${rowMarkup(
+              "搜索旧对话",
+              "标题和原文一起搜，覆盖全部会话（含任务专线与已归档的）。搜索是独立一页，点右边进去",
+              `<button class="ghost" type="button" id="open-search">打开搜索</button>`,
+            )}
+            ${rowMarkup(
+              "回车发送",
+              "开启后回车直接发送；关掉则回车换行、Ctrl+Enter 发送",
+              switchMarkup(sendKey === "enter", {
+                label: "回车发送",
+                attrs: "data-send-key-switch",
+              }),
+            )}
+            ${rowMarkup(
+              "导出数据",
+              "勾选要带哪几块，打成 zip 压缩包；每块是独立目录，包根上有 README 与清单（不含密钥）",
+              `<button class="ghost" type="button" id="settings-export-all">导出…</button>`,
+            )}`,
+          )}
+          ${chatsCard(
+            "权限与审批",
+            iconShield,
+            `${rowMarkup(
+              "Agent 权限",
+              "决定它能替你动到什么程度。只读 = 能看能查（ls / cat / grep 这类查看命令），不改文件，查看也限工作区和项目里；在工作区内修改 = 文件读写和查看都限工作区和项目里，命令只放行查看类；完全访问 = 文件读写和命令都不受工作区限制。改完立刻生效。",
+              // 方向从左到右 = 从最保守到最放开，完全访问恒在右端（2026-11-14）
+              `<div class="segmented slide" role="radiogroup" aria-label="权限" id="policy-switch">
+                 <button type="button" data-policy="read-only" aria-checked="false">只读</button>
+                 <button type="button" data-policy="no-shell" aria-checked="false">在工作区内修改</button>
+                 <button type="button" data-policy="full" aria-checked="false">完全访问</button>
+               </div>`,
+            )}
+            ${rowMarkup(
+              "审批档",
+              "全部问我 = 改文件 / 跑命令 / 派活前都问一句；只问重要的 = 只拦命令执行、派活等会起执行的动作；全不问 = 直接做。审批会直接弹在界面右下角，不用来这里找。",
+              `<div class="segmented slide" role="radiogroup" aria-label="审批档" id="policy-approval-level">
+                 <button type="button" data-approval="ask-all" aria-checked="false">全部问我</button>
+                 <button type="button" data-approval="ask-critical" aria-checked="false">只问重要的</button>
+                 <button type="button" data-approval="none" aria-checked="false">全不问</button>
+               </div>`,
+            )}`,
+          )}
+        </div>
+        <div class="chats-home-col">
+          ${chatsCard("上下文压缩", iconCompact, compactionPaneMarkup())}
+          ${chatsCard(
+            "自动归档",
+            iconArchive,
+            `${rowMarkup(
+              "自动归档旧会话",
+              "",
+              switchMarkup(true, { label: "自动归档", attrs: "data-archive-auto-switch" }),
+            )}
+            ${rowMarkup(
+              "保留天数",
+              "多少天没动静算旧（1–365，默认 30）。收两类：普通对话、单已结束的任务专线；总管、执事/群、置顶的、正在跑的一律不动。",
+              `<input class="set-input archive-days" id="archive-auto-days" type="number" min="1" max="365"
+                      value="30" aria-label="自动归档保留天数" />`,
+            )}
+            ${
+              // 提示行只在有状态/错误时存在；分隔线必须和它同生共死——
+              // 早先两者拆开写，空提示时那根 1px 线就贴在卡片底边上，看起来像两根、颜色还被叠深。
+              `<div id="archive-auto-hint-wrap" hidden>
+                 <div class="divider"></div>
+                 <div class="row"><div class="row-main"><div class="row-hint" id="archive-auto-hint"></div></div></div>
+               </div>`
+            }`,
+          )}
+        </div>
+      </div>
+      <div class="chats-archive">
+        <div class="chats-archive-head">
+          <h2 class="set-sec-title">归档</h2>
+          <div class="segmented slide chats-archive-seg" role="radiogroup" aria-label="归档类型">
+            <button type="button" role="radio" aria-checked="${legacyArchive}"
+                    id="chats-archive-tab-chats" aria-controls="chats-archive-chats"
+                    data-chats-archive-tab="chats">已归档的会话<span class="chats-archive-count" id="archive-chat-menu-count">0</span></button>
+            <button type="button" role="radio" aria-checked="${!legacyArchive}"
+                    id="chats-archive-tab-projects" aria-controls="chats-archive-projects"
+                    data-chats-archive-tab="projects">已归档的项目目录<span class="chats-archive-count" id="archive-project-menu-count">0</span></button>
+          </div>
+        </div>
+        <section class="card chats-archive-card">
+          <div class="chats-archive-pane" role="tabpanel" aria-labelledby="chats-archive-tab-chats"
+               data-chats-archive-pane="chats" id="chats-archive-chats"${legacyArchive ? "" : " hidden"}>
+            <div class="chats-pane-body chats-archive-body">
+              <div class="archive-card-head chats-archive-toolbar">
+                <div class="archive-filter">
+                  <svg class="archive-filter-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                  <input class="set-input" id="archive-filter" type="search" spellcheck="false"
+                         placeholder="搜索标题或首句" aria-label="筛选已归档的会话" />
+                </div>
+                <select class="set-input archive-select" id="archive-sort" aria-label="排序方式">
+                  <option value="archived">按归档时间</option>
+                  <option value="last">按最后活跃</option>
+                </select>
+                <select class="set-input archive-select" id="archive-project" aria-label="按项目筛选">
+                  <option value="">全部项目</option>
+                </select>
+              </div>
+              <div class="archive-list" id="archive-chat-list">
+                <div class="set-hint">读取中…</div>
+              </div>
             </div>
-            <select class="set-input archive-select" id="archive-sort" aria-label="排序方式">
-              <option value="archived">按归档时间</option>
-              <option value="last">按最后活跃</option>
-            </select>
-            <select class="set-input archive-select" id="archive-project" aria-label="按项目筛选">
-              <option value="">全部项目</option>
-            </select>
           </div>
-          <div class="archive-list" id="archive-chat-list">
-            <div class="set-hint">读取中…</div>
+          <div class="chats-archive-pane" role="tabpanel" aria-labelledby="chats-archive-tab-projects"
+               data-chats-archive-pane="projects" id="chats-archive-projects"${legacyArchive ? " hidden" : ""}>
+            <div class="chats-pane-body">
+              <div class="proj-list" id="archive-project-list">
+                <div class="set-hint">读取中…</div>
+              </div>
+            </div>
           </div>
-        </div>
+        </section>
       </div>`,
-    )}
-    ${sectionMarkup(
-      `<span title="归档只把项目从列表和派活选择里收起；磁盘上的目录和文件一直没动">已归档的项目目录</span><span class="archive-count" id="archive-project-count"></span>`,
-      `<div class="card">
-        <div class="set-card-body">
-          <div class="proj-list" id="archive-project-list">
-            <div class="set-hint">读取中…</div>
-          </div>
-        </div>
-      </div>`,
-      `id="archive-project-section" hidden`,
-    )}`;
+    );
+
+    // 归档页签：只切 hidden，不重建 pane，也不改 hash / 不重新请求；
+    // 选中态走系统 segmented（aria-checked + 滑行胶囊）。
+    const archiveSeg = el.settingsInner.querySelector(".chats-archive-seg");
+    const archiveTabs = [...el.settingsInner.querySelectorAll("[data-chats-archive-tab]")];
+    const archivePanes = [...el.settingsInner.querySelectorAll("[data-chats-archive-pane]")];
+    const selectArchiveTab = (id) => {
+      const valid = archivePanes.some((pane) => pane.dataset.chatsArchivePane === id) ? id : "projects";
+      for (const tab of archiveTabs) {
+        const on = tab.dataset.chatsArchiveTab === valid;
+        tab.setAttribute("aria-checked", String(on));
+      }
+      for (const pane of archivePanes) pane.hidden = pane.dataset.chatsArchivePane !== valid;
+      syncSegmented(archiveSeg, { animate: true });
+    };
+    for (const tab of archiveTabs) {
+      tab.addEventListener("click", () => selectArchiveTab(tab.dataset.chatsArchiveTab));
+    }
+    // 正常进页默认项目归档（当前项目通常比归档会话多）；旧深链 #/settings/archive
+    // 仍落在「已归档的会话」，并把归档区滚进首屏，别让旧入口失约。
+    selectArchiveTab(legacyArchive ? "chats" : "projects");
+    mountSegmented(archiveSeg);
+    if (legacyArchive) {
+      requestAnimationFrame(() => {
+        el.settingsInner.querySelector(".chats-archive")?.scrollIntoView({ block: "start" });
+      });
+    }
 
     document.getElementById("open-search")?.addEventListener("click", () => go("search"));
     const sendSwitch = el.settingsInner.querySelector("[data-send-key-switch]");
@@ -400,7 +460,8 @@ async function renderSettings() {
     const autoSwitch = el.settingsInner.querySelector("[data-archive-auto-switch]");
     autoSwitch?.addEventListener("click", () => {
       const next = autoSwitch.getAttribute("aria-checked") !== "true";
-      void toggleFlag("ARCHIVE_AUTO_ENABLED", next, autoSwitch).then(() => loadAutoArchiveSettings());
+      void toggleFlag("ARCHIVE_AUTO_ENABLED", next, autoSwitch)
+        .then(() => loadAutoArchiveSettings());
     });
     document
       .getElementById("archive-auto-days")
@@ -412,7 +473,7 @@ async function renderSettings() {
     void loadPolicy();
     void refreshApprovalPopups();
     // 上下文压缩（2026-11-14）：四个旋钮走 flags；改完下一轮生效
-    wireCompactionSection(el.settingsInner);
+    void wireCompactionSection(el.settingsInner);
     // 归档管理（2026-11-18 从独立分区并进来）：筛选三件套变化就重画列表
     document
       .getElementById("archive-filter")
@@ -548,28 +609,33 @@ async function renderSettings() {
     }
     wireInjectTabs();
   } else if (page === "projects") {
-    // 2026-11-12 重做：工作区根与项目目录平级（ZCode 多根语义），同一种行、路径可改；
-    // 项目动作只有「改名 / 归档」（归档是软退场，归档页可恢复），不再有「移除/删除」说法。
-    el.settingsInner.innerHTML = `${sectionMarkup(
+    // 2026-12-09 B 版：左目录（工作区根 + 活跃项目）+ 右详情（选中项）。
+    // 左右各是一张单层卡，不再「外层大卡套带边框小卡」；归档项目只在「会话」页管理，
+    // 这一页不再放「已归档 N」入口（2026-12-09 修订）。待确认请求挂在左目录顶部，
+    // 确认 / 拒绝动作不变。
+    el.settingsInner.innerHTML = sectionMarkup(
       "项目",
-      `<div class="card">
-        <div class="set-card-body">
-          <div class="set-card-head">
-            <div class="row-main">
-              <div class="set-card-title" data-tip="工作区根是默认目录；项目和它平级，可以放在任意位置。所有已登记目录助手都能读写。">工作区与项目</div>
-            </div>
-            <button class="btn-primary" type="button" id="project-add">
+      `<div class="proj-workbench">
+        <aside class="proj-dir-panel" aria-label="项目目录">
+          <div class="proj-dir-top">
+            <div class="proj-dir-kicker">项目目录</div>
+            <button class="ghost proj-dir-add" type="button" id="project-add">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
               添加项目
             </button>
           </div>
-          <div id="proposal-list" hidden></div>
-          <div class="proj-list" id="project-list">
-            <div class="set-hint">读取中…</div>
+          <div class="proj-dir-scroll">
+            <div id="proposal-list" class="proj-proposals" hidden></div>
+            <div id="project-list">
+              <div class="set-hint">读取中…</div>
+            </div>
           </div>
-        </div>
+        </aside>
+        <section class="proj-detail-panel" id="project-detail" aria-label="项目详情">
+          <div class="proj-detail-inner"><div class="set-hint">读取中…</div></div>
+        </section>
       </div>`,
-    )}`;
+    );
     document.getElementById("project-add")?.addEventListener("click", () => openAddProjectModal());
     void loadProjectsSettings();
   } else if (page === "reminders") {
@@ -589,6 +655,7 @@ async function renderSettings() {
             </div>
           </div>
         </div>
+        <h2 class="set-sec-title rm-list-title">已设置的定时任务</h2>
         <div class="card" id="reminder-card">
           <div class="row"><div class="row-main"><div class="row-hint">读取中…</div></div></div>
         </div>

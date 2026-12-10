@@ -60,6 +60,15 @@
 .compact-start-note { font-size: 12.5px; color: var(--text-2); }
 .compact-suffix { font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
 .compact-num { flex: 0 0 auto; width: 88px; height: 30px; font-size: 12.5px; text-align: center; }
+/* 上下文压缩卡的分隔线（2026-12-09）：#settings-inner 带 zoom（大 1.12 / 特大 1.25），
+   全局 .divider 的 1px 会被一起放大成 1.12 / 1.25 物理像素，用户反馈"线太粗"。
+   只在这一张卡里按 --zoom-settings 反缩放，标准 / 大 / 特大三档都回到约 1 物理像素；
+   不改全局 .divider（别处没有这条反馈）。 */
+.compact-card .divider { transform: scaleY(calc(1 / var(--zoom-settings, 1))); }
+
+/* 定时任务清单的分隔线（2026-12-09）：同一根因——1px 被 #settings-inner 的 zoom 放大后
+   显重。只在这一张卡里反缩放（含「还有 N 条」前那条线），不改全局 .divider。 */
+#reminder-card .divider { transform: scaleY(calc(1 / var(--zoom-settings, 1))); }
 
 /* ── 提醒页（2026-11-12 重做；2026-11-14 图形化）──────────
    主路径是「交给 Agent」，手动创建收进弹窗：左日期、右滚轮时间。
@@ -71,6 +80,10 @@
 .rm-hero-title { font-size: 13.5px; font-weight: var(--fw-medium); color: var(--text); cursor: default; }
 .rm-hero-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .rm-hero-actions .btn-primary, .rm-hero-actions .ghost { height: 36px; }
+/* 定时任务页第二块的大标题（2026-12-09）：hero 与清单卡之间补一个「已设置的定时任务」，
+   让「怎么建」和「已经有哪些」分成两块。上间距由这里单独给（.set-sec 的 gap 不动），
+   标题离自己的清单更近、离上一张卡更远。 */
+.rm-list-title { margin-top: 10px; }
 @media (max-width: 560px) {
   .rm-hero-actions { width: 100%; }
   .rm-hero-actions .btn-primary { margin-left: auto; }
@@ -279,25 +292,139 @@
 .rm-hint { min-height: 16px; margin: 0; font-size: 12px; color: var(--text-3); }
 .rm-hint.is-error { color: var(--danger, #c0392b); }
 
-/* 项目页（2026-11-14 第三版）：先要看得清，再谈干净。
-   每一块（工作区 / 每个项目）都是一张有边有底的卡，卡片之间留空隙——
-   分区靠"框 + 间距"认，不靠一条线。工作区不是项目，底色比项目卡暗一档（--surface-low）。
-   2026-11-14 的"扁平清单"试过一版，被否了：没有框就分不出哪几行属于同一个项目。 */
-.proj-list { display: flex; flex-direction: column; gap: 10px; }
-/* 卡内最后一行的 6px 下内边距叠在卡自己的 10px 上，会比卡头多出 6px——
-   用户："上面和下面距离边框的距离不太一样"。只抹掉这一行的下内边距，卡自己的 padding 不动。 */
+/* ── 项目页（2026-12-09 B 版）：左目录 340px + 右详情 ─────────────
+   左目录 = 待确认 + 工作区根 + 活跃项目；右详情 = 选中项的全部信息。
+   左右各是一张单层卡，页面上不再出现「外层大卡套带边框小卡」。
+   归档项目仍在会话页管理；2026-12-09 修订：这一页不再放「已归档 N」入口。 */
+/* 高度按视口算：左目录自己滚；右详情内容长了也在卡内滚，页面不回顶。
+   窄屏改成上下堆叠（见文末媒体查询）。 */
+.proj-workbench {
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr);
+  gap: 18px; align-items: stretch;
+  height: clamp(460px, calc(100dvh - 260px), 2000px);
+}
+.proj-dir-panel {
+  display: flex; flex-direction: column; min-height: 0;
+  background: var(--card); border: 1px solid var(--card-border);
+  border-radius: 18px; overflow: hidden;
+}
+/* 左目录顶部：小标题与「添加项目」同一行、两端对齐（2026-12-10：原页级工具栏并入这里） */
+.proj-dir-top {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 14px 16px 12px; border-bottom: 1px solid var(--divider);
+}
+.proj-dir-kicker { flex: none; font-size: 10.5px; line-height: 1.5; letter-spacing: .1em; color: var(--text-3); }
+.proj-dir-add { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; font-size: 11.5px; }
+.proj-dir-add svg { width: 13px; height: 13px; }
+.proj-dir-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 10px 10px; }
+.proj-dir-label {
+  padding: 12px 10px 4px;
+  font-size: 10.5px; line-height: 1.5; letter-spacing: .06em; color: var(--text-3);
+}
+.proj-dir-empty { padding: 10px; }
+/* 左目录行：工作区根与活跃项目同一种行；选中 = 软底 + 左缘竖条（同插件页 / 工具页）。 */
+.proj-dir-row {
+  position: relative;
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; padding: 8px 10px;
+  border: 0; border-radius: 10px; background: transparent;
+  font: inherit; text-align: left; cursor: pointer;
+  transition: background-color .14s ease;
+}
+.proj-dir-row:hover { background: var(--card-high); }
+.proj-dir-row:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+.proj-dir-row.is-selected { background: var(--accent-soft); }
+.proj-dir-row.is-selected::before {
+  content: ""; position: absolute; left: 0; top: 8px; bottom: 8px;
+  width: 3px; border-radius: 0 2px 2px 0; background: var(--accent);
+}
+.proj-dir-icon { flex: none; width: 15px; height: 15px; color: var(--text-3); }
+.proj-dir-row.is-selected .proj-dir-icon { color: var(--accent); }
+.proj-dir-row.is-warn .proj-dir-icon { color: var(--warn); }
+.proj-dir-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.proj-dir-name {
+  font-size: 13px; line-height: 1.45; color: var(--text-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.proj-dir-row.is-selected .proj-dir-name { color: var(--text); font-weight: var(--fw-medium); }
+.proj-dir-sub {
+  font-size: 11px; line-height: 1.5; color: var(--text-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.proj-dir-sub.is-mono { font-family: var(--mono); font-size: 10.5px; }
+.proj-dir-chev { flex: none; width: 12px; height: 12px; color: var(--text-3); }
+
+/* 右详情：卡片本体只一层，内部不再套带边框的小卡；元信息只走横线与缩进。 */
+.proj-detail-panel {
+  min-height: 0; overflow-y: auto;
+  background: var(--card); border: 1px solid var(--card-border);
+  border-radius: 18px;
+}
+.proj-detail-inner { display: flex; flex-direction: column; padding: 22px 26px 24px; }
+.proj-detail-crumb {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 10.5px; line-height: 1.5; letter-spacing: .1em; color: var(--text-3);
+}
+.proj-detail-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); opacity: .75; }
+.proj-detail-head { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+.proj-detail-name {
+  margin: 0; min-width: 0;
+  font-size: 23px; font-weight: var(--fw-emphasis); line-height: 1.3; color: var(--text);
+  overflow-wrap: anywhere;
+}
+.proj-detail-head .proj-row-more { margin-left: auto; flex: none; }
+.proj-detail-meta {
+  display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 7px 12px;
+  margin-top: 14px; padding: 12px 0;
+  border-top: 1px solid var(--divider); border-bottom: 1px solid var(--divider);
+}
+.proj-detail-label { font-size: 11px; line-height: 1.7; color: var(--text-3); }
+.proj-detail-value {
+  min-width: 0; font-size: 12px; line-height: 1.7; color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.proj-detail-value.is-mono { font-family: var(--mono); font-size: 11.5px; }
+.proj-detail-actions {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 14px 0; border-bottom: 1px solid var(--divider);
+}
+.proj-detail-actions .ghost { height: 28px; }
+.proj-detail-section-head { display: flex; align-items: baseline; gap: 8px; padding: 14px 0 4px; }
+.proj-detail-section-title { margin: 0; font-size: 12.5px; font-weight: var(--fw-medium); color: var(--text); }
+.proj-detail-count { font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.proj-detail-panel .proj-root-row { min-height: 36px; }
+.proj-detail-note { margin: 14px 0 0; font-size: 11px; line-height: 1.65; color: var(--text-3); }
+.proj-detail-field {
+  display: flex; flex-direction: column; gap: 8px;
+  margin-top: 14px; padding: 14px 0;
+  border-top: 1px solid var(--divider); border-bottom: 1px solid var(--divider);
+}
+
+/* 归档项目行（会话页「已归档的项目目录」）：单层扁平行，不再一张项目一个边框卡。
+   2026-12-10 收口：默认只露一行（箭头 + 名字 + 主文件夹路径 + 数量 + 状态 + 恢复 + ⋯），
+   文件夹行点箭头展开；行间仍是一条发丝线。 */
+.proj-list { display: flex; flex-direction: column; }
 .proj-card .proj-roots > .proj-root-row:last-child { padding-bottom: 0; }
 .proj-card {
   display: flex; align-items: center; gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--composer-border); border-radius: var(--r-md);
-  background: var(--surface);
-  transition: border-color .15s ease;
+  padding: 10px 0;
 }
-/* 卡不做 hover 描边：整张卡亮一圈会被读成"多了一个框"。要反馈就给行尾 ⋯ 一个小圆圈。 */
-.proj-card.is-archived { opacity: .78; }
+.proj-card + .proj-card { border-top: 1px solid var(--divider); }
+.proj-card.is-archived { opacity: .82; }
 .proj-card-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.proj-card-line { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.proj-card-line { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: nowrap; }
+.proj-card-toggle {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; padding: 0; margin-left: -2px;
+  border: 0; border-radius: var(--r-full); background: transparent;
+  color: var(--text-3); cursor: pointer;
+  transition: background-color .15s ease, color .15s ease;
+}
+.proj-card-toggle:hover { background: var(--card-high); color: var(--text); }
+.proj-card-toggle:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 0; }
+.proj-card-toggle svg { width: 12px; height: 12px; transition: transform .15s ease; }
+.proj-card-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 .proj-card-title {
   flex: 0 1 auto; min-width: 0;
   font-size: 13px; font-weight: var(--fw-medium); line-height: 1.4; color: var(--text);
@@ -315,19 +442,15 @@
 .proj-card-line .proj-card-path::before {
   content: "·"; margin-right: 4px; color: var(--text-3);
 }
+.proj-card-count { flex: none; font-size: 11px; line-height: 1.5; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .proj-path-input { flex: 1 1 280px; min-width: 180px; height: 34px; font-size: 12.5px; }
 .proj-card-hint { font-size: 11.5px; line-height: 1.5; color: var(--c-error); overflow-wrap: anywhere; }
 .proj-card-hint.is-info { color: var(--text-3); }
 .proj-card-actions { flex: none; display: flex; align-items: center; gap: 8px; }
-/* 跟输入框同处一行时，按钮抬到 34px 与输入框同高（选择 / 保存）——
-   这是唯一的「34」档；卡内、行内其余动作一律 28。 */
 .proj-card-line > .btn-primary,
 .proj-card-line > .ghost { height: 34px; }
-/* 工作区这一行比项目卡矮一档：没有标题行，就一行 = 标签 + 路径 + 两个按钮 */
-.proj-card.is-workspace { padding: 8px 12px; }
 
-/* 工作区根：路径一行可改，按钮与这一行平级（桌面壳「选择目录」软底 + 「保存」实心）。
-   标签列固定 150px，跟下面文件夹行的名字列同宽，于是整页路径都落在同一条竖线上。 */
+/* 工作区详情：路径一行可改，按钮与这一行平级（桌面壳「选择目录」软底 + 「保存」实心）。 */
 .proj-ws-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .proj-ws-label { flex: none; width: 150px; font-size: 12.5px; color: var(--text-2); }
 .proj-ws-path {
@@ -342,7 +465,70 @@
 .proj-ws-path::placeholder { color: var(--text-3); font-family: var(--font); font-size: 12.5px; }
 /* 行尾动作：与路径同一行、右对齐；窗口窄时整组折到下一行 */
 .proj-ws-actions { flex: none; display: flex; align-items: center; gap: 8px; margin-left: auto; }
-.proj-card.is-workspace .proj-card-hint { margin-top: 2px; }
+.proj-detail-field .proj-card-hint { margin-top: 0; }
+
+/* ── 会话页（2026-12-10 A 版：单页分栏）─────────────
+   左栏导航退役：四项短设置只有两三行，硬做「目录 + 详情」会空掉一整列。
+   短设置改成 2×2 卡片，归档在下方整宽展开；归档两个 pane 留在 DOM，
+   切换只改 hidden，搜索 / 排序 / 项目筛选 / 展开态不丢。 */
+.chats-home-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px; align-items: start;
+}
+.chats-home-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.chats-card { border-radius: 16px; box-shadow: var(--card-glow); }
+.chats-card-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px 10px; }
+.chats-card-icon {
+  flex: none; display: flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; border-radius: 9px;
+  background: var(--surface-low); color: var(--text-2);
+}
+.chats-card-icon svg { width: 15px; height: 15px; }
+.chats-card-title {
+  flex: 1 1 auto; min-width: 0; margin: 0;
+  font-size: 13.5px; font-weight: var(--fw-medium); line-height: 1.4; color: var(--text);
+}
+.chats-card-body { display: flex; flex-direction: column; min-width: 0; padding-bottom: 4px; }
+.chats-card .row { padding: 10px 16px; min-height: 48px; gap: 12px; }
+.chats-card .row-label { font-size: 13px; }
+.chats-card .row-control { max-width: 62%; }
+.chats-card .compact-lock { padding: 0 16px 6px; }
+
+.chats-archive { display: flex; flex-direction: column; gap: 12px; margin-top: 4px; }
+.chats-archive-head { display: flex; align-items: center; gap: 16px; min-height: 28px; }
+.chats-archive-head .set-sec-title { margin-left: 4px; }
+/* 归档类型切换复用系统 .segmented.slide（2026-12-10）：滑行胶囊由 mountSegmented 定位，
+   两个计数徽标留在按钮内，只做朴素小字，不再用胶囊底色。 */
+.chats-archive-seg { margin-left: auto; }
+.chats-archive-seg button { display: inline-flex; align-items: center; gap: 6px; }
+.chats-archive-seg .chats-archive-count {
+  color: var(--text-3);
+  font-size: 10.5px; line-height: 1; text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.chats-archive-card { padding: 4px 18px 10px; border-radius: 16px; }
+.chats-archive-pane[hidden] { display: none; }
+.chats-pane-body { display: flex; flex-direction: column; min-width: 0; }
+
+/* 已归档会话：工具条不再吸顶（页面本身不滚，吸顶只会贴到视口顶上），
+   组头裸在卡里，行列表不套第二层卡，只在组与组之间留淡线。 */
+.chats-archive-body { padding-top: 6px; }
+.chats-archive-toolbar { position: static; top: auto; z-index: auto; padding: 8px 0 10px; background: transparent; }
+.chats-archive-card .archive-group + .archive-group {
+  margin-top: 0; padding-top: 12px;
+  border-top: 1px solid var(--divider);
+}
+.chats-archive-card .archive-group-card {
+  padding: 0; border: 0; border-radius: 0; background: transparent;
+}
+.chats-archive-card .archive-row { border-top: 0; padding: 9px 0; }
+.chats-archive-card .archive-group-body { padding: 2px 0 10px; }
+.chats-archive-card .archive-empty { padding: 24px 0; }
+
+/* 已归档项目：项目之间一条淡线，项目内的文件夹行不画线。 */
+.chats-archive-card .proj-card { padding: 12px 0; }
+.chats-archive-card .proj-card + .proj-card { border-top: 1px solid var(--divider); }
+.chats-archive-card .proj-root-row { border-top: 0; padding: 4px 0; }
 
 /* 扫尾批 1：任务取消/重试行内按钮、详情动作区、项目行内动作 */
 .tk-row-actions { display: flex; gap: 6px; margin-top: 8px; }
@@ -364,11 +550,8 @@
    2026-11-14 按钮统一（B 版）：尺寸只剩两档——28（卡内/行内）、34（与输入框同一行的表单）；
    圆角一律 --r-md；行内 ⋯ 是 28×28 的无边框图标按钮，点开才有文字菜单。 */
 .proj-card-line .proj-card-actions { margin-left: auto; }
-.proj-card-meta {
-  flex: none; font-size: 11.5px; line-height: 1.5; color: var(--text-3); white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
 .proj-roots { display: flex; flex-direction: column; }
+.proj-roots[hidden] { display: none; }
 /* 行：名字 / 路径 / ⋯（三列）。主文件夹只靠「主」徽标 + 名字加粗认，不再画彩色竖条。
    每行都有上边线（含第一行）：标题行与文件夹行之间也就有一条线分开。 */
 .proj-root-row {
@@ -496,18 +679,24 @@
 .status-dot.warn { background: var(--warn); }
 .status-dot.idle { background: var(--text-3); }
 
-/* 待确认请求（2026-11-14 从独立分区搬进项目卡，只在真有请求时出现）：
-   与项目卡同底同边，动作钮右对齐 */
+/* 待确认请求（2026-12-09）：挂在项目页左目录顶部，只在真有请求时出现。
+   无边框软底块，避免在左目录卡里再套一层带边框的小卡；动作钮右对齐。 */
+.proj-proposals { display: flex; flex-direction: column; gap: 6px; padding-bottom: 4px; }
+/* 作者样式里的 display:flex 会压过 UA 的 [hidden]{display:none}：空清单必须自己再藏一次。 */
+.proj-proposals[hidden] { display: none; }
+.proj-proposals .proj-dir-label { padding-top: 4px; color: var(--accent); }
 .proposal-card {
-  display: flex; align-items: center; gap: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--composer-border); border-radius: var(--r-md);
-  background: var(--surface);
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px;
+  border: 0; border-radius: 10px;
+  background: var(--surface-low);
 }
-.proposal-card + .proposal-card { margin-top: 8px; }
-.proposal-card-main { flex: 1; min-width: 0; }
-.proposal-card .proj-card-path { margin-top: 0; }
-.proposal-actions { flex: none; display: flex; gap: 6px; }
+.proposal-card-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.proposal-card .proj-card-title { font-size: 12.5px; }
+.proposal-card .proj-card-path { margin-top: 0; font-size: 11px; }
+.proposal-actions { flex: none; display: flex; gap: 4px; }
+.proposal-actions .btn-primary,
+.proposal-actions .ghost { height: 26px; padding: 0 8px; font-size: 11.5px; }
 
 
 /* 插件页（2026-11-28 版E2 落地）：从「分组卡片墙 + 点卡弹层」改成「左清单 + 右详情」。
@@ -1163,3 +1352,294 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
 .surface-empty-title { font-size:15px; font-weight:var(--fw-emphasis); color:var(--text); }
 .surface-empty-body { font-size:12.5px; line-height:1.7; color:var(--text-2); }
 .surface-empty-go { text-decoration:none; }
+
+/* ── 派活页 A 版（2026-12-09）：插件页同构的左目录 + 右详情 ─────────
+   左列 340px（复用 .flag-workbench / .flag-list-panel / .flag-list-*），
+   右列是运行时两档 / 外部 CLI / 未加载项 / 体检的详情。
+   颜色只吃 token；弹层仍挂 body（fixed），不受右详情滚动裁切。 */
+.executor-page { gap: 14px; }
+.executor-page-head { align-items: flex-end; gap: 18px; }
+.executor-page-heading { min-width: 0; }
+.executor-page .executor-page-title {
+  margin: 0 0 0 4px;
+  font-size: 18px; font-weight: var(--fw-emphasis); line-height: 1.25;
+}
+.executor-page-sub { margin: 3px 0 0 4px; font-size: 12px; line-height: 1.5; color: var(--text-3); }
+.executor-page-hint { margin: 4px 0 0 4px; }
+.executor-page .executor-head-actions { flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.executor-default-pick { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.executor-default-label { flex: none; font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.executor-kind-box { min-width: 0; }
+.executor-kind-box .executor-kind-btn {
+  width: auto; min-width: 200px; max-width: 280px; height: 32px;
+  padding: 0 10px; border-radius: 12px;
+}
+.executor-kind-ava {
+  flex: none; display: grid; place-items: center;
+  width: 20px; height: 20px; border-radius: 50%; overflow: hidden;
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #fff));
+  color: var(--on-accent); font-size: 9px; font-weight: 600; line-height: 1;
+}
+.executor-kind-ava[hidden] { display: none; }
+.executor-kind-ava img { width: 100%; height: 100%; object-fit: cover; }
+#executor-kind .chev-ud { width: 12px; height: 12px; }
+.executor-advanced-toggle { gap: 6px; }
+.executor-advanced-toggle .chev { width: 12px; height: 12px; color: var(--text-3); }
+.executor-page .executor-advanced { margin-bottom: 2px; }
+
+.executor-workbench { height: clamp(560px, calc(100dvh - 175px), 2000px); }
+.executor-workbench.is-locked { grid-template-columns: minmax(0, 1fr); }
+.executor-list-panel { min-height: 0; }
+.executor-search { width: 100%; }
+.executor-filter { width: 100%; }
+.executor-filter button { flex: 1 1 0; min-width: 0; padding: 0 4px; }
+.executor-list-scroll { padding-top: 2px; }
+.executor-group-count {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  min-width: 18px; height: 16px; padding: 0 5px; border-radius: 999px;
+  background: var(--card-high); color: var(--text-2);
+  font-size: 10px; font-variant-numeric: tabular-nums;
+}
+.executor-group-note { margin-left: auto; font-size: 10px; color: var(--text-3); white-space: nowrap; }
+.executor-list-row { gap: 9px; width: 100%; min-width: 0; padding: 6px 9px; overflow: hidden; }
+.executor-list-row .flag-tag { height: 16px; padding: 0 5px; font-size: 10px; }
+.executor-list-ava {
+  flex: none; display: grid; place-items: center;
+  width: 24px; height: 24px; border-radius: 50%; overflow: hidden;
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #fff));
+  color: var(--on-accent); font-size: 10px; font-weight: 600; line-height: 1;
+}
+.executor-list-ava-runtime {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 78%, #000 22%), var(--accent));
+}
+.executor-list-ava-unloaded { background: var(--surface-low); color: var(--text-2); }
+.executor-list-ava img { width: 100%; height: 100%; object-fit: cover; }
+.executor-list-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.executor-list-name {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+  font-size: 12.5px; line-height: 1.35; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.executor-list-sub {
+  display: flex; align-items: center; gap: 5px; width: 100%; min-width: 0;
+  font-size: 10.5px; line-height: 1.45; color: var(--text-3);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.executor-list-sub > span { min-width: 0; }
+.executor-list-sub .executor-scan-badge { flex: 0 1 auto; }
+.executor-list-tail { flex: none; display: flex; align-items: center; gap: 5px; }
+.executor-row-add { flex: none; font-size: 10.5px; color: var(--accent); white-space: nowrap; }
+.executor-row-add.is-warn { color: var(--warn); }
+.executor-list-empty { padding: 12px 10px; }
+.executor-loading { padding: 18px 4px; }
+
+.executor-doctor-entry {
+  flex: none; display: flex; align-items: center; gap: 9px;
+  margin: 0 10px 10px; padding: 9px 10px;
+  border: 1px solid var(--card-border); border-radius: 12px;
+  background: color-mix(in srgb, var(--bg) 60%, transparent);
+  color: inherit; font: inherit; text-align: left; cursor: pointer;
+  transition: background-color .16s var(--ease-standard), border-color .16s var(--ease-standard);
+}
+.executor-doctor-entry:hover { background: var(--card-high); }
+.executor-doctor-entry.is-selected { border-color: var(--accent-line); background: var(--accent-soft); }
+.executor-doctor-ic {
+  flex: none; display: grid; place-items: center;
+  width: 26px; height: 26px; border-radius: 8px;
+  background: var(--surface-low); color: var(--text-2);
+}
+.executor-doctor-ic svg { width: 14px; height: 14px; }
+.executor-doctor-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.executor-doctor-title { font-size: 11.5px; line-height: 1.35; color: var(--text); }
+.executor-doctor-sub {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 10px; line-height: 1.4; color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.executor-doctor-entry .chev { width: 12px; height: 12px; flex: none; color: var(--text-3); }
+
+.executor-detail-pane { min-height: 0; overflow-y: auto; }
+.executor-detail-inner { gap: 13px; padding: 20px 24px 14px; min-height: 100%; }
+.executor-detail-inner > .executor-runtime-detail,
+.executor-detail-inner > .executor-cli-detail,
+.executor-detail-inner > .executor-unloaded-detail,
+.executor-detail-inner > .executor-doctor-detail,
+.executor-detail-inner > .executor-locked { flex: 1 1 auto; }
+.executor-runtime-detail { display: flex; flex-direction: column; gap: 16px; flex: 1 1 auto; }
+.executor-runtime-pane,
+.executor-cli-detail,
+.executor-unloaded-detail,
+.executor-doctor-detail {
+  display: flex; flex-direction: column; gap: 15px; min-width: 0;
+}
+.executor-runtime-pane { flex: 1 1 auto; }
+.executor-unloaded-actions { margin-top: auto; }
+.executor-runtime-pane[hidden] { display: none; }
+
+.executor-hero { display: flex; align-items: flex-start; gap: 13px; min-width: 0; }
+.executor-hero-ava-wrap { position: relative; flex: none; }
+.executor-hero-ava {
+  display: grid; place-items: center;
+  width: 42px; height: 42px; padding: 0; border: 0; border-radius: 50%; overflow: hidden;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 78%, #000 22%), var(--accent));
+  color: var(--on-accent); font-family: inherit; font-size: 15px; font-weight: 600; line-height: 1;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3), 0 2px 8px rgba(79, 95, 216, .18);
+}
+button.executor-hero-ava { cursor: pointer; }
+.executor-hero-ava img { width: 100%; height: 100%; object-fit: cover; }
+.executor-hero-ava-muted { background: var(--surface-low); color: var(--text-2); box-shadow: none; }
+.executor-hero-ava-muted svg { width: 20px; height: 20px; }
+.executor-hero-edit {
+  position: absolute; right: -2px; bottom: -2px;
+  display: grid; place-items: center; width: 16px; height: 16px;
+  border: 1px solid var(--card-border); border-radius: 50%;
+  background: var(--surface); color: var(--text-2); pointer-events: none;
+}
+.executor-hero-edit svg { width: 9px; height: 9px; }
+.executor-hero-text { flex: 1 1 auto; min-width: 0; }
+.executor-crumb {
+  display: flex; align-items: center; gap: 7px;
+  font-size: 10px; letter-spacing: .1em; color: var(--text-3);
+}
+.executor-crumb-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); opacity: .8; }
+.executor-hero-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 3px; }
+.executor-hero-line h1 {
+  margin: 0; font-size: 23px; font-weight: var(--fw-emphasis);
+  line-height: 1.28; letter-spacing: .01em; color: var(--text);
+}
+.executor-hero-sum { margin-top: 4px; max-width: 62ch; font-size: 12.5px; line-height: 1.65; color: var(--text-2); }
+.executor-hero-actions { flex: none; display: flex; align-items: center; gap: 8px; margin-left: auto; }
+
+.executor-runtime-bar {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--card-border); border-radius: 14px;
+  background: color-mix(in srgb, var(--bg) 52%, transparent);
+}
+.executor-runtime-seg button { height: 28px; padding: 0 14px; font-size: 12px; white-space: nowrap; }
+.executor-runtime-copy { min-width: 0; }
+.executor-runtime-copy b { display: block; font-size: 11.5px; font-weight: var(--fw-medium); line-height: 1.35; color: var(--text); }
+.executor-runtime-copy span { display: block; font-size: 10.5px; line-height: 1.4; color: var(--text-3); }
+.executor-runtime-bar > .flag-tag { margin-left: auto; }
+
+.executor-rt-snap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 9px; }
+.executor-rt-card {
+  min-width: 0; padding: 8px 10px;
+  border: 1px solid var(--card-border); border-radius: 12px;
+  background: color-mix(in srgb, var(--bg) 40%, transparent);
+}
+.executor-rt-card.is-on { border-color: var(--accent-line); background: var(--accent-soft); }
+.executor-rt-head { display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--text-3); }
+.executor-rt-head .flag-tag { height: 15px; padding: 0 5px; font-size: 9.5px; }
+.executor-rt-model {
+  margin-top: 3px; font-size: 12px; color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.executor-rt-meta {
+  margin-top: 1px; font-size: 10px; color: var(--text-3);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+.executor-meta {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px 20px; padding: 10px 12px;
+  border: 1px solid var(--card-border); border-radius: 12px;
+  background: var(--surface-low);
+}
+.executor-meta-item { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.executor-meta-k { flex: none; font-size: 10px; letter-spacing: .03em; color: var(--text-3); }
+.executor-meta-v { display: block; min-width: 0; font-size: 11.5px; color: var(--text); overflow-wrap: anywhere; }
+.executor-meta-v .executor-scan-badge { display: block; max-width: 100%; }
+.executor-mono { font-family: var(--mono); font-size: 11.5px; color: var(--text-2); }
+
+.executor-form { display: flex; flex-direction: column; min-width: 0; }
+.executor-form-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 16px; min-height: 44px; padding: 5px 2px;
+}
+.executor-form-label {
+  display: flex; align-items: center; gap: 6px; flex: none;
+  font-size: 13px; font-weight: var(--fw-medium); color: var(--text);
+}
+.executor-form-q {
+  display: inline-grid; place-items: center; width: 14px; height: 14px;
+  border-radius: 50%; box-shadow: inset 0 0 0 1px var(--divider);
+  font-size: 9px; font-weight: 400; color: var(--text-3);
+}
+.executor-form-ctrl { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.executor-form-note { font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
+.executor-form-help { margin: -2px 0 2px; font-size: 10.5px; line-height: 1.6; color: var(--text-3); }
+.executor-form .divider { margin: 0; opacity: .8; }
+.executor-detail-pane .executor-model-box { flex: 0 1 420px; max-width: 46vw; }
+.executor-detail-pane .executor-model { height: 34px; }
+.executor-detail-pane .executor-probe { height: 34px; }
+.executor-detail-pane .executor-bin { width: 420px; max-width: 100%; }
+.executor-detail-pane .executor-probe-status { padding: 0; margin: -3px 0 4px; }
+.executor-form .executor-model-row { width: 100%; }
+
+.executor-note {
+  padding: 8px 11px;
+  border-left: 2px solid var(--chat-hairline, var(--divider));
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--bg) 34%, transparent);
+}
+.executor-note b { display: block; margin-bottom: 3px; font-size: 10.5px; font-weight: var(--fw-medium); color: var(--text-2); }
+.executor-note p { margin: 0; font-size: 10.5px; line-height: 1.7; color: var(--text-3); }
+
+.executor-detail-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-top: auto; padding-top: 10px;
+  border-top: 1px solid var(--divider);
+  font-size: 10.5px; color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.executor-unloaded-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.executor-doctor-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.executor-doctor-actions .executor-form-help { margin: 0; }
+.executor-doctor-detail .executor-doctor-list {
+  border: 1px solid var(--card-border); border-radius: 12px;
+  overflow: hidden; padding: 0;
+}
+.executor-doctor-detail .executor-doctor-row { padding: 8px 12px; }
+.executor-doctor-empty { padding: 12px; }
+.executor-locked { margin: 0; }
+
+@media (max-width: 900px) {
+  .executor-workbench { height: auto; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .executor-list-panel { max-height: 60vh; }
+  .executor-detail-pane { overflow: visible; }
+  .executor-detail-inner { padding: 22px 20px 30px; }
+  .executor-meta { grid-template-columns: 1fr; }
+  .executor-hero { flex-wrap: wrap; }
+  .executor-hero-actions { width: 100%; margin-left: 0; }
+}
+@media (max-width: 760px) {
+  .executor-page-head { align-items: flex-start; flex-direction: column; }
+  .executor-page .executor-head-actions { justify-content: flex-start; }
+  .executor-form-row { align-items: flex-start; flex-direction: column; gap: 8px; }
+  .executor-form-ctrl { width: 100%; flex-wrap: wrap; }
+  .executor-detail-pane .executor-model-box { flex: 1 1 100%; max-width: none; }
+  .executor-rt-snap { grid-template-columns: 1fr; }
+  .executor-runtime-bar > .flag-tag { margin-left: 0; }
+}
+
+/* 项目页窄屏（2026-12-09）：简单上下堆叠——左目录限高自己滚，右详情跟着页面走。 */
+@media (max-width: 900px) {
+  .proj-workbench { grid-template-columns: minmax(0, 1fr); height: auto; gap: 14px; }
+  .proj-dir-panel { max-height: 60vh; }
+  .proj-detail-panel { overflow: visible; }
+  .proj-detail-inner { padding: 22px 20px 30px; }
+}
+
+/* 会话页窄屏（2026-12-10 A 版）：卡片一列；归档页签移到标题下面。 */
+@media (max-width: 900px) {
+  .chats-home-grid { grid-template-columns: minmax(0, 1fr); }
+  .chats-archive-head { align-items: flex-start; flex-direction: column; gap: 10px; }
+  .chats-archive-seg { margin-left: 0; flex-wrap: wrap; }
+}
+@media (max-width: 560px) {
+  .chats-card .row { flex-wrap: wrap; gap: 10px; }
+  .chats-card .row-control { max-width: none; width: 100%; justify-content: flex-start; }
+  .chats-archive-card { padding: 4px 14px 10px; }
+}

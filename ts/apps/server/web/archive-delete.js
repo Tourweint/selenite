@@ -227,9 +227,12 @@ function renderProposalList(proposals) {
     return;
   }
   box.hidden = false;
-  box.innerHTML = proposals
-    .map(
-      (proposal) => `<div class="proposal-card">
+  // 项目页左目录顶部的可见入口（2026-12-09）：先报条数，再逐条给确认 / 拒绝。
+  box.innerHTML =
+    `<div class="proj-dir-label">待确认 ${proposals.length}</div>` +
+    proposals
+      .map(
+        (proposal) => `<div class="proposal-card">
         <div class="proposal-card-main">
           <div class="proj-card-title">${esc(proposal.name)}</div>
           <div class="proj-card-path">${esc(proposal.relativePath)}</div>
@@ -239,8 +242,8 @@ function renderProposalList(proposals) {
           <button class="ghost" type="button" data-proposal-reject="${esc(proposal.id)}">拒绝</button>
         </div>
       </div>`,
-    )
-    .join("");
+      )
+      .join("");
 
   for (const button of box.querySelectorAll("[data-proposal-confirm]")) {
     button.addEventListener("click", () => void decideProjectProposal(button.dataset.proposalConfirm, "confirm"));

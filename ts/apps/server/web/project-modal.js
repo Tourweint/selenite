@@ -41,11 +41,12 @@ function isAbsolutePath(path) {
   return /^[a-zA-Z]:[\\/]/.test(text) || /^\\\\/.test(text) || text.startsWith("/");
 }
 
-/** 工作区/项目登记后，侧栏 pill 与设置页项目列表一起刷新 */
-async function refreshProjectViews() {
+/** 工作区/项目登记后，侧栏 pill 与设置页项目列表一起刷新。
+ *  selectProjectId：刚建 / 刚登记成功的项目，项目页刷新后直接选中它（2026-12-09）。 */
+async function refreshProjectViews(selectProjectId = "") {
   await refreshProjectPill();
   if (currentRoute() === "settings" && currentSettingsPage() === "projects") {
-    await loadProjectsSettings();
+    await loadProjectsSettings(selectProjectId ? { selectProjectId } : undefined);
   }
 }
 
@@ -224,7 +225,7 @@ function openCreateProjectModal() {
         }
         closeModal();
         toast(`已创建 ${name}`);
-        await refreshProjectViews();
+        await refreshProjectViews(confirmedData?.project?.id || "");
       } catch (error) {
         if (error.message === "forbidden") {
           closeModal();
@@ -357,7 +358,7 @@ function openAddProjectModal() {
         }
         closeModal();
         toast(`已添加 ${name}`);
-        await refreshProjectViews();
+        await refreshProjectViews(confirmedData?.project?.id || "");
       } catch (error) {
         if (error.message === "forbidden") {
           closeModal();

@@ -55,7 +55,20 @@ function projectErrorText(data, status) {
 /** 设置页最近一次读到的工作区；「添加项目」弹层要用它做默认起点。 */
 let settingsWorkspace = null;
 
-async function loadProjectsSettings() {
+/** 项目页 workbench 的选中态（2026-12-09）：工作区根 或 某个活跃项目。
+ *  重渲染（改名 / 加文件夹 / 刷新）只重画，不丢选择；项目归档 / 消失后由
+ *  renderProjectList 回落到第一个活跃项目，再退回工作区根。 */
+const projectsView = {
+  workspace: null,
+  projects: [],
+  selected: null, // { kind: "workspace" } | { kind: "project", id }
+};
+
+/** options.selectProjectId：新建 / 登记成功后要落到的项目（由 project-modal 传）。 */
+async function loadProjectsSettings(options = {}) {
+  if (options.selectProjectId) {
+    projectsView.selected = { kind: "project", id: options.selectProjectId };
+  }
   try {
     const [workspaceResponse, projectsResponse, proposalsResponse] = await Promise.all([
       request("/api/v1/workspaces", { cache: "no-store" }),
@@ -67,30 +80,40 @@ async function loadProjectsSettings() {
     const projectsData = await projectsResponse.json();
     const proposalsData = await proposalsResponse.json();
     const workspace = workspaceData.workspace || projectsData.workspace || null;
+    const projects = Array.isArray(projectsData.projects) ? projectsData.projects : [];
     settingsWorkspace = workspace;
-    renderProjectList(workspace, projectsData.projects || []);
+    projectsView.workspace = workspace;
+    projectsView.projects = projects;
+    renderProjectList(workspace, projects);
     renderProposalList(proposalsData.proposals || []);
   } catch (error) {
     if (error.message === "forbidden") return;
-    for (const id of ["project-list", "proposal-list"]) {
-      const box = document.getElementById(id);
-      if (box) {
-        box.innerHTML = `<div class="set-hint is-error">读不到：${esc(error.message)}</div>`;
-      }
+    const list = document.getElementById("project-list");
+    if (list) list.innerHTML = `<div class="set-hint is-error">读不到：${esc(error.message)}</div>`;
+    const proposals = document.getElementById("proposal-list");
+    if (proposals) {
+      proposals.hidden = false;
+      proposals.innerHTML = `<div class="set-hint is-error">待确认请求读不到：${esc(error.message)}</div>`;
+    }
+    const detail = document.getElementById("project-detail");
+    if (detail) {
+      detail.innerHTML = `<div class="proj-detail-inner"><div class="set-hint is-error">读不到：${esc(error.message)}</div></div>`;
     }
   }
 }
 
-/** 工作区根（2026-11-14 第六版）：标签 + 路径 + 行尾两个按钮（选择目录 / 保存）平级。
- *  保存是显式动作——换根目录会清空当前项目选择，不能像普通输入框那样失焦就存。
+/** 工作区详情（2026-12-09 B 版）：路径输入 + 选择目录 + 保存 + 现有 hint。
+ *  保存仍是显式动作——换根目录会清空当前项目选择，不能像普通输入框那样失焦就存。
  *  桌面壳多一个「选择目录」：选完只填进路径，仍然要点保存才生效（避免误改）。
- *  改过还没存时，下一行出一句浅灰「还没保存」。 */
+ *  改过还没存时，下面出一句浅灰「还没保存」。 */
 function workspaceRowMarkup(workspace) {
   const hasWorkspace = Boolean(workspace);
-  return `<div class="proj-card is-workspace" id="workspace-card">
-    <div class="proj-card-main">
+  return `<div class="proj-detail-inner" id="workspace-card">
+    <div class="proj-detail-crumb"><span class="proj-detail-dot" aria-hidden="true"></span>工作区 · 根目录</div>
+    <div class="proj-detail-head"><h3 class="proj-detail-name">工作区根目录</h3></div>
+    <div class="proj-detail-field">
+      <span class="proj-detail-label">根目录</span>
       <div class="proj-ws-row">
-        <span class="proj-ws-label">工作区根目录</span>
         <input class="proj-ws-path is-mono" id="workspace-path" type="text" spellcheck="false"
                aria-label="工作区根目录" placeholder="选择一个目录"
                value="${hasWorkspace ? attr(workspace.rootPath) : ""}" />
@@ -101,6 +124,7 @@ function workspaceRowMarkup(workspace) {
       </div>
       <div class="proj-card-hint" id="workspace-hint" hidden></div>
     </div>
+    <p class="proj-detail-note">工作区根是默认目录；项目和它平级，可以放在任意位置。所有已登记目录助手都能读写。</p>
   </div>`;
 }
 
@@ -165,17 +189,89 @@ function wireWorkspaceRow(workspace) {
   syncDirty();
 }
 
-/** 一个项目 = 名字 + 一组文件夹（2026-11-13 项目容器），恰好一个主文件夹。
- *  2026-11-14 第三版：卡头只留一个 ⋯，「添加文件夹 / 重命名 / 归档」全在里面；
- *  行尾同理（见 rootRowMarkup）。整页只剩「⋯」和编辑态的「保存 / 取消」两种动作长相。 */
+/** 左目录一行（2026-12-09 B 版）：工作区根与每个活跃项目同一种行，整行可点。
+ *  选中态 = 软底 + 左缘竖条（与插件页 / 工具页左列同构）；副行放路径或文件夹数。 */
+function projectDirRowMarkup({ key, name, sub, selected, mono = false, warn = false }) {
+  return `<button class="proj-dir-row${selected ? " is-selected" : ""}${warn ? " is-warn" : ""}"
+    type="button" data-project-select="${attr(key)}" ${selected ? 'aria-current="true"' : ""}>
+    <svg class="proj-dir-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+    <span class="proj-dir-main">
+      <span class="proj-dir-name">${esc(name)}</span>
+      <span class="proj-dir-sub${mono ? " is-mono" : ""}" title="${attr(sub)}">${esc(sub)}</span>
+    </span>
+    <svg class="proj-dir-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+  </button>`;
+}
+
+/** 右详情（项目）：标题 + 标签、主文件夹与文件夹计数、操作行、文件夹行、底部短提示。
+ *  文件夹行复用 rootRowMarkup（主标记 / 设为主 / ⋯ 菜单全部不变）；
+ *  项目级 ⋯ 保留（研究标记、合并等动作仍从那里进）。 */
+function projectDetailMarkup(project) {
+  const id = attr(project.id);
+  const roots = Array.isArray(project.roots) ? project.roots : [];
+  const count = roots.length;
+  const primary = roots.find((root) => root.role === "primary") || roots[0] || null;
+  const tags = [
+    isResearchProject(project.id)
+      ? '<span class="proj-tag is-research" title="本机界面标记，不影响项目本身">研究</span>'
+      : "",
+    project.exists === false ? '<span class="pill-tag warn">主文件夹丢失</span>' : "",
+  ]
+    .filter(Boolean)
+    .join("");
+  const rows = roots.map((root) => rootRowMarkup(id, root, false, count)).join("");
+  return `<div class="proj-detail-inner" data-project-detail="${id}">
+    <div class="proj-detail-crumb"><span class="proj-detail-dot" aria-hidden="true"></span>活跃项目 · 项目详情</div>
+    <div class="proj-detail-head">
+      <h3 class="proj-detail-name">${esc(project.name)}</h3>
+      ${tags}
+      <button class="proj-row-more" type="button" aria-haspopup="menu" aria-expanded="false"
+              aria-label="项目动作"
+              data-project-menu data-project-id="${id}" data-project-name="${attr(project.name)}">⋯</button>
+    </div>
+    <div class="proj-detail-meta">
+      <span class="proj-detail-label">主文件夹</span>
+      <span class="proj-detail-value is-mono">${primary ? esc(primary.path) : "—"}</span>
+      <span class="proj-detail-label">文件夹</span>
+      <span class="proj-detail-value">${count} 个${primary && count > 1 ? "，其中 1 个主文件夹" : ""}</span>
+    </div>
+    <div class="proj-detail-actions">
+      <button class="btn-primary is-quiet" type="button" data-project-action="add-root"
+              data-project-id="${id}" data-project-name="${attr(project.name)}">＋ 添加文件夹</button>
+      <button class="ghost" type="button" data-project-action="rename"
+              data-project-id="${id}" data-project-name="${attr(project.name)}">改名</button>
+      <button class="ghost is-danger" type="button" data-project-action="archive"
+              data-project-id="${id}" data-project-name="${attr(project.name)}">归档</button>
+    </div>
+    <div class="proj-detail-section-head">
+      <h4 class="proj-detail-section-title">文件夹</h4>
+      <span class="proj-detail-count">${count} 个</span>
+    </div>
+    <div class="proj-roots">${rows}</div>
+    <div class="proj-card-hint" data-project-hint="${id}" hidden></div>
+    <p class="proj-detail-note">主文件夹是新建会话的默认落点；其余文件夹可以随时改路径或设为主。</p>
+  </div>`;
+}
+
+/** 归档项目行（2026-12-10 收口，只服务「会话」页的已归档项目目录）：
+ *  默认只露一行——折叠箭头 + 项目名 + 主文件夹路径 + 文件夹数（>1）+ 主文件夹缺失提示
+ *  + 恢复 + ⋯；文件夹行默认折叠，点箭头展开后才出现（归档态仍留「改路径」找回入口）。
+ *  整个视图都是归档项目，不再重复「已归档」pill。 */
+const expandedProjects = new Set();
+
+/** 折叠箭头（有文件夹才出现；展开时由 CSS 旋转 90°）。 */
+const projectToggleSvg =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
+
 function projectCardMarkup(project) {
   const archived = Boolean(project.archived);
   const id = attr(project.id);
   const roots = Array.isArray(project.roots) ? project.roots : [];
   const count = roots.length;
-  const warnings = [
+  const primary = roots.find((root) => root.role === "primary") || roots[0] || null;
+  const expanded = expandedProjects.has(project.id);
+  const tags = [
     project.exists === false ? '<span class="pill-tag warn">主文件夹丢失</span>' : "",
-    archived ? '<span class="pill-tag">已归档</span>' : "",
     !archived && isResearchProject(project.id)
       ? '<span class="proj-tag is-research" title="本机界面标记，不影响项目本身">研究</span>'
       : "",
@@ -186,22 +282,35 @@ function projectCardMarkup(project) {
   return `<div class="proj-card${archived ? " is-archived" : ""}" data-project-id="${id}">
     <div class="proj-card-main">
       <div class="proj-card-line">
+        ${
+          count
+            ? `<button class="proj-card-toggle" type="button" aria-expanded="${expanded}"
+                       aria-label="${expanded ? "收起文件夹" : "展开文件夹"}"
+                       data-project-toggle="${id}">${projectToggleSvg}</button>`
+            : ""
+        }
         <span class="proj-card-title">${esc(project.name)}</span>
-        <span class="proj-card-meta">${count || 1} 个文件夹</span>
-        ${warnings}
+        ${
+          primary
+            ? `<span class="proj-card-path" title="${attr(primary.path)}">${esc(primary.path)}</span>`
+            : ""
+        }
+        ${count > 1 ? `<span class="proj-card-count">${count} 个文件夹</span>` : ""}
+        ${tags}
         <span class="proj-card-actions">
           ${
             archived
-              ? `<button class="btn-primary is-quiet" type="button" data-project-action="restore" data-project-id="${id}">恢复</button>
-                 <button class="btn-primary is-quiet is-danger" type="button" data-project-action="delete"
-                         data-project-id="${id}" data-project-name="${attr(project.name)}">删除登记</button>`
-              : `<button class="proj-row-more" type="button" aria-haspopup="menu" aria-expanded="false"
-                         aria-label="项目动作"
-                         data-project-menu data-project-id="${id}" data-project-name="${attr(project.name)}">⋯</button>`
+              ? `<button class="btn-primary is-quiet" type="button" data-project-action="restore" data-project-id="${id}">恢复</button>`
+              : ""
           }
+          <button class="proj-row-more" type="button" aria-haspopup="menu" aria-expanded="false"
+                  aria-label="项目动作"
+                  data-project-menu data-project-id="${id}" data-project-name="${attr(project.name)}"${
+                    archived ? ' data-project-archived="1"' : ""
+                  }>⋯</button>
         </span>
       </div>
-      <div class="proj-roots">${rows}</div>
+      <div class="proj-roots"${expanded ? "" : " hidden"}>${rows}</div>
       <div class="proj-card-hint" data-project-hint="${id}" hidden></div>
     </div>
   </div>`;
@@ -238,19 +347,68 @@ function rootRowMarkup(projectId, root, archived, rootCount = 1) {
   </div>`;
 }
 
+/** 项目页 workbench（2026-12-09 B 版）：左目录 = 工作区根 + 活跃项目，右详情 = 选中项。
+ *  归档项目不出现在这一页（2026-12-09 修订：也不再给「已归档 N」入口，归档管理仍在会话页）；
+ *  待确认请求由 renderProposalList 单独画在左目录顶部。 */
 function renderProjectList(workspace, projects) {
   const box = document.getElementById("project-list");
-  if (!box) return;
+  const detail = document.getElementById("project-detail");
+  if (!box || !detail) return;
   closeProjMenu();
-  const active = projects.filter((project) => !project.archived);
-  const empty = active.length
-    ? ""
-    : `<div class="set-empty"><div class="set-hint">还没有项目。点右上角「添加项目」。</div></div>`;
-  // 归档项目不出现在这一页（2026-11-14）：它是设置左侧「归档」那一页的事，这里不做入口。
-  box.innerHTML = `${workspaceRowMarkup(workspace)}${active.map(projectCardMarkup).join("")}${empty}`;
+  const all = Array.isArray(projects) ? projects : [];
+  const active = all.filter((project) => !project.archived);
 
-  wireWorkspaceRow(workspace);
-  wireProjectActions(box);
+  // 选中态：保持当前选择；项目归档 / 被删后回落到第一个活跃项目，再退回工作区根。
+  let selected = projectsView.selected;
+  if (selected?.kind === "project" && !active.some((project) => project.id === selected.id)) {
+    selected = null;
+  }
+  if (!selected) {
+    selected = active.length ? { kind: "project", id: active[0].id } : { kind: "workspace" };
+  }
+  projectsView.selected = selected;
+
+  const workspaceSelected = selected.kind === "workspace";
+  const activeRows = active.map((project) => {
+    const roots = Array.isArray(project.roots) ? project.roots : [];
+    return projectDirRowMarkup({
+      key: project.id,
+      name: project.name,
+      sub: `${roots.length || 1} 个文件夹${project.exists === false ? " · 主文件夹丢失" : ""}`,
+      selected: !workspaceSelected && selected.id === project.id,
+      warn: project.exists === false,
+    });
+  });
+  box.innerHTML = [
+    projectDirRowMarkup({
+      key: "workspace",
+      name: "工作区根目录",
+      sub: workspace ? workspace.rootPath : "还没设置",
+      selected: workspaceSelected,
+      mono: true,
+    }),
+    active.length
+      ? `<div class="proj-dir-label">活跃项目</div>${activeRows.join("")}`
+      : `<div class="proj-dir-empty set-hint">还没有项目。点右上角「添加项目」。</div>`,
+  ].join("");
+
+  const current =
+    selected.kind === "project" ? active.find((project) => project.id === selected.id) || null : null;
+  detail.innerHTML = current ? projectDetailMarkup(current) : workspaceRowMarkup(workspace);
+
+  for (const button of box.querySelectorAll("[data-project-select]")) {
+    button.addEventListener("click", () => selectProjectDir(button.dataset.projectSelect || ""));
+  }
+  if (current) wireProjectActions(detail);
+  else wireWorkspaceRow(workspace);
+}
+
+/** 切换左目录选中项：只按缓存重画，不重新请求（选中不该有网络往返）。 */
+function selectProjectDir(key) {
+  if (!key) return;
+  if (key === "workspace") projectsView.selected = { kind: "workspace" };
+  else projectsView.selected = { kind: "project", id: key };
+  renderProjectList(projectsView.workspace, projectsView.projects);
 }
 
 /* ── 行内 ⋯ 菜单（2026-11-14 按钮统一 B 版）───────────────
@@ -341,6 +499,19 @@ function openProjMenu(anchor, items, onPick) {
  *  `[data-project-menu]` 与 `[data-root-menu]` 是 ⋯ 菜单的入口，
  *  `[data-root-action]` 是编辑态的按钮（选择 / 核对 / 保存 / 取消）。 */
 function wireProjectActions(box) {
+  // 归档项目默认折叠：只切这个节点的 hidden / aria-expanded，不整页重画。
+  for (const button of box.querySelectorAll("[data-project-toggle]")) {
+    button.addEventListener("click", () => {
+      const id = button.dataset.projectToggle || "";
+      const roots = button.closest(".proj-card")?.querySelector(".proj-roots");
+      const next = button.getAttribute("aria-expanded") !== "true";
+      button.setAttribute("aria-expanded", String(next));
+      button.setAttribute("aria-label", next ? "收起文件夹" : "展开文件夹");
+      if (roots) roots.hidden = !next;
+      if (next) expandedProjects.add(id);
+      else expandedProjects.delete(id);
+    });
+  }
   for (const button of box.querySelectorAll("[data-project-action]")) {
     button.addEventListener("click", () => {
       const id = button.dataset.projectId || "";
@@ -368,6 +539,13 @@ function wireProjectActions(box) {
     button.addEventListener("click", () => {
       const id = button.dataset.projectId || "";
       const name = button.dataset.projectName || "";
+      // 归档项目的 ⋯ 只留「删除登记」：恢复是常驻按钮，其余项目动作在归档态不适用。
+      if (button.dataset.projectArchived === "1") {
+        openProjMenu(button, [{ label: "删除登记", action: "delete", danger: true }], (action) => {
+          if (action === "delete") confirmDeleteProject(id, name);
+        });
+        return;
+      }
       openProjMenu(
         button,
         [

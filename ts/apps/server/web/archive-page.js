@@ -156,18 +156,27 @@ function computeArchiveGroups() {
   return { list, query, project };
 }
 
+/** 菜单徽标与 pane 头计数同源：菜单只显示总数，pane 头仍按现有口径显示「筛出 N / 总数」。 */
+function paintArchiveChatCount(countEl, filteredCount) {
+  const totalText = String(archiveView.total);
+  // 2026-12-10：归档页签「已归档的会话」徽标；与 pane 头来自同一份 archiveView.total。
+  const menuCount = document.getElementById("archive-chat-menu-count");
+  if (menuCount) menuCount.textContent = totalText;
+  if (countEl) {
+    countEl.textContent = filteredCount === null ? totalText : `筛出 ${filteredCount} / ${totalText}`;
+  }
+}
+
 function renderArchiveChats() {
   const box = document.getElementById("archive-chat-list");
   if (!box) return;
   const countEl = document.getElementById("archive-chat-count");
   const { list, query, project } = computeArchiveGroups();
   const filtered = Boolean(query || project);
-  if (countEl) {
-    const shown = list.reduce((sum, group) => sum + group.chats.length, 0);
-    countEl.textContent = filtered
-      ? `筛出 ${shown} / ${archiveView.total}`
-      : String(archiveView.total);
-  }
+  paintArchiveChatCount(
+    countEl,
+    filtered ? list.reduce((sum, group) => sum + group.chats.length, 0) : null,
+  );
   if (!archiveView.chats.length) {
     // 空态只说"没有"，操作指引收进标题悬停（界面文案密度口径：解释别常驻）
     box.innerHTML = `<div class="archive-empty" title="在会话列表里点归档图标，就会出现在这里">还没有归档的会话</div>`;
@@ -292,13 +301,14 @@ function toggleArchiveGroup(key) {
 function renderArchiveProjects() {
   const box = document.getElementById("archive-project-list");
   if (!box) return;
+  const count = String(archiveView.projects.length);
   const countEl = document.getElementById("archive-project-count");
-  if (countEl) countEl.textContent = String(archiveView.projects.length);
-  // 没有归档项目时整节收起：空的大卡片白占一屏，项目页底部仍有「已归档的项目目录」入口
-  const section = document.getElementById("archive-project-section");
-  if (section) section.hidden = archiveView.projects.length === 0;
+  if (countEl) countEl.textContent = count;
+  // 2026-12-10：归档页签徽标与 pane 头同源。空时页签和 pane 都保留，pane 里给空态。
+  const menuCount = document.getElementById("archive-project-menu-count");
+  if (menuCount) menuCount.textContent = count;
   if (!archiveView.projects.length) {
-    box.innerHTML = "";
+    box.innerHTML = `<div class="archive-empty" title="在项目页把项目归档后，会出现在这里">还没有归档的项目</div>`;
     return;
   }
   box.innerHTML = archiveView.projects.map(projectCardMarkup).join("");
@@ -320,6 +330,10 @@ function renderArchiveLoadError(text) {
   const projectCount = document.getElementById("archive-project-count");
   if (chatCount) chatCount.textContent = "";
   if (projectCount) projectCount.textContent = "";
+  const chatMenuCount = document.getElementById("archive-chat-menu-count");
+  const projectMenuCount = document.getElementById("archive-project-menu-count");
+  if (chatMenuCount) chatMenuCount.textContent = "";
+  if (projectMenuCount) projectMenuCount.textContent = "";
 }
 
 async function restoreArchivedChat(id, button) {

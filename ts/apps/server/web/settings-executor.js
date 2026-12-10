@@ -1,28 +1,33 @@
 /**
- * 设置 → 派活（2026-11-16 多 CLI 打手适配；2026-12-05 可插拔执行器）
+ * 设置 → 派活（2026-11-16 多 CLI 打手适配；2026-12-05 可插拔执行器；
+ * 2026-12-09 A 版「左目录 + 右详情」）
  *
  * 用户口径：桌面端要能选"默认派给谁"，并给每个 CLI 配模型 / 权限；
  * 2026-12-05 起执行器是「已加载 / 未加载」两段：本机扫到的 CLI 可以加进注册表，
  * 也可以随时移除再添加。自定义 CLI 走通用模板（命令 + 参数 + 输出解析），
  * 创建即加载；只取最终回答，不支持会话续跑。
  *
+ * 2026-12-09：版式对齐插件页 / 工具页——340px 左目录 + 右详情，左列分组
+ * 「运行时 / 外部 CLI / 未加载·可添加」，底部「本机 CLI 体检」入口。
+ * 进程外（pool）与进程内（host）运行时合并成左目录一条「派活工人」，
+ * 右详情用 segmented 切两档；两档的模型 / 头像各自独立保存（载荷仍按 profiles 分开发）。
+ *
  * 「执行器」这个词太硬——它就是一个普通工人，界面统一说「默认派给谁」；
  * 解释性文字不常驻，全收进标签的 data-tip（全局 hover-tip 小黑块）。
  *
  * 模型选择不用 <datalist>（原生下拉箭头丑、清单窗口也窄）：输入框内嵌自画箭头 +
- * 面板挂 body 用 fixed 定位——`.card` 是 overflow:hidden，absolute 弹层会被裁掉，
+ * 面板挂 body 用 fixed 定位——右详情 / `.card` 都可能 overflow，absolute 弹层会被裁掉，
  * 与 hover-tip 同一个绕法。清单来自 probe 端点（空 model = 只拉清单，不耗模型额度），
  * 点箭头或点「检测」才拉，不在进页时自动跑。
  *
  * 数据：`GET/PUT /api/v1/agent/executor`（落 `.data/executor.json`，见 executor-config.ts）；
  * 加载 / 移除 / 自定义 CRUD 走独立端点（load / unload / custom），扫描走 doctor。
  *
- * 页面结构（2026-12-05）：
- *   ① 默认派给谁（服务端给「可设为默认」标记的条目；2026-12-05 起含 host）
- *   ② 本机 CLI 体检（进页自动扫未加载项；按钮「扫描本机」扫全部）
- *   ③ 已加载的执行器：模型 / 权限卡片；Qoder 多一个「命令路径」；右上「移除 / 编辑 / 删除」
- *   ④ 未加载 / 可添加：名称、来源徽标、扫描状态、「添加」（自定义可「删除定义」）
- *   标题右侧「高级 / 自定义 CLI」展开后，才显示「+ 添加 CLI」自定义模板入口（2026-12-05 收口）。
+ * 页面结构（2026-12-09）：
+ *   ① 页头：标题「派活」+ 默认派给谁下拉 + 自动保存状态 + 高级 / 自定义 CLI
+ *   ② 左目录：搜索 + 全部 / 已加载 / 未加载 + 运行时 / 外部 CLI / 未加载·可添加
+ *   ③ 右详情：运行时（两档摘要 + 模型 / 权限 / 并发 / 边界）、外部 CLI、未加载项、体检
+ *   ④ 左列底部「本机 CLI 体检」：右详情显示扫描按钮与结果列表
  *   没有保存按钮（2026-11-26 用户口径）：改了就自动存——权限 / 默认派给谁立即提交，
  *   模型 / 命令路径停手 450ms 提交；下一次派活生效（续跑沿用原单快照）。
  */
@@ -30,7 +35,7 @@
 import { chevDownSvg, chevSvg } from "./icons.js";
 import { esc, attr } from "./markdown.js";
 import { request } from "./net.js";
-import { mountSegmented, sectionMarkup, syncSegmented } from "./settings-atoms.js";
+import { mountSegmented, syncSegmented } from "./settings-atoms.js";
 import { closeModal, openConfirm, openModal, toast } from "./ui-atoms.js";
 import { paintAvatar } from "./avatar.js";
 import { openAvatarPanel } from "./partner-editor.js";
@@ -66,62 +71,51 @@ let openMenu = null;
  * 只存在页面内存，不落盘；刷新页面后重新扫。进页自动扫「未加载」、按钮扫全部。
  */
 const scanResults = new Map();
+/** 上次体检报告（读取 localStorage 或本次扫描结果），右详情与左列摘要共用。 */
+let lastDoctorReport = null;
+/**
+ * 左目录状态（2026-12-09）：筛选 / 搜索只在客户端过滤，不落盘、不新增端点。
+ * activeEntry = { type: "runtime" } | { type: "cli" | "unloaded", id } | { type: "doctor" }；
+ * runtimeTab 只决定右详情正在看哪一档，不等于「默认派给谁」。
+ */
+let listFilter = "all";
+let listQuery = "";
+let activeEntry = { type: "runtime" };
+let runtimeTab = "pool";
 
 export function executorSectionMarkup() {
-  // 2026-11-18：左栏分区已经写着「派活」，节标题改成这一页真正的对象「执行器」，
-  // 不再和分区名重复（2026-11-21 起 Agent 分区只剩这一页，逻辑不变）。
-  return sectionMarkup(
-    "执行器",
-    `<div class="card">
-      <div class="row">
-        <div class="row-main">
-          <div class="row-label" data-tip="任务中心的活默认交给哪个工人。换默认只影响新单；续跑沿用原单的工人。">默认派给谁</div>
-          <div class="row-hint" id="executor-hint" hidden>读取中…</div>
-        </div>
-        <div class="row-control">
+  // 2026-12-09 A 版：页内标题与左栏分区名一致（「派活」），下面整页是左目录 + 右详情。
+  // 不套 sectionMarkup：页头需要「标题 + 副标题 + 三件控件」，比通用节头多一层。
+  return `<section class="set-sec executor-page">
+    <div class="set-sec-head executor-page-head">
+      <div class="executor-page-heading">
+        <h2 class="set-sec-title executor-page-title">派活</h2>
+        <div class="executor-page-sub">默认交给谁、各 CLI 的模型与权限</div>
+        <div class="row-hint executor-page-hint" id="executor-hint" hidden>读取中…</div>
+      </div>
+      <div class="executor-head-actions">
+        <div class="executor-default-pick">
+          <span class="executor-default-label">默认派给谁</span>
           <div class="executor-kind-box" id="executor-kind-box">
-            <!-- 2026-11-21（箭头统一批）：原生 select（系统灰三角 + 原生菜单，和同页自绘
-                 模型面板两套语言、箭头也转不了）→ 自绘面板：按钮 + 挂 body 的 fixed 菜单，
+            <!-- 2026-11-21（箭头统一批）：原生 select → 自绘按钮 + 挂 body 的 fixed 菜单，
                  箭头开合翻 180°（行为在 style-27），面板定位与关闭手势跟模型清单共用 -->
             <button class="set-input executor-select executor-kind-btn" id="executor-kind" type="button"
-                    aria-haspopup="listbox" aria-expanded="false" aria-label="默认派给谁" disabled>
+                    aria-haspopup="listbox" aria-expanded="false" aria-label="默认派给谁" disabled
+                    data-tip="任务中心的活默认交给哪个工人。换默认只影响新单；续跑沿用原单的工人。">
+              <span class="executor-kind-ava" id="executor-kind-ava" aria-hidden="true"></span>
               <span id="executor-kind-label">读取中…</span>${chevDownSvg("chev-ud")}
             </button>
             <div class="executor-model-menu executor-kind-menu" id="executor-kind-menu" hidden></div>
           </div>
         </div>
+        <span class="executor-save-status" id="executor-save-status" hidden></span>
+        <button class="ghost executor-advanced-toggle" id="executor-advanced-toggle" type="button"
+                aria-expanded="false" aria-controls="executor-advanced"
+                data-tip="自定义命令模板 / 输出解析这类高级配置。普通场景直接用左列的「未加载 / 可添加」，或在对话里让总管安排。">高级 / 自定义 CLI${chevSvg("chev")}</button>
       </div>
     </div>
-    <div class="card executor-doctor">
-      <div class="row">
-        <div class="row-main">
-          <div class="row-label" data-tip="扫描本机所有内置 CLI（含未加载的 Qoder）与已定义的自定义执行器，逐个跑一次 --version，看派活能不能找到并起它们。解析口径与派活完全相同（含 npm shim 解开），显示的是实际会 spawn 的文件。只证明能起、能报版本，不代表已登录或模型可用——那要点内置 CLI 卡上的「检测」真调一次。不写任何配置。">本机 CLI 体检</div>
-          <button class="executor-doctor-toggle" id="executor-doctor-toggle" type="button" aria-expanded="false" hidden>
-            <span id="executor-doctor-summary"></span>${chevSvg("chev")}
-          </button>
-          <div class="row-hint" id="executor-doctor-hint" hidden></div>
-        </div>
-        <div class="row-control">
-          <button class="ghost executor-doctor-run" id="executor-doctor-run" type="button"
-                  data-tip="扫一遍本机所有内置 CLI（含未加载的 Qoder）与自定义执行器，逐个跑 --version；不调模型、不耗额度、不写配置">扫描本机</button>
-        </div>
-      </div>
-      <div class="executor-doctor-list" id="executor-doctor-list" hidden></div>
-    </div>
-    <div class="executor-group-head" id="executor-loaded-group">
-      <h3 class="executor-group-title">已加载的执行器</h3>
-    </div>
-    <div class="executor-profiles" id="executor-profiles"></div>
-    <div class="card executor-unloaded" id="executor-unloaded">
-      <div class="row">
-        <div class="row-main">
-          <div class="row-label" data-tip="没加载的执行器不参与派活。扫描到路径后点「添加」即可加入；自定义项还可以直接删除定义。卸载只影响新单，老任务照旧跑完。">未加载 / 可添加</div>
-        </div>
-      </div>
-      <div class="executor-unloaded-list" id="executor-unloaded-list"></div>
-    </div>
-    <!-- 2026-12-05 页面收口：技术表单入口收进「高级」，默认收起；
-         普通场景用上面的未加载/可添加行，或让总管在对话里安排。 -->
+
+    <!-- 2026-12-05 页面收口：技术表单入口收进「高级」，默认收起。 -->
     <div class="card executor-advanced" id="executor-advanced" hidden>
       <div class="row">
         <div class="row-main">
@@ -132,27 +126,76 @@ export function executorSectionMarkup() {
                   data-tip="用通用模板添加一个本机 CLI：命令 + 参数 + 输出解析；创建后立即加载。">+ 添加 CLI</button>
         </div>
       </div>
-    </div>`,
-    "",
-    // 2026-11-26：原来的「保存」按钮退役，这个位置只回自动保存的状态；
-    // 2026-12-05：常驻的「+ 添加 CLI」改成「高级 / 自定义 CLI」开关（表单入口移进展开区）。
-    `<span class="executor-head-actions">
-       <span class="executor-save-status" id="executor-save-status" hidden></span>
-       <button class="ghost executor-advanced-toggle" id="executor-advanced-toggle" type="button"
-               aria-expanded="false" aria-controls="executor-advanced"
-               data-tip="自定义命令模板 / 输出解析这类高级配置。普通场景直接用上面的「未加载 / 可添加」，或在对话里让总管安排。">高级 / 自定义 CLI</button>
-     </span>`,
-  );
+    </div>
+
+    <div class="executor-workbench flag-workbench" id="executor-workbench">
+      <aside class="flag-list-panel executor-list-panel" aria-label="派活目录">
+        <div class="flag-list-top executor-list-top">
+          <label class="mem-a-search executor-search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input id="executor-search" type="search" spellcheck="false"
+                   placeholder="搜索工人 / CLI" aria-label="搜索工人或 CLI" />
+          </label>
+          <div class="segmented slide executor-filter" id="executor-filter" role="radiogroup" aria-label="筛选范围">
+            <button type="button" data-executor-filter="all" aria-checked="true">全部</button>
+            <button type="button" data-executor-filter="loaded" aria-checked="false">已加载</button>
+            <button type="button" data-executor-filter="unloaded" aria-checked="false">未加载</button>
+          </div>
+        </div>
+        <div class="flag-list-scroll executor-list-scroll" id="executor-list-scroll">
+          <div class="executor-group" id="executor-runtime-group">
+            <button class="flag-list-head" type="button" data-executor-group-toggle="runtime" aria-expanded="true">
+              ${chevSvg("chev flag-list-chev")}
+              运行时
+              <span class="executor-group-count" id="executor-runtime-count">1</span>
+              <span class="executor-group-note">双运行时合并</span>
+            </button>
+            <div class="flag-list-body"><div class="flag-list-inner" id="executor-runtime-list"></div></div>
+          </div>
+          <div class="executor-group" id="executor-loaded-group">
+            <button class="flag-list-head" type="button" data-executor-group-toggle="external" aria-expanded="true">
+              ${chevSvg("chev flag-list-chev")}
+              外部 CLI
+              <span class="executor-group-count" id="executor-external-count">0</span>
+            </button>
+            <div class="flag-list-body"><div class="flag-list-inner" id="executor-list-external"></div></div>
+          </div>
+          <div class="executor-group" id="executor-unloaded">
+            <button class="flag-list-head" type="button" data-executor-group-toggle="unloaded" aria-expanded="true"
+                    data-tip="没加载的执行器不参与派活。扫描到路径后点「添加」即可加入；自定义项还可以直接删除定义。卸载只影响新单，老任务照旧跑完。">
+              ${chevSvg("chev flag-list-chev")}
+              未加载 / 可添加
+              <span class="executor-group-count" id="executor-unloaded-count">0</span>
+            </button>
+            <div class="flag-list-body"><div class="flag-list-inner" id="executor-unloaded-list"></div></div>
+          </div>
+          <div class="set-hint executor-list-empty" id="executor-list-empty" hidden>没有匹配的工人 / CLI</div>
+        </div>
+        <button class="executor-doctor-entry" id="executor-doctor-entry" type="button"
+                data-executor-select="doctor" aria-label="打开本机 CLI 体检">
+          <span class="executor-doctor-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg></span>
+          <span class="executor-doctor-main">
+            <span class="executor-doctor-title">本机 CLI 体检</span>
+            <span class="executor-doctor-sub" id="executor-doctor-summary">扫描本机已安装的 CLI</span>
+          </span>
+          ${chevSvg("chev")}
+        </button>
+      </aside>
+      <section class="flag-detail-pane executor-detail-pane" aria-label="派活详情">
+        <div class="flag-detail-pane-inner executor-detail-inner" id="executor-profiles">
+          <div class="set-hint executor-loading">读取中…</div>
+        </div>
+      </section>
+    </div>
+  </section>`;
 }
 
 export async function wireExecutorSettings() {
   const select = document.getElementById("executor-kind");
   const kindLabel = document.getElementById("executor-kind-label");
+  const kindAva = document.getElementById("executor-kind-ava");
   const profiles = document.getElementById("executor-profiles");
   const hint = document.getElementById("executor-hint");
-  // 本机 CLI 体检独立于「默认派给谁」，先接上（2026-11-27）。
-  wireDoctor();
-  if (!select || !kindLabel || !profiles || !hint) return;
   // 上一次进页可能把默认派给谁的面板关在 body 下（closeModelMenu 只藏不回盒）：
   // section 静态标记每次进页都重建一份新的，旧孤儿不清会顶着重名的 id 躺着
   for (const orphan of document.querySelectorAll("body > #executor-kind-menu")) {
@@ -162,13 +205,39 @@ export async function wireExecutorSettings() {
   poolCatalog = null;
   poolCatalogPending = false;
 
+  // 每次进页左目录回到「全部 / 无搜索 / 运行时」；右详情由 paint 按当前默认落到具体条目。
+  listFilter = "all";
+  listQuery = "";
+  activeEntry = { type: "runtime" };
+  runtimeTab = "pool";
+  let selectionReady = false;
+  let pageEnabled = true;
+  const groupCollapsed = { runtime: false, external: false, unloaded: false };
+
+  const workbench = document.getElementById("executor-workbench");
+  const listPanel = document.querySelector(".executor-list-panel");
+  const listScroll = document.getElementById("executor-list-scroll");
+  const searchInput = document.getElementById("executor-search");
+  const filterSeg = document.getElementById("executor-filter");
+  const runtimeGroup = document.getElementById("executor-runtime-group");
+  const runtimeList = document.getElementById("executor-runtime-list");
+  const runtimeCount = document.getElementById("executor-runtime-count");
   const loadedGroup = document.getElementById("executor-loaded-group");
+  const externalList = document.getElementById("executor-list-external");
+  const externalCount = document.getElementById("executor-external-count");
   const unloadedCard = document.getElementById("executor-unloaded");
   const unloadedList = document.getElementById("executor-unloaded-list");
+  const unloadedCount = document.getElementById("executor-unloaded-count");
+  const listEmpty = document.getElementById("executor-list-empty");
+  const doctorEntry = document.getElementById("executor-doctor-entry");
   const addCustomButton = document.getElementById("executor-add-custom");
   const advancedToggle = document.getElementById("executor-advanced-toggle");
   const advancedPanel = document.getElementById("executor-advanced");
-  const root = profiles.closest(".set-sec") || document;
+  const root = profiles?.closest(".set-sec") || document;
+
+  // 本机 CLI 体检独立于「默认派给谁」，先接上（2026-11-27）。
+  wireDoctor();
+  if (!select || !kindLabel || !profiles || !hint) return;
 
   /** 行内小字只放状态与报错；解释一律进 data-tip。 */
   const setHint = (text) => {
@@ -177,6 +246,188 @@ export async function wireExecutorSettings() {
   };
 
   const kindOf = (id) => current?.kinds?.find((kind) => kind.id === id) || null;
+  const runtimeKind = (id) => kindOf(id);
+  const runtimeAllowed = (id) => runtimeKind(id)?.selectable === true;
+
+  /** 默认按钮 / 下拉里的显示名：两个运行时合并成「派活工人 · 进程外 / 进程内」。 */
+  const setKindButton = (employee) => {
+    select.dataset.value = employee || "";
+    const kind = kindOf(employee);
+    kindLabel.textContent = kind ? executorDisplayName(kind) : employee || "进程外运行时";
+    paintHeaderAvatar();
+  };
+
+  const paintHeaderAvatar = () => {
+    if (!kindAva) return;
+    kindAva.hidden = !avatarEnabled;
+    const id = select.dataset.value || current?.employee || "";
+    const kind = kindOf(id);
+    paintAvatar(kindAva, current?.profiles?.[id]?.avatar || "", executorAvatarText(id, kind?.label || id));
+  };
+
+  /** 上一次 paint / 切详情挂在 body 下的模型面板：收回到原盒并摘掉孤儿。 */
+  const resetModelMenus = () => {
+    closeModelMenu();
+    for (const stale of document.querySelectorAll("body > .executor-model-menu")) {
+      if (stale.id === "executor-kind-menu") continue;
+      stale.remove();
+    }
+    const kindMenuEl = document.getElementById("executor-kind-menu");
+    const kindBoxEl = document.getElementById("executor-kind-box");
+    if (kindMenuEl && kindBoxEl && !kindBoxEl.contains(kindMenuEl)) {
+      kindMenuEl.hidden = true;
+      kindBoxEl.append(kindMenuEl);
+    }
+  };
+
+  const rowAvatarMarkup = (id, extraClass = "") =>
+    `<span class="executor-list-ava${extraClass ? ` ${extraClass}` : ""}" data-executor-row-ava="${attr(id)}"></span>`;
+
+  const permissionSummary = (kind, profile) => {
+    const options = permissionOptionsOf(kind);
+    if (options) {
+      const hit = options.find((option) => option.value === profile?.permission);
+      return hit?.label || "";
+    }
+    if (kind.origin === "custom") return "自定义";
+    if (kind.id === "pool" || kind.id === "host") return "";
+    if (isAcpKind(kind)) return "ACP";
+    if (kind.permissions === null) return "跟随";
+    return "全权";
+  };
+
+  const runtimeRowMarkup = () => {
+    const employee = current?.employee || "pool";
+    const defaultTier = employee === "pool" || employee === "host" ? employee : "";
+    const defaultTag = defaultTier
+      ? `<span class="flag-tag accent">默认 · ${runtimeTierLabel(defaultTier)}</span>`
+      : "";
+    return `<button class="flag-list-row executor-list-row${activeEntry.type === "runtime" ? " is-selected" : ""}"
+              type="button" data-executor-select="runtime">
+      ${rowAvatarMarkup(defaultTier || "pool", "executor-list-ava-runtime")}
+      <span class="executor-list-main">
+        <span class="executor-list-name">派活工人${defaultTag}</span>
+        <span class="executor-list-sub">进程外 + 进程内 · 配置各自独立</span>
+      </span>
+      <span class="executor-list-tail"><span class="dot ok"></span></span>
+    </button>`;
+  };
+
+  const externalRowMarkup = (kind) => {
+    const profile = current?.profiles?.[kind.id] || {};
+    const isDefault = current?.employee === kind.id;
+    const model = String(profile.model || "").trim();
+    const acp = isAcpKind(kind);
+    const hint = acp
+      ? "ACP · 模型跟随 CLI 设置"
+      : String(kind.modelHint || "").split("；")[0].trim();
+    const sub = model || hint || "留空跟随 CLI 配置";
+    const perm = permissionSummary(kind, profile);
+    const tags = `${isDefault ? '<span class="flag-tag accent">默认</span>' : ""}${
+      kind.origin === "custom" ? '<span class="flag-tag core">自定义</span>' : ""
+    }`;
+    return `<button class="flag-list-row executor-list-row${
+      activeEntry.type === "cli" && activeEntry.id === kind.id ? " is-selected" : ""
+    }" type="button" data-executor-select="cli" data-executor-id="${attr(kind.id)}">
+      ${rowAvatarMarkup(kind.id)}
+      <span class="executor-list-main">
+        <span class="executor-list-name">${esc(kind.label)}${tags}</span>
+        <span class="executor-list-sub" title="${attr(sub)}">${esc(sub)}</span>
+      </span>
+      <span class="executor-list-tail"><span class="dot ok"></span>${
+        perm ? `<span class="flag-tag">${esc(perm)}</span>` : ""
+      }</span>
+    </button>`;
+  };
+
+  const unloadedRowMarkup = (kind) => {
+    const scan = scanMetaOf(kind.id);
+    const isCustom = kind.origin === "custom";
+    const needsPath = kind.requiresBin === true && scan.state === "missing";
+    return `<button class="flag-list-row executor-list-row${
+      activeEntry.type === "unloaded" && activeEntry.id === kind.id ? " is-selected" : ""
+    }" type="button" data-executor-select="unloaded" data-executor-id="${attr(kind.id)}">
+      ${rowAvatarMarkup(kind.id, "executor-list-ava-unloaded")}
+      <span class="executor-list-main">
+        <span class="executor-list-name">${esc(kind.label)}</span>
+        <span class="executor-list-sub"><span>${isCustom ? "自定义" : "内置"} · </span><span
+          class="executor-scan-badge ${scan.cls}" data-scan-for="${attr(kind.id)}"${
+            scan.title ? ` title="${attr(scan.title)}"` : ""
+          }>${esc(scanBadgeText(scan))}</span></span>
+      </span>
+      <span class="executor-row-add${needsPath ? " is-warn" : ""}">${needsPath ? "填路径" : "添加"}</span>
+    </button>`;
+  };
+
+  const paintRowAvatars = () => {
+    for (const host of listScroll?.querySelectorAll("[data-executor-row-ava]") || []) {
+      const id = host.getAttribute("data-executor-row-ava") || "";
+      const kind = kindOf(id);
+      paintAvatar(host, current?.profiles?.[id]?.avatar || "", executorAvatarText(id, kind?.label || id));
+    }
+  };
+
+  function renderList() {
+    if (!current) return;
+    const query = listQuery.trim().toLowerCase();
+    const matches = (...parts) =>
+      !query ||
+      parts
+        .filter((part) => part !== undefined && part !== null && String(part).trim() !== "")
+        .join(" ")
+        .toLowerCase()
+        .includes(query);
+    const kinds = Array.isArray(current.kinds) ? current.kinds : [];
+    const external = kinds.filter(
+      (kind) => kind.loaded === true && kind.origin !== "deployment" && kind.origin !== "runtime",
+    );
+    const unloaded = kinds.filter(
+      (kind) => kind.loaded !== true && kind.origin !== "deployment" && kind.origin !== "runtime",
+    );
+    const runtimeHit =
+      listFilter !== "unloaded" &&
+      matches("派活工人 运行时 pool host 进程外 进程内 双运行时", current.employee);
+    const externalHit =
+      listFilter === "unloaded"
+        ? []
+        : external.filter((kind) =>
+            matches(kind.label, kind.id, current.profiles?.[kind.id]?.model, kind.modelHint),
+          );
+    const unloadedHit =
+      listFilter === "loaded"
+        ? []
+        : unloaded.filter((kind) =>
+            matches(kind.label, kind.id, scanMetaOf(kind.id).text, current.profiles?.[kind.id]?.bin),
+          );
+
+    if (runtimeGroup) runtimeGroup.hidden = !runtimeHit;
+    if (loadedGroup) loadedGroup.hidden = externalHit.length === 0;
+    if (unloadedCard) unloadedCard.hidden = unloadedHit.length === 0;
+    if (runtimeList) runtimeList.innerHTML = runtimeHit ? runtimeRowMarkup() : "";
+    if (externalList) externalList.innerHTML = externalHit.map(externalRowMarkup).join("");
+    if (unloadedList) unloadedList.innerHTML = unloadedHit.map(unloadedRowMarkup).join("");
+    if (runtimeCount) runtimeCount.textContent = runtimeHit ? "1" : "0";
+    if (externalCount) externalCount.textContent = String(externalHit.length);
+    if (unloadedCount) unloadedCount.textContent = String(unloadedHit.length);
+    if (listEmpty) listEmpty.hidden = runtimeHit || externalHit.length > 0 || unloadedHit.length > 0;
+
+    // 搜索 / 筛选时无视收起；清空后回到用户记住的收起态。
+    const forceOpen = Boolean(query) || listFilter !== "all";
+    for (const [key, group] of [
+      ["runtime", runtimeGroup],
+      ["external", loadedGroup],
+      ["unloaded", unloadedCard],
+    ]) {
+      if (!group || group.hidden) continue;
+      const head = group.querySelector("[data-executor-group-toggle]");
+      const body = group.querySelector(".flag-list-body");
+      const collapsed = !forceOpen && groupCollapsed[key] === true;
+      body?.classList.toggle("is-collapsed", collapsed);
+      head?.setAttribute("aria-expanded", String(!collapsed));
+    }
+    doctorEntry?.classList.toggle("is-selected", activeEntry.type === "doctor");
+    paintRowAvatars();
+  }
 
   /* ── 本机扫描（2026-12-05）──────────────────────────────
    * 结果只存 scanResults（内存）；未加载行与体检明细共用这一份。
@@ -189,24 +440,28 @@ export async function wireExecutorSettings() {
   }
 
   function refreshScanRow(id) {
-    const badge = document.querySelector(`[data-scan-for="${cssEscape(id)}"]`);
-    if (!badge) return;
+    const badges = document.querySelectorAll(`[data-scan-for="${cssEscape(id)}"]`);
+    if (!badges.length) return;
     const meta = scanMetaOf(id);
-    badge.textContent = meta.text;
-    badge.classList.remove("is-ok", "is-bad", "is-warn");
-    if (meta.cls) badge.classList.add(meta.cls);
-    if (meta.title) badge.title = meta.title;
-    else badge.removeAttribute("title");
-    const warn = document.querySelector(`[data-scan-warn="${cssEscape(id)}"]`);
-    if (warn) warn.hidden = !(kindOf(id)?.requiresBin === true && meta.state === "missing");
-    const input = document.querySelector(`[data-bin-add="${cssEscape(id)}"]`);
-    if (
-      input instanceof HTMLInputElement &&
-      !input.value.trim() &&
-      meta.state === "ok" &&
-      meta.entry?.path
-    ) {
-      input.value = String(meta.entry.path);
+    for (const badge of badges) {
+      badge.textContent = scanBadgeText(meta);
+      badge.classList.remove("is-ok", "is-bad", "is-warn");
+      if (meta.cls) badge.classList.add(meta.cls);
+      if (meta.title) badge.title = meta.title;
+      else badge.removeAttribute("title");
+    }
+    for (const warn of document.querySelectorAll(`[data-scan-warn="${cssEscape(id)}"]`)) {
+      warn.hidden = !(kindOf(id)?.requiresBin === true && meta.state === "missing");
+    }
+    for (const input of document.querySelectorAll(`[data-bin-add="${cssEscape(id)}"]`)) {
+      if (
+        input instanceof HTMLInputElement &&
+        !input.value.trim() &&
+        meta.state === "ok" &&
+        meta.entry?.path
+      ) {
+        input.value = String(meta.entry.path);
+      }
     }
   }
 
@@ -223,7 +478,9 @@ export async function wireExecutorSettings() {
   async function scanScope(scope, { silent = false } = {}) {
     const run = document.getElementById("executor-doctor-run");
     const status = document.getElementById("executor-doctor-hint");
-    if (!run || !status) return;
+    // 进页自动扫「未加载」时右详情可能还停在运行时，没有扫描按钮 / 状态行；
+    // 静默模式不依赖它们，照样发请求（2026-12-09 左列体检入口）。
+    if (!silent && (!run || !status)) return;
     if (!silent) {
       run.disabled = true;
       status.hidden = false;
@@ -251,9 +508,11 @@ export async function wireExecutorSettings() {
       refreshScanRows();
       if (!silent) {
         writeDoctorCache(report);
-        showDoctorReport(report, true);
+        showDoctorReport(report);
         status.hidden = true;
         status.textContent = "";
+        // 未加载项的详情里也有扫描状态 / 路径，重画一次让结果立刻落到当前详情。
+        if (activeEntry.type === "unloaded") renderDetail();
       }
     } catch (error) {
       if (!silent && error.message !== "forbidden") {
@@ -262,40 +521,22 @@ export async function wireExecutorSettings() {
         status.classList.add("is-error");
       }
     } finally {
-      if (!silent) run.disabled = false;
+      if (!silent && run) run.disabled = false;
     }
   }
 
   /**
-   * 本机 CLI 体检卡（2026-11-27）：只读。
-   * 上次结果存 localStorage：进页把摘要亮出来、列表默认收起；点摘要行展开。
-   * 点完「扫描本机」的结果直接展开一次（用户刚主动要的），刷新后回到收起态。
+   * 本机 CLI 体检入口（2026-11-27；2026-12-09 移到左列底部）。
+   * 上次结果存 localStorage：进页把摘要亮到左列；点入口在右详情看结果。
    */
   function wireDoctor() {
-    const toggle = document.getElementById("executor-doctor-toggle");
     const cached = readDoctorCache();
     if (cached) {
+      lastDoctorReport = cached;
       mergeScanResults(cached.results);
-      showDoctorReport(cached, false);
+      showDoctorReport(cached);
     }
-    toggle?.addEventListener("click", () => {
-      const list = document.getElementById("executor-doctor-list");
-      if (!list || !toggle) return;
-      const open = list.hidden;
-      list.hidden = !open;
-      toggle.setAttribute("aria-expanded", String(open));
-    });
-    document
-      .getElementById("executor-doctor-run")
-      ?.addEventListener("click", () => void scanScope("all"));
   }
-
-  /** 无头像时的首字：两个运行时用短名「外 / 内」，其余取显示名首字。 */
-  const executorAvatarText = (id, label) => {
-    if (id === "pool") return "外";
-    if (id === "host") return "内";
-    return label || id || "?";
-  };
 
   /** 头像保存（2026-12-08）：只发 avatar 一个字段，服务端浅合并，不冲掉 model / permission。 */
   const saveExecutorAvatar = async (button, id, next) => {
@@ -313,6 +554,8 @@ export async function wireExecutorSettings() {
       }
       current = body;
       paintAvatar(button, body.profiles?.[id]?.avatar || "", executorAvatarText(id, kindOf(id)?.label));
+      paintHeaderAvatar();
+      paintRowAvatars();
       setSaveStatus("已保存");
     } catch (error) {
       if (error.message !== "forbidden") setSaveStatus("头像没存成，稍后再试", true);
@@ -327,29 +570,133 @@ export async function wireExecutorSettings() {
     });
   };
 
+  const defaultEntry = () => {
+    const employee = current?.employee || "";
+    if (employee === "pool" || employee === "host") return { type: "runtime" };
+    const kind = kindOf(employee);
+    if (kind && kind.loaded === true && kind.origin !== "runtime" && kind.origin !== "deployment") {
+      return { type: "cli", id: employee };
+    }
+    return { type: "runtime" };
+  };
+
+  const ensureActiveEntry = () => {
+    if (!current) return activeEntry;
+    if (!selectionReady) {
+      selectionReady = true;
+      if (current.employee === "host") runtimeTab = "host";
+      else if (current.employee === "pool") runtimeTab = "pool";
+      activeEntry = defaultEntry();
+    }
+    if (current.locked) return { type: "locked" };
+    if (activeEntry.type === "runtime" || activeEntry.type === "doctor") return activeEntry;
+    const kind = activeEntry.id ? kindOf(activeEntry.id) : null;
+    if (activeEntry.type === "cli") {
+      if (kind && kind.loaded === true && kind.origin !== "runtime" && kind.origin !== "deployment") {
+        return activeEntry;
+      }
+    } else if (activeEntry.type === "unloaded") {
+      if (kind && kind.loaded !== true && kind.origin !== "runtime" && kind.origin !== "deployment") {
+        return activeEntry;
+      }
+    }
+    activeEntry = defaultEntry();
+    return activeEntry;
+  };
+
+  function renderDetail() {
+    if (!current) return;
+    resetModelMenus();
+    const scrollHost = profiles.parentElement;
+    if (current.locked) {
+      profiles.innerHTML = lockedDetailMarkup(current);
+      if (scrollHost) scrollHost.scrollTop = 0;
+      return;
+    }
+    const entry = ensureActiveEntry();
+    if (entry.type === "runtime") {
+      const employeeKind = kindOf(current.employee);
+      profiles.innerHTML = runtimeDetailMarkup({
+        pool: runtimeKind("pool"),
+        host: runtimeKind("host"),
+        profiles: current.profiles || {},
+        employee: current.employee || "",
+        activeRuntime: runtimeTab,
+        employeeLabel: employeeKind
+          ? executorDisplayName(employeeKind)
+          : current.employee || "",
+        enabled: current.enabled !== false,
+      });
+    } else if (entry.type === "cli") {
+      const kind = kindOf(entry.id);
+      if (kind) {
+        profiles.innerHTML = cliDetailMarkup(
+          kind,
+          current.profiles?.[kind.id] || {},
+          current.employee === kind.id,
+        );
+      }
+    } else if (entry.type === "unloaded") {
+      const kind = kindOf(entry.id);
+      if (kind) {
+        profiles.innerHTML = unloadedDetailMarkup(
+          kind,
+          current.profiles?.[kind.id] || {},
+          current.enabled === false,
+        );
+      }
+    } else if (entry.type === "doctor") {
+      profiles.innerHTML = doctorDetailMarkup();
+    }
+    // 本机池的供应商 id 挂在 input 上（2026-11-19）；保存时原样带回，回显时用来对勾。
+    for (const input of profiles.querySelectorAll("[data-model]")) {
+      const kind = input.dataset.model || "";
+      if (kind === "pool" || kind === "host") {
+        input.dataset.providerId = current.profiles?.[kind]?.providerId || "";
+      }
+    }
+    // 2026-12-08 头像：详情 hero 的大圆头像，点开预设 / 本地面板。
+    for (const button of profiles.querySelectorAll("[data-executor-ava]")) {
+      const id = button.getAttribute("data-executor-ava") || "";
+      const label = kindOf(id)?.label || id;
+      paintAvatar(button, current.profiles?.[id]?.avatar || "", executorAvatarText(id, label));
+      button.addEventListener("click", () => {
+        if (!avatarEnabled) return;
+        openExecutorAvatar(button, id);
+      });
+    }
+    for (const seg of profiles.querySelectorAll(".segmented")) mountSegmented(seg);
+    if (entry.type === "doctor") {
+      if (lastDoctorReport) showDoctorReport(lastDoctorReport);
+      else {
+        const list = document.getElementById("executor-doctor-list");
+        if (list) {
+          list.innerHTML = `<div class="executor-doctor-empty set-hint">点「扫描本机」逐个跑一次 --version；不调模型、不耗额度、不写配置。</div>`;
+        }
+      }
+    }
+    // 体检是只读的，配置关闭（EXECUTOR_CONFIG=false）也照常能扫；其余详情控件全锁。
+    if (!pageEnabled && entry.type !== "doctor") {
+      for (const control of profiles.querySelectorAll("input, button")) control.disabled = true;
+    }
+    if (scrollHost) scrollHost.scrollTop = 0;
+  }
+
   const paint = (data) => {
     current = data;
     avatarEnabled = data.avatarEnabled !== false;
-    closeModelMenu();
-    // 上一次 paint 的面板可能还挂在 body 下（卡片被整体重画，孤儿要摘掉）。
-    // 默认派给谁的面板是常驻节点（在 section 静态标记里），收回去而不是删掉。
-    for (const stale of document.querySelectorAll("body > .executor-model-menu")) {
-      if (stale.id === "executor-kind-menu") continue;
-      stale.remove();
-    }
-    const kindMenuEl = document.getElementById("executor-kind-menu");
-    const kindBoxEl = document.getElementById("executor-kind-box");
-    if (kindMenuEl && kindBoxEl && !kindBoxEl.contains(kindMenuEl)) {
-      kindMenuEl.hidden = true;
-      kindBoxEl.append(kindMenuEl);
-    }
+    pageEnabled = data.enabled !== false;
+    resetModelMenus();
 
     const kinds = Array.isArray(data.kinds) ? data.kinds : [];
     // 2026-11-21（箭头统一批）：原生 select → 自绘按钮。当前值落在按钮 dataset 与
     // 文字上；phone / mcp 这类部署形态锁定时按钮禁用、文字照常显示当前项。
     const employeeKind = kinds.find((kind) => kind.id === data.employee);
     select.dataset.value = data.employee || "";
-    kindLabel.textContent = employeeKind?.label || data.employee || "进程外运行时";
+    kindLabel.textContent = employeeKind
+      ? executorDisplayName(employeeKind)
+      : data.employee || "进程外运行时";
+    paintHeaderAvatar();
     select.disabled = data.locked === true || data.enabled === false;
     setHint("");
     if (addCustomButton instanceof HTMLButtonElement) {
@@ -358,71 +705,25 @@ export async function wireExecutorSettings() {
 
     if (data.locked) {
       setHint(data.lockedReason || "默认派给谁由 .env 指定，界面不改。");
+      workbench?.classList.add("is-locked");
+      if (listPanel) listPanel.hidden = true;
       if (loadedGroup) loadedGroup.hidden = true;
       if (unloadedCard) unloadedCard.hidden = true;
-      profiles.innerHTML = `<div class="card"><div class="row"><div class="row-main">
-        <div class="row-label">当前默认</div>
-        <div class="row-hint">${esc(data.lockedReason || "由 .env 指定")}</div>
-      </div></div></div>`;
+      activeEntry = { type: "locked" };
+      profiles.innerHTML = lockedDetailMarkup(data);
       return;
     }
+    workbench?.classList.remove("is-locked");
+    if (listPanel) listPanel.hidden = false;
     if (loadedGroup) loadedGroup.hidden = false;
     if (unloadedCard) unloadedCard.hidden = false;
 
-    const loaded = kinds.filter(
-      (kind) =>
-        kind.loaded === true &&
-        kind.origin !== "deployment" &&
-        // 本机运行时（pool / host）卡片只在运行时已开时展示；host 恒可设为默认，
-        // 但 WORKER_RUNTIME 没开时它只是下拉里的选项，不占已加载卡片（方案 §七）。
-        (kind.origin !== "runtime" || kind.selectable === true),
-    );
-    const unloaded = kinds.filter(
-      (kind) => kind.loaded !== true && kind.origin !== "deployment",
-    );
-
-    profiles.innerHTML = loaded
-      .map((kind) => profileCard(kind, data.profiles?.[kind.id] || {}, kind.id === data.employee))
-      .join("");
-    // 本机池的供应商 id 挂在 input 上（2026-11-19）；保存时原样带回，回显时用来对勾。
-    for (const input of profiles.querySelectorAll("[data-model]")) {
-      const kind = input.dataset.model || "";
-      if (kind === "pool" || kind === "host") input.dataset.providerId = data.profiles?.[kind]?.providerId || "";
-    }
-    // 2026-12-08 头像：已加载卡片标题旁的小圆头像，点开预设 / 本地面板。
-    for (const button of profiles.querySelectorAll("[data-executor-ava]")) {
-      const id = button.getAttribute("data-executor-ava") || "";
-      const label = kindOf(id)?.label || id;
-      paintAvatar(button, data.profiles?.[id]?.avatar || "", executorAvatarText(id, label));
-      button.addEventListener("click", () => {
-        if (!avatarEnabled) return;
-        openExecutorAvatar(button, id);
-      });
-    }
-    for (const seg of profiles.querySelectorAll(".segmented")) mountSegmented(seg);
-
-    if (unloadedList) {
-      unloadedList.innerHTML = unloaded.length
-        ? unloaded
-            .map((kind) =>
-              unloadedRow(
-                kind,
-                data.profiles?.[kind.id] || {},
-                data.enabled === false,
-              ),
-            )
-            .join("")
-        : `<div class="executor-empty-row set-hint">没有可添加的执行器。</div>`;
-    }
+    ensureActiveEntry();
+    renderList();
+    renderDetail();
 
     if (data.enabled === false) {
       setHint("派活设置已关闭（EXECUTOR_CONFIG=false），当前值由 .env 决定。");
-      for (const control of profiles.querySelectorAll("input, button")) {
-        control.disabled = true;
-      }
-      for (const control of unloadedList?.querySelectorAll("input, button") || []) {
-        control.disabled = true;
-      }
       select.disabled = true;
       if (addCustomButton instanceof HTMLButtonElement) addCustomButton.disabled = true;
     }
@@ -505,6 +806,7 @@ export async function wireExecutorSettings() {
         id,
         ...(bin ? { bin } : {}),
       });
+      activeEntry = { type: "cli", id };
       paint(view);
       setSaveStatus("已添加");
     } catch (error) {
@@ -524,6 +826,7 @@ export async function wireExecutorSettings() {
     if (!confirmed) return;
     try {
       const view = await postJson("/api/v1/agent/executor/unload", { id });
+      activeEntry = { type: "unloaded", id };
       paint(view);
       setSaveStatus("已移除");
     } catch (error) {
@@ -549,6 +852,7 @@ export async function wireExecutorSettings() {
       );
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
+      activeEntry = { type: "runtime" };
       paint(data);
       setSaveStatus("已删除");
     } catch (error) {
@@ -714,6 +1018,8 @@ export async function wireExecutorSettings() {
         }
       }
       closeModal();
+      const selectedId = created?.id || editingId;
+      if (selectedId) activeEntry = { type: "cli", id: selectedId };
       paint(view);
       if (defaultError) setSaveStatus(`已添加，但设为默认失败：${defaultError}`, true);
       else setSaveStatus(isNew ? "已添加 CLI" : "已保存");
@@ -727,8 +1033,23 @@ export async function wireExecutorSettings() {
   /* ── 默认派给谁：自绘面板（2026-11-21 箭头统一批）──
      面板行 = 服务端 `defaultable` 标记的条目（2026-12-05 双运行时 §七）：
      host 即使 WORKER_RUNTIME 没开也恒为 true，选中后服务端自动写 both；
-     卡片区仍按 `loaded` 展示，两者不要混用。 */
+     左目录 / 详情仍按 `loaded` 展示，两者不要混用。 */
   const canBeDefault = (kind) => kind.defaultable === true;
+  const applyDefaultChoice = (kind) => {
+    setKindButton(kind.id);
+    if (current) current.employee = kind.id;
+    if (kind.id === "pool" || kind.id === "host") {
+      runtimeTab = kind.id;
+      activeEntry = { type: "runtime" };
+    } else {
+      activeEntry = { type: "cli", id: kind.id };
+    }
+    // 先读旧详情里的输入再重画（切详情会换 DOM）；已失焦的改动由 input 监听补发。
+    scheduleSave({ immediate: true });
+    renderList();
+    renderDetail();
+    closeModelMenu();
+  };
   const renderKindMenu = () => {
     const menu = document.getElementById("executor-kind-menu");
     if (!menu || menu.hidden || !current) return;
@@ -746,16 +1067,13 @@ export async function wireExecutorSettings() {
       if (kind.id === current.employee) item.setAttribute("aria-checked", "true");
       const name = document.createElement("span");
       name.className = "model-name";
-      name.textContent = kind.label || kind.id;
+      name.textContent = executorDisplayName(kind);
       item.append(name);
       item.addEventListener("click", () => {
-        select.dataset.value = kind.id;
-        kindLabel.textContent = kind.label || kind.id;
         for (const other of menu.querySelectorAll(".model-item")) {
           other.setAttribute("aria-checked", String(other === item));
         }
-        scheduleSave({ immediate: true });
-        closeModelMenu();
+        applyDefaultChoice(kind);
       });
       row.append(item);
       menu.append(row);
@@ -790,9 +1108,81 @@ export async function wireExecutorSettings() {
 
   /* ── 页内事件委派（卡片每次重画，不逐节点挂）──────────────── */
 
+  const switchRuntimeTab = (next) => {
+    if (next !== "pool" && next !== "host") return;
+    // 两档的输入都在 DOM 里：先把即时输入回写内存，再整块重画，
+    // 让「当前档高亮 / 摘要 / 运行边界」跟着新档走，同时不丢另一档的草稿。
+    syncProfileDraft("pool");
+    syncProfileDraft("host");
+    runtimeTab = next;
+    renderDetail();
+  };
+
+  const setDefaultRuntime = (id) => {
+    if (id !== "pool" && id !== "host") return;
+    setKindButton(id);
+    if (current) current.employee = id;
+    runtimeTab = id;
+    activeEntry = { type: "runtime" };
+    scheduleSave({ immediate: true });
+    renderList();
+    renderDetail();
+  };
+
   root.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
+    const row = target.closest("[data-executor-select]");
+    if (row) {
+      const type = row.getAttribute("data-executor-select") || "";
+      if (type === "doctor" || type === "runtime") {
+        activeEntry = { type };
+      } else if (type === "cli" || type === "unloaded") {
+        const id = row.getAttribute("data-executor-id") || "";
+        if (activeEntry.type === type && activeEntry.id === id) return;
+        activeEntry = { type, id };
+      }
+      renderList();
+      renderDetail();
+      return;
+    }
+    const runtimeTabButton = target.closest("[data-runtime-tab]");
+    if (runtimeTabButton) {
+      switchRuntimeTab(runtimeTabButton.getAttribute("data-runtime-tab") || "");
+      return;
+    }
+    const filterButton = target.closest("[data-executor-filter]");
+    if (filterButton) {
+      listFilter = filterButton.getAttribute("data-executor-filter") || "all";
+      for (const button of filterSeg?.querySelectorAll("[data-executor-filter]") || []) {
+        button.setAttribute("aria-checked", String(button === filterButton));
+      }
+      if (filterSeg) syncSegmented(filterSeg);
+      renderList();
+      return;
+    }
+    const groupToggle = target.closest("[data-executor-group-toggle]");
+    if (groupToggle) {
+      const key = groupToggle.getAttribute("data-executor-group-toggle") || "";
+      if (key === "runtime" || key === "external" || key === "unloaded") {
+        groupCollapsed[key] = !groupCollapsed[key];
+        const group = groupToggle.closest(".executor-group");
+        group?.querySelector(".flag-list-body")?.classList.toggle("is-collapsed", groupCollapsed[key]);
+        groupToggle.setAttribute("aria-expanded", String(!groupCollapsed[key]));
+      }
+      return;
+    }
+    const defaultToggle = target.closest("[data-executor-default]");
+    if (defaultToggle) {
+      const id = defaultToggle.getAttribute("data-executor-default") || "";
+      const checked = defaultToggle.getAttribute("aria-checked") === "true";
+      setDefaultRuntime(checked ? (id === "pool" ? "host" : "pool") : id);
+      return;
+    }
+    if (target.closest("#executor-doctor-run")) {
+      void scanScope("all");
+      return;
+    }
     const load = target.closest("[data-load-executor]");
     if (load) {
       void addExecutor(load.getAttribute("data-load-executor") || "");
@@ -837,6 +1227,7 @@ export async function wireExecutorSettings() {
         other.setAttribute("aria-checked", String(other === permButton));
       }
       syncSegmented(seg);
+      syncProfileDraft(seg.getAttribute("data-perm") || "");
       scheduleSave({ immediate: true });
     }
   });
@@ -850,17 +1241,23 @@ export async function wireExecutorSettings() {
     if (!isProfileField(target)) return;
     // 手打模型名 = 供应商不再确定；从清单点选时会在 dispatch 之后补回 providerId。
     if (target.dataset.model === "pool" || target.dataset.model === "host") delete target.dataset.providerId;
+    syncProfileDraft(target.dataset.model || target.dataset.bin || "");
     // 打字期间按「停手」提交；离开输入框 / 回车则立即落盘，避免改完就走被 450ms 吞掉。
     scheduleSave();
   });
   root.addEventListener("change", (event) => {
-    if (isProfileField(event.target)) scheduleSave({ immediate: true });
+    if (!isProfileField(event.target)) return;
+    syncProfileDraft(event.target.dataset.model || event.target.dataset.bin || "");
+    scheduleSave({ immediate: true });
   });
   root.addEventListener("focusout", (event) => {
-    if (isProfileField(event.target)) scheduleSave({ immediate: true });
+    if (!isProfileField(event.target)) return;
+    syncProfileDraft(event.target.dataset.model || event.target.dataset.bin || "");
+    scheduleSave({ immediate: true });
   });
   root.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && isProfileField(event.target)) {
+      syncProfileDraft(event.target.dataset.model || event.target.dataset.bin || "");
       scheduleSave({ immediate: true });
     }
   });
@@ -875,6 +1272,12 @@ export async function wireExecutorSettings() {
 
   addCustomButton?.addEventListener("click", () => openCustomEditor(null));
 
+  searchInput?.addEventListener("input", () => {
+    listQuery = searchInput.value;
+    renderList();
+  });
+  if (filterSeg) mountSegmented(filterSeg);
+
   try {
     const response = await request("/api/v1/agent/executor", { cache: "no-store" });
     if (!response.ok) throw new Error(String(response.status));
@@ -885,6 +1288,7 @@ export async function wireExecutorSettings() {
     if (error.message === "forbidden") return;
     setHint("读不到派活设置，稍后再试。");
     hint.classList.add("is-error");
+    profiles.innerHTML = `<div class="set-hint executor-loading">读不到派活设置，稍后再试。</div>`;
   }
 }
 
@@ -919,6 +1323,25 @@ function setSaveStatus(text, isError = false) {
   }
 }
 
+/** 把当前详情里的即时输入回写进内存基线：切走 / 切回时不至于拿旧值重画。 */
+function syncProfileDraft(id) {
+  if (!current?.profiles || !id) return;
+  const input = document.querySelector(`[data-model="${cssEscape(id)}"]`);
+  const seg = document.querySelector(`[data-perm="${cssEscape(id)}"]`);
+  const bin = document.querySelector(`[data-bin="${cssEscape(id)}"]`);
+  const next = { ...(current.profiles[id] || {}) };
+  if (input instanceof HTMLInputElement) {
+    next.model = input.value;
+    if (id === "pool" || id === "host") next.providerId = input.dataset.providerId || "";
+  }
+  if (seg) {
+    const checked = seg.querySelector('button[aria-checked="true"]');
+    if (checked?.dataset.value) next.permission = checked.dataset.value;
+  }
+  if (bin instanceof HTMLInputElement) next.bin = bin.value;
+  current.profiles[id] = next;
+}
+
 /** 当前界面 → PUT 载荷；字段口径见 executor-config.parseExecutorInput。 */
 function executorPayload() {
   if (!current) return null;
@@ -926,33 +1349,39 @@ function executorPayload() {
   const employee = select?.dataset.value || current.employee || "";
   if (!employee) return null;
   const payload = { employee, profiles: {} };
-  const loaded = (Array.isArray(current.kinds) ? current.kinds : []).filter(
-    (kind) =>
-      kind.loaded === true &&
-      kind.origin !== "deployment" &&
-      // 卡片没画出来的运行时（host 未启用）不进载荷，避免用空串冲掉它已存的模型。
-      (kind.origin !== "runtime" || kind.selectable === true),
-  );
-  for (const kind of loaded) {
+  // 2026-12-09：右详情一次只画一个条目，没画出来的已加载项按 current 里的基线带回，
+  // 避免「只改了当前项」却把别的模型 / 权限冲成空串。运行时两档始终都进载荷：
+  // 左目录合并成一条，但 pool / host 的配置仍是两份，各自独立保存。
+  const savedKinds = (Array.isArray(current.kinds) ? current.kinds : []).filter((kind) => {
+    if (kind.origin === "deployment") return false;
+    if (kind.origin === "runtime") return kind.id === "pool" || kind.id === "host";
+    return kind.loaded === true;
+  });
+  for (const kind of savedKinds) {
     // 本机池也存 model（2026-11-16 批1）；2026-11-19 起留空 = 跟随默认模型，
     // 选中清单里的模型时再带供应商 id（只给服务端解析 baseUrl/keyEnv 用）。
+    const saved = current.profiles?.[kind.id] || {};
     const input = document.querySelector(`[data-model="${cssEscape(kind.id)}"]`);
     const seg = document.querySelector(`[data-perm="${cssEscape(kind.id)}"]`);
-    const profile = { model: input?.value ?? "" };
-    if (kind.id === "pool" || kind.id === "host") profile.providerId = input?.dataset.providerId || "";
+    const profile = {
+      model: input instanceof HTMLInputElement ? input.value : saved.model ?? "",
+    };
+    if (kind.id === "pool" || kind.id === "host") {
+      profile.providerId =
+        input instanceof HTMLInputElement ? input.dataset.providerId || "" : saved.providerId || "";
+    }
     const checked = seg?.querySelector('button[aria-checked="true"]');
     if (checked?.dataset.value) {
       profile.permission = checked.dataset.value;
-    } else {
+    } else if (saved.permission) {
       // 老配置的值不在当前档位里（如豆包 read / OpenCode edit）：界面不画它，
       // 保存时原样带回，避免「只改了模型」却把权限静默改成 env 缺省（2026-11-23）。
-      const previous = current.profiles?.[kind.id]?.permission;
-      if (previous) profile.permission = previous;
+      profile.permission = saved.permission;
     }
     // 2026-12-05：Qoder 等需要显式命令路径的条目，输入框原样带回（空串 = 清掉覆盖）。
     if (kind.requiresBin) {
       const binInput = document.querySelector(`[data-bin="${cssEscape(kind.id)}"]`);
-      profile.bin = binInput?.value ?? "";
+      profile.bin = binInput instanceof HTMLInputElement ? binInput.value : saved.bin ?? "";
     }
     payload.profiles[kind.id] = profile;
   }
@@ -1216,6 +1645,7 @@ function renderPoolModelMenu(menu, input) {
           // dispatch 的 input 监听会清掉 providerId（手打语义）；点选之后再补回来。
           input.dispatchEvent(new Event("input", { bubbles: true }));
           input.dataset.providerId = entry.providerId;
+          syncProfileDraft(input.dataset.model || "");
           scheduleSave({ immediate: true });
         }
       },
@@ -1330,81 +1760,291 @@ window.addEventListener(
   true,
 );
 
-/**
- * 已加载执行器的一张卡（2026-12-05）：
- * - 内置 CLI：模型 + 清单箭头 + 检测 + 右上「移除」；Qoder 多一行命令路径；
- * - 自定义：模型（手填，候选来自定义）+「编辑 / 删除」；
- * - pool / host：只有模型；权限档固定或由池白名单管。
- */
-function profileCard(kind, profile, isCurrent) {
-  // 2026-11-23 按厂商收口：优先用服务端给的 permissionOptions（value 仍是内部三值，
-  // label 是该 CLI 自己的档名）；没有该字段时回落旧的 permissions 三段，行为不变。
+/** 运行时两档的短名 / 全名；左目录合并成「派活工人」，右详情再用它分档。 */
+function runtimeTierLabel(id) {
+  return id === "host" ? "进程内" : "进程外";
+}
+
+function runtimeFullLabel(id) {
+  return id === "host" ? "进程内运行时" : "进程外运行时";
+}
+
+/** 默认派给谁下拉 / 按钮里的显示名：运行时两档带档位，其它走 CLI 自己的名字。 */
+function executorDisplayName(kind) {
+  if (!kind) return "";
+  if (kind.id === "pool" || kind.id === "host") {
+    return `派活工人 · ${runtimeTierLabel(kind.id)}`;
+  }
+  return kind.label || kind.id;
+}
+
+/** 无头像时的首字：两个运行时用短名「外 / 内」，其余取显示名首字。 */
+function executorAvatarText(id, label) {
+  if (id === "pool") return "外";
+  if (id === "host") return "内";
+  return label || id || "?";
+}
+
+/** ACP 档：看 modelHint 的固定前缀，别拿 note 里是否有「ACP」猜（「不是 ACP」也会命中）。 */
+function isAcpKind(kind) {
+  return typeof kind?.modelHint === "string" && kind.modelHint.startsWith("ACP");
+}
+
+/** 权限档：优先服务端给的 permissionOptions，没有就回落旧 permissions 三段。 */
+function permissionOptionsOf(kind) {
+  return Array.isArray(kind?.permissionOptions) && kind.permissionOptions.length > 0
+    ? kind.permissionOptions
+    : Array.isArray(kind?.permissions)
+      ? kind.permissions.map((value) => ({ value, label: PERMISSION_LABEL[value] || value }))
+      : null;
+}
+
+/** 详情 hero 的大头像；EXECUTOR_AVATAR=false 时只留一个不可点的首字圆。 */
+function executorHeroAvatarMarkup(id, label) {
+  if (!avatarEnabled) {
+    return `<span class="executor-hero-ava-wrap">
+      <span class="executor-hero-ava" data-executor-ava="${attr(id)}" aria-hidden="true"></span>
+    </span>`;
+  }
+  return `<span class="executor-hero-ava-wrap">
+    <button class="executor-hero-ava" type="button" data-executor-ava="${attr(id)}"
+            aria-label="更换${attr(label)}的头像"
+            data-tip="点头像换图：预设或本地图片；用于新建任务选择器与任务空态"></button>
+    <span class="executor-hero-edit" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></span>
+  </span>`;
+}
+
+/** 模型输入 + 自画箭头 + 挂 body 的清单（运行时 / 外部 CLI 共用）。 */
+function executorModelBoxMarkup(kind, profile, poolRuntime) {
+  const placeholder = poolRuntime
+    ? "留空跟随默认模型"
+    : kind.modelHint || "留空跟随 CLI 配置";
+  const tip = poolRuntime
+    ? "从已连接的供应商里选干活模型；第一行「跟随默认模型」= 跟设置 → 模型的默认。清单永远列全部"
+    : "拉取该 CLI 的完整模型清单（清单命令不耗模型额度）；清单永远列全部";
+  return `<div class="executor-model-box" data-model-box="${attr(kind.id)}">
+    <input class="set-input executor-model" data-model="${attr(kind.id)}"
+           value="${attr(profile.model ?? "")}" placeholder="${attr(placeholder)}"
+           aria-label="${attr(kind.label)} 的模型" autocomplete="off" spellcheck="false" />
+    <button class="executor-model-toggle" type="button" data-model-toggle="${attr(kind.id)}"
+            aria-label="展开${attr(kind.label)}的模型清单" data-tip="${attr(tip)}">${ARROW_SVG}</button>
+    <div class="executor-model-menu" data-model-menu="${attr(kind.id)}" hidden></div>
+  </div>`;
+}
+
+function executorPermissionSegMarkup(kind, profile) {
+  const options = permissionOptionsOf(kind);
+  if (!options) return "";
+  return `<div class="segmented slide" role="radiogroup" data-perm="${attr(kind.id)}"
+               aria-label="${attr(kind.label)} 权限">
+    ${options
+      .map(
+        (option) =>
+          `<button type="button" data-value="${attr(option.value)}"${
+            option.hint ? ` data-tip="${attr(`${option.label}：${option.hint}`)}"` : ""
+          } aria-checked="${profile.permission === option.value}">${esc(option.label)}</button>`,
+      )
+      .join("")}
+  </div>`;
+}
+
+function executorFixedPermissionText(kind, isCustom) {
+  if (isCustom) return "不追加参数";
+  if (isAcpKind(kind)) return "ACP 逐次审批";
+  if (kind.permissions === null) return "跟随 CLI 设置";
+  return "固定全权";
+}
+
+function executorNoteMarkup(title, text) {
+  if (!text) return "";
+  return `<div class="executor-note">
+    <b>${esc(title)}</b>
+    <p>${esc(text)}</p>
+  </div>`;
+}
+
+/** 运行时两档中的一档（hero / 摘要 / 元信息 / 表单都画出来，另一档 hidden）。 */
+function runtimePaneMarkup({
+  tier,
+  kind,
+  profile,
+  profiles,
+  employee,
+  activeRuntime,
+  employeeLabel,
+  enabled,
+}) {
+  const safeKind =
+    kind ||
+    {
+      id: tier,
+      label: runtimeFullLabel(tier),
+      note: "",
+      modelHint: "",
+      selectable: tier === "pool",
+    };
+  const isHost = tier === "host";
+  const isActive = activeRuntime === tier;
+  const defaultTier = employee === "pool" || employee === "host" ? employee : "";
+  const isDefault = defaultTier === tier;
+  const unavailable = isHost && safeKind.selectable !== true;
+  const defaultTag = isDefault
+    ? `<span class="flag-tag accent">当前默认 · ${runtimeTierLabel(tier)}</span>`
+    : defaultTier
+      ? `<span class="flag-tag core">默认：${runtimeTierLabel(defaultTier)}</span>`
+      : `<span class="flag-tag core">默认：${esc(employeeLabel || "未设置")}</span>`;
+  const envKey = isHost ? "WORKER_HOST_SIZE" : "WORKER_POOL_SIZE";
+  const permissionText = isHost ? "本机策略管" : "进程外白名单管";
+
+  const snap = (whichTier, whichProfile) => {
+    const whichIsDefault = defaultTier === whichTier;
+    const whichActive = activeRuntime === whichTier;
+    const model = String(whichProfile?.model || "").trim() || "跟随默认模型";
+    return `<div class="executor-rt-card${whichActive ? " is-on" : ""}">
+      <div class="executor-rt-head"><span class="dot${whichActive ? " accent" : ""}"></span>${runtimeTierLabel(whichTier)}${
+        whichIsDefault ? '<span class="flag-tag accent">默认</span>' : ""
+      }${whichActive ? '<span class="flag-tag core">查看中</span>' : ""}</div>
+      <div class="executor-rt-model" title="${attr(model)}">${esc(model)}</div>
+      <div class="executor-rt-meta">${whichTier === "host" ? "本机策略管 · WORKER_HOST_SIZE" : "白名单管 · WORKER_POOL_SIZE"}</div>
+    </div>`;
+  };
+
+  return `<section class="executor-runtime-pane executor-card" data-runtime-pane="${tier}"
+                   data-executor-card="${attr(safeKind.id)}"${isActive ? "" : " hidden"}>
+    <div class="executor-hero">
+      ${executorHeroAvatarMarkup(tier, `派活工人（${runtimeTierLabel(tier)}）`)}
+      <div class="executor-hero-text">
+        <div class="executor-crumb"><span class="executor-crumb-dot"></span>派活 / 运行时</div>
+        <div class="executor-hero-line">
+          <h1>派活工人</h1>
+          ${defaultTag}
+          <span class="flag-tag core">双运行时</span>
+          ${unavailable ? '<span class="flag-tag warn">进程内未启用</span>' : ""}
+        </div>
+        <p class="executor-hero-sum">${
+          isDefault ? "新派出去的活默认交给它。" : "当前默认不是这一档；换默认只影响新单。"
+        }进程外一进程一票、跨票复用；进程内与宿主同进程，并发由本机策略管。</p>
+      </div>
+    </div>
+
+    <div class="executor-runtime-bar">
+      <div class="segmented slide executor-runtime-seg" role="radiogroup" aria-label="运行位置" data-runtime-tabs>
+        <button type="button" data-runtime-tab="pool" aria-checked="${tier === "pool"}">进程外</button>
+        <button type="button" data-runtime-tab="host" aria-checked="${tier === "host"}">进程内</button>
+      </div>
+      <div class="executor-runtime-copy">
+        <b>${runtimeFullLabel(tier)}</b>
+        <span>${isHost ? "与宿主同进程 · 本机策略管" : "进程池 · 白名单管 · 一进程同时一票"}</span>
+      </div>
+      <span class="flag-tag${unavailable ? " warn" : ""}">${
+        unavailable ? "未启用" : "两套模型 / 权限各自保存"
+      }</span>
+    </div>
+    ${
+      unavailable
+        ? `<div class="executor-form-help">进程内运行时当前未启用；可以先在这里编辑配置，设为默认时服务端会自动把 WORKER_RUNTIME 切到 both，重启服务后生效。</div>`
+        : ""
+    }
+
+    <div class="executor-rt-snap">
+      ${snap("pool", profiles?.pool || {})}
+      ${snap("host", profiles?.host || {})}
+    </div>
+
+    <div class="executor-meta">
+      <div class="executor-meta-item"><span class="executor-meta-k">类型</span><span class="executor-meta-v">运行时 · 内建</span></div>
+      <div class="executor-meta-item"><span class="executor-meta-k">默认</span><span class="executor-meta-v">${
+        isDefault ? "新任务默认交给它" : `当前默认：${esc(employeeLabel || "未设置")}`
+      }</span></div>
+      <div class="executor-meta-item"><span class="executor-meta-k">并发</span><span class="executor-meta-v executor-mono">${envKey}</span></div>
+      <div class="executor-meta-item"><span class="executor-meta-k">失败半径</span><span class="executor-meta-v">${
+        isHost ? "整个服务进程" : "单票"
+      }</span></div>
+      <div class="executor-meta-item"><span class="executor-meta-k">状态</span><span class="executor-meta-v">${
+        !enabled ? "派活已关闭" : unavailable ? "未启用" : '<span class="dot ok"></span>派活已开启'
+      }</span></div>
+      <div class="executor-meta-item"><span class="executor-meta-k">配置</span><span class="executor-meta-v">${runtimeFullLabel(
+        tier,
+      )} · 独立保存</span></div>
+    </div>
+
+    <div class="executor-form">
+      <div class="executor-form-row">
+        <div class="executor-form-label">默认派给谁</div>
+        <div class="executor-form-ctrl">
+          <span class="executor-form-note">新单默认交给这一档</span>
+          <button class="switch" type="button" role="switch" data-executor-default="${tier}"
+                  aria-checked="${isDefault}" aria-label="默认派给派活工人（${runtimeTierLabel(tier)}）"${
+                    enabled ? "" : " disabled"
+                  }><span class="switch-thumb" aria-hidden="true"></span></button>
+        </div>
+      </div>
+      <div class="executor-form-help">打开 = 默认交给这一档；已在这一档时关掉 = 切到另一档。换默认只影响新单，续跑沿用原单快照。</div>
+      <div class="divider"></div>
+
+      <div class="executor-form-row">
+        <div class="executor-form-label">模型 <span class="executor-form-q" data-tip="留空 = 跟随设置 → 模型的默认；进程外 / 进程内各存一份，互不影响。">?</span></div>
+        <div class="executor-form-ctrl">${executorModelBoxMarkup(safeKind, profile, true)}</div>
+      </div>
+      <div class="executor-form-help">留空跟随默认模型；选中清单里的模型时会把供应商一起记下来。</div>
+      <div class="divider"></div>
+
+      <div class="executor-form-row">
+        <div class="executor-form-label">权限</div>
+        <div class="executor-form-ctrl">
+          <span class="executor-form-note">${permissionText}</span>
+          ${isHost ? "" : '<span class="flag-tag core">read / write / edit / bash / escalate</span>'}
+        </div>
+      </div>
+      <div class="executor-form-help">权限由对应运行时的策略管，不在这里单独设；切到另一档看另一套。</div>
+      <div class="divider"></div>
+
+      <div class="executor-form-row">
+        <div class="executor-form-label">并发上限</div>
+        <div class="executor-form-ctrl">
+          <span class="executor-mono">${envKey}</span>
+          <span class="flag-tag">由 .env 控制</span>
+        </div>
+      </div>
+      <div class="executor-form-help">进程外一进程同时只跑一票；进程内并发由 WORKER_HOST_SIZE 控制（默认 1）。</div>
+    </div>
+
+    ${executorNoteMarkup("运行边界", safeKind.note)}
+    <div class="executor-detail-foot"><span>改动即自动保存</span><span>下一次派活生效</span></div>
+  </section>`;
+}
+
+function runtimeDetailMarkup({ pool, host, profiles, employee, activeRuntime, employeeLabel, enabled }) {
+  return `<div class="executor-runtime-detail">
+    ${runtimePaneMarkup({
+      tier: "pool",
+      kind: pool,
+      profile: profiles?.pool || {},
+      profiles,
+      employee,
+      activeRuntime,
+      employeeLabel,
+      enabled,
+    })}
+    ${runtimePaneMarkup({
+      tier: "host",
+      kind: host,
+      profile: profiles?.host || {},
+      profiles,
+      employee,
+      activeRuntime,
+      employeeLabel,
+      enabled,
+    })}
+  </div>`;
+}
+
+/** 外部 CLI / 自定义 CLI 的右详情。 */
+function cliDetailMarkup(kind, profile, isCurrent) {
   const isCustom = kind.origin === "custom";
-  const options =
-    Array.isArray(kind.permissionOptions) && kind.permissionOptions.length > 0
-      ? kind.permissionOptions
-      : Array.isArray(kind.permissions)
-        ? kind.permissions.map((value) => ({ value, label: PERMISSION_LABEL[value] || value }))
-        : null;
-  const permissionRow = options
-    ? `<div class="divider"></div>
-       <div class="row">
-         <div class="row-main">
-           <div class="row-label" data-tip="按该 CLI 实际支持的档位选择；不同 CLI 的档名与含义不同。">权限</div>
-         </div>
-         <div class="row-control">
-           <div class="segmented slide" role="radiogroup" data-perm="${attr(kind.id)}" aria-label="${attr(kind.label)} 权限">
-             ${options
-               .map(
-                 (option) =>
-                   `<button type="button" data-value="${attr(option.value)}"${
-                     option.hint ? ` data-tip="${attr(`${option.label}：${option.hint}`)}"` : ""
-                   } aria-checked="${profile.permission === option.value}">${esc(option.label)}</button>`,
-               )
-               .join("")}
-           </div>
-         </div>
-       </div>`
-    : `<div class="divider"></div>
-       <div class="row">
-         <div class="row-main">
-           <div class="row-label" data-tip="${attr(
-             kind.id === "pool"
-               ? "权限由进程外运行时内工具白名单管：read / write / edit / bash / escalate。"
-               : kind.id === "host"
-                 ? "进程内运行时与宿主同进程：权限由本机权限策略管，不在这里单独设。"
-                 : kind.note || "",
-           )}">权限</div>
-         </div>
-         <div class="row-control"><span class="set-hint">${esc(
-           kind.id === "pool"
-             ? "进程外白名单管"
-             : kind.id === "host"
-               ? "本机策略管"
-               : isCustom
-                 ? "不追加参数"
-                 : "固定全权",
-         )}</span></div>
-       </div>`;
-
-  // 卡片标题的解释（额度 / 边界 / 留空语义）全收进 data-tip，不常驻。
-  // 本机池的留空语义由服务端 kind.note 给（2026-11-19 模型分工），别在两端各写一份。
-  const labelTips = [];
-  if (kind.note) labelTips.push(kind.note);
-  if (kind.id !== "pool" && kind.id !== "host") labelTips.push("模型留空 = 跟随该 CLI 自己的配置。");
-
-  const badges = `<span class="flag-tag accent" data-current-tag${isCurrent ? "" : " hidden"}>当前</span>${
-    isCustom ? '<span class="flag-tag core">自定义</span>' : ""
-  }`;
-
-  // 2026-12-08 头像可换：EXECUTOR_AVATAR=false 时连入口都不画。
-  const avatarButton = avatarEnabled
-    ? `<button class="pt-avatar avatar-edit executor-card-ava" type="button"
-               data-executor-ava="${attr(kind.id)}"
-               aria-label="更换${attr(kind.label)}的头像"
-               data-tip="点头像换图：预设或本地图片；用于新建任务选择器与任务空态"></button>`
-    : "";
-
+  const options = permissionOptionsOf(kind);
+  const permissionSeg = executorPermissionSegMarkup(kind, profile);
+  const fixedPermission = executorFixedPermissionText(kind, isCustom);
   const actions = isCustom
     ? `<button class="ghost executor-card-action" type="button" data-edit-custom="${attr(kind.id)}"
                data-tip="改命令 / 参数 / 权限参数；id 不变，已建的单不受影响">编辑</button>
@@ -1414,104 +2054,140 @@ function profileCard(kind, profile, isCurrent) {
       ? `<button class="ghost executor-card-action" type="button" data-unload="${attr(kind.id)}"
                  data-tip="从已加载里移除；模型 / 权限 / 命令路径保留，之后能再加回来。只影响新单">移除</button>`
       : "";
-
-  const modelInput = `<input class="set-input executor-model" data-model="${attr(kind.id)}"
-          value="${attr(profile.model ?? "")}"
-          placeholder="${attr(kind.id === "pool" || kind.id === "host" ? "留空跟随默认模型" : kind.modelHint || "留空跟随 CLI 配置")}"
-          aria-label="${attr(kind.label)} 的模型"
-          autocomplete="off" spellcheck="false" />`;
-
-  const modelRow = isCustom
-    ? `<div class="executor-model-row">${modelInput}${actions}</div>`
-    : kind.id === "pool" || kind.id === "host"
-      ? `<div class="executor-model-row">
-           <div class="executor-model-box" data-model-box="${attr(kind.id)}">
-             ${modelInput}
-             <button class="executor-model-toggle" type="button" data-model-toggle="${attr(kind.id)}"
-                     aria-label="展开${attr(kind.label)}的模型清单"
-                     data-tip="从已连接的供应商里选干活模型；第一行「跟随默认模型」= 跟设置 → 模型的默认。清单永远列全部">${ARROW_SVG}</button>
-             <div class="executor-model-menu" data-model-menu="${attr(kind.id)}" hidden></div>
-           </div>
-           ${actions}
-         </div>`
-      : `<div class="executor-model-row">
-           <div class="executor-model-box" data-model-box="${attr(kind.id)}">
-             ${modelInput}
-             <button class="executor-model-toggle" type="button" data-model-toggle="${attr(kind.id)}"
-                     aria-label="展开${attr(kind.label)}的模型清单"
-                     data-tip="拉取该 CLI 的完整模型清单（清单命令不耗模型额度）；清单永远列全部">${ARROW_SVG}</button>
-             <div class="executor-model-menu" data-model-menu="${attr(kind.id)}" hidden></div>
-           </div>
-           <button class="ghost executor-probe executor-probe-btn" type="button" data-probe="${attr(kind.id)}"
-                   data-tip="填了模型就真调一次该 CLI 验证可用性（很小的请求，可能耗一点额度）；留空只拉清单">检测</button>
-           ${actions}
-         </div>`;
-
-  const binRow = kind.requiresBin
-    ? `<div class="divider"></div>
-       <div class="row">
-         <div class="row-main">
-           <div class="row-label" data-tip="该 CLI 需要绝对路径才能起：扫描到就填好，也可以手改；留空则走 PATH / 环境变量">命令路径</div>
-         </div>
-         <div class="row-control">
-           <input class="set-input executor-bin" data-bin="${attr(kind.id)}"
-                  value="${attr(profile.bin ?? "")}" placeholder="留空跟随 PATH / 环境变量"
-                  autocomplete="off" spellcheck="false" />
-         </div>
-       </div>`
-    : "";
-
+  const badges = `${isCurrent ? '<span class="flag-tag accent">当前默认</span>' : ""}${
+    isCustom ? '<span class="flag-tag core">自定义</span>' : ""
+  }`;
+  const summary = isCustom
+    ? "通用模板：命令 + 参数 + 输出解析；创建即加载，只取最终回答。"
+    : "模型、权限与命令路径；留空跟随该 CLI 自己的配置。";
   const probeStatus =
     !isCustom && kind.id !== "pool" && kind.id !== "host"
-      ? `<div class="set-hint executor-probe-status" data-probe-status="${attr(kind.id)}" hidden></div>`
+      ? `<div class="set-hint executor-probe-status executor-form-help" data-probe-status="${attr(kind.id)}" hidden></div>`
       : "";
 
-  return `<div class="card executor-card" data-executor-card="${attr(kind.id)}">
-    <div class="row">
-      ${avatarButton}
-      <div class="row-main">
-        <div class="row-label" data-tip="${attr(labelTips.join("\n"))}">${esc(kind.label)}${badges}</div>
+  return `<section class="executor-cli-detail executor-card" data-executor-card="${attr(kind.id)}">
+    <div class="executor-hero">
+      ${executorHeroAvatarMarkup(kind.id, kind.label)}
+      <div class="executor-hero-text">
+        <div class="executor-crumb"><span class="executor-crumb-dot"></span>派活 / ${
+          isCustom ? "自定义 CLI" : "外部 CLI"
+        }</div>
+        <div class="executor-hero-line">
+          <h1>${esc(kind.label)}</h1>
+          ${badges}
+        </div>
+        <p class="executor-hero-sum">${esc(summary)}</p>
       </div>
-      <div class="row-control">${modelRow}</div>
+      ${actions ? `<div class="executor-hero-actions">${actions}</div>` : ""}
     </div>
-    ${probeStatus}
-    ${binRow}
-    ${permissionRow}
-  </div>`;
+
+    <div class="executor-form">
+      <div class="executor-form-row">
+        <div class="executor-form-label">模型 <span class="executor-form-q" data-tip="${
+          isCustom
+            ? "手填模型名；自定义 CLI 的模型候选来自定义本身。"
+            : "留空 = 跟随该 CLI 自己的配置；点箭头拉完整清单，点「检测」真调一次验证。"
+        }">?</span></div>
+        <div class="executor-form-ctrl">
+          ${executorModelBoxMarkup(kind, profile, false)}
+          ${
+            isCustom
+              ? ""
+              : `<button class="ghost executor-probe executor-probe-btn" type="button" data-probe="${attr(kind.id)}"
+                   data-tip="填了模型就真调一次该 CLI 验证可用性（很小的请求，可能耗一点额度）；留空只拉清单">检测</button>`
+          }
+        </div>
+      </div>
+      <div class="executor-form-help">${
+        isCustom ? "模型留空 = 不追加模型参数。" : "模型留空 = 跟随该 CLI 自己的配置。"
+      }</div>
+      ${probeStatus}
+      <div class="divider"></div>
+
+      <div class="executor-form-row">
+        <div class="executor-form-label">权限</div>
+        <div class="executor-form-ctrl">${
+          options ? permissionSeg : `<span class="executor-form-note">${esc(fixedPermission)}</span>`
+        }</div>
+      </div>
+      <div class="executor-form-help">${
+        options ? "按该 CLI 实际支持的档位选择；不同 CLI 的档名与含义不同。" : esc(fixedPermission)
+      }</div>
+      ${
+        kind.requiresBin
+          ? `<div class="divider"></div>
+             <div class="executor-form-row">
+               <div class="executor-form-label">命令路径</div>
+               <div class="executor-form-ctrl">
+                 <input class="set-input executor-bin" data-bin="${attr(kind.id)}"
+                        value="${attr(profile.bin ?? "")}" placeholder="留空跟随 PATH / 环境变量"
+                        autocomplete="off" spellcheck="false" />
+               </div>
+             </div>
+             <div class="executor-form-help">该 CLI 需要绝对路径才能起：扫描到就填好，也可以手改；留空走 PATH / 环境变量。</div>`
+          : ""
+      }
+    </div>
+
+    ${executorNoteMarkup(isCustom ? "模板边界" : "CLI 边界", kind.note)}
+    <div class="executor-detail-foot"><span>改动即自动保存</span><span>下一次派活生效</span></div>
+  </section>`;
 }
 
-/** 未加载 / 可添加的一行（2026-12-05）：来源徽标 + 扫描状态 + 路径输入 + 添加。 */
-function unloadedRow(kind, profile, disabled) {
+/** 未加载项详情：路径、添加、删除定义。 */
+function unloadedDetailMarkup(kind, profile, disabled) {
   const isCustom = kind.origin === "custom";
   const scan = scanMetaOf(kind.id);
-  const originTag = `<span class="flag-tag core">${isCustom ? "自定义" : "内置"}</span>`;
+  const pathValue =
+    scan.state === "ok" && scan.entry?.path ? String(scan.entry.path) : profile?.bin || "";
   const warn =
     kind.requiresBin && scan.state === "missing"
       ? `<div class="executor-agent-warn" data-scan-warn="${attr(kind.id)}">没找到命令；直接添加的话派活会失败，可以先填命令路径。</div>`
       : kind.requiresBin
         ? `<div class="executor-agent-warn" data-scan-warn="${attr(kind.id)}" hidden>没找到命令；直接添加的话派活会失败，可以先填命令路径。</div>`
         : "";
-  const pathValue =
-    scan.state === "ok" && scan.entry?.path
-      ? String(scan.entry.path)
-      : profile?.bin || "";
-  const binInput = kind.requiresBin
-    ? `<input class="set-input executor-bin-add" data-bin-add="${attr(kind.id)}"
-              value="${attr(pathValue)}" placeholder="留空跟随 PATH / 环境变量"
-              autocomplete="off" spellcheck="false"${disabled ? " disabled" : ""} />`
+  const binRow = kind.requiresBin
+    ? `<div class="executor-form-row">
+         <div class="executor-form-label">命令路径</div>
+         <div class="executor-form-ctrl">
+           <input class="set-input executor-bin executor-bin-add" data-bin-add="${attr(kind.id)}"
+                  value="${attr(pathValue)}" placeholder="留空跟随 PATH / 环境变量"
+                  autocomplete="off" spellcheck="false"${disabled ? " disabled" : ""} />
+         </div>
+       </div>
+       <div class="executor-form-help">扫描到就填好，也可以手改；留空则走 PATH / 环境变量。</div>`
     : "";
-  return `<div class="executor-agent-row" data-agent-id="${attr(kind.id)}">
-    <div class="executor-agent-main">
-      <div class="executor-agent-name">${esc(kind.label)}${originTag}</div>
-      <div class="executor-agent-meta">
-        <span class="executor-scan-badge ${scan.cls}" data-scan-for="${attr(kind.id)}"${
-          scan.title ? ` title="${attr(scan.title)}"` : ""
-        }>${esc(scan.text)}</span>
+  return `<section class="executor-card executor-unloaded-detail" data-agent-id="${attr(kind.id)}">
+    <div class="executor-hero">
+      <span class="executor-hero-ava-wrap">
+        <span class="executor-hero-ava executor-hero-ava-muted">${esc(
+          executorAvatarText(kind.id, kind.label).slice(0, 1),
+        )}</span>
+      </span>
+      <div class="executor-hero-text">
+        <div class="executor-crumb"><span class="executor-crumb-dot"></span>派活 / 未加载</div>
+        <div class="executor-hero-line">
+          <h1>${esc(kind.label)}</h1>
+          <span class="flag-tag core">${isCustom ? "自定义" : "内置"}</span>
+        </div>
+        <p class="executor-hero-sum">还没加入已加载；扫描到命令后点「添加」，或者先填命令路径。</p>
       </div>
-      ${warn}
     </div>
-    <div class="executor-agent-controls">
-      ${binInput}
+
+    <div class="executor-meta">
+      <div class="executor-meta-item"><span class="executor-meta-k">来源</span><span class="executor-meta-v">${
+        isCustom ? "自定义模板" : "内置 CLI"
+      }</span></div>
+      <div class="executor-meta-item"><span class="executor-meta-k">扫描</span><span class="executor-meta-v"><span
+        class="executor-scan-badge ${scan.cls}" data-scan-for="${attr(kind.id)}"${
+          scan.title ? ` title="${attr(scan.title)}"` : ""
+        }>${esc(scanBadgeText(scan))}</span></span></div>
+    </div>
+    ${warn}
+
+    <div class="executor-form">${binRow}</div>
+    ${executorNoteMarkup("CLI 边界", kind.note)}
+    <div class="executor-unloaded-actions">
       ${
         isCustom
           ? `<button class="ghost executor-row-btn" type="button" data-delete-custom="${attr(kind.id)}"${
@@ -1523,9 +2199,46 @@ function unloadedRow(kind, profile, disabled) {
         disabled ? " disabled" : ""
       } data-tip="${
         kind.requiresBin
-          ? "把路径写进配置并加载；模型 / 权限可在上面的卡片再改"
+          ? "把路径写进配置并加载；模型 / 权限可在详情里再改"
           : "加入已加载；模型 / 权限沿用保留的配置"
       }">添加</button>
+    </div>
+  </section>`;
+}
+
+/** 本机 CLI 体检详情：扫描按钮 + 结果列表（结果渲染仍走 renderDoctor）。 */
+function doctorDetailMarkup() {
+  return `<section class="executor-card executor-doctor-detail">
+    <div class="executor-hero">
+      <span class="executor-hero-ava-wrap">
+        <span class="executor-hero-ava executor-hero-ava-muted"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg></span>
+      </span>
+      <div class="executor-hero-text">
+        <div class="executor-crumb"><span class="executor-crumb-dot"></span>派活 / 体检</div>
+        <div class="executor-hero-line"><h1>本机 CLI 体检</h1></div>
+        <p class="executor-hero-sum">逐个跑一次 --version，只证明能起、能报版本；不调模型、不耗额度、不写配置。</p>
+      </div>
+    </div>
+    <div class="executor-doctor-actions">
+      <button class="ghost executor-doctor-run" id="executor-doctor-run" type="button"
+              data-tip="扫一遍本机所有内置 CLI（含未加载的 Qoder）与自定义执行器，逐个跑 --version；不调模型、不耗额度、不写配置">扫描本机</button>
+      <span class="set-hint executor-form-help" id="executor-doctor-hint" hidden></span>
+    </div>
+    <div class="executor-doctor-list" id="executor-doctor-list"></div>
+    ${executorNoteMarkup(
+      "体检口径",
+      "解析口径与派活完全相同（含 npm shim 解开），显示的是实际会 spawn 的文件。只证明能起、能报版本，不代表已登录或模型可用——那要点 CLI 详情里的「检测」真调一次。",
+    )}
+  </section>`;
+}
+
+function lockedDetailMarkup(data) {
+  return `<div class="card executor-locked">
+    <div class="row">
+      <div class="row-main">
+        <div class="row-label">当前默认</div>
+        <div class="row-hint">${esc(data.lockedReason || "由 .env 指定")}</div>
+      </div>
     </div>
   </div>`;
 }
@@ -1557,6 +2270,16 @@ function scanMetaOf(id) {
     title: entry.detail ? String(entry.detail) : "检测失败",
     entry,
   };
+}
+
+/** 左目录 / 未加载详情里的扫描徽标：只放状态和版本，完整路径留给 title 和路径输入。 */
+function scanBadgeText(meta) {
+  if (!meta) return "未扫描";
+  if (meta.state === "ok") {
+    const version = meta.entry?.version ? String(meta.entry.version) : "";
+    return version ? `已检测到 · ${version}` : "已检测到";
+  }
+  return meta.text;
 }
 
 /* ── 自定义 CLI 表单（2026-12-05）──────────────────────────
@@ -1862,20 +2585,24 @@ function formatDoctorTime(ms) {
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/** 体检明细卡：摘要 + 可展开列表（进页用缓存、点「扫描本机」后展开）。 */
-function showDoctorReport(report, expand) {
-  const list = document.getElementById("executor-doctor-list");
-  const toggle = document.getElementById("executor-doctor-toggle");
+/** 体检结果：左列摘要始终更新；右详情开着时把明细一起画进去（2026-12-09）。 */
+function showDoctorReport(report) {
+  if (!report) return;
+  lastDoctorReport = report;
   const summary = document.getElementById("executor-doctor-summary");
-  if (!list || !toggle || !summary) return;
-  renderDoctor(list, report.results);
-  summary.textContent = doctorSummary(report.results, report.checkedAt);
-  toggle.hidden = false;
-  list.hidden = !expand;
-  toggle.setAttribute("aria-expanded", String(expand));
+  if (summary) summary.textContent = doctorSummary(report.results, report.checkedAt);
+  const list = document.getElementById("executor-doctor-list");
+  if (list) {
+    renderDoctor(list, report.results);
+    list.hidden = false;
+  }
 }
 
 function renderDoctor(list, results) {
+  if (!Array.isArray(results) || results.length === 0) {
+    list.innerHTML = `<div class="executor-doctor-empty set-hint">没有可扫描的 CLI。</div>`;
+    return;
+  }
   list.innerHTML = results
     .map((entry) => {
       const meta = DOCTOR_STATUS[entry.status] || DOCTOR_STATUS.error;

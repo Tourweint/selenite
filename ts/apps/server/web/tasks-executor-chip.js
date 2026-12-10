@@ -23,6 +23,7 @@ import { closePopover, openPopover, toast } from "./ui-atoms.js";
 const TRIGGER = "draft-executor-trigger";
 const MENU = "draft-executor-menu";
 const LABEL = "draft-executor-label";
+const ICON = "draft-executor-icon";
 
 const GROUP_LABELS = {
   runtime: "本机运行时",
@@ -59,6 +60,10 @@ const EXECUTOR_ICONS = {
   "qoder-cn": "qoder.svg",
   mercenary: "qoder.svg",
   doubao: "doubao-color.svg",
+  // 2026-12-09 ACP 三档：Qwen / Kimi 用 icons 目录里的单色图标（MASK_ICONS 走 CSS mask）；
+  // MiniMax 没有品牌图标，留空回落首字。
+  qwen: "qwen.svg",
+  kimi: "kimi.svg",
 };
 const MASK_ICONS = new Set([
   "opencode.svg",
@@ -288,6 +293,20 @@ function syncLabel() {
   const def = defaults();
   const employee = override.executor || def.employee;
   const model = override.model || def.model;
+  // 触发按钮的图标槽（2026-12-09）：与菜单行同源——有头像用头像，否则 iconForKind。
+  // 没有当前执行器（「跟随默认」且设置里也没默认）时给循环箭头，和菜单首项同义。
+  const iconHost = document.getElementById(ICON);
+  if (iconHost) {
+    const avatar = executorView?.avatarEnabled === false
+      ? ""
+      : String(executorView?.profiles?.[employee]?.avatar || "");
+    // 只在执行器 / 头像变了才重画：syncLabel 会被多次调用，别每次都重建 <img> 造成闪动。
+    const iconKey = `${employee}|${avatar ? avatar.slice(-24) : ""}`;
+    if (iconHost.dataset.iconKey !== iconKey) {
+      iconHost.dataset.iconKey = iconKey;
+      iconHost.replaceChildren(employee ? iconForKind(employee) : inlineIcon("default"));
+    }
+  }
   const parts = [];
   if (employee) parts.push(kindLabel(employee) || employee);
   if (model) parts.push(model);

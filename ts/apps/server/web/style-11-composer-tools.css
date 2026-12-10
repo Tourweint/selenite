@@ -364,6 +364,21 @@
 #draft-executor-chip .draft-executor-label {
   max-width: min(280px, 34vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* 触发按钮行首图标（2026-12-09）：与菜单行同一个 16px 槽 / 同一套图标类，
+   头像、品牌 SVG、线条图标都在这里复用；尺寸与菜单行一致，不把 pill 撑高。 */
+#draft-executor-trigger .executor-icon {
+  flex: none; width: 16px; height: 16px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--text-2);
+}
+#draft-executor-trigger .executor-icon img { width: 16px; height: 16px; object-fit: contain; display: block; }
+#draft-executor-trigger .executor-icon-avatar { border-radius: 50%; object-fit: cover; }
+#draft-executor-trigger .executor-icon-mask {
+  background-color: currentColor;
+  -webkit-mask: var(--executor-icon-src) center / contain no-repeat;
+  mask: var(--executor-icon-src) center / contain no-repeat;
+}
+#draft-executor-trigger .executor-icon-inline svg { width: 15px; height: 15px; display: block; }
 /* 2026-12-08 第二轮：左右两栏（对齐 T3/Paseo）。chip 挪到发送键左侧后弹层右缘对齐；
    左栏固定 176px、右栏自适应（最小 220px），总宽 ≤420px；两栏各自滚动，
    栏间 1px 发丝线（--divider）。小标题 sticky，滚动时执行器名一直可见。 */
