@@ -2,6 +2,8 @@ node_modules/
 dist/
 .env
 .env.local
+# 本地密钥备份（2026-12-11）：.env 已忽略，但 .env.bak-* 不匹配
+.env.bak-*
 *.log
 .expo/
 
