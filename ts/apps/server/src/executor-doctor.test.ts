@@ -6,6 +6,7 @@ import process from "node:process";
 import { test } from "node:test";
 import {
 	type DoctorLauncher,
+	detectLocalClis,
 	inspectLocalClis,
 	resolveQoderDoctorTarget,
 	runVersion,
@@ -66,7 +67,7 @@ function tempRoot(prefix: string): string {
 	return mkdtempSync(join(tmpdir(), prefix));
 }
 
-test("inspectLocalClis：默认 all 扫 7 个内置 CLI + 自定义（注入 config）", async () => {
+test("inspectLocalClis：默认 all 扫 13 个内置 CLI + 自定义（注入 config）", async () => {
 	const config = emptyConfig({
 		loaded: ["pool", ...BUILTIN_CLI_KINDS, "my-cli"],
 		custom: [customDef("my-cli", "mycli")],
@@ -229,7 +230,20 @@ test("inspectLocalClis：loaded 字段与 scope:unloaded 过滤", async () => {
 	const unloaded = await inspectLocalClis({}, deps, { config, scope: "unloaded" });
 	assert.deepEqual(
 		unloaded.results.map((entry) => entry.id),
-		["qoder-intl", "qoder-cn", "codex", "opencode", "doubao", "other-cli"],
+		[
+			"qoder-intl",
+			"qoder-cn",
+			"codex",
+			"opencode",
+			"doubao",
+			"copilot",
+			"pi",
+			"amp",
+			"qwen",
+			"kimi",
+			"minimax",
+			"other-cli",
+		],
 	);
 	assert.equal(unloaded.results.every((entry) => entry.loaded === false), true);
 });
@@ -449,6 +463,107 @@ test("inspectLocalClis：自定义执行器没写 doctorArgs 时默认 --version
 			},
 		);
 		assert.deepEqual(calls, [[cli, "--version"]]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("detectLocalClis：ACP 三档按派活同源解析（qwen / minimax 的包装 .cmd 不报错）", () => {
+	const root = tempRoot("doctor-acp-");
+	try {
+		const binDir = join(root, "bin");
+		// Qwen：PATH 上是 qwen.cmd，真身在同级 qwen-code/{node/node.exe, lib/cli-entry.js}。
+		writeFakeFile(join(binDir, "qwen.cmd"));
+		const qwenNode = join(root, "qwen-code", "node", "node.exe");
+		const qwenEntry = join(root, "qwen-code", "lib", "cli-entry.js");
+		writeFakeFile(qwenNode);
+		writeFakeFile(qwenEntry);
+		// Kimi：PATH 上就是真 exe。
+		const kimiExe = join(binDir, "kimi.exe");
+		writeFakeFile(kimiExe);
+		// MiniMax：mcode.cmd + current 版本文件 + releases/<ver>/…/cli.js。
+		writeFakeFile(join(binDir, "mcode.cmd"));
+		writeFileSync(join(binDir, "current"), "0.8.5\n", "utf8");
+		const miniEntry = join(
+			binDir,
+			"releases",
+			"0.8.5",
+			"node_modules",
+			"@minimax-ai",
+			"code",
+			"cli.js",
+		);
+		writeFakeFile(miniEntry);
+
+		const home = join(root, "home");
+		mkdirSync(home, { recursive: true });
+		const env = { PATH: binDir, USERPROFILE: home, HOME: home };
+		const detected = detectLocalClis(env, {
+			config: emptyConfig({ loaded: ["pool", "qwen", "kimi", "minimax"] }),
+		});
+
+		const qwen = detected.find((entry) => entry.id === "qwen");
+		assert.equal(qwen?.detected, true, "qwen 包装 .cmd 必须解成 node 入口，不能报 missing");
+		assert.equal(qwen?.path, qwenEntry);
+		assert.equal(qwen?.requiresBin, true);
+
+		const kimi = detected.find((entry) => entry.id === "kimi");
+		assert.equal(kimi?.detected, true);
+		assert.equal(kimi?.path?.toLowerCase(), kimiExe.toLowerCase());
+		assert.equal(kimi?.requiresBin, false);
+
+		const minimax = detected.find((entry) => entry.id === "minimax");
+		assert.equal(minimax?.detected, true);
+		assert.equal(minimax?.path, miniEntry);
+		assert.equal(minimax?.requiresBin, true);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("detectLocalClis：一次性三档（copilot / pi / amp）有 TARGET_SPECS，PATH 解析与派活同源", () => {
+	const root = tempRoot("doctor-oneshot-");
+	try {
+		const binDir = join(root, "bin");
+		for (const name of ["copilot", "pi", "amp"]) writeFakeFile(join(binDir, `${name}.exe`));
+		const home = join(root, "home");
+		mkdirSync(home, { recursive: true });
+		const env = { PATH: binDir, USERPROFILE: home, HOME: home };
+		const detected = detectLocalClis(env, {
+			config: emptyConfig({ loaded: ["pool", "copilot", "pi", "amp"] }),
+		});
+		for (const id of ["copilot", "pi", "amp"]) {
+			const entry = detected.find((item) => item.id === id);
+			assert.ok(entry, `${id} 必须在扫描结果里（TARGET_SPECS 覆盖）`);
+			assert.equal(entry!.detected, true);
+			assert.equal(
+				(entry!.path ?? "").toLowerCase(),
+				join(binDir, `${id}.exe`).toLowerCase(),
+			);
+			assert.equal(entry!.requiresBin, false, "三档都在 PATH，不强制写路径");
+		}
+
+		// 机器上没有时只报未检测到，不抛错、不起进程（浅扫描是纯解析）。
+		const emptyBin = join(root, "empty-bin");
+		mkdirSync(emptyBin, { recursive: true });
+		const missing = detectLocalClis(
+			{ PATH: emptyBin, USERPROFILE: home, HOME: home },
+			{ config: emptyConfig({ loaded: ["pool"] }) },
+		);
+		for (const id of ["copilot", "pi", "amp"]) {
+			const entry = missing.find((item) => item.id === id);
+			assert.ok(entry, `${id} 即使在 PATH 上找不到也要出现在结果里`);
+			assert.equal(entry!.detected, false);
+			assert.equal(entry!.path, null);
+		}
+
+		// env 覆盖（CHANCELLOR_*_BIN）优先，来源标 env。
+		const override = detectLocalClis(
+			{ PATH: emptyBin, USERPROFILE: home, HOME: home, CHANCELLOR_AMP_BIN: join(binDir, "amp.exe") },
+			{ config: emptyConfig({ loaded: ["pool", "amp"] }) },
+		).find((item) => item.id === "amp");
+		assert.equal(override?.detected, true);
+		assert.equal(override?.source, "env");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

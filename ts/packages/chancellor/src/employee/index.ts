@@ -11,14 +11,17 @@ import type { CliStepEvent } from "./steps.ts";
 import { acpEnabledFor, assertMcpConfigured } from "../config.ts";
 import { createAcpEmployee, ACP_CAPABILITIES } from "./acp/employee.ts";
 import { isAcpTargetKind, type AcpTargetKind } from "./acp/targets.ts";
+import { AMP_CAPABILITIES, createAmpEmployee } from "./amp.ts";
 import { CODEBUDDY_CAPABILITIES, createCodeBuddyEmployee } from "./codebuddy.ts";
 import { CLAUDE_CAPABILITIES, createClaudeEmployee } from "./claude.ts";
 import { CODEX_CAPABILITIES, createCodexEmployee } from "./codex.ts";
+import { COPILOT_CAPABILITIES, createCopilotEmployee } from "./copilot.ts";
 import { createCustomEmployee, CUSTOM_CAPABILITIES } from "./custom.ts";
 import { DOUBAO_CAPABILITIES, createDoubaoEmployee } from "./doubao.ts";
 import { createMcpEmployee, MCP_CAPABILITIES } from "./mcp.ts";
 import { createMercenaryEmployee, MERCENARY_CAPABILITIES } from "./mercenary.ts";
 import { OPENCODE_CAPABILITIES, createOpencodeEmployee } from "./opencode.ts";
+import { createPiEmployee, PI_CAPABILITIES } from "./pi.ts";
 import { createQoderCnEmployee, createQoderIntlEmployee, QODER_CAPABILITIES } from "./qoder.ts";
 import { createPhoneEmployee, PHONE_CAPABILITIES, phoneTransport } from "./phone.ts";
 import { createPoolEmployee, POOL_CAPABILITIES } from "./pool.ts";
@@ -140,11 +143,16 @@ export function capabilitiesOf(
   if (custom && custom.id === kind) return CUSTOM_CAPABILITIES;
   // 2026-12-07 ACP：开关关闭 / 不在允许列表时，下面全部走旧能力表。
   if (acpKindFor(kind)) return ACP_CAPABILITIES;
+  // 2026-12-09 ACP-only 三档：ACP 关着也让设置页读到能力声明，不抛未知雇员。
+  if (kind === "qwen" || kind === "kimi" || kind === "minimax") return ACP_CAPABILITIES;
   if (kind === "mcp") return MCP_CAPABILITIES;
   if (kind === "phone") return PHONE_CAPABILITIES;
   if (kind === "mercenary") return MERCENARY_CAPABILITIES;
   if (kind === "codebuddy") return CODEBUDDY_CAPABILITIES;
   if (kind === "doubao") return DOUBAO_CAPABILITIES;
+  if (kind === "copilot") return COPILOT_CAPABILITIES;
+  if (kind === "pi") return PI_CAPABILITIES;
+  if (kind === "amp") return AMP_CAPABILITIES;
   if (kind === "claude-code") return CLAUDE_CAPABILITIES;
   if (kind === "codex") return CODEX_CAPABILITIES;
   if (kind === "opencode") return OPENCODE_CAPABILITIES;
@@ -159,6 +167,12 @@ export function createEmployee(kind: WorkerKind): Employee {
   // 2026-12-07 ACP：只有开关打开且档位在允许列表里才换实现；否则与旧行为完全一致。
   const acpKind = acpKindFor(kind);
   if (acpKind) return createAcpEmployee(acpKind);
+  // 2026-12-09 ACP-only 三档：没有一次性实现，ACP 没开就必须报清楚，不许静默走错实现。
+  if (kind === "qwen" || kind === "kimi" || kind === "minimax") {
+    throw new Error(
+      `${kind} 只支持 ACP：请设 EXECUTOR_ACP=true，并把 ${kind} 加入 EXECUTOR_ACP_KINDS`,
+    );
+  }
   if (kind === "pool") return createPoolEmployee();
   if (kind === "host") return createHostEmployee();
   if (kind === "mcp") {
@@ -168,6 +182,9 @@ export function createEmployee(kind: WorkerKind): Employee {
   if (kind === "phone") return createPhoneEmployee(phoneTransport());
   if (kind === "codebuddy") return createCodeBuddyEmployee();
   if (kind === "doubao") return createDoubaoEmployee();
+  if (kind === "copilot") return createCopilotEmployee();
+  if (kind === "pi") return createPiEmployee();
+  if (kind === "amp") return createAmpEmployee();
   if (kind === "claude-code") return createClaudeEmployee();
   if (kind === "codex") return createCodexEmployee();
   if (kind === "opencode") return createOpencodeEmployee();
@@ -263,6 +280,41 @@ export {
   type ParsedDoubaoToolCall,
   type ParsedDoubaoStdout,
 } from "./doubao.ts";
+export {
+  buildCopilotInvocation,
+  COPILOT_CAPABILITIES,
+  copilotPermissionArgs,
+  createCopilotEmployee,
+  parseCopilotStdout,
+  runCopilot,
+  type CopilotCall,
+  type CopilotInvocation,
+  type CopilotReading,
+} from "./copilot.ts";
+export {
+  buildPiInvocation,
+  createPiEmployee,
+  parsePiStdout,
+  PI_CAPABILITIES,
+  PI_EDIT_TOOLS,
+  piPermissionArgs,
+  runPi,
+  type PiCall,
+  type PiInvocation,
+  type PiReading,
+} from "./pi.ts";
+export {
+  AMP_CAPABILITIES,
+  buildAmpInvocation,
+  createAmpEmployee,
+  lastTextBlock,
+  parseAmpStdout,
+  runAmp,
+  stripAnsi,
+  type AmpCall,
+  type AmpInvocation,
+  type AmpReading,
+} from "./amp.ts";
 export {
   buildOpencodeInvocation,
   createOpencodeEmployee,

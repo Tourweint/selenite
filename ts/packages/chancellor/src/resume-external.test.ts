@@ -249,6 +249,30 @@ test("qoder 有会话号才分到 session 档；缺号按重派并给对应文�
   assert.equal(decideResume("mercenary", "sess-1").mode, "session", "旧名字走同一份能力");
 });
 
+test("ACP-only 三档（qwen / kimi / minimax）有会话号就走 session 档、缺号按重派", () => {
+  for (const kind of ["qwen", "kimi", "minimax"]) {
+    assert.deepEqual(
+      decideResume(kind, "sess-acp"),
+      { mode: "session", notice: null },
+      `${kind} 要进 EXTERNAL_CLI_KINDS，否则落到 employee 档、session/load 失效`,
+    );
+    assert.equal(decideResume(kind, null).mode, "redispatch");
+    assert.equal(decideResume(kind, null).notice, RESUME_NOTICE_NO_SESSION);
+  }
+});
+
+test("一次性外部 CLI 两档（copilot / pi）有会话号就走 session 档、缺号按重派", () => {
+  for (const kind of ["copilot", "pi"]) {
+    assert.deepEqual(
+      decideResume(kind, "sess-oneshot"),
+      { mode: "session", notice: null },
+      `${kind} 要进 EXTERNAL_CLI_KINDS，否则续跑落到 employee 档、不带会话号`,
+    );
+    assert.equal(decideResume(kind, null).mode, "redispatch");
+    assert.equal(decideResume(kind, null).notice, RESUME_NOTICE_NO_SESSION);
+  }
+});
+
 test("会话号落盘：下一次 dispatch（等同重启后的新调用）能读回并透传给雇员", async (t) => {
   const root = tmpDir("session");
   const workRoot = path.join(root, "runs");

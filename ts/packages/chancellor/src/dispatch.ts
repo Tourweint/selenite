@@ -126,7 +126,17 @@ const EXTERNAL_CLI_KINDS = new Set<WorkerKind>([
   "claude-code",
   "codex",
   "opencode",
+  // 2026-12-09 ACP：这三档只走 ACP；不登记会让续跑落到 employee 档，session/load 失效。
+  "qwen",
+  "kimi",
+  "minimax",
   "doubao",
+  // 2026-12-09 一次性外部 CLI：Copilot / PI 都能带会话号续接。
+  "copilot",
+  "pi",
+  // 2026-12-09 Amp：进这里是为了走「分档判定」（能力 false → 重派 + 明确提示）；
+  // 不进会落到 employee 档，变成静默重跑，上下文丢了还不出声。
+  "amp",
 ]);
 
 export function isExternalCli(kind: WorkerKind): boolean {

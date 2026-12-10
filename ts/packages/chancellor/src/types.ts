@@ -55,6 +55,12 @@ export interface WorkerEscalation {
   context: string;
   options?: string[];
   urgency: "low" | "normal" | "high";
+  /**
+   * 2026-12-10 收敛：true = worker 发完这条提问就结束本轮（池 / host 运行时），
+   * 宿主答复时应走「续跑同一会话」而不是往还在跑的进程里插话。
+   * 外部 CLI 的旧上报没有这个键 = 旧语义（挂起等插话）。
+   */
+  endsTurn?: boolean;
 }
 
 /**
@@ -71,7 +77,16 @@ export const BUILTIN_EMPLOYEE_KINDS = [
   "claude-code",
   "codex",
   "opencode",
+  // 2026-12-09 ACP：三个实测通过的协议档（只走 ACP，没有一次性实现）。
+  "qwen",
+  "kimi",
+  "minimax",
   "doubao",
+  // 2026-12-09 一次性外部 CLI：Copilot 与 PI 都走非交互 + 会话续接，没有 ACP 形态。
+  "copilot",
+  "pi",
+  // 2026-12-09 一次性外部 CLI：Amp 的 `-x` 不回传 thread id，只能重派（没有续接）。
+  "amp",
   "mcp",
   "phone",
 ] as const;

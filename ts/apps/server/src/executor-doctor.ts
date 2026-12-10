@@ -5,7 +5,7 @@
  * 执行器池（`pool`）/ 宿主内运行时（`host`）不在这里：它们依赖常驻进程而非 CLI。
  *
  * 2026-12-05（方案 `docs/设计方案/2026-12-05-自定义CLI执行器与派活页可配置.md` §五）：
- * - 目标 = 7 个内置 CLI（含未加载的 Qoder）+ 已定义的自定义执行器；
+ * - 目标 = 13 个内置 CLI（含 Qoder / 一次性三档 / qwen / kimi / minimax）+ 已定义的自定义执行器；
  *   是否加载只影响 `loaded` 字段，不影响扫不扫（`scope:"unloaded"` 例外）。
  * - Qoder 两档按「profiles.bin → env → PATH 候选名 → 已知安装目录」找，
  *   刻意不把 `qoder` / `qoder-cn` 当候选：2026-12-05 本机实测那是 IDE 启动器 /
@@ -23,13 +23,14 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import process from "node:process";
 import {
 	resolveCliLauncher,
 	resolveExecutable,
 } from "@lifediary/chancellor/employee/cli";
 import { resolveCodeBuddyLauncher } from "@lifediary/chancellor/employee/codebuddy";
+import { resolveAcpLauncher } from "@lifediary/chancellor/employee/acp/targets";
 import { killTree } from "@lifediary/chancellor/employee/kill";
 import { resolveQoderBinary } from "@lifediary/chancellor/employee/qoder";
 import {
@@ -153,6 +154,14 @@ const TARGET_SPECS: Record<DoctorKind, BuiltinTargetSpec> = {
 	codex: { envKey: "CHANCELLOR_CODEX_BIN", defaultBin: "codex" },
 	opencode: { envKey: "CHANCELLOR_OPENCODE_BIN", defaultBin: "opencode" },
 	doubao: { envKey: "CHANCELLOR_DOUBAO_BIN", defaultBin: "doubao" },
+	// 2026-12-09 一次性三档：缺省命令名与 chancellor config.ts 一致（都在 PATH）。
+	copilot: { envKey: "CHANCELLOR_COPILOT_BIN", defaultBin: "copilot" },
+	pi: { envKey: "CHANCELLOR_PI_BIN", defaultBin: "pi" },
+	amp: { envKey: "CHANCELLOR_AMP_BIN", defaultBin: "amp" },
+	// 2026-12-09 ACP 三档：缺省命令名与 chancellor config.ts 一致。
+	qwen: { envKey: "CHANCELLOR_QWEN_BIN", defaultBin: "qwen" },
+	kimi: { envKey: "CHANCELLOR_KIMI_BIN", defaultBin: "kimi" },
+	minimax: { envKey: "CHANCELLOR_MINIMAX_BIN", defaultBin: "mcode" },
 };
 
 interface DoctorScanTarget {
@@ -225,7 +234,7 @@ export interface LocalCliDetection {
 }
 
 /**
- * 浅检测（2026-12-05 方案 §三 `executor_scan`）：7 个内置 CLI（含 Qoder）+ 已定义自定义。
+ * 浅检测（2026-12-05 方案 §三 `executor_scan`）：13 个内置 CLI（含 Qoder / 一次性三档 / ACP 三档）+ 已定义自定义。
  *
  * 刻意不调用 `runVersion`：扫描是只读工具，不能因为「看一眼」就起一堆子进程。
  * `scope:"unloaded"` 的过滤由工具层做（这里返回全集，保持纯解析）。
@@ -515,8 +524,13 @@ function launcherForBuiltin(
 		EXECUTOR_KIND_INFO.find((info) => info.id === kind)?.label ?? kind;
 	try {
 		const shim = resolveExecutable(bin, env);
-		const launcher =
-			kind === "codebuddy"
+		// 2026-12-09：ACP 三档必须走 ACP 的解析（qwen / minimax 的包装 .cmd 要解成
+		// node + 入口脚本，通用 resolveCliLauncher 会把 .cmd 当命令直接 spawn）。
+		const acpKind =
+			kind === "qwen" || kind === "kimi" || kind === "minimax" ? kind : null;
+		const launcher = acpKind
+			? resolveAcpLauncher(acpKind, bin, env)
+			: kind === "codebuddy"
 				? resolveCodeBuddyLauncher(bin, env)
 				: resolveCliLauncher(bin, env, label);
 		return { ...launcher, file: actualFile(launcher, shim) };
@@ -651,7 +665,10 @@ function actualFile(
 	const script = launcher.prefixArgs.find(
 		(arg) => isAbsolute(arg) && existsSync(arg),
 	);
-	if (launcher.command === process.execPath && script) return script;
+	// 2026-12-09：Qwen 自带 node.exe（不是 process.execPath），同样优先展示入口脚本，
+	// 否则体检路径会显示成 node.exe，看不出是哪个 CLI。
+	const commandName = basename(launcher.command).toLowerCase();
+	if ((launcher.command === process.execPath || commandName === "node.exe") && script) return script;
 	if (isAbsolute(launcher.command) && existsSync(launcher.command)) {
 		return launcher.command;
 	}

@@ -55,6 +55,13 @@ export const EXECUTOR_KINDS = [
   "codex",
   "opencode",
   "doubao",
+  // 2026-12-09 一次性外部 CLI（不是 ACP）：Copilot / PI / Amp。
+  "copilot",
+  "pi",
+  "amp",
+  "qwen",
+  "kimi",
+  "minimax",
   "phone",
   "mcp",
 ] as const;
@@ -74,6 +81,13 @@ export const BUILTIN_CLI_KINDS = [
   "codex",
   "opencode",
   "doubao",
+  // 2026-12-09：Copilot / PI / Amp 都是一次性适配器，可加载 / 可卸载。
+  "copilot",
+  "pi",
+  "amp",
+  "qwen",
+  "kimi",
+  "minimax",
 ] as const;
 
 /** 运行时条目：常驻 / 同进程，不可移除。 */
@@ -85,6 +99,9 @@ export const DEPLOYMENT_EXECUTOR_KINDS = ["phone", "mcp"] as const;
 /**
  * 旧配置没有 `loaded` 键时的默认已加载集合（2026-12-05 用户口径）：
  * 现有内置 CLI 全部加载，**Qoder 两项默认未加载**（留在未加载名单，扫描后可添加）。
+ * 2026-12-09：qwen / kimi / minimax 三档 ACP 已验证可用，默认已加载。
+ * 2026-12-09：Copilot / PI / Amp 与豆包同口径进默认已加载（都在 PATH）。
+ * 旧 `.data/executor.json` 里写死的 loaded 不会自动迁移（部署侧补）。
  */
 export const DEFAULT_LOADED_EXECUTOR_KINDS = [
   "pool",
@@ -94,6 +111,12 @@ export const DEFAULT_LOADED_EXECUTOR_KINDS = [
   "codex",
   "opencode",
   "doubao",
+  "copilot",
+  "pi",
+  "amp",
+  "qwen",
+  "kimi",
+  "minimax",
 ] as const;
 
 /** 界面能选的本地执行器；phone / mcp 是部署形态，只在 env 里切。
@@ -110,6 +133,12 @@ export const SELECTABLE_EXECUTOR_KINDS = [
   "codex",
   "opencode",
   "doubao",
+  "copilot",
+  "pi",
+  "amp",
+  "qwen",
+  "kimi",
+  "minimax",
 ] as const;
 
 export type SelectableExecutorKind = (typeof SELECTABLE_EXECUTOR_KINDS)[number];
@@ -326,6 +355,37 @@ const EXECUTOR_KIND_BASE_INFO: ExecutorKindBaseInfo[] = [
     note: "权限档：只读 = plan agent；可改 / 全权都用 --auto（OpenCode 不区分这两档）。",
   },
   {
+    // 2026-12-09 ACP 三档：只有 ACP 一种形态，没有一次性实现；ACP 关掉时派单会明确报错。
+    id: "qwen",
+    label: "Qwen Code",
+    selectable: true,
+    permissions: null, // ACP 逐次审批（session/request_permission），不吃预设权限档
+    modelHint: "ACP 模式：模型跟随 Qwen 自己的 settings.json；此字段不生效",
+    note:
+      "ACP 协议驱动（qwen --acp，0.29.6 实测）。需 EXECUTOR_ACP=true 且本档在 EXECUTOR_ACP_KINDS；" +
+      "没有一次性实现，关掉 ACP 时派单会报「只支持 ACP」。审批走 ACP session/request_permission。",
+  },
+  {
+    id: "kimi",
+    label: "Kimi Code",
+    selectable: true,
+    permissions: null,
+    modelHint: "ACP 模式：模型跟随 Kimi 自己的 config.toml（KIMI_CODE_HOME）；此字段不生效",
+    note:
+      "ACP 协议驱动（kimi acp，2.9.1 实测）。需 KIMI_CODE_HOME 指向配置目录（见 .env）；" +
+      "需 EXECUTOR_ACP=true 且本档在 EXECUTOR_ACP_KINDS。",
+  },
+  {
+    id: "minimax",
+    label: "MiniMax Code",
+    selectable: true,
+    permissions: null,
+    modelHint: "ACP 模式：模型跟随 MiniMax 自己的 config.yaml（MINIMAX_DATA_DIR）；此字段不生效",
+    note:
+      "ACP 协议驱动（mcode acp，0.8.5 实测）；启动解析到 current 版本 node 入口，不 spawn .cmd。" +
+      "需 MINIMAX_DATA_DIR 指向配置目录（见 .env）；需 EXECUTOR_ACP=true 且本档在 EXECUTOR_ACP_KINDS。",
+  },
+  {
     id: "doubao",
     label: "豆包 CLI",
     selectable: true,
@@ -341,6 +401,40 @@ const EXECUTOR_KIND_BASE_INFO: ExecutorKindBaseInfo[] = [
       "豆包没有只读档（历史配置里的 read 按 ask_risky 执行），普通文件写入仍会执行。" +
       "stdout 走临时文件落盘（Windows 管道会报 internal_error）；" +
       "模型 id 必须带 person- 前缀，不能用显示名。",
+  },
+  {
+    // 2026-12-09 一次性执行器：Copilot / PI / Amp 各自有 run 适配器（不是 ACP），
+    // 权限只有 edit / full 两档（没有真只读）；Amp 的权限跟随自己的设置，没有每调用开关。
+    id: "copilot",
+    label: "Copilot CLI",
+    selectable: true,
+    permissions: ["edit", "full"],
+    permissionOptions: [
+      { value: "edit", label: "可改", hint: "--allow-all-tools --allow-all-paths：写文件/跑命令放行" },
+      { value: "full", label: "全权", hint: "--allow-all：文件/命令/URL 全放行" },
+    ],
+    modelHint: "留空跟随 ~/.copilot/settings.json；例如 magpie/auto/deepseek-v4.1-flash",
+    note: "一次性执行器（2026-12-09）：-p 提示 + --output-format json；支持 --resume 续跑。不是 ACP。",
+  },
+  {
+    id: "pi",
+    label: "PI Coding Agent",
+    selectable: true,
+    permissions: ["edit", "full"],
+    permissionOptions: [
+      { value: "edit", label: "可改", hint: "--tools read,grep,find,ls,edit,write" },
+      { value: "full", label: "全权", hint: "不限制 --tools" },
+    ],
+    modelHint: "留空跟随 ~/.pi/agent/models.json；例如 magpie/auto/deepseek-v4.1-flash",
+    note: "一次性执行器（2026-12-09）：-p --mode json + stdin；支持 --session 续跑。不是 ACP。",
+  },
+  {
+    id: "amp",
+    label: "Amp CLI",
+    selectable: true,
+    permissions: null, // 权限跟随 Amp 设置（amp.dangerouslyAllowAll），没有每调用开关
+    modelHint: "留空跟随 Amp 设置；例如 provider/name",
+    note: "一次性执行器（2026-12-09）：amp -x 文本输出；没有 session id，续跑按重派。不是 ACP；权限跟随 Amp 设置。",
   },
   {
     // 2026-12-05 双运行时方案 §七：host 是四档开关（WORKER_RUNTIME=host / both）打开的本机运行时；
@@ -398,7 +492,10 @@ function executorKindTraits(
     origin: "builtin",
     loaded: (DEFAULT_LOADED_EXECUTOR_KINDS as readonly string[]).includes(id),
     removable: true,
-    requiresBin: id === "qoder-intl" || id === "qoder-cn",
+    // 2026-12-09：qwen / minimax 的 PATH 上多是包装 .cmd，允许页面写路径（与 Qoder 同）；
+    // kimi 装的是真 exe，不需要。
+    requiresBin:
+      id === "qoder-intl" || id === "qoder-cn" || id === "qwen" || id === "minimax",
     defaultable: (DEFAULT_LOADED_EXECUTOR_KINDS as readonly string[]).includes(id),
   };
 }

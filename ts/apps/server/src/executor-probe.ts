@@ -43,11 +43,22 @@ import {
 	DOUBAO_BIN,
 	MODEL,
 	OPENCODE_BIN,
+	PI_BIN,
 	QODER_BIN,
 	QODER_CN_BIN,
 	QODER_CN_MODEL,
 } from "@lifediary/chancellor/config";
 import { resolveCliLauncher } from "@lifediary/chancellor/employee/cli";
+import { AcpClient, promptErrorOf } from "@lifediary/chancellor/employee/acp/client";
+import { resolveAcpLaunch } from "@lifediary/chancellor/employee/acp/targets";
+import {
+	type AmpCall,
+	type CopilotCall,
+	type PiCall,
+	runAmp,
+	runCopilot,
+	runPi,
+} from "@lifediary/chancellor/employee/index";
 import {
 	type ClaudeCall,
 	runClaude,
@@ -90,6 +101,40 @@ export interface ProbeResult {
 
 const PROBE_PROMPT = "只回复两个字：OK。不要使用任何工具，不要写文件。";
 const PROBE_TIMEOUT_MS = 60_000;
+
+/** ACP 档位的检测提示（2026-12-09）：只验协议与一次 prompt，不让模型干活。 */
+const ACP_PROBE_PROMPT = "只回复 OK 两个字，不要调用任何工具。";
+/** ACP 检测总超时：握手（initialize / session/new）+ 一轮 prompt，UI 不能一直转。 */
+const ACP_PROBE_TIMEOUT_MS = 90_000;
+
+/** 2026-12-09：只有 ACP 一种形态的三档（没有一次性适配器）。 */
+type AcpProbeKind = "qwen" | "kimi" | "minimax";
+
+function isAcpProbeKind(employee: string): employee is AcpProbeKind {
+	return employee === "qwen" || employee === "kimi" || employee === "minimax";
+}
+
+/**
+ * 2026-12-09：一次性外部 CLI 三档（Copilot / PI / Amp）。
+ * 检测 = 各自的 run 适配器真跑一句「只回复 OK」，不握手、不假装 ACP。
+ */
+type OneShotProbeKind = "copilot" | "pi" | "amp";
+
+function isOneShotProbeKind(employee: string): employee is OneShotProbeKind {
+	return employee === "copilot" || employee === "pi" || employee === "amp";
+}
+
+const ONE_SHOT_LABELS: Record<OneShotProbeKind, string> = {
+	copilot: "Copilot",
+	pi: "PI",
+	amp: "Amp",
+};
+
+const ONE_SHOT_PROBE_PROMPT = "只回复 OK 两个字，不要调用任何工具。";
+/** 一次性检测总超时：真起子进程跑一句话；未登录的 CLI（Amp）可能挂起，靠活动超时兜底。 */
+const ONE_SHOT_PROBE_TIMEOUT_MS = 90_000;
+/** `pi --list-models` 只是本地表格，20 秒足够。 */
+const PI_LIST_TIMEOUT_MS = 20_000;
 
 /** 清单缓存时效（2026-11-17 用户口径：模型目录一天变不了两次，每天真拉一次就够）。 */
 const MODEL_LIST_TTL_MS = 24 * 60 * 60 * 1000;
@@ -209,6 +254,10 @@ export function probeNeedsThrottle(
 ): boolean {
 	// 自定义执行器不 spawn CLI（清单来自定义，模型手填），不需要节流。
 	if (customDefOf(employee)) return false;
+	// 2026-12-09：ACP 三档没有清单可拉，检测一律 spawn 真进程（握手 + 一轮 prompt）。
+	if (isAcpProbeKind(employee)) return true;
+	// 2026-12-09：一次性三档的检测 / PI 的清单命令都会 spawn 子进程。
+	if (isOneShotProbeKind(employee)) return true;
 	if (model.trim() !== "") return true;
 	return readFreshCache(employee) === null;
 }
@@ -307,6 +356,46 @@ async function listModels(employee: SelectableExecutorKind): Promise<ProbeResult
 				employee === "host"
 					? "进程内运行时和进程外运行时一样不在这里拉清单；干活模型在派活设置里选，留空跟随默认模型。"
 					: "进程外运行时不在这里探测；干活模型在派活设置里选，留空跟随默认模型。",
+		};
+	}
+	if (employee === "copilot") return readCopilotModels();
+	if (employee === "pi") {
+		const captured = await captureCombined(
+			configuredBin(employee) || PI_BIN,
+			["--list-models"],
+			"PI",
+			PI_LIST_TIMEOUT_MS,
+		);
+		if (!captured.ok) {
+			return {
+				ok: false,
+				models: [],
+				message: "取不到 PI 模型清单：CLI 未安装或路径不对。",
+			};
+		}
+		const models = parsePiModelList(captured.text);
+		return {
+			ok: models.length > 0,
+			models,
+			message:
+				models.length > 0
+					? `已取到 ${models.length} 个 PI 模型（provider/model）；选一个再点检测可验证可用性。`
+					: "PI 没有返回模型清单。",
+		};
+	}
+	if (employee === "amp") {
+		return {
+			ok: true,
+			models: [],
+			message: "Amp 没有模型清单接口；模型跟随 Amp 设置，可手填后点检测。",
+		};
+	}
+	if (isAcpProbeKind(employee)) {
+		return {
+			ok: true,
+			models: [],
+			message:
+				"ACP 执行器：模型跟随 CLI 自己的配置，不在这里列清单；点「检测」会真跑一句 OK 验证。",
 		};
 	}
 	if (employee === "opencode") {
@@ -562,6 +651,10 @@ async function probeModel(
 	if (customDefOf(employee)) {
 		return { ok: false, message: "自定义执行器不探测模型清单，请手填模型" };
 	}
+	// 2026-12-09：ACP 三档没有一次性适配器，检测 = 真握手 + 一轮 prompt。
+	if (isAcpProbeKind(employee)) return probeAcp(employee);
+	// 2026-12-09：一次性三档用各自的 run 适配器真跑一句 OK。
+	if (isOneShotProbeKind(employee)) return probeOneShot(employee, model);
 	const dir = mkdtempSync(join(tmpdir(), "executor-probe-"));
 	try {
 		// Qoder 首次调用可能冷启动约 100 秒（国内版实测），给 120 秒；其余 60 秒。
@@ -633,6 +726,192 @@ async function probeModel(
 	}
 }
 
+/**
+ * ACP 检测（2026-12-09）：真握手（initialize → session/new）+ 一轮 prompt，
+ * 不走各 CLI 的一次性适配器。90 秒总超时；失败只回分类话术（原始错误只进服务端日志，
+ * 不打印 session / 正文）；finally 一定 shutdown + 清临时目录。
+ */
+async function probeAcp(kind: AcpProbeKind): Promise<{ ok: boolean; message: string }> {
+	let launch;
+	try {
+		launch = resolveAcpLaunch(kind, { bin: configuredBin(kind) || undefined });
+	} catch (error) {
+		console.warn(
+			`[executor] probe ${kind} 解析启动命令失败：${
+				error instanceof Error ? error.message.slice(0, 200) : "unknown"
+			}`,
+		);
+		return { ok: false, message: "CLI 未安装或路径不对。" };
+	}
+	if (!launch) return { ok: false, message: "CLI 未安装或路径不对。" };
+
+	const cwd = mkdtempSync(join(tmpdir(), "lifediary-acp-probe-"));
+	const client = new AcpClient({
+		launch,
+		cwd,
+		requestTimeoutMs: 60_000,
+		onPermission: () => "cancelled",
+	});
+	let timer: NodeJS.Timeout | null = null;
+	const work = (async (): Promise<{ ok: boolean; message: string }> => {
+		client.start();
+		await client.initialize();
+		await client.newSession(cwd);
+		const result = await client.prompt(ACP_PROBE_PROMPT);
+		const promptError = promptErrorOf(result);
+		if (promptError) throw new Error(promptError);
+		if (result.stopReason !== "end_turn") {
+			throw new Error(`ACP 本轮没有正常结束（stopReason=${result.stopReason}）`);
+		}
+		return { ok: true, message: `ACP 握手通过（${kind}）；模型跟随 CLI 配置。` };
+	})();
+	// 超时后 work 仍可能拒绝（进程被 kill）：先挂一个空 catch，避免未处理拒绝。
+	work.catch(() => undefined);
+	const timeout = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => {
+			client.kill();
+			reject(new Error(`ACP 检测超时（${ACP_PROBE_TIMEOUT_MS / 1000} 秒）`));
+		}, ACP_PROBE_TIMEOUT_MS);
+	});
+	try {
+		return await Promise.race([work, timeout]);
+	} catch (error) {
+		return { ok: false, message: classifyAcpFailure(error) };
+	} finally {
+		if (timer) clearTimeout(timer);
+		try {
+			await client.shutdown(5_000);
+		} catch {
+			// 收尾失败不影响检测结论；临时目录照常清。
+		}
+		cleanupDir(cwd);
+	}
+}
+
+/**
+ * 一次性三档检测（2026-12-09）：各自的 run 适配器真跑一句「只回复 OK」。
+ * - 临时目录当 cwd，跑完 / 失败都在 finally 清掉；
+ * - 填了模型就带上，用来验证这个名字（Copilot / PI 的 model 可空 = 跟随 CLI 设置，Amp 同理）；
+ * - 成功只说「检测通过（session …）」；失败只回分类话术，原始错误只进服务端日志。
+ * - Amp 未登录 / 未接网关会挂起：靠 runAmp 的活动超时兜底，返回超时话术（测试里不真跑）。
+ */
+async function probeOneShot(
+	kind: OneShotProbeKind,
+	model: string,
+): Promise<{ ok: boolean; message: string }> {
+	const dir = mkdtempSync(join(tmpdir(), "executor-probe-"));
+	const label = ONE_SHOT_LABELS[kind];
+	try {
+		const bin = configuredBin(kind);
+		const base = {
+			prompt: ONE_SHOT_PROBE_PROMPT,
+			cwd: dir,
+			timeoutMs: ONE_SHOT_PROBE_TIMEOUT_MS,
+			label: "probe",
+			// 2026-12-05：命令路径覆盖与派单同序（profile.bin > 适配器 env / 默认）。
+			...(bin ? { bin } : {}),
+		};
+		let result: ExternalCliResult;
+		if (kind === "copilot") {
+			result = await runCopilot({
+				...base,
+				model,
+				permission: "full",
+			} satisfies CopilotCall);
+		} else if (kind === "pi") {
+			result = await runPi({
+				...base,
+				model,
+				permission: "full",
+			} satisfies PiCall);
+		} else {
+			result = await runAmp({
+				...base,
+				model,
+				permission: "full",
+			} satisfies AmpCall);
+		}
+		return classifyOneShot(kind, result);
+	} catch (error) {
+		// 解析启动命令抛错（路径不对）也算失败：分类话术，原始错误只进日志。
+		console.warn(
+			`[executor] probe ${kind} 失败：${
+				error instanceof Error ? error.message.slice(0, 200) : "unknown"
+			}`,
+		);
+		return { ok: false, message: `${label} 检测失败：CLI 未安装或路径不对。` };
+	} finally {
+		// Windows 上子进程刚退出时目录可能仍被占用；清理失败不能把检测结果盖成 500。
+		cleanupDir(dir);
+	}
+}
+
+/** 一次性三档的成败分类：只回人话，原始错误（可能含路径 / 上游地址）只进服务端日志。 */
+function classifyOneShot(
+	kind: OneShotProbeKind,
+	result: ExternalCliResult,
+): { ok: boolean; message: string } {
+	const label = ONE_SHOT_LABELS[kind];
+	if (result.ok) {
+		const session = result.sessionId ? `session ${result.sessionId}` : "没有 session id";
+		return { ok: true, message: `${label} 检测通过（${session}）。` };
+	}
+	const raw = `${result.error ?? ""} ${result.stderrTail ?? ""}`.toLowerCase();
+	console.warn(
+		`[executor] probe ${kind} 失败：${(result.error ?? "no error").slice(0, 200)}`,
+	);
+	if (result.timedOut) {
+		return {
+			ok: false,
+			message: `超时：${label} 在 ${ONE_SHOT_PROBE_TIMEOUT_MS / 1000} 秒内没有回话（未登录或网关不可达时可能挂起）。`,
+		};
+	}
+	if (/enoent|not found|no such file|无法从|未安装|不存在/.test(raw)) {
+		return { ok: false, message: `${label} 未安装或路径不对。` };
+	}
+	if (
+		/not logged in|logged in|login|auth|unauthorized|401|403|credential|api key|未登录/.test(
+			raw,
+		)
+	) {
+		return { ok: false, message: `${label} 未登录或登录失效。` };
+	}
+	if (
+		/model.*(not found|unavailable|unknown|no-route|does not exist)|no such model|模型不可用/.test(
+			raw,
+		)
+	) {
+		return { ok: false, message: `${label} 模型不可用（名字不对或当前账号没有权限）。` };
+	}
+	if (/没有返回结果|no result|empty/.test(raw)) {
+		return { ok: false, message: `${label} 没有返回结果。` };
+	}
+	return { ok: false, message: `${label} 调用失败（详见服务端日志）。` };
+}
+
+/** ACP 失败分类：只回人话，原始错误（可能含路径 / 上游地址）只进服务端日志。 */
+function classifyAcpFailure(error: unknown): string {
+	const raw = (error instanceof Error ? error.message : String(error)).toLowerCase();
+	console.warn(`[executor] ACP 检测失败：${raw.slice(0, 200)}`);
+	if (/enoent|not found|no such file|无法从|未安装|不存在/.test(raw)) {
+		return "CLI 未安装或路径不对。";
+	}
+	if (/超时|timeout|timed out/.test(raw)) {
+		return `超时：ACP 在 ${ACP_PROBE_TIMEOUT_MS / 1000} 秒内没有完成握手或回复。`;
+	}
+	if (/protocolversion|协议版本|不是对象|session\/new 没有返回|尚未建立/.test(raw)) {
+		return "ACP 协议不通过（协议版本或握手响应异常）。";
+	}
+	if (
+		/not logged in|login|auth|unauthorized|401|403|credential|api key|econnrefused|enotfound|gateway/.test(
+			raw,
+		)
+	) {
+		return "未登录或网关不可达。";
+	}
+	return "ACP 调用失败（详见服务端日志）。";
+}
+
 function classify(
 	employee: SelectableExecutorKind,
 	result: ExternalCliResult,
@@ -673,6 +952,69 @@ function classify(
 		return { ok: false, message: "模型不可用（名字不对或当前账号没有权限）。" };
 	}
 	return { ok: false, message: "调用失败（详见服务端日志）。" };
+}
+
+/**
+ * Copilot 模型清单（2026-12-09）：读 `~/.copilot/providers.json`，
+ * 把 `models[].provider + "/" + models[].id` 去重排序（`--model` 收的就是这个全名）。
+ * 文件缺失 / 坏 → 空清单 + 提示（模型可手填，点检测验证），不报错。
+ */
+function readCopilotModels(): ProbeResult {
+	try {
+		const raw: unknown = JSON.parse(
+			readFileSync(join(homedir(), ".copilot", "providers.json"), "utf8"),
+		);
+		if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+			throw new Error("providers.json 不是对象");
+		}
+		const listed = (raw as Record<string, unknown>).models;
+		if (!Array.isArray(listed)) throw new Error("providers.json 没有 models");
+		const names: string[] = [];
+		for (const item of listed) {
+			if (item === null || typeof item !== "object" || Array.isArray(item)) continue;
+			const record = item as Record<string, unknown>;
+			const provider = typeof record.provider === "string" ? record.provider.trim() : "";
+			const id = typeof record.id === "string" ? record.id.trim() : "";
+			if (!provider || !id) continue;
+			names.push(`${provider}/${id}`);
+		}
+		const models = [...new Set(names)].sort((a, b) => a.localeCompare(b));
+		return {
+			ok: true,
+			models,
+			message:
+				models.length > 0
+					? `已取到 ${models.length} 个 Copilot 模型（provider/id）；选一个再点检测可验证可用性。`
+					: "Copilot providers.json 里没有可用模型；可手填模型，点检测验证。",
+		};
+	} catch {
+		return {
+			ok: true,
+			models: [],
+			message: "没读到 Copilot providers.json；可手填模型，点检测验证。",
+		};
+	}
+}
+
+/**
+ * `pi --list-models` 的表格 → `provider/model`。
+ * 列形如 `provider  model  context  max-out  thinking  images`，表头首两列是 provider / model。
+ * 表格走 stderr（pi 自己打的），所以调用方要把两路输出合起来再解析。
+ */
+function parsePiModelList(text: string): string[] {
+	const found = new Set<string>();
+	for (const line of text.split(/\r?\n/)) {
+		const trimmed = line.trim();
+		if (!trimmed) continue;
+		const columns = trimmed.split(/\s+/);
+		// 一行至少 provider + model + context 三列；表头与包装噪声都过不了这一关。
+		if (columns.length < 3) continue;
+		const [provider, model] = columns;
+		if (!provider || !model) continue;
+		if (/^provider$/i.test(provider) && /^model$/i.test(model)) continue;
+		found.add(`${provider}/${model}`);
+	}
+	return [...found].sort((a, b) => a.localeCompare(b));
 }
 
 /**
@@ -831,6 +1173,64 @@ function captureToFile(
 			child.kill();
 			finish(false);
 		}, timeoutMs);
+		child.on("error", () => finish(false));
+		child.on("close", (code) => finish(code === 0));
+	});
+}
+
+/**
+ * 同 capture，但把 stdout 与 stderr 合起来返回（2026-12-09 PI）。
+ * `pi --list-models` 的表格打在 stderr 上，只读 stdout 会拿到空清单。
+ * 清单命令的报错仍不进客户端：这里只在 ok 时用合并文本，失败只回 false。
+ */
+function captureCombined(
+	command: string,
+	args: string[],
+	label: string,
+	timeoutMs: number,
+): Promise<{ ok: boolean; text: string }> {
+	return new Promise((resolve) => {
+		let launcher: { command: string; prefixArgs: string[] };
+		try {
+			launcher = resolveCliLauncher(command, process.env, label);
+		} catch {
+			resolve({ ok: false, text: "" });
+			return;
+		}
+		const cwd = tmpdir();
+		let child;
+		try {
+			child = spawn(launcher.command, [...launcher.prefixArgs, ...args], {
+				cwd,
+				env: { ...process.env, PWD: cwd },
+				windowsHide: true,
+				stdio: ["ignore", "pipe", "pipe"],
+			});
+		} catch {
+			resolve({ ok: false, text: "" });
+			return;
+		}
+		let stdout = "";
+		let stderr = "";
+		let settled = false;
+		const finish = (ok: boolean): void => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			resolve({ ok, text: [stdout, stderr].filter(Boolean).join("\n") });
+		};
+		const timer = setTimeout(() => {
+			child.kill();
+			finish(false);
+		}, timeoutMs);
+		child.stdout?.setEncoding("utf8");
+		child.stderr?.setEncoding("utf8");
+		child.stdout?.on("data", (chunk: string) => {
+			stdout += chunk;
+		});
+		child.stderr?.on("data", (chunk: string) => {
+			stderr += chunk;
+		});
 		child.on("error", () => finish(false));
 		child.on("close", (code) => finish(code === 0));
 	});

@@ -153,6 +153,14 @@ const DEFAULT_LANE_CAPS: Record<string, number> = {
   "qoder-intl": 2,
   "qoder-cn": 2,
   codebuddy: 2,
+  // 2026-12-09 ACP 三档：与 opencode 同档，避免同时起太多协议进程。
+  qwen: 2,
+  kimi: 2,
+  minimax: 2,
+  copilot: 2,
+  pi: 2,
+  // 2026-12-09 Amp：与其它一次性 CLI 同档。
+  amp: 2,
   phone: 1,
   mcp: 1,
 };

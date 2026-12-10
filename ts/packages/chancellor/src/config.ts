@@ -173,6 +173,19 @@ export const OPENCODE_PERMISSION = readPermission(
 );
 
 /**
+ * Qwen Code（2026-12-09 ACP）：`qwen` 是 npm 风格 shim（D:\ai-cli\qwen\bin\qwen.cmd），
+ * 可用 CHANCELLOR_QWEN_BIN 覆盖。只有 ACP 一种形态，没有一次性实现。
+ * 模型跟随 CLI 自己的配置，不注入 CHANCELLOR_*_MODEL。
+ */
+export const QWEN_BIN = process.env.CHANCELLOR_QWEN_BIN?.trim() || "qwen";
+
+/** Kimi Code（2026-12-09 ACP）：目录里的 `kimi.exe`，也可用 CHANCELLOR_KIMI_BIN 覆盖。 */
+export const KIMI_BIN = process.env.CHANCELLOR_KIMI_BIN?.trim() || "kimi";
+
+/** MiniMax Code（2026-12-09 ACP）：shim 名是 `mcode`，也可用 CHANCELLOR_MINIMAX_BIN 覆盖。 */
+export const MINIMAX_BIN = process.env.CHANCELLOR_MINIMAX_BIN?.trim() || "mcode";
+
+/**
  * 豆包 CLI（2026-11-23）。`doubao` 是 npm 全局 shim（PATH 直达），
  * 也可用 CHANCELLOR_DOUBAO_BIN 覆盖。
  *
@@ -196,6 +209,43 @@ export const DOUBAO_PERMISSION = readPermission(
 );
 
 /**
+ * Copilot CLI（2026-12-09 一次性执行器）。`copilot` 在 PATH 里，也可用
+ * CHANCELLOR_COPILOT_BIN 覆盖。模型留空 = 跟随 ~/.copilot/settings.json；
+ * 权限只有 edit / full 两档（read 按 edit 处理，非交互模式不能等确认）。
+ */
+export const COPILOT_BIN = process.env.CHANCELLOR_COPILOT_BIN?.trim() || "copilot";
+export const COPILOT_MODEL = process.env.CHANCELLOR_COPILOT_MODEL?.trim() || "";
+export const COPILOT_PERMISSION = readPermission(
+  process.env.CHANCELLOR_COPILOT_PERMISSION,
+  "full",
+);
+
+/**
+ * PI Coding Agent（2026-12-09 一次性执行器）。`pi` 在 PATH 里，也可用
+ * CHANCELLOR_PI_BIN 覆盖。模型留空 = 跟随 ~/.pi/agent/models.json；
+ * 权限只有 edit / full 两档（read 按 edit 处理）。
+ */
+export const PI_BIN = process.env.CHANCELLOR_PI_BIN?.trim() || "pi";
+export const PI_MODEL = process.env.CHANCELLOR_PI_MODEL?.trim() || "";
+export const PI_PERMISSION = readPermission(
+  process.env.CHANCELLOR_PI_PERMISSION,
+  "full",
+);
+
+/**
+ * Amp（2026-12-09 一次性执行器）。`amp` 在 PATH 里，也可用 CHANCELLOR_AMP_BIN 覆盖。
+ * 模型留空 = 不传 `--model`，跟随 Amp 自己的设置（格式 `provider/name`）。
+ * 权限**没有每调用的命令行开关**，只能跟 Amp settings 里的 `amp.dangerouslyAllowAll`：
+ * 这里的档位只用于对外声明，不转成任何 CLI 参数（不伪造）。
+ */
+export const AMP_BIN = process.env.CHANCELLOR_AMP_BIN?.trim() || "amp";
+export const AMP_MODEL = process.env.CHANCELLOR_AMP_MODEL?.trim() || "";
+export const AMP_PERMISSION = readPermission(
+  process.env.CHANCELLOR_AMP_PERMISSION,
+  "full",
+);
+
+/**
  * 某档雇员的 env 缺省 profile；派单没带 profile 时用它。
  * 本批（2026-11-23）起 CodeBuddy / Qoder 的权限档也吃 env 缺省，不再写死全权。
  */
@@ -212,6 +262,15 @@ export function defaultProfileFor(kind: WorkerKind): EmployeeProfile {
   }
   if (kind === "doubao") {
     return { model: DOUBAO_MODEL, permission: DOUBAO_PERMISSION };
+  }
+  if (kind === "copilot") {
+    return { model: COPILOT_MODEL, permission: COPILOT_PERMISSION };
+  }
+  if (kind === "pi") {
+    return { model: PI_MODEL, permission: PI_PERMISSION };
+  }
+  if (kind === "amp") {
+    return { model: AMP_MODEL, permission: AMP_PERMISSION };
   }
   if (kind === "qoder-intl" || kind === "mercenary") {
     return { model: MODEL, permission: QODER_PERMISSION };
@@ -269,10 +328,18 @@ export function resolveProfile(
     kind === "codex" ||
     kind === "opencode" ||
     kind === "doubao" ||
+    kind === "copilot" ||
+    kind === "pi" ||
+    // 2026-12-09 Amp：permission 只作声明（不转 CLI 参数），但 bin 必须能穿进来。
+    kind === "amp" ||
     kind === "codebuddy" ||
     kind === "qoder-intl" ||
     kind === "mercenary" ||
-    kind === "qoder-cn"
+    kind === "qoder-cn" ||
+    // 2026-12-09 ACP 三档：ACP 本身不读 permission，但让 profile.bin 能穿进 resolveAcpLaunch。
+    kind === "qwen" ||
+    kind === "kimi" ||
+    kind === "minimax"
   ) {
     return {
       model,
@@ -395,17 +462,19 @@ export function executorAcpEnabled(env: NodeJS.ProcessEnv = process.env): boolea
 }
 
 /**
- * 允许走 ACP 的档位（逗号分隔，默认 `opencode`）。
+ * 允许走 ACP 的档位（逗号分隔，默认 opencode + 2026-12-09 实测通过的三档）。
  * CodeBuddy / Qoder CN 实测通过前只能显式配置，不进默认值。
  */
 export function executorAcpKinds(env: NodeJS.ProcessEnv = process.env): string[] {
   const raw = env.EXECUTOR_ACP_KINDS;
-  if (raw === undefined || raw.trim() === "") return ["opencode"];
+  if (raw === undefined || raw.trim() === "") {
+    return ["opencode", "qwen", "kimi", "minimax"];
+  }
   const kinds = raw
     .split(",")
     .map((item) => item.trim().toLowerCase())
     .filter(Boolean);
-  return kinds.length > 0 ? kinds : ["opencode"];
+  return kinds.length > 0 ? kinds : ["opencode", "qwen", "kimi", "minimax"];
 }
 
 /** 某档是否应走 ACP：总开关 + 允许列表双闸。 */

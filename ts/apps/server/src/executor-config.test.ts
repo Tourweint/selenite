@@ -754,6 +754,134 @@ test("CodeBuddy / Qoder 权限档：env 缺省进 profile，旧配置没字段 =
 	assert.equal(dispatch.profile.permission, "edit");
 });
 
+/* ── 2026-12-09 ACP 三档（qwen / kimi / minimax）──────────────────── */
+
+test("ACP 三档：默认已加载、可选、无权限档；qwen/minimax 允许写路径，kimi 不需要", () => {
+	const env = { EXECUTOR_CONFIG_PATH: tempPath() };
+	const config = readExecutorConfig(env);
+	for (const id of ["qwen", "kimi", "minimax"]) {
+		assert.ok(config.loaded.includes(id), `${id} 默认已加载`);
+	}
+	const view = executorView(env);
+	for (const id of ["qwen", "kimi", "minimax"]) {
+		const kind = view.kinds.find((item) => item.id === id);
+		assert.ok(kind, `${id} 应出现在视图里`);
+		assert.equal(kind!.origin, "builtin");
+		assert.equal(kind!.loaded, true);
+		assert.equal(kind!.selectable, true);
+		assert.equal(kind!.defaultable, true);
+		assert.equal(kind!.removable, true);
+		assert.equal(kind!.permissions, null, "ACP 逐次审批，不吃预设权限档");
+		assert.equal(kind!.permissionOptions, undefined);
+		assert.match(kind!.modelHint, /ACP/);
+	}
+	assert.equal(view.kinds.find((item) => item.id === "qwen")?.requiresBin, true);
+	assert.equal(view.kinds.find((item) => item.id === "minimax")?.requiresBin, true);
+	assert.equal(view.kinds.find((item) => item.id === "kimi")?.requiresBin, false);
+
+	// 派单：默认 qwen，模型跟 CLI 配置（空串照带），bin 覆盖随单下发。
+	writeExecutorConfig(
+		{ employee: "qwen", profiles: { qwen: { model: "", bin: "D:/ai-cli/qwen/bin/qwen.cmd" } } },
+		env,
+	);
+	const dispatched = executorForDelegation(env);
+	assert.equal(dispatched.employee, "qwen");
+	assert.deepEqual(dispatched.profile, { model: "", bin: "D:/ai-cli/qwen/bin/qwen.cmd" });
+});
+
+test("EXECUTOR_PLUGINS=false 静态清单同样含 ACP 三档（可设默认、可派）", () => {
+	const env = {
+		EXECUTOR_CONFIG_PATH: tempPath(),
+		EXECUTOR_PLUGINS: "false",
+	};
+	const view = executorView(env);
+	for (const id of ["qwen", "kimi", "minimax"]) {
+		assert.equal(view.kinds.find((kind) => kind.id === id)?.selectable, true, id);
+		assert.equal(isSelectableExecutorKind(id, env), true, id);
+	}
+	const fromEnv = { ...env, CHANCELLOR_EMPLOYEE: "kimi" };
+	const kimiView = executorView(fromEnv);
+	assert.equal(kimiView.employee, "kimi", "静态清单下 env 播种也生效");
+	assert.equal(executorForDelegation(fromEnv).employee, "kimi");
+});
+
+/* ── 2026-12-09 一次性三档（copilot / pi / amp）──────────────────── */
+
+test("一次性三档：默认已加载、可选、都在 PATH 不强制写路径；权限两档，Amp 跟随设置", () => {
+	const env = { EXECUTOR_CONFIG_PATH: tempPath() };
+	const config = readExecutorConfig(env);
+	for (const id of ["copilot", "pi", "amp"]) {
+		assert.ok(config.loaded.includes(id), `${id} 默认已加载`);
+	}
+	const view = executorView(env);
+	for (const id of ["copilot", "pi", "amp"]) {
+		const kind = view.kinds.find((item) => item.id === id);
+		assert.ok(kind, `${id} 应出现在视图里`);
+		assert.equal(kind!.origin, "builtin");
+		assert.equal(kind!.loaded, true);
+		assert.equal(kind!.selectable, true);
+		assert.equal(kind!.defaultable, true);
+		assert.equal(kind!.removable, true);
+		assert.equal(kind!.requiresBin, false, "都在 PATH；缺了由扫描报未检测到");
+		assert.match(kind!.note ?? "", /一次性执行器/);
+		assert.match(kind!.note ?? "", /不是 ACP/);
+	}
+
+	// Copilot / PI：只有 edit / full 两档（没有真只读）。
+	for (const id of ["copilot", "pi"]) {
+		const kind = view.kinds.find((item) => item.id === id);
+		assert.deepEqual(kind?.permissions, ["edit", "full"]);
+		assert.deepEqual(
+			kind?.permissionOptions?.map((option) => [option.value, option.label]),
+			[
+				["edit", "可改"],
+				["full", "全权"],
+			],
+		);
+	}
+	assert.equal(
+		view.kinds.find((item) => item.id === "copilot")?.modelHint.includes("magpie/auto/deepseek-v4.1-flash"),
+		true,
+	);
+	// Amp：权限跟随 Amp 设置，没有每调用开关（permissions null，不画控件）。
+	const amp = view.kinds.find((item) => item.id === "amp");
+	assert.equal(amp?.permissions, null);
+	assert.equal(amp?.permissionOptions, undefined);
+	assert.match(amp?.modelHint ?? "", /跟随 Amp 设置/);
+
+	// 派单：默认 copilot，模型 / 权限原样进建单快照。
+	writeExecutorConfig(
+		{
+			employee: "copilot",
+			profiles: {
+				copilot: { model: "magpie/auto/deepseek-v4.1-flash", permission: "edit" },
+			},
+		},
+		env,
+	);
+	const dispatched = executorForDelegation(env);
+	assert.equal(dispatched.employee, "copilot");
+	assert.deepEqual(dispatched.profile, {
+		model: "magpie/auto/deepseek-v4.1-flash",
+		permission: "edit",
+	});
+});
+
+test("EXECUTOR_PLUGINS=false 静态清单同样含一次性三档（可设默认、可派）", () => {
+	const env = {
+		EXECUTOR_CONFIG_PATH: tempPath(),
+		EXECUTOR_PLUGINS: "false",
+	};
+	const view = executorView(env);
+	for (const id of ["copilot", "pi", "amp"]) {
+		assert.equal(view.kinds.find((kind) => kind.id === id)?.selectable, true, id);
+		assert.equal(isSelectableExecutorKind(id, env), true, id);
+	}
+	const fromEnv = { ...env, CHANCELLOR_EMPLOYEE: "pi" };
+	assert.equal(executorView(fromEnv).employee, "pi", "静态清单下 env 播种也生效");
+	assert.equal(executorForDelegation(fromEnv).employee, "pi");
+});
+
 /* ── 2026-12-05 可插拔执行器：loaded / 自定义 / view 形状 ───────── */
 
 const MY_CLI: CustomExecutorDef = {
