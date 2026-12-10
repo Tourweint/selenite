@@ -14,7 +14,36 @@ import { openChat } from "./session-open.ts";
 import { readTranscript } from "./session-transcript.ts";
 import { pruneChatMetaOrphans, readChatMeta } from "./session-meta.ts";
 import type { ChatIndexEntry } from "./session-meta.ts";
-import { archivedChatPairs, chatEntryOf, listChats, readChatStats } from "./session-index.ts";
+import {
+	archivedChatPairs,
+	chatEntryOf,
+	listChats,
+	readChatStats,
+	readConversationActivity,
+} from "./session-index.ts";
+import type { ChatStats, HarnessHandle } from "./session-index.ts";
+
+/**
+ * 归档条目的统计（2026-12-10）：只写过 `pi.assistant` / `agent.message` 的任务专线
+ * 没有 `pi.user`，`readChatStats` 会判成 null；但归档会话只要有过条目就该在归档清单里
+ * 可见（界面不能显示「还没有归档的会话」）。兜底走活动口径（user / assistant 都算），
+ * 首句按「用户首句 → agent 消息 body → assistant 文本」回退；活动为空（真空白壳）仍返回 null。
+ */
+async function archivedChatStats(
+	harness: HarnessHandle,
+	internalId: number,
+): Promise<ChatStats | null> {
+	const stats = await readChatStats(harness, internalId);
+	if (stats) return stats;
+	const activity = await readConversationActivity(harness, internalId);
+	if (!activity) return null;
+	return {
+		firstText: activity.firstText,
+		turns: 0,
+		createdAt: activity.createdAt,
+		lastAt: activity.lastAt,
+	};
+}
 
 export async function listArchivedChats(limit = 200): Promise<ChatIndexEntry[]> {
 	if (!readLlmConfig()) return [];
@@ -50,7 +79,7 @@ export async function listArchivedChats(limit = 200): Promise<ChatIndexEntry[]> 
 	const entries: ChatIndexEntry[] = [];
 	for (const { conversationId, internalId } of archivedChatPairs(meta.archived, byExternal)) {
 		try {
-			const stats = await readChatStats(harness, internalId);
+			const stats = await archivedChatStats(harness, internalId);
 			if (!stats) continue;
 			const projectId = chatProjects[String(internalId)];
 			const projectName = projectId ? projectNames.get(projectId) : undefined;

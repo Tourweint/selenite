@@ -6,6 +6,7 @@
 
 import { preferenceExtractionEnabled } from "../memory-extract.ts";
 import { memoryExtractMode } from "@lifediary/core";
+import { agentMessageOfEntry } from "../agent-message.ts";
 import { partnersStore } from "../partner-rows.ts";
 import type { PartnerSessionLinkRow } from "../partner-types.ts";
 import { projectsStore } from "../projects.ts";
@@ -273,6 +274,10 @@ const ZERO_CHAT_STATS: ChatStats = { firstText: "", turns: 0, createdAt: 0, last
 /** 重放一份会话条目的原始计数（三种口径共用一次遍历）。 */
 interface RawChatCounts {
 	firstText: string;
+	/** 第一条 `agent.message` 的 `body`（2026-12-10：任务专线的目标原文在这里） */
+	firstAgentText: string;
+	/** 第一条 `pi.assistant` 的文本（进度 / 汇报；工具调用轮没有正文则跳过） */
+	firstAssistantText: string;
 	/** `pi.user` 条数（"主人说了几句"这个原有口径） */
 	turns: number;
 	/** `pi.user` + `pi.assistant` 条数（任务专线的"有过动静"口径） */
@@ -289,11 +294,22 @@ async function countChatEntries(
 	if (!conversation) return null;
 	const view = await conversation.context(CTX);
 	let firstText = "";
+	let firstAgentText = "";
+	let firstAssistantText = "";
 	let turns = 0;
 	let entries = 0;
 	let createdAt = 0;
 	let lastAt = 0;
 	for (const entry of view.entries) {
+		// `agent.message` 不算活动条目（活动口径仍是 user / assistant），只用来回退标题。
+		if (entry.kind === "agent.message") {
+			if (!firstAgentText) {
+				const parsed = agentMessageOfEntry(entry);
+				const body = parsed?.agent.body.trim();
+				if (body) firstAgentText = body.slice(0, 40);
+			}
+			continue;
+		}
 		if (entry.kind !== "pi.user" && entry.kind !== "pi.assistant") continue;
 		const message = entry.model?.[0];
 		if (!message) continue;
@@ -312,11 +328,14 @@ async function countChatEntries(
 					"附件"
 				).slice(0, 40);
 			}
+		} else if (!firstAssistantText) {
+			const text = contentText(message.content).trim();
+			if (text) firstAssistantText = text.slice(0, 40);
 		}
 		if (!createdAt && at) createdAt = at;
 		if (at > lastAt) lastAt = at;
 	}
-	return { firstText, turns, entries, createdAt, lastAt };
+	return { firstText, firstAgentText, firstAssistantText, turns, entries, createdAt, lastAt };
 }
 
 export async function readChatStats(
@@ -333,8 +352,12 @@ export async function readChatStats(
 	};
 }
 
-/** 会话的活动时间口径（2026-11-30）：只关心"这条会话有没有过动静、最后一条在什么时候"。 */
+/**
+ * 会话的活动时间口径（2026-11-30）：只关心"这条会话有没有过动静、最后一条在什么时候"。
+ * `firstText`（2026-12-10）给归档清单做标题回退：用户首句 → agent 消息 body → assistant 文本。
+ */
 export interface ChatActivity {
+	firstText: string;
 	createdAt: number;
 	lastAt: number;
 }
@@ -353,7 +376,11 @@ export async function readConversationActivity(
 ): Promise<ChatActivity | null> {
 	const counts = await countChatEntries(harness, internalId);
 	if (!counts || counts.entries === 0) return null;
-	return { createdAt: counts.createdAt, lastAt: counts.lastAt };
+	return {
+		firstText: counts.firstText || counts.firstAgentText || counts.firstAssistantText,
+		createdAt: counts.createdAt,
+		lastAt: counts.lastAt,
+	};
 }
 
 type SessionLinkHint = {
