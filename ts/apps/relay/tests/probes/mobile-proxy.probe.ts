@@ -196,14 +196,28 @@ async function main(): Promise<void> {
 			"设任务主机位（反代默认路由目标）",
 		);
 
-		// 主机应答 invoke：/echo 回 201，其余 200；silent 模式不回（验 504）
-		let hostMode: "reply" | "silent" = "reply";
+		// 主机应答 invoke：/echo 回 201，其余 200；silent 模式不回（验 504）；
+		// stream 模式回 SSE 三帧（验 2026-12-11 流式转发，第二段延迟证明是边收边转）。
+		let hostMode: "reply" | "silent" | "stream" = "reply";
 		const invocations: RelayInvokePayload[] = [];
 		host.onFrame = (frame) => {
 			if (frame.kind !== "invoke") return;
 			const invoke = frame as unknown as RelayInvokeFrame;
 			invocations.push(invoke.payload);
 			if (hostMode === "silent") return;
+			if (hostMode === "stream") {
+				host.send({
+					kind: "invoke_headers",
+					id: invoke.id,
+					payload: { status: 200, headers: { "content-type": "text/event-stream; charset=utf-8" } },
+				});
+				host.send({ kind: "invoke_chunk", id: invoke.id, payload: { data: "data: 第一段\n\n" } });
+				setTimeout(() => {
+					host.send({ kind: "invoke_chunk", id: invoke.id, payload: { data: "data: 第二段\n\n" } });
+					host.send({ kind: "invoke_end", id: invoke.id, payload: {} });
+				}, 150);
+				return;
+			}
 			const status = invoke.payload.path.endsWith("/echo") ? 201 : 200;
 			const body = JSON.stringify({
 				ok: true,
@@ -295,6 +309,37 @@ async function main(): Promise<void> {
 			`status=${postRes.status}`,
 		);
 		check(invocations.length === 2, "主机实际收到 2 条 invoke", `count=${invocations.length}`);
+
+		// ── 流式反代（2026-12-11，真实 HTTP + WS）──────────────
+		hostMode = "stream";
+		const streamStartedAt = Date.now();
+		const streamRes = await fetch(`${base}/api/v1/stream-probe`, {
+			headers: { authorization: `Bearer ${joined.deviceToken}` },
+		});
+		check(streamRes.status === 200, "流式反代首帧 → 200", `${Date.now() - streamStartedAt}ms`);
+		check(
+			(streamRes.headers.get("content-type") ?? "").includes("text/event-stream"),
+			"Content-Type 用 harness 的 text/event-stream",
+			streamRes.headers.get("content-type") ?? "",
+		);
+		const streamReader = streamRes.body?.getReader();
+		assert.ok(streamReader);
+		const streamDecoder = new TextDecoder();
+		let streamedText = "";
+		let firstChunkAt = 0;
+		for (;;) {
+			const { done, value } = await streamReader.read();
+			if (done) break;
+			if (!firstChunkAt) firstChunkAt = Date.now();
+			streamedText += streamDecoder.decode(value, { stream: true });
+		}
+		check(
+			streamedText === "data: 第一段\n\ndata: 第二段\n\n",
+			"流式正文逐段到达且完整",
+			JSON.stringify(streamedText),
+		);
+		check(firstChunkAt > 0 && firstChunkAt - streamStartedAt < 15_000, "首段不晚于 15 秒", `${firstChunkAt - streamStartedAt}ms`);
+		hostMode = "reply";
 
 		// ── 超时 504 ────────────────────────────────────────────
 		hostMode = "silent";

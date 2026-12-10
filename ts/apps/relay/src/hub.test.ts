@@ -11,6 +11,8 @@ import { RelayStore } from "./store.ts";
 
 interface Client {
 	deviceId: string;
+	/** 握手收到的 welcome（断言能力宣告用） */
+	welcome?: RelayWelcome;
 	opened: Promise<void>;
 	next: (timeoutMs?: number) => Promise<unknown>;
 	closed: Promise<{ code: number; reason: string }>;
@@ -95,7 +97,34 @@ async function handshake(port: number, token: string): Promise<Client> {
 	const welcome = (await client.next()) as RelayWelcome;
 	assert.equal(welcome.kind, "welcome");
 	client.deviceId = welcome.deviceId;
+	client.welcome = welcome;
 	return client;
+}
+
+/** 临时改 env 并在用例结束时还原（流式超时用例用）。 */
+async function withEnv(name: string, value: string, run: () => Promise<void>): Promise<void> {
+	const previous = process.env[name];
+	process.env[name] = value;
+	try {
+		await run();
+	} finally {
+		if (previous === undefined) delete process.env[name];
+		else process.env[name] = previous;
+	}
+}
+
+/** 手机侧发一条反代请求（token = 设备令牌）。 */
+function proxyFetch(port: number, token: string, path = "/api/v1/stream"): Promise<Response> {
+	return fetch(`http://127.0.0.1:${port}${path}`, {
+		headers: { authorization: `Bearer ${token}` },
+	});
+}
+
+/** 主机侧等一条 invoke；返回 id 供后续按序回帧。 */
+async function nextInvokeId(host: Client): Promise<string> {
+	const frame = (await host.next(2_000)) as { kind: string; id: string };
+	assert.equal(frame.kind, "invoke");
+	return frame.id;
 }
 
 afterEach(() => {
@@ -211,5 +240,174 @@ describe("RelayHub 信封路由", () => {
 		}
 		assert.equal(last, 429);
 		void relay;
+	});
+});
+
+describe("RelayHub 流式反代（2026-12-11）", () => {
+	it("welcome 宣告 invoke_stream；RELAY_STREAMING_ENABLED=off 时不宣告", async () => {
+		const { relay, port } = startRelay();
+		const token = await pairDevice(relay, port, "能力机");
+		const on = await handshake(port, token);
+		assert.ok(on.welcome?.capabilities?.includes("invoke_stream"));
+		on.close();
+
+		await withEnv("RELAY_STREAMING_ENABLED", "off", async () => {
+			const off = await handshake(port, token);
+			assert.ok(!off.welcome?.capabilities?.includes("invoke_stream"));
+			off.close();
+		});
+	});
+
+	it("headers→chunk→end：流式帧逐段变成 HTTP 响应体", async () => {
+		const { relay, port } = startRelay();
+		const hostToken = await pairDevice(relay, port, "流式主机");
+		const phoneToken = await pairDevice(relay, port, "手机");
+		const host = await handshake(port, hostToken);
+		relay.store.setHomeDevice(host.deviceId);
+
+		const answering = (async () => {
+			const id = await nextInvokeId(host);
+			host.send({
+				kind: "invoke_headers",
+				id,
+				payload: { status: 200, headers: { "content-type": "text/event-stream; charset=utf-8" } },
+			});
+			host.send({ kind: "invoke_chunk", id, payload: { data: "data: 你" } });
+			host.send({ kind: "invoke_chunk", id, payload: { data: "好\n\n" } });
+			host.send({ kind: "invoke_end", id, payload: {} });
+		})();
+
+		const res = await proxyFetch(port, phoneToken);
+		assert.equal(res.status, 200);
+		assert.match(res.headers.get("content-type") ?? "", /text\/event-stream/);
+		assert.equal(await res.text(), "data: 你好\n\n");
+		await answering;
+		host.close();
+	});
+
+	it("invoke_result 整包兼容：旧 harness 路径不变", async () => {
+		const { relay, port } = startRelay();
+		const hostToken = await pairDevice(relay, port, "旧主机");
+		const phoneToken = await pairDevice(relay, port, "手机");
+		const host = await handshake(port, hostToken);
+		relay.store.setHomeDevice(host.deviceId);
+
+		const answering = (async () => {
+			const id = await nextInvokeId(host);
+			host.send({ kind: "invoke_result", id, payload: { status: 201, body: '{"ok":true}' } });
+		})();
+		const res = await proxyFetch(port, phoneToken);
+		assert.equal(res.status, 201);
+		assert.equal(res.headers.get("content-type"), "application/json");
+		assert.equal(await res.text(), '{"ok":true}');
+		await answering;
+		host.close();
+	});
+
+	it("首帧超时 → 504 device_timeout", async () => {
+		const { relay, port } = startRelay();
+		const hostToken = await pairDevice(relay, port, "沉默主机");
+		const phoneToken = await pairDevice(relay, port, "手机");
+		const host = await handshake(port, hostToken);
+		relay.store.setHomeDevice(host.deviceId);
+
+		await withEnv("RELAY_STREAM_FIRST_FRAME_TIMEOUT_MS", "120", async () => {
+			const res = await proxyFetch(port, phoneToken);
+			assert.equal(res.status, 504);
+			assert.deepEqual(await res.json(), { error: "device_timeout" });
+		});
+		host.close();
+	});
+
+	it("流建立后 idle 超时 → 流 error", async () => {
+		const { relay, port } = startRelay();
+		const hostToken = await pairDevice(relay, port, "半截主机");
+		const host = await handshake(port, hostToken);
+
+		const answering = (async () => {
+			const id = await nextInvokeId(host);
+			host.send({
+				kind: "invoke_headers",
+				id,
+				payload: { status: 200, headers: { "content-type": "text/event-stream" } },
+			});
+			host.send({ kind: "invoke_chunk", id, payload: { data: "data: x\n\n" } });
+			// 之后不发：等待 idle 超时把流 error 掉
+		})();
+		const outcome = await relay.hub.invokeSmart(
+			host.deviceId,
+			{ method: "GET", path: "/api/v1/stream", query: "", headers: {}, body: null },
+			{ firstFrameTimeoutMs: 1_000, idleTimeoutMs: 300, maxDurationMs: 5_000 },
+		);
+		assert.ok(outcome.ok && outcome.mode === "stream");
+		const reader = outcome.stream.getReader();
+		const first = await reader.read();
+		assert.equal(new TextDecoder().decode(first.value), "data: x\n\n");
+		await assert.rejects(reader.read());
+		await answering;
+		host.close();
+	});
+
+	it("invoke_abort → 流 error", async () => {
+		const { relay, port } = startRelay();
+		const hostToken = await pairDevice(relay, port, "报错主机");
+		const host = await handshake(port, hostToken);
+
+		const answering = (async () => {
+			const id = await nextInvokeId(host);
+			host.send({
+				kind: "invoke_headers",
+				id,
+				payload: { status: 200, headers: { "content-type": "text/event-stream" } },
+			});
+			host.send({ kind: "invoke_chunk", id, payload: { data: "data: 开头\n\n" } });
+			host.send({ kind: "invoke_abort", id, payload: { message: "boom" } });
+		})();
+		const outcome = await relay.hub.invokeSmart(
+			host.deviceId,
+			{ method: "GET", path: "/api/v1/stream", query: "", headers: {}, body: null },
+			{ firstFrameTimeoutMs: 1_000, idleTimeoutMs: 5_000, maxDurationMs: 10_000 },
+		);
+		assert.ok(outcome.ok && outcome.mode === "stream");
+		const reader = outcome.stream.getReader();
+		await assert.rejects(async () => {
+			for (;;) {
+				const next = await reader.read();
+				if (next.done) return;
+			}
+		});
+		await answering;
+		host.close();
+	});
+
+	it("设备 WS 断开 → 进行中的流立即 error", async () => {
+		const { relay, port } = startRelay();
+		const hostToken = await pairDevice(relay, port, "掉线主机");
+		const host = await handshake(port, hostToken);
+
+		const answering = (async () => {
+			const id = await nextInvokeId(host);
+			host.send({
+				kind: "invoke_headers",
+				id,
+				payload: { status: 200, headers: { "content-type": "text/event-stream" } },
+			});
+			host.send({ kind: "invoke_chunk", id, payload: { data: "data: 一半\n\n" } });
+			host.close();
+		})();
+		const outcome = await relay.hub.invokeSmart(
+			host.deviceId,
+			{ method: "GET", path: "/api/v1/stream", query: "", headers: {}, body: null },
+			{ firstFrameTimeoutMs: 1_000, idleTimeoutMs: 5_000, maxDurationMs: 10_000 },
+		);
+		assert.ok(outcome.ok && outcome.mode === "stream");
+		const reader = outcome.stream.getReader();
+		await assert.rejects(async () => {
+			for (;;) {
+				const next = await reader.read();
+				if (next.done) return;
+			}
+		});
+		await answering;
 	});
 });

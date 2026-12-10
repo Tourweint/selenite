@@ -941,6 +941,8 @@ export function createSseDecoder(): { push: (chunk: string) => ChatEvent[] } {
 export const RELAY_PROTOCOL_VERSION = 1;
 /** 单帧字节上限。中继在解析前按长度拒收，不解析内容。 */
 export const RELAY_MAX_FRAME_BYTES = 2 * 1024 * 1024;
+/** 中继流式反代能力名（2026-12-11）：出现在 welcome.capabilities 与 hello.capabilities。 */
+export const RELAY_STREAM_CAPABILITY = "invoke_stream";
 
 export const RelayErrorCodeSchema = z.enum([
 	"bad_request",
@@ -994,6 +996,12 @@ export const RelayWelcomeSchema = z.object({
 	kind: z.literal("welcome"),
 	deviceId: z.string().min(1),
 	devices: z.array(RelayDeviceViewSchema),
+	/**
+	 * 中继能力宣告（2026-12-11 流式转发，纯增量）：含 `"invoke_stream"` 时，
+	 * 被控端可对 `/api/v1/*` 反代改用 `invoke_headers/chunk/end/abort` 流式回包。
+	 * 旧中继不带这个字段；旧客户端忽略它。
+	 */
+	capabilities: z.array(z.string().min(1).max(40)).max(16).optional(),
 });
 export type RelayWelcome = z.infer<typeof RelayWelcomeSchema>;
 
@@ -1057,7 +1065,7 @@ export const RelayInvokePayloadSchema = z
 		path: z.string().min(1).max(2048),
 		/** 含前导 `?` 的查询串；没有查询串为空串 */
 		query: z.string().max(2048),
-		/** 只带手机原始请求的 authorization（中继不替换，也不存 harness 令牌） */
+		/** 只转端到端业务头白名单（authorization / content-type / accept / x-conversation-id / x-mode / x-task）；中继不替换、不存 harness 令牌 */
 		headers: z.record(z.string()),
 		/** 请求正文原文；没有正文 = null */
 		body: z.string().nullable(),
@@ -1089,6 +1097,58 @@ export const RelayInvokeResultFrameSchema = z
 	})
 	.strict();
 export type RelayInvokeResultFrame = z.infer<typeof RelayInvokeResultFrameSchema>;
+
+// ── 中继流式转发（2026-12-11，协议仍 v1）───────────────────────────────
+//
+// 一次 `invoke` 的首个回包帧决定形态：`invoke_result` = 旧整包；
+// `invoke_headers` = 进入流式，后续 `invoke_chunk` 增量、`invoke_end` 正常收尾、
+// `invoke_abort` 异常收尾。旧端认不出这些 kind 就忽略（协议既有约定），
+// 新被控端也只在 `welcome.capabilities` 含 `invoke_stream` 时才发。
+
+/** 任务主机 → 中继：流式响应的状态与必要响应头（不带 hop-by-hop）。 */
+export const RelayInvokeHeadersFrameSchema = z
+	.object({
+		kind: z.literal("invoke_headers"),
+		id: z.string().min(1).max(64),
+		payload: z
+			.object({
+				status: z.number().int().min(100).max(599),
+				headers: z.record(z.string()),
+			})
+			.strict(),
+	})
+	.strict();
+export type RelayInvokeHeadersFrame = z.infer<typeof RelayInvokeHeadersFrameSchema>;
+
+/** 任务主机 → 中继：UTF-8 文本分片（约 16KB；中继按原样拼成字节流）。 */
+export const RelayInvokeChunkFrameSchema = z
+	.object({
+		kind: z.literal("invoke_chunk"),
+		id: z.string().min(1).max(64),
+		payload: z.object({ data: z.string() }).strict(),
+	})
+	.strict();
+export type RelayInvokeChunkFrame = z.infer<typeof RelayInvokeChunkFrameSchema>;
+
+/** 任务主机 → 中继：流正常结束。 */
+export const RelayInvokeEndFrameSchema = z
+	.object({
+		kind: z.literal("invoke_end"),
+		id: z.string().min(1).max(64),
+		payload: z.object({}).strict(),
+	})
+	.strict();
+export type RelayInvokeEndFrame = z.infer<typeof RelayInvokeEndFrameSchema>;
+
+/** 任务主机 → 中继：流异常收尾（中继把手机侧流 error 掉）。 */
+export const RelayInvokeAbortFrameSchema = z
+	.object({
+		kind: z.literal("invoke_abort"),
+		id: z.string().min(1).max(64),
+		payload: z.object({ message: z.string().max(300).optional() }).strict(),
+	})
+	.strict();
+export type RelayInvokeAbortFrame = z.infer<typeof RelayInvokeAbortFrameSchema>;
 
 /**
  * 名册变更广播（R3）：hello 成功与连接关闭后推给**所有在线连接**。

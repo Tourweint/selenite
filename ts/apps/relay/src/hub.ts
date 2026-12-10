@@ -2,6 +2,11 @@ import { randomUUID } from "node:crypto";
 import {
 	RELAY_MAX_FRAME_BYTES,
 	RELAY_PROTOCOL_VERSION,
+	RELAY_STREAM_CAPABILITY,
+	RelayInvokeAbortFrameSchema,
+	RelayInvokeChunkFrameSchema,
+	RelayInvokeEndFrameSchema,
+	RelayInvokeHeadersFrameSchema,
 	RelayInvokeResultFrameSchema,
 	type RelayDeliver,
 	type RelayErrorFrame,
@@ -11,6 +16,7 @@ import {
 	type RelayMetaRequest,
 	type RelayPresenceFrame,
 	type RelayResult,
+	type RelayWelcome,
 } from "@lifediary/shared";
 import type { WebSocket } from "ws";
 import { MAX_DESCRIPTION_LENGTH, type RelayStore } from "./store.ts";
@@ -44,6 +50,30 @@ const IDLE_TIMEOUT_MS = 90_000;
  */
 const BACKPRESSURE_LIMIT_BYTES = 8 * 1024 * 1024;
 
+/**
+ * 流式反代（2026-12-11，504 修复）：
+ * 一次 `invoke` 的首个回包帧从 `invoke_result` 改为 `invoke_headers` 后，中继把后续
+ * `invoke_chunk` 立即转给手机的 HTTP 响应。手机读得慢时待发队列最多缓存 8MB，
+ * 超限按慢消费者断开该流（不无界堆内存）；分片本身约 16KB，远低于 WS 帧上限。
+ */
+const STREAM_QUEUE_LIMIT_BYTES = 8 * 1024 * 1024;
+const STREAM_FIRST_FRAME_TIMEOUT_MS = 15_000;
+const STREAM_IDLE_TIMEOUT_MS = 120_000;
+const STREAM_MAX_DURATION_MS = 1_800_000;
+
+/** 中继流式能力的开关：只有显式 off/false/0 才关（每次 hello 读 env，便于联调切换）。 */
+function relayStreamingEnabled(): boolean {
+	const raw = (process.env.RELAY_STREAMING_ENABLED ?? "").trim().toLowerCase();
+	return raw !== "off" && raw !== "false" && raw !== "0";
+}
+
+function positiveEnvMs(name: string, fallback: number): number {
+	const raw = (process.env[name] ?? "").trim();
+	if (!raw) return fallback;
+	const value = Number.parseInt(raw, 10);
+	return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
 export interface HubConnectionInfo {
 	deviceId: string;
 	deviceName: string;
@@ -62,14 +92,54 @@ export type InvokeOutcome =
 	| { ok: true; status: number; body: string }
 	| { ok: false; reason: "device_offline" | "timeout" | "payload_too_large" };
 
+/** 流式反代的回包：整包（旧路径）或一条可读流（新路径）。 */
+export type InvokeSmartOutcome =
+	| { ok: true; mode: "full"; status: number; body: string }
+	| {
+			ok: true;
+			mode: "stream";
+			status: number;
+			headers: Record<string, string>;
+			stream: ReadableStream<Uint8Array>;
+	  }
+	| { ok: false; reason: "device_offline" | "timeout" | "payload_too_large" };
+
+export interface InvokeSmartOptions {
+	firstFrameTimeoutMs?: number;
+	idleTimeoutMs?: number;
+	maxDurationMs?: number;
+}
+
+interface PendingInvoke {
+	resolve: (outcome: InvokeOutcome) => void;
+	timer: ReturnType<typeof setTimeout>;
+	ws: WebSocket;
+}
+
+interface PendingSmartInvoke {
+	id: string;
+	ws: WebSocket;
+	resolveFirst: (outcome: InvokeSmartOutcome) => void;
+	settled: boolean;
+	firstTimer: ReturnType<typeof setTimeout> | null;
+	idleTimer: ReturnType<typeof setTimeout> | null;
+	maxTimer: ReturnType<typeof setTimeout> | null;
+	idleTimeoutMs: number;
+	controller: ReadableStreamDefaultController<Uint8Array> | null;
+	chunks: Uint8Array[];
+	queuedBytes: number;
+	/** 已收到 invoke_end：待队列排空后关流 */
+	endRequested: boolean;
+	closed: boolean;
+}
+
 export class RelayHub {
 	/** deviceId → 当前连接（同设备重连顶替，旧连接以 4409 关闭） */
 	private conns = new Map<string, WebSocket & { hubInfo?: HubConnectionInfo }>();
 	/** invoke id → 等回包的 HTTP 请求（2026-11-11 批R R1） */
-	private invokes = new Map<
-		string,
-		{ resolve: (outcome: InvokeOutcome) => void; timer: ReturnType<typeof setTimeout> }
-	>();
+	private invokes = new Map<string, PendingInvoke>();
+	/** invoke id → 流式回包状态（2026-12-11） */
+	private streamInvokes = new Map<string, PendingSmartInvoke>();
 	private cleanupTimer: ReturnType<typeof setInterval> | null = null;
 
 	constructor(
@@ -138,7 +208,7 @@ export class RelayHub {
 				resolve({ ok: false, reason: "timeout" });
 			}, timeoutMs);
 			timer.unref?.();
-			this.invokes.set(frame.id, { resolve, timer });
+			this.invokes.set(frame.id, { resolve, timer, ws: conn });
 			try {
 				conn.send(JSON.stringify(frame));
 				this.log(`[relay] invoke device=${deviceId} id=${frame.id}`);
@@ -148,6 +218,251 @@ export class RelayHub {
 				resolve({ ok: false, reason: "device_offline" });
 			}
 		});
+	}
+
+	/**
+	 * 流式反代（2026-12-11，504 修复）：发 invoke 后只等**首个回包帧**——
+	 * `invoke_result` 走旧整包，`invoke_headers` 则返回一条随 `invoke_chunk` 增长的流。
+	 * 首帧超时与旧口径一致（调用方回 504）；流建立后由 idle / 总时长兜底。
+	 */
+	invokeSmart(
+		deviceId: string,
+		payload: RelayInvokePayload,
+		options: InvokeSmartOptions = {},
+	): Promise<InvokeSmartOutcome> {
+		const conn = this.conns.get(deviceId);
+		if (!conn || conn.readyState !== 1 /* OPEN */) {
+			return Promise.resolve({ ok: false, reason: "device_offline" });
+		}
+		const frame: RelayInvokeFrame = { kind: "invoke", id: randomUUID(), payload };
+		if (Buffer.byteLength(JSON.stringify(frame)) > RELAY_MAX_FRAME_BYTES) {
+			return Promise.resolve({ ok: false, reason: "payload_too_large" });
+		}
+		if ((conn.bufferedAmount ?? 0) > BACKPRESSURE_LIMIT_BYTES) {
+			return Promise.resolve({ ok: false, reason: "device_offline" });
+		}
+		const firstFrameTimeoutMs =
+			options.firstFrameTimeoutMs ?? positiveEnvMs("RELAY_STREAM_FIRST_FRAME_TIMEOUT_MS", STREAM_FIRST_FRAME_TIMEOUT_MS);
+		const idleTimeoutMs =
+			options.idleTimeoutMs ?? positiveEnvMs("RELAY_STREAM_IDLE_TIMEOUT_MS", STREAM_IDLE_TIMEOUT_MS);
+		const maxDurationMs =
+			options.maxDurationMs ?? positiveEnvMs("RELAY_STREAM_MAX_DURATION_MS", STREAM_MAX_DURATION_MS);
+
+		return new Promise<InvokeSmartOutcome>((resolve) => {
+			let resolved = false;
+			const resolveFirst = (outcome: InvokeSmartOutcome): void => {
+				if (resolved) return;
+				resolved = true;
+				resolve(outcome);
+			};
+			const entry: PendingSmartInvoke = {
+				id: frame.id,
+				ws: conn,
+				resolveFirst,
+				settled: false,
+				firstTimer: null,
+				idleTimer: null,
+				maxTimer: null,
+				idleTimeoutMs,
+				controller: null,
+				chunks: [],
+				queuedBytes: 0,
+				endRequested: false,
+				closed: false,
+			};
+			this.streamInvokes.set(frame.id, entry);
+			entry.firstTimer = setTimeout(() => this.onSmartTimeout(entry, "first"), firstFrameTimeoutMs);
+			entry.firstTimer.unref?.();
+			entry.maxTimer = setTimeout(() => this.onSmartTimeout(entry, "max"), maxDurationMs);
+			entry.maxTimer.unref?.();
+			try {
+				conn.send(JSON.stringify(frame));
+				this.log(`[relay] invoke device=${deviceId} id=${frame.id} mode=smart`);
+			} catch {
+				this.clearSmartTimers(entry);
+				this.streamInvokes.delete(frame.id);
+				resolveFirst({ ok: false, reason: "device_offline" });
+			}
+		});
+	}
+
+	/** 首帧 / idle / 总时长三种超时的统一收口。 */
+	private onSmartTimeout(entry: PendingSmartInvoke, stage: "first" | "idle" | "max"): void {
+		if (entry.closed || this.streamInvokes.get(entry.id) !== entry) return;
+		this.log(`[relay] stream timeout id=${entry.id} stage=${stage}`);
+		if (!entry.settled) {
+			this.streamInvokes.delete(entry.id);
+			this.clearSmartTimers(entry);
+			entry.closed = true;
+			entry.resolveFirst({ ok: false, reason: "timeout" });
+			return;
+		}
+		this.abortSmart(entry, `stream ${stage} timeout`);
+	}
+
+	private clearSmartTimers(entry: PendingSmartInvoke): void {
+		for (const timer of [entry.firstTimer, entry.idleTimer, entry.maxTimer]) {
+			if (timer) clearTimeout(timer);
+		}
+		entry.firstTimer = null;
+		entry.idleTimer = null;
+		entry.maxTimer = null;
+	}
+
+	private armSmartIdle(entry: PendingSmartInvoke): void {
+		if (entry.idleTimer) clearTimeout(entry.idleTimer);
+		entry.idleTimer = setTimeout(() => this.onSmartTimeout(entry, "idle"), entry.idleTimeoutMs);
+		entry.idleTimer.unref?.();
+	}
+
+	/** `invoke_headers`：建流并把首个结果交给 HTTP handler；手机拿到响应头后逐帧读。 */
+	private handleSmartHeaders(parsed: unknown): void {
+		const frame = RelayInvokeHeadersFrameSchema.safeParse(parsed);
+		if (!frame.success) return;
+		const entry = this.streamInvokes.get(frame.data.id);
+		if (!entry || entry.settled || entry.closed) return;
+		entry.settled = true;
+		if (entry.firstTimer) clearTimeout(entry.firstTimer);
+		entry.firstTimer = null;
+		this.armSmartIdle(entry);
+		const stream = new ReadableStream<Uint8Array>({
+			start: (controller) => {
+				entry.controller = controller;
+				this.flushSmartQueue(entry);
+			},
+			pull: (controller) => {
+				if (entry.controller === controller) this.flushSmartQueue(entry);
+			},
+			cancel: () => {
+				this.log(`[relay] stream cancelled by client id=${frame.data.id}`);
+				this.discardSmart(entry);
+			},
+		});
+		entry.resolveFirst({
+			ok: true,
+			mode: "stream",
+			status: frame.data.payload.status,
+			headers: frame.data.payload.headers,
+			stream,
+		});
+	}
+
+	private handleSmartChunk(parsed: unknown): void {
+		const frame = RelayInvokeChunkFrameSchema.safeParse(parsed);
+		if (!frame.success) return;
+		const entry = this.streamInvokes.get(frame.data.id);
+		if (!entry || !entry.settled || entry.closed) return;
+		this.armSmartIdle(entry);
+		const bytes = Buffer.from(frame.data.payload.data, "utf8");
+		if (entry.controller && (entry.controller.desiredSize ?? 0) > 0) {
+			try {
+				entry.controller.enqueue(bytes);
+				return;
+			} catch {
+				this.discardSmart(entry);
+				return;
+			}
+		}
+		entry.chunks.push(bytes);
+		entry.queuedBytes += bytes.byteLength;
+		if (entry.queuedBytes > STREAM_QUEUE_LIMIT_BYTES) {
+			this.log(`[relay] stream backpressure id=${frame.data.id} buffered=${entry.queuedBytes}`);
+			this.abortSmart(entry, "slow consumer");
+			return;
+		}
+		this.flushSmartQueue(entry);
+	}
+
+	private handleSmartEnd(parsed: unknown): void {
+		const frame = RelayInvokeEndFrameSchema.safeParse(parsed);
+		if (!frame.success) return;
+		const entry = this.streamInvokes.get(frame.data.id);
+		if (!entry) return;
+		this.streamInvokes.delete(frame.data.id);
+		this.clearSmartTimers(entry);
+		if (!entry.settled || !entry.controller) {
+			// 没发过头就 end：按空整包收口，别让 HTTP 请求挂住。
+			entry.closed = true;
+			entry.chunks = [];
+			entry.queuedBytes = 0;
+			if (!entry.settled) entry.resolveFirst({ ok: true, mode: "full", status: 200, body: "" });
+			return;
+		}
+		// 手机侧可能还没把上一块读走：先排空队列再 close，不能直接丢弃。
+		entry.endRequested = true;
+		this.flushSmartQueue(entry);
+	}
+
+	private handleSmartAbort(parsed: unknown): void {
+		const frame = RelayInvokeAbortFrameSchema.safeParse(parsed);
+		if (!frame.success) return;
+		const entry = this.streamInvokes.get(frame.data.id);
+		if (!entry) return;
+		const message = frame.data.payload.message?.slice(0, 300) || "invoke aborted";
+		if (!entry.settled) {
+			this.streamInvokes.delete(entry.id);
+			this.clearSmartTimers(entry);
+			entry.closed = true;
+			entry.resolveFirst({
+				ok: true,
+				mode: "full",
+				status: 500,
+				body: JSON.stringify({ error: "stream_aborted" }),
+			});
+			return;
+		}
+		this.abortSmart(entry, message);
+	}
+
+	/** 流异常收尾：error 掉手机侧流并清状态；手机若在等首帧，则按超时/离线口径兑现。 */
+	private abortSmart(entry: PendingSmartInvoke, message: string): void {
+		if (entry.closed) return;
+		this.streamInvokes.delete(entry.id);
+		this.clearSmartTimers(entry);
+		entry.closed = true;
+		entry.chunks = [];
+		entry.queuedBytes = 0;
+		if (entry.controller) {
+			try {
+				entry.controller.error(new Error(message.slice(0, 300)));
+			} catch {
+				/* 流已关闭 */
+			}
+		}
+	}
+
+	/** 手机断开 / 流被取消：只清中继侧状态（不回头通知 harness，回合继续跑完）。 */
+	private discardSmart(entry: PendingSmartInvoke): void {
+		if (entry.closed) return;
+		this.streamInvokes.delete(entry.id);
+		this.clearSmartTimers(entry);
+		entry.closed = true;
+		entry.chunks = [];
+		entry.queuedBytes = 0;
+	}
+
+	private flushSmartQueue(entry: PendingSmartInvoke): void {
+		const controller = entry.controller;
+		if (!controller || entry.closed) return;
+		while (entry.chunks.length > 0) {
+			if ((controller.desiredSize ?? 0) <= 0) return;
+			const chunk = entry.chunks.shift()!;
+			entry.queuedBytes -= chunk.byteLength;
+			try {
+				controller.enqueue(chunk);
+			} catch {
+				this.discardSmart(entry);
+				return;
+			}
+		}
+		if (entry.endRequested && !entry.closed) {
+			entry.closed = true;
+			try {
+				controller.close();
+			} catch {
+				/* 已被客户端取消 */
+			}
+		}
 	}
 
 	/** 名册变更广播（R3）：hello 成功 / 连接关闭后推全量投影给所有在线连接。 */
@@ -209,7 +524,8 @@ export class RelayHub {
 
 		ws.on("close", () => {
 			clearTimeout(helloTimer);
-			// 顶替场景旧连接的 close 不会抢新连接的位（onClose 按当前连接比对）
+			// 先收口这条连接上的反代请求，再维护名册（顶替场景旧连接不应抢新连接的位）
+			this.failPendingForConn(ws);
 			this.onClose(ws);
 		});
 		ws.on("error", () => {
@@ -254,13 +570,14 @@ export class RelayHub {
 		this.log(
 			`[relay] hello device=${deviceId} platform=${info.platform} caps=${info.capabilities.length} online=${this.conns.size}`,
 		);
-		ws.send(
-			JSON.stringify({
-				kind: "welcome",
-				deviceId,
-				devices: this.store.listDevices(Date.now(), this.onlineIds),
-			}),
-		);
+		const welcome: RelayWelcome = {
+			kind: "welcome",
+			deviceId,
+			devices: this.store.listDevices(Date.now(), this.onlineIds),
+			// 纯增量：旧 harness 不读 capabilities；只有新 harness 会据此切换流式。
+			...(relayStreamingEnabled() ? { capabilities: [RELAY_STREAM_CAPABILITY] } : {}),
+		};
+		ws.send(JSON.stringify(welcome));
 		// 名册变了：推给所有人（含刚连上的这台——welcome 只是它自己的快照）。
 		this.broadcastPresence();
 		return hello;
@@ -282,6 +599,22 @@ export class RelayHub {
 		if (frame?.kind === "invoke_result") {
 			// 反代回包（2026-11-11 批R R1）：只认中继自己发出去的 id，不做转发。
 			this.settleInvoke(parsed);
+			return;
+		}
+		if (frame?.kind === "invoke_headers") {
+			this.handleSmartHeaders(parsed);
+			return;
+		}
+		if (frame?.kind === "invoke_chunk") {
+			this.handleSmartChunk(parsed);
+			return;
+		}
+		if (frame?.kind === "invoke_end") {
+			this.handleSmartEnd(parsed);
+			return;
+		}
+		if (frame?.kind === "invoke_abort") {
+			this.handleSmartAbort(parsed);
 			return;
 		}
 		if (frame?.kind === "deliver") {
@@ -321,10 +654,45 @@ export class RelayHub {
 		const result = RelayInvokeResultFrameSchema.safeParse(parsed);
 		if (!result.success) return;
 		const pending = this.invokes.get(result.data.id);
-		if (!pending) return;
-		this.invokes.delete(result.data.id);
-		clearTimeout(pending.timer);
-		pending.resolve({ ok: true, status: result.data.payload.status, body: result.data.payload.body });
+		if (pending) {
+			this.invokes.delete(result.data.id);
+			clearTimeout(pending.timer);
+			pending.resolve({ ok: true, status: result.data.payload.status, body: result.data.payload.body });
+			return;
+		}
+		// 流式请求先发了 headers 后又整包回包：只认首帧，后续忽略。
+		const stream = this.streamInvokes.get(result.data.id);
+		if (!stream || stream.settled) return;
+		this.streamInvokes.delete(result.data.id);
+		this.clearSmartTimers(stream);
+		stream.closed = true;
+		stream.resolveFirst({
+			ok: true,
+			mode: "full",
+			status: result.data.payload.status,
+			body: result.data.payload.body,
+		});
+	}
+
+	/** 设备断开：这条连接上等首帧的请求按离线兑现，进行中的流 error 掉。 */
+	private failPendingForConn(ws: WebSocket): void {
+		for (const [id, pending] of this.invokes) {
+			if (pending.ws !== ws) continue;
+			this.invokes.delete(id);
+			clearTimeout(pending.timer);
+			pending.resolve({ ok: false, reason: "device_offline" });
+		}
+		for (const entry of this.streamInvokes.values()) {
+			if (entry.ws !== ws) continue;
+			if (!entry.settled) {
+				this.streamInvokes.delete(entry.id);
+				this.clearSmartTimers(entry);
+				entry.closed = true;
+				entry.resolveFirst({ ok: false, reason: "device_offline" });
+				continue;
+			}
+			this.abortSmart(entry, "device disconnected");
+		}
 	}
 
 	private handleMeta(ws: WebSocket, meta: RelayMetaRequest): void {

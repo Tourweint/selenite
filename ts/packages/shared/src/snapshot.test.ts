@@ -13,6 +13,11 @@ import {
 	StreamErrorCodeSchema,
 	TranscriptMessageSchema,
 	TranscriptStepSchema,
+	RelayWelcomeSchema,
+	RelayInvokeHeadersFrameSchema,
+	RelayInvokeChunkFrameSchema,
+	RelayInvokeEndFrameSchema,
+	RelayInvokeAbortFrameSchema,
 	createSseDecoder,
 	encodeSseEvent,
 	type ChatEvent,
@@ -34,6 +39,8 @@ interface Def {
 	innerType?: unknown;
 	/** ZodUnion / ZodDiscriminatedUnion 的成员 */
 	options?: readonly unknown[];
+	/** ZodRecord 的值类型 */
+	valueType?: unknown;
 	/** ZodLiteral 的字面值 */
 	value?: unknown;
 }
@@ -60,8 +67,12 @@ function shapeOf(schema: unknown): unknown {
 			return { kind: "literal", value: def.value };
 		case "ZodArray":
 			return { kind: "array", of: shapeOf(def.type) };
+		case "ZodRecord":
+			return { kind: "record", of: shapeOf(def.valueType) };
 		case "ZodOptional":
 			return { kind: "optional", of: shapeOf(def.innerType) };
+		case "ZodDefault":
+			return { kind: "default", of: shapeOf(def.innerType) };
 		case "ZodNullable":
 			return { kind: "nullable", of: shapeOf(def.innerType) };
 		case "ZodUnion":
@@ -98,6 +109,11 @@ const SCHEMAS = {
 	StreamErrorCodeSchema,
 	RoleSchema,
 	FinishReasonSchema,
+	RelayWelcomeSchema,
+	RelayInvokeHeadersFrameSchema,
+	RelayInvokeChunkFrameSchema,
+	RelayInvokeEndFrameSchema,
+	RelayInvokeAbortFrameSchema,
 };
 
 /** 步骤形状被两处引用（TranscriptStep / messages[].steps），抽出来免得改一处漏一处。 */
@@ -358,11 +374,77 @@ const EXPECTED: Record<string, unknown> = {
 			},
 		},
 	},
+	// 2026-12-11 中继流式转发：welcome 能力宣告 + 四个增量帧。
+	RelayWelcomeSchema: {
+		kind: "object",
+		fields: {
+			capabilities: { kind: "optional", of: { kind: "array", of: { kind: "string" } } },
+			deviceId: { kind: "string" },
+			devices: {
+				kind: "array",
+				of: {
+					kind: "object",
+					fields: {
+						capabilities: { kind: "default", of: { kind: "array", of: { kind: "string" } } },
+						description: { kind: "optional", of: { kind: "string" } },
+						id: { kind: "string" },
+						isHome: { kind: "optional", of: { kind: "boolean" } },
+						lastSeenAt: { kind: "optional", of: { kind: "number" } },
+						name: { kind: "string" },
+						online: { kind: "boolean" },
+						platform: { kind: "string" },
+					},
+				},
+			},
+			kind: { kind: "literal", value: "welcome" },
+		},
+	},
+	RelayInvokeHeadersFrameSchema: {
+		kind: "object",
+		fields: {
+			id: { kind: "string" },
+			kind: { kind: "literal", value: "invoke_headers" },
+			payload: {
+				kind: "object",
+				fields: {
+					headers: { kind: "record", of: { kind: "string" } },
+					status: { kind: "number" },
+				},
+			},
+		},
+	},
+	RelayInvokeChunkFrameSchema: {
+		kind: "object",
+		fields: {
+			id: { kind: "string" },
+			kind: { kind: "literal", value: "invoke_chunk" },
+			payload: { kind: "object", fields: { data: { kind: "string" } } },
+		},
+	},
+	RelayInvokeEndFrameSchema: {
+		kind: "object",
+		fields: {
+			id: { kind: "string" },
+			kind: { kind: "literal", value: "invoke_end" },
+			payload: { kind: "object", fields: {} },
+		},
+	},
+	RelayInvokeAbortFrameSchema: {
+		kind: "object",
+		fields: {
+			id: { kind: "string" },
+			kind: { kind: "literal", value: "invoke_abort" },
+			payload: {
+				kind: "object",
+				fields: { message: { kind: "optional", of: { kind: "string" } } },
+			},
+		},
+	},
 };
 
 // ===== 2.1 字段形状快照 =====
 
-test("契约字段形状快照：六个 schema 的形状与内联快照一致", () => {
+test("契约字段形状快照：各 schema 的形状与内联快照一致", () => {
 	for (const [name, schema] of Object.entries(SCHEMAS)) {
 		assert.equal(
 			canonical(shapeOf(schema)),

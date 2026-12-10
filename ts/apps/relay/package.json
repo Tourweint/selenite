@@ -7,7 +7,7 @@
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test --test-force-exit src/store.test.ts src/hub.test.ts",
+    "test": "tsx --test --test-force-exit src/store.test.ts src/hub.test.ts src/proxy-headers.test.ts",
     "mobile-proxy-probe": "tsx tests/probes/mobile-proxy.probe.ts"
   },
   "dependencies": {

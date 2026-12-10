@@ -4,7 +4,7 @@ import type { ChatIndexEntry } from "@lifediary/agent/agent/session.ts";
 import type { ChatEventStore } from "@lifediary/agent/chat-events.ts";
 import type { ApprovalStore } from "./approvals.ts";
 import type { MatrixChannels } from "./relay-matrix.ts";
-import { RelayInvokeError } from "./relay-client.ts";
+import { RelayInvokeError, type RelayHttpStreamSink } from "./relay-client.ts";
 import { relayMobileProxyEnabled } from "./relay-config.ts";
 
 /**
@@ -77,6 +77,11 @@ export interface RelayChannelDeps {
 	 * 装配层直接不传），此时 invoke 一律回 404，等价"这条通道不存在"。
 	 */
 	dispatchHttp?: (request: RelayHttpRequest) => Promise<RelayHttpResult>;
+	/**
+	 * mobile/proxy 流式变体（2026-12-11）：SSE 响应边走边转发，其余返回整包。
+	 * 与 dispatchHttp 同时装配；不传 = 流式回落到整包（中继会按首个回包帧处理）。
+	 */
+	dispatchHttpStream?: (request: RelayHttpRequest, sink: RelayHttpStreamSink) => Promise<RelayHttpResult | void>;
 }
 
 /** 通道未注册 / 关闭时的统一回包（与 harness 自己的 404 形状一致）。 */
@@ -219,6 +224,30 @@ export class RelayChannelHub {
 			return await dispatch(parsed.data);
 		} catch {
 			// 正文/令牌不进日志也不外泄：异常细节只留在服务端（app.onError 那套）。
+			return { status: 500, body: JSON.stringify({ error: "internal_error" }) };
+		}
+	}
+
+	/**
+	 * mobile/proxy 流式变体（2026-12-11）：放行条件与 handleHttpInvoke 完全一致
+	 * （路径前缀 / join-code 禁令 / 开关），只是 SSE 响应边走边交给 sink。
+	 * 已经发过 headers 后抛错时返回 500 整包会被 relay-client 忽略并改发 abort。
+	 */
+	async handleHttpInvokeStream(
+		payload: unknown,
+		sink: RelayHttpStreamSink,
+	): Promise<RelayHttpResult | void> {
+		const dispatch = this.deps.dispatchHttpStream;
+		if (!dispatch || !relayMobileProxyEnabled()) return notFound();
+		const parsed = RelayInvokePayloadSchema.safeParse(payload);
+		if (!parsed.success) return { status: 400, body: JSON.stringify({ error: "bad_request" }) };
+		if (!parsed.data.path.startsWith("/api/v1/")) {
+			return { status: 400, body: JSON.stringify({ error: "bad_request" }) };
+		}
+		if (parsed.data.path === "/api/v1/relay/join-code") return notFound();
+		try {
+			return await dispatch(parsed.data, sink);
+		} catch {
 			return { status: 500, body: JSON.stringify({ error: "internal_error" }) };
 		}
 	}

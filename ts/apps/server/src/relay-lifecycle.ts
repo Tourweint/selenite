@@ -1,7 +1,8 @@
 import type { Hono } from "hono";
+import { RELAY_STREAM_CAPABILITY } from "@lifediary/shared";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { RelayClient, RelayInvokeError } from "./relay-client.ts";
+import { RelayClient, RelayInvokeError, type RelayHttpStreamSink } from "./relay-client.ts";
 import { RelayChannelHub, type RelayChannelDeps, type RelayHttpRequest } from "./relay-channels.ts";
 import {
   relayEnabled,
@@ -10,6 +11,7 @@ import {
   deviceAutoDispatchEnabled,
   companionHomeEnabled,
   relayMobileProxyEnabled,
+  relayStreamingEnabled,
   relayConfigPushEnabled,
   relayLinkUiEnabled,
   normalizeRelayHttpBase,
@@ -54,7 +56,7 @@ let homeController: CompanionHomeController | null = null;
  * 所以这里**一律用本进程 AGENT_TOKEN** 作为内部凭据；没配令牌时不注入（fail-closed，
  * 内部鉴权会按非本机拒掉）。
  */
-async function dispatchRelayHttp(request: RelayHttpRequest): Promise<{ status: number; body: string }> {
+function relayAppRequest(request: RelayHttpRequest): Promise<Response> {
   const headers: Record<string, string> = {};
   for (const [key, value] of Object.entries(request.headers)) {
     const name = key.toLowerCase();
@@ -67,12 +69,54 @@ async function dispatchRelayHttp(request: RelayHttpRequest): Promise<{ status: n
   const agentToken = process.env.AGENT_TOKEN?.trim();
   if (agentToken) headers.authorization = `Bearer ${agentToken}`;
   const method = request.method.toUpperCase();
-  const response = await app.request(`${request.path}${request.query}`, {
-    method,
-    headers,
-    ...(request.body !== null && method !== "GET" && method !== "HEAD" ? { body: request.body } : {}),
-  });
+  return Promise.resolve(
+    app.request(`${request.path}${request.query}`, {
+      method,
+      headers,
+      ...(request.body !== null && method !== "GET" && method !== "HEAD" ? { body: request.body } : {}),
+    }),
+  );
+}
+
+async function dispatchRelayHttp(request: RelayHttpRequest): Promise<{ status: number; body: string }> {
+  const response = await relayAppRequest(request);
   return { status: response.status, body: await response.text() };
+}
+
+/**
+ * 流式反代（2026-12-11，504 修复）：SSE 响应边读边交给 sink（中继逐帧转给手机），
+ * 非 SSE 仍读完整正文返回整包。读到一半失败时已发 headers 则 abort 流；
+ * 未发 headers 时把异常抛回通道层（折成 500 整包）。
+ */
+export async function dispatchRelayHttpStream(
+  request: RelayHttpRequest,
+  sink: RelayHttpStreamSink,
+): Promise<{ status: number; body: string } | void> {
+  const response = await relayAppRequest(request);
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.includes("text/event-stream") || !response.body) {
+    return { status: response.status, body: await response.text() };
+  }
+  const headers: Record<string, string> = { "content-type": contentType };
+  const cacheControl = response.headers.get("cache-control");
+  if (cacheControl) headers["cache-control"] = cacheControl;
+  sink.headers(response.status, headers);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const text = decoder.decode(value, { stream: true });
+      if (text) sink.chunk(text);
+    }
+    const tail = decoder.decode();
+    if (tail) sink.chunk(tail);
+    sink.end();
+  } catch {
+    // 日志/正文纪律：不把异常细节带进帧，只给通用原因。
+    sink.abort("stream_error");
+  }
 }
 
 /** 接入来源：`.env`（部署环境说了算）或 `.data/relay-link.json`（页面里接的）。 */
@@ -108,6 +152,8 @@ function startRelayClient(settings: RelaySettings, source: "env" | "file"): void
     chatSendGuard: async (conversationId) => (await homeController?.chatSendGuard(conversationId)) ?? null,
     // 批H H1：反代通道。开关关着 = 不传执行体 = 通道未注册（invoke 一律 404）。
     dispatchHttp: relayMobileProxyEnabled() ? dispatchRelayHttp : undefined,
+    // 2026-12-11 流式转发：同一通道的 SSE 变体；开关同 relayMobileProxyEnabled。
+    dispatchHttpStream: relayMobileProxyEnabled() ? dispatchRelayHttpStream : undefined,
   };
   relayChannels = new RelayChannelHub(
     deps,
@@ -122,7 +168,16 @@ function startRelayClient(settings: RelaySettings, source: "env" | "file"): void
     deviceName: settings.deviceName,
     platform: process.platform,
     version: SERVER_VERSION,
-    capabilities: settings.capabilities,
+    capabilities: (() => {
+      const caps = [...settings.capabilities];
+      // 信息位：让中继名册看到这台 harness 支持流式回包（是否启用仍看 welcome 能力）。
+      // hello.capabilities 契约上限 16，满了就不挤掉原有能力（流式只看 welcome）。
+      if (relayStreamingEnabled() && !caps.includes(RELAY_STREAM_CAPABILITY) && caps.length < 16) {
+        caps.push(RELAY_STREAM_CAPABILITY);
+      }
+      return caps;
+    })(),
+    streamingEnabled: relayStreamingEnabled(),
     onInvoke: (src, channel, payload) => {
       if (!relayChannels) throw new Error("中继通道未装配");
       return relayChannels.handle(src, channel, payload);
@@ -131,6 +186,13 @@ function startRelayClient(settings: RelaySettings, source: "env" | "file"): void
     onInvokeHttp: (payload) => {
       if (!relayChannels) return Promise.resolve({ status: 404, body: JSON.stringify({ error: "not_found" }) });
       return relayChannels.handleHttpInvoke(payload);
+    },
+    // 2026-12-11 流式转发：welcome 宣告能力时才由 relay-client 调到这里。
+    onInvokeHttpStream: (payload, sink) => {
+      if (!relayChannels) {
+        return Promise.resolve({ status: 404, body: JSON.stringify({ error: "not_found" }) });
+      }
+      return relayChannels.handleHttpInvokeStream(payload, sink);
     },
     onReconnected: () => {
       void homeController?.ensureDemotion().catch(() => {});

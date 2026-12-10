@@ -46,6 +46,17 @@ const HEARTBEAT_MS = 20_000;
 /** 连续这么久没有任何入站帧 = 死链（3 个心跳周期收不到 pong 就该断） */
 const LIVENESS_MS = 45_000;
 
+/**
+ * 流式反代回包（2026-12-11，504 修复）：回调按序调用 headers→chunk*→end，
+ * 或中途 abort；中继把这些变成 `invoke_headers/chunk/end/abort` 帧。
+ */
+export interface RelayHttpStreamSink {
+	headers: (status: number, headers: Record<string, string>) => void;
+	chunk: (data: string) => void;
+	end: () => void;
+	abort: (message?: string) => void;
+}
+
 export interface RelayClientOptions {
 	url: string;
 	token: string;
@@ -60,6 +71,17 @@ export interface RelayClientOptions {
 	 * 不传时一律回 404（通道未注册）；抛错折成 500，绝不让中继干等超时。
 	 */
 	onInvokeHttp?: (payload: RelayInvokePayload) => Promise<{ status: number; body: string }>;
+	/**
+	 * 流式反代（2026-12-11）：welcome 宣告 `invoke_stream` 且本端开关开启时走这里。
+	 * 返回 `{status,body}` = 回调没走流式（由本端发 `invoke_result` 整包）；
+	 * 返回 void = 流已由 sink 收尾。
+	 */
+	onInvokeHttpStream?: (
+		payload: RelayInvokePayload,
+		sink: RelayHttpStreamSink,
+	) => Promise<{ status: number; body: string } | void>;
+	/** 本端流式开关（默认开）；false = 即使中继宣告能力也走旧整包。 */
+	streamingEnabled?: boolean;
 	/** 重连后恢复订阅等状态 */
 	onReconnected?: (deviceId: string) => void;
 	onDisconnected?: () => void;
@@ -105,6 +127,8 @@ export class RelayClient {
 	private ws: import("ws").WebSocket | null = null;
 	private deviceId: string | null = null;
 	private onlineDevices: RelayWelcome["devices"] = [];
+	/** 中继在 welcome 里宣告的能力（2026-12-11 流式转发；旧中继为空） */
+	private relayCapabilities: string[] = [];
 	private pending = new Map<string, PendingInvoke>();
 	private attempts = 0;
 	private stopped = false;
@@ -147,6 +171,11 @@ export class RelayClient {
 
 	get devices(): RelayWelcome["devices"] {
 		return this.onlineDevices;
+	}
+
+	/** 中继是否宣告了流式反代能力（本端开关另算，见 dispatchHttp）。 */
+	get supportsInvokeStream(): boolean {
+		return this.relayCapabilities.includes("invoke_stream");
 	}
 
 	/** 向中继要一次实时名册（welcome 快照只反映连上那一刻；新上线设备靠它拉新）。 */
@@ -276,6 +305,7 @@ export class RelayClient {
 				const welcome = frame as RelayWelcome;
 				this.deviceId = welcome.deviceId;
 				this.onlineDevices = welcome.devices;
+				this.relayCapabilities = welcome.capabilities ?? [];
 				helloDone = true;
 				const stableFor = Date.now() - this.openedAt;
 				this.attempts = stableFor >= STABLE_RESET_MS ? 0 : Math.max(0, this.attempts - 1);
@@ -344,6 +374,7 @@ export class RelayClient {
 			if (this.ws === ws) {
 				this.ws = null;
 				this.deviceId = null;
+				this.relayCapabilities = [];
 			}
 			this.lastCloseAt = Date.now();
 			this.lastCloseCode = code;
@@ -433,19 +464,90 @@ export class RelayClient {
 		}
 	}
 
-	/** 反代帧：执行完回 `invoke_result`（中继只认这一种回包）。 */
+	/**
+	 * 反代帧：welcome 宣告 `invoke_stream` 且本端开关开启时走流式，否则整包回
+	 * `invoke_result`（旧路径）。**首帧定形态**：中继只看第一个回包帧。
+	 */
 	private async dispatchHttp(frame: RelayInvokeFrame): Promise<void> {
-		let outcome: { status: number; body: string };
-		try {
-			outcome = this.options.onInvokeHttp
-				? await this.options.onInvokeHttp(frame.payload)
-				: { status: 404, body: JSON.stringify({ error: "not_found" }) };
-		} catch {
-			outcome = { status: 500, body: JSON.stringify({ error: "internal_error" }) };
+		const streaming =
+			this.options.streamingEnabled !== false &&
+			this.supportsInvokeStream &&
+			typeof this.options.onInvokeHttpStream === "function";
+		if (!streaming) {
+			let outcome: { status: number; body: string };
+			try {
+				outcome = this.options.onInvokeHttp
+					? await this.options.onInvokeHttp(frame.payload)
+					: { status: 404, body: JSON.stringify({ error: "not_found" }) };
+			} catch {
+				outcome = { status: 500, body: JSON.stringify({ error: "internal_error" }) };
+			}
+			// 日志纪律：只记状态，不记路径 / 正文 / 令牌
+			this.log(`[relay] invoke_result status=${outcome.status} mode=full`);
+			this.rawSend({ kind: "invoke_result", id: frame.id, payload: outcome });
+			return;
 		}
-		// 日志纪律：只记状态，不记路径 / 正文 / 令牌
-		this.log(`[relay] invoke_result status=${outcome.status}`);
-		this.rawSend({ kind: "invoke_result", id: frame.id, payload: outcome });
+
+		// 用对象承载状态：sink 回调会改它，直接比较局部字面量会被 TS 收窄误判。
+		const state = { phase: "idle" as "idle" | "headers" | "ended" };
+		const sink: RelayHttpStreamSink = {
+			headers: (status, headers) => {
+				if (state.phase !== "idle") return;
+				state.phase = "headers";
+				this.rawSend({ kind: "invoke_headers", id: frame.id, payload: { status, headers } });
+			},
+			chunk: (data) => {
+				if (state.phase !== "headers") return;
+				this.rawSend({ kind: "invoke_chunk", id: frame.id, payload: { data } });
+			},
+			end: () => {
+				if (state.phase !== "headers") return;
+				state.phase = "ended";
+				this.rawSend({ kind: "invoke_end", id: frame.id, payload: {} });
+			},
+			abort: (message) => {
+				if (state.phase === "ended") return;
+				state.phase = "ended";
+				this.rawSend({
+					kind: "invoke_abort",
+					id: frame.id,
+					...(message ? { payload: { message: message.slice(0, 300) } } : { payload: {} }),
+				});
+			},
+		};
+
+		let outcome: { status: number; body: string } | void = undefined;
+		try {
+			outcome = await this.options.onInvokeHttpStream!(frame.payload, sink);
+		} catch {
+			if (state.phase === "headers") {
+				sink.abort("internal_error");
+			} else if (state.phase === "idle") {
+				outcome = { status: 500, body: JSON.stringify({ error: "internal_error" }) };
+			}
+		}
+		if (outcome) {
+			if (state.phase !== "idle") {
+				// 已经发过 headers：中继只认首帧，整包会被忽略；只能 abort。
+				sink.abort("stream_result_after_headers");
+				return;
+			}
+			this.log(`[relay] invoke_result status=${outcome.status} mode=full`);
+			this.rawSend({ kind: "invoke_result", id: frame.id, payload: outcome });
+			return;
+		}
+		if (state.phase === "idle") {
+			// 回调既没发 headers 也没返回整包：按 500 收口，绝不让中继干等。
+			this.log("[relay] invoke_result status=500 mode=full");
+			this.rawSend({ kind: "invoke_result", id: frame.id, payload: { status: 500, body: JSON.stringify({ error: "internal_error" }) } });
+			return;
+		}
+		if (state.phase === "headers") {
+			// 回调返回了但既没 end 也没 abort：视为异常截断。
+			sink.abort("stream ended without end");
+			return;
+		}
+		this.log("[relay] invoke_stream done mode=stream");
 	}
 
 	private rawSend(frame: unknown): void {

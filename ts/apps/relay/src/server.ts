@@ -23,8 +23,36 @@ import { MAX_DEVICES, MAX_DESCRIPTION_LENGTH, RelayStore, hardwareHashForRequest
 
 const REDEEM_RATE_LIMIT_PER_MIN = 30;
 
-/** 反代等回包上限（2026-11-11 批R R1）：超过按 504 回手机。 */
-const PROXY_TIMEOUT_MS = 15_000;
+/**
+ * 反代等首个回包帧的默认上限（2026-11-11 批R R1；2026-12-11 改为流式后仍只管首帧）：
+ * 超过按 504 回手机。实际值由 `RELAY_STREAM_FIRST_FRAME_TIMEOUT_MS` 覆盖（见 hub.ts）。
+ */
+
+/**
+ * 反代转发的端到端业务头（2026-12-11 修）：手机经中继访问 harness 时，
+ * `X-Conversation-Id` / `X-Mode` / `X-Task` 必须原样到达主机——丢会话 id 会让
+ * harness 兼容层按首条用户消息 sha256 新建无伙伴绑定的 `oa-*` 会话（消息进总管）。
+ * 白名单只列业务头，不转发 hop-by-hop（`host` / `connection` / `content-length` /
+ * `transfer-encoding` 等）。HTTP 头名大小写不敏感（`c.req.header` 负责），
+ * payload 里统一写小写键；空值等同未带。
+ */
+const PROXY_FORWARDED_HEADERS = [
+	"authorization",
+	"content-type",
+	"accept",
+	"x-conversation-id",
+	"x-mode",
+	"x-task",
+] as const;
+
+function forwardedProxyHeaders(c: Context): Record<string, string> {
+	const headers: Record<string, string> = {};
+	for (const name of PROXY_FORWARDED_HEADERS) {
+		const value = c.req.header(name);
+		if (value) headers[name] = value;
+	}
+	return headers;
+}
 
 export interface RelayServer {
 	app: Hono;
@@ -162,26 +190,27 @@ export function createRelayApp(store: RelayStore, hub: RelayHub): Hono {
 		const url = new URL(c.req.url);
 		const method = c.req.method.toUpperCase();
 		const rawBody = method === "GET" || method === "HEAD" ? "" : await c.req.text();
-		const authorization = c.req.header("authorization");
-		const outcome = await hub.invoke(
-			homeId,
-			{
-				method,
-				path: `/api/v1${url.pathname.slice("/api/v1".length)}`,
-				query: url.search,
-				headers: authorization ? { authorization } : {},
-				body: rawBody ? rawBody : null,
-			},
-			PROXY_TIMEOUT_MS,
-		);
+		const outcome = await hub.invokeSmart(homeId, {
+			method,
+			path: `/api/v1${url.pathname.slice("/api/v1".length)}`,
+			query: url.search,
+			headers: forwardedProxyHeaders(c),
+			body: rawBody ? rawBody : null,
+		});
 		if (!outcome.ok) {
 			if (outcome.reason === "timeout") return c.json({ error: "device_timeout" }, 504);
 			if (outcome.reason === "payload_too_large") return c.json({ error: "payload_too_large" }, 413);
 			return c.json({ error: "device_offline" }, 502);
 		}
-		return c.body(outcome.body, outcome.status as ContentfulStatusCode, {
-			"content-type": "application/json",
-		});
+		if (outcome.mode === "full") {
+			return c.body(outcome.body, outcome.status as ContentfulStatusCode, {
+				"content-type": "application/json",
+			});
+		}
+		// 流式回包：不强制 JSON，Content-Type 用 harness 给的（SSE）。
+		const headers: Record<string, string> = { ...outcome.headers };
+		if (!headers["content-type"]) headers["content-type"] = "application/octet-stream";
+		return new Response(outcome.stream, { status: outcome.status, headers });
 	});
 
 	// R2 加入码：owner 签发（部署机上从本机调；RELAY_OWNER_TOKEN 空 = loopback 直通）。

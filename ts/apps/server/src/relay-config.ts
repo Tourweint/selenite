@@ -55,6 +55,15 @@ export function relayMobileProxyEnabled(env: NodeJS.ProcessEnv = process.env): b
 }
 
 /**
+ * 中继流式反代（2026-12-11，504 修复）：默认**开**；只有显式 `off/false/0` 才关。
+ * 关 = hello 不再宣告 `invoke_stream`，且即使中继宣告能力也走旧整包回包。
+ */
+export function relayStreamingEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.RELAY_STREAMING_ENABLED ?? "").trim().toLowerCase();
+	return raw !== "off" && raw !== "false" && raw !== "0";
+}
+
+/**
  * 中继配置自动下发（2026-11-28 P2 全路径无感配对）：手机经已配对通道跟随电脑的中继加入状态。
  * 默认**开**；只有显式 `LIFEDIARY_RELAY_CONFIG_PUSH=false` / `0` / `off` 才关
  * （关 = `GET /api/v1/relay/config` 一律 400，手机回到扫码加入中继）。与 relayMobileProxyEnabled 同口径。
