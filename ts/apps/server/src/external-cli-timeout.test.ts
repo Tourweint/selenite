@@ -36,21 +36,23 @@ test("idleTimeoutMs：持续有输出时不计空闲超时", async () => {
 				"const timer = setInterval(() => {",
 				"  ticks += 1;",
 				'  process.stdout.write("tick " + ticks + "\\n");',
-				"  if (ticks >= 8) clearInterval(timer);",
-				"}, 150);",
+				"  if (ticks >= 20) clearInterval(timer);",
+				"}, 100);",
 			].join("\n"),
-			{
-				idleTimeoutMs: 600,
-				maxTimeoutMs: 10_000,
-				interpret: () => ({ ok: true, sessionId: null, error: null }),
-			},
-		),
-	);
-	const elapsed = Date.now() - startedAt;
-	assert.equal(result.timedOut, false, result.error ?? "");
-	assert.equal(result.ok, true);
-	// 总耗时超过一个空闲窗口：没被杀说明每条输出都把空闲计时顺延了。
-	assert.ok(elapsed >= 600, `elapsed=${elapsed}`);
+				{
+					// 2026-12-09：空闲窗口拉大到 1500ms。全量 242 个测试文件并发时，
+					// 事件循环被别的进程压住 >600ms 会让 150ms 的 tick 断档，原 600ms 版本在批量跑里必红。
+					idleTimeoutMs: 1500,
+					maxTimeoutMs: 10_000,
+					interpret: () => ({ ok: true, sessionId: null, error: null }),
+				},
+			),
+		);
+		const elapsed = Date.now() - startedAt;
+		assert.equal(result.timedOut, false, result.error ?? "");
+		assert.equal(result.ok, true);
+		// 总耗时超过一个空闲窗口：没被杀说明每条输出都把空闲计时顺延了。
+		assert.ok(elapsed >= 1500, `elapsed=${elapsed}`);
 });
 
 test("idleTimeoutMs：静默子进程按空闲超时被杀", async () => {

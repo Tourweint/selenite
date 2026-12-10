@@ -127,7 +127,8 @@ async function shapeSection(): Promise<void> {
 		process.env.PROVIDERS_PATH = providers;
 		process.env.MODEL_RUNTIME_PATH = join(dir, "runtime.json");
 		process.env.SHAPE_KEY = "probe-key";
-		const fresh = await import(`../../../src/provider.ts?shape=${Date.now()}`);
+		// 2026-12-09：provider 已随服务端拆包搬到 packages/llm/src（旧路径 apps/server/src/provider.ts 不存在）。
+		const fresh = await import(`../../../../../packages/llm/src/provider.ts?shape=${Date.now()}`);
 		const models = fresh.currentModels();
 		const model = models.getModel("shape", "resp") as {
 			api?: string;
