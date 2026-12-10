@@ -219,6 +219,8 @@ test("JSON 清单：API 返回名称 / 说明 / 分组 / 档位 / groups，前�
 		[
 			"CHANCELLOR_ENABLED",
 			"ORCHESTRATION_ENABLED",
+			// 2026-12-09：任务线程轮询间隔，只作部署 env / 配置文件项，不在界面显示。
+			"TASK_THREAD_POLL_MS",
 			"ARCHIVE_AUTO_ENABLED",
 			"ARCHIVE_AUTO_DAYS",
 			"AGENT_COMPACT_ENABLED",

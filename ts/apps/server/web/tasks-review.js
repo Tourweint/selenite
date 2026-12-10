@@ -87,7 +87,7 @@ function ticketsOfDay(key) {
 
 /**
  * 当天数字。派活 = 父单行数（子单不算一次派活）；
- * 完结对话 = 当天有 done 单的去重对话数（直派单自己算一个）；
+ * 收尾对话 = 当天有 done 单的去重对话数（直派单自己算一个；只算执行结束，不算业务完成）；
  * 出错 / 等你回话按单数点（一张出错单就是一次要看的错）。
  */
 function reviewStatsOf(key) {
@@ -172,7 +172,8 @@ function reviewEntriesOf(key) {
     });
   }
   for (const group of entries) {
-    if (group.kind === "done") group.note = `${group.count} 次派活完成`;
+    // 2026-12-10：done 只是执行结束，不替总管宣布「完成」（完成看会话里的消息）。
+    if (group.kind === "done") group.note = `${group.count} 次派活结束`;
   }
   entries.sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")));
   return entries;

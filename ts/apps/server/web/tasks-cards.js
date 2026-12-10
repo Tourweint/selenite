@@ -38,7 +38,6 @@ function ticketText(ticket, key) {
 
 /* 聚合灯（照 CINDY resolveSessionRightStatus 的优先级）：
  * 红「有单出错」→ 蓝「等你处理」→ 灰「执行中」→ 灰「已完结」无灯。 */
-const LAMP_TEXT = { fail: "有单出错", ask: "等你处理", run: "执行中", done: "已完结" };
 const LAMP_ORDER = ["fail", "ask", "run", "done"];
 
 /** 单灯：failed/aborted 红；needs_you 蓝；done 无灯；其余（排队/派发/验收/等文件）灰 */
@@ -75,17 +74,15 @@ function conversationTickets(card) {
 /**
  * 派活行 = 卡内的父单。父单不在列表里（被 limit 截断）时，孤儿子单自己顶一行，
  * 别让一张已经派出去的单凭空消失。
+ * 2026-12-10：任务中心改会话列表后前端不再按「派活行」渲染；口径说明留在
+ * tasks-review.js（今日回顾仍按父单统计），这里不再导出这个函数。
  */
-function workRowsOf(card) {
-  const known = new Set(state.tickets.map((ticket) => ticket.id));
-  return card.tickets.filter(
-    (ticket) => !ticket.parentTicketId || !known.has(ticket.parentTicketId),
-  );
-}
 
 /**
  * 分组：有 conversationId 的进对话卡（一对话一卡），没有的进直派组。
  * 卡头三个字段各自取卡内第一个非空值——L1 每张单都会带，取谁结果都一样。
+ * 2026-12-10 起只服务侧栏徽标（syncTasksBadge）与归档过滤；任务中心改会话列表后
+ * 不再按卡渲染。直派组仍按「父单在列表里就收子单」的口径过滤。
  */
 function groupByConversation(tickets) {
   const cards = new Map();
@@ -194,4 +191,4 @@ function hideTasksState() {
  * 放一句「还没有对话」。两处各写一句会同时冒出两条互相矛盾的提示。
  */
 
-export { LAMP_ORDER, LAMP_TEXT, childTicketsOf, conversationLamp, conversationTickets, employeeName, groupByConversation, hideTasksState, showTasksState, sortTickets, ticketConversationId, ticketLamp, ticketText, workRowsOf };
+export { conversationTickets, employeeName, groupByConversation, hideTasksState, showTasksState, ticketConversationId, ticketText };

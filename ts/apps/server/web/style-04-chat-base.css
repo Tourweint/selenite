@@ -128,6 +128,13 @@
   display: flex; flex-direction: column; gap: 18px;
 }
 
+/* 工人页的工作块不再缩进 36px（2026-12-11 用户口径）：
+   输入卡仍然居中，气泡贴的是输入卡那一列的左缘；目标卡 / 正文和普通执事、总管页
+   一样落在消息列的左边，不再额外缩进。整页贴左是误解，已撤回。 */
+.main[data-chat-kind="task"] .task-work.is-lettered {
+  margin-left: 0;
+}
+
 /* ── 空态 ─────────────────────────────────────────────── */
 
 /* 空态整组：水晶在左、问候在右（2026-11-07 用户指定横排）。
@@ -523,3 +530,37 @@
 /* ☰ 菜单里的「重新连接」默认带 hidden（net.js 按回滚开关放开）。
    .menu-pop button 的 display:flex 会盖掉 UA 的 [hidden]，这里补一条。 */
 .menu-pop button[hidden] { display: none; }
+
+/* ── 会话实时状态行（2026-12-10）─────────────────────────────
+   后台工人还在跑 / 总管被唤醒正在回复时，会话末尾的一行小字。
+   只投影传输事实「在跑」，不写「完成 / 收到」；本地流与续看有自己的载体时不出现。 */
+.chat-live {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 4px;
+  padding: 0 4px;
+  color: var(--text-3);
+  font-size: 12.5px;
+  line-height: 1.4;
+  user-select: none;
+}
+.chat-live-dots { display: inline-flex; gap: 3px; flex: none; }
+.chat-live-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .35;
+  animation: chat-live-pulse 1.2s ease-in-out infinite;
+}
+.chat-live-dots i:nth-child(2) { animation-delay: .15s; }
+.chat-live-dots i:nth-child(3) { animation-delay: .3s; }
+.chat-live-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes chat-live-pulse {
+  0%, 80%, 100% { opacity: .25; transform: translateY(0); }
+  40% { opacity: .9; transform: translateY(-1px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-live-dots i { animation: none; opacity: .5; }
+}

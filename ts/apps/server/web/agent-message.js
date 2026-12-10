@@ -16,11 +16,10 @@
  * 视觉上不占位。头像元素随返回值交出，花名册晚到时由调用方补画（收起行不画头像）。
  */
 
-import { actionWordOf, bodyTextOf, collapsedLabelOf, partyLabel, threadHeadOf } from "./agent-message-model.js";
+import { actionWordOf, bodyTextOf, collapsedLabelOf, partyLabel } from "./agent-message-model.js";
 import { paintAvatar } from "./avatar.js";
 import { el } from "./dom.js";
-import { state } from "./state.js";
-import { TASK_STATUS } from "./tasks-model.js";
+import { updateHomeMode } from "./shell.js";
 import { taskInjectedSummary } from "./task-thread-parse.js";
 import { openModal } from "./ui-atoms.js";
 
@@ -32,9 +31,6 @@ const CORNER = '<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-1"/>';
 
 /** 超过这个字数才在展开体底部给「整页」入口（方案 §9）。 */
 const FULL_PAGE_LIMIT = 4000;
-
-/** 任务中心主表没列的几个票状态（`running` 只在子任务表里），线程头补上中文。 */
-const THREAD_STATUS_LABELS = { running: "进行中" };
 
 function svg(paths, size = 14, stroke = 1.8) {
 	return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
@@ -81,124 +77,23 @@ function avatarWithBadge(role, avatar, name, direction, className) {
 	return wrap;
 }
 
-/* ── 线程头（同一 threadId 只出一次）──────────────────────── */
-
-function ticketOf(threadId) {
-	if (!threadId || !Array.isArray(state.tickets)) return null;
-	return state.tickets.find((item) => item && item.id === threadId) || null;
-}
+/* ── 历史分页跨页去重 ─────────────────────────────────────── */
 
 /**
- * 只有真工单线程才出线程头。旧条目适配出来的 `legacy-…` 伪线程没有任务可打开，
- * 不出头也不给「打开任务」死链。
- */
-function shouldShowThreadHead(agent) {
-	const threadId = String(agent?.threadId || "");
-	if (!threadId) return false;
-	return threadId.startsWith("t-") || Boolean(ticketOf(threadId));
-}
-
-function buildThreadHead(info) {
-	const threadId = String(info?.threadId || "");
-	if (!threadId) return null;
-	const head = document.createElement("div");
-	head.className = "agent-thread-head";
-	head.dataset.threadId = threadId;
-	head.append(node("span", "agent-thread-worker", `工人 · ${info.workerLabel || threadId}`));
-
-	const status = String(ticketOf(threadId)?.status || "");
-	if (status) {
-		const [label] = TASK_STATUS[status] || [THREAD_STATUS_LABELS[status] || status];
-		const badge = node("span", "agent-thread-status", label);
-		badge.dataset.state = status;
-		head.append(badge);
-	}
-
-	const link = document.createElement("a");
-	link.className = "agent-thread-link";
-	link.href = `#/tasks?ticket=${encodeURIComponent(threadId)}`;
-	link.textContent = "打开任务";
-	head.append(link);
-	return head;
-}
-
-/**
- * 往上看最近一条「消息」的 threadId；工作块 / 日期条这类脚手架不算断点。
- * 中间夹了主人 / 普通回答气泡就返回空串——线程头按连续消息出。
- */
-function lastThreadIdOfRun(host) {
-	let current = host?.lastElementChild || null;
-	while (current) {
-		if (current.classList?.contains("agent-thread-head")) {
-			current = current.previousElementSibling;
-			continue;
-		}
-		if (current.classList?.contains("agent-msg")) return String(current.dataset.threadId || "");
-		if (current.classList?.contains("msg") || current.classList?.contains("msg-day")) return "";
-		current = current.previousElementSibling;
-	}
-	return "";
-}
-
-/**
- * 历史分页跨页后去重线程头：同一条连续 threadId 只保留最上面那一个。
- * 页边界会各自渲染一个头（渲染时看不到另一页），插进 thread 后在这里收口。
+ * 跨页后同一条消息只留第一条（2026-12-10 起不再画工人线程头：
+ * 消息就是事实，不再挂「工人 · t-xxx / 状态 / 打开会话」那套工单皮）。
+ * 页边界会各自渲染一次，插进 thread 后在这里按 messageId 收口。
  */
 export function normalizeAgentThreadHeads(container) {
 	if (!container) return;
-	let pendingHead = null;
 	const seenMessages = new Set();
-	const seenThreads = new Set();
 	for (const child of [...container.children]) {
-		if (child.classList.contains("agent-thread-head")) {
-			const headThread = String(child.dataset.threadId || "");
-			// 同一 threadId 的第二个头直接删（工作块 / 普通回答不再算断点）。
-			if (headThread && seenThreads.has(headThread)) {
-				child.remove();
-				continue;
-			}
-			if (headThread) seenThreads.add(headThread);
-			if (pendingHead) pendingHead.remove();
-			pendingHead = child;
-			continue;
-		}
-		if (child.classList.contains("agent-msg")) {
-			// 跨 fragment 拼接时同一 messageId 只留第一条（SSE / 轮询 / 回读三路去重）。
-			const messageId = String(child.dataset.agentMessageId || "");
-			if (messageId) {
-				if (seenMessages.has(messageId)) {
-					pendingHead?.remove();
-					pendingHead = null;
-					child.remove();
-					continue;
-				}
-				seenMessages.add(messageId);
-			}
-			const threadId = String(child.dataset.threadId || "");
-			if (!threadId) {
-				pendingHead?.remove();
-				pendingHead = null;
-				continue;
-			}
-			// 当前消息自己的头（紧挨着它）要保留；别的 thread 的孤儿头才删。
-			const ownHead = Boolean(
-				pendingHead && String(pendingHead.dataset.threadId || "") === threadId,
-			);
-			if (!ownHead) pendingHead?.remove();
-			if (!ownHead && !seenThreads.has(threadId) && child.__agentThread) {
-				const head = buildThreadHead(child.__agentThread);
-				if (head) child.before(head);
-				seenThreads.add(threadId);
-			}
-			pendingHead = null;
-			continue;
-		}
-		if (child.classList.contains("msg") || child.classList.contains("msg-day")) {
-			pendingHead?.remove();
-			pendingHead = null;
-		}
+		if (!child.classList.contains("agent-msg")) continue;
+		const messageId = String(child.dataset.agentMessageId || "");
+		if (!messageId) continue;
+		if (seenMessages.has(messageId)) child.remove();
+		else seenMessages.add(messageId);
 	}
-	pendingHead?.remove();
 }
 
 /* ── 行渲染 ───────────────────────────────────────────────── */
@@ -251,6 +146,9 @@ function handlesOf(root) {
  * payload：
  * - `agent`：完整的 AgentMessage 信封（P1 契约）；没有就按旧 payload 合成；
  * - `direction`：`in` / `out`（相对当前会话）；
+ * - `forceDirection`：true 时 `direction` 压过 legacy 的 from 判定（任务专线入站用）；
+ * - `showStatus`：默认 true；传 false 去掉行上的排队 / 失败徽标；
+ *   工人线程头（工单状态 / 打开会话）2026-12-10 起一律不画，本函数不再收 `showThreadHead`；
  * - `fresh`：现场新到，播入场；
  * - `at` / `body` / `name` / `avatar` / `avatarOf` / `worker` / `injected`：兼容旧调用方。
  *
@@ -258,11 +156,6 @@ function handlesOf(root) {
  */
 export function renderAgentMessageRow(host, payload = {}) {
 	if (!host) return { root: null, avatar: null, body: null, created: false };
-	// 唤醒合并（takeReportMirrors）可能先把上一条汇报行摘走，留下孤立的线程头：
-	// 末尾的头没有后随消息就是孤儿，清掉再决定这一条要不要新头。
-	while (host.lastElementChild?.classList?.contains("agent-thread-head")) {
-		host.lastElementChild.remove();
-	}
 	const rawAgent = payload.agent && typeof payload.agent === "object" ? payload.agent : null;
 	// 正文优先信封里的 `agent.body`（2026-12-08 契约）；信封缺正文才用 payload.body。
 	const body = rawAgent ? bodyTextOf(rawAgent, payload.body) : String(payload.body ?? "");
@@ -277,13 +170,19 @@ export function renderAgentMessageRow(host, payload = {}) {
 
 	// 旧前缀适配是服务端从 `pi.assistant` 文本还原的：`【汇报】` 的 role 是 assistant，
 	// 但语义是工人→总管（入站）。按 from 判方向，不按 role 判；调用方显式传方向时照旧。
-	const direction = rawAgent?.legacy
-		? rawAgent.from?.kind === "worker"
-			? "in"
-			: "out"
-		: payload.direction === "out"
-			? "out"
-			: "in";
+	// `forceDirection`（2026-12-09）：任务专线按「相对本线程」判方向，入站的总管 / 执事消息
+	// 即使 legacy 也不能被 from 判成发出——由调用方锁定 payload.direction。
+	const payloadDirection = payload.direction === "out" ? "out" : payload.direction === "in" ? "in" : "";
+	const direction =
+		payload.forceDirection && payloadDirection
+			? payloadDirection
+			: rawAgent?.legacy
+				? rawAgent.from?.kind === "worker"
+					? "in"
+					: "out"
+				: payloadDirection === "out"
+					? "out"
+					: "in";
 	const atPayload = Number(payload.at);
 	const createdAt = Date.parse(String(agent.createdAt || ""));
 	const at = Number.isFinite(atPayload) && atPayload > 0 ? atPayload : Number.isFinite(createdAt) ? createdAt : 0;
@@ -304,17 +203,8 @@ export function renderAgentMessageRow(host, payload = {}) {
 		wrap.addEventListener("animationend", () => wrap.classList.remove("is-new"), { once: true });
 	}
 
-	if (shouldShowThreadHead(agent)) {
-		const info = threadHeadOf(agent);
-		wrap.__agentThread = info;
-		// 同一 threadId 只出一个头：工作块 / 普通回答会把「连续」打断，但用户看到的
-		// 还是同一张单，重复头只是噪音（2026-12-08 真页面验收发现）。
-		const headSelector = `.agent-thread-head[data-thread-id="${String(threadId).replace(/"/g, '\\"')}"]`;
-		if (lastThreadIdOfRun(host) !== threadId && !host.querySelector(headSelector)) {
-			const head = buildThreadHead(info);
-			if (head) host.append(head);
-		}
-	}
+	// 2026-12-10 用户口径：不画工人线程头（工单状态 / 「打开会话」都不要）。
+	// 一条消息就是一条消息；执行状态由任务中心与会话列表投影，不挂在消息上面。
 
 	const liveAvatar = () =>
 		typeof payload.avatarOf === "function" ? payload.avatarOf() : payload.avatar;
@@ -333,14 +223,16 @@ export function renderAgentMessageRow(host, payload = {}) {
 	line.setAttribute("aria-expanded", "false");
 
 	const corner = node("span", "agent-corner");
-	corner.innerHTML = svg(CORNER, 13);
-	line.append(
-		corner,
-		node("span", "agent-sender", partyLabel(from)),
-		node("span", "agent-generic", collapsedLabelOf(direction)),
-	);
+	corner.innerHTML = svg(direction === "out" ? ARROW_OUT : CORNER, 13);
+	line.append(corner, node("span", "agent-sender", partyLabel(from)));
+	// 发出去的消息：收起来也要能看出"发给谁"（2026-12-10 用户口径）。
+	// 收到的消息发送者本身就是信息，不需要再写一遍收件人。
+	if (direction === "out" && agent.to) {
+		line.append(node("span", "agent-route", `→ ${partyLabel(agent.to)}`));
+	}
+	line.append(node("span", "agent-generic", collapsedLabelOf(direction)));
 
-	if (agent.status === "queued" || agent.status === "failed") {
+	if (payload.showStatus !== false && (agent.status === "queued" || agent.status === "failed")) {
 		const status = node("span", "agent-status", agent.status === "queued" ? "排队中" : "失败");
 		status.dataset.state = agent.status;
 		line.append(status);
@@ -410,6 +302,9 @@ export function renderAgentMessageRow(host, payload = {}) {
 
 	wrap.append(line, expand, text);
 	host.append(wrap);
+	// 这张行也是线程里的一条「消息」：空会话的第一条若是工人来信 / 任务来信，
+	// 不能一直停在首页态（居中、顶栏隐藏、输入框抬到中间）。
+	updateHomeMode();
 	return { root: wrap, avatar: avatarEl, body: text, created: true };
 }
 

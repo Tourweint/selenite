@@ -32,8 +32,8 @@ const TASK_STATUS = {
   dispatching: ["派发中", "run"],
   reviewing: ["验收中", "run"],
   idle: ["等文件", "ask"],
-  needs_you: ["待你处理", "ask"],
-  done: ["已完成", "done"],
+  needs_you: ["等你回复", "ask"],
+  done: ["已结束", "done"],
   failed: ["失败待看", "fail"],
   aborted: ["已中止", "fail"],
   canceled: ["已作废", "idle"],
@@ -52,10 +52,10 @@ const SUBTASK_STATUS = {
 
 /**
  * 任务阶段条（2026-11-10 批 18 §1.1；2026-11-19 删掉验收层，去掉「验收」段）：
- * 受理 → 规划 → 执行 → 完成。只用 ticket.status 推导；终态失败 / 中止 / 作废
+ * 受理 → 规划 → 执行 → 结束。只用 ticket.status 推导；终态失败 / 中止 / 作废
  * **不猜**走到哪一步（返回 -1，只把各阶段画成暗色，真实状态由状态片说）。
  */
-const TICKET_STAGES = ["受理", "规划", "执行", "完成"];
+const TICKET_STAGES = ["受理", "规划", "执行", "结束"];
 const TICKET_STAGE_OF_STATUS = {
   received: 0,
   planning: 1,
@@ -93,6 +93,13 @@ const EMPLOYEE_LABEL = {
   codex: "Codex",
   opencode: "OpenCode",
   doubao: "豆包 CLI",
+  // 2026-12-09 一次性外部 CLI：展示名与执行器注册表一致。
+  copilot: "Copilot CLI",
+  pi: "PI Coding Agent",
+  amp: "Amp CLI",
+  qwen: "Qwen Code",
+  kimi: "Kimi Code",
+  minimax: "MiniMax Code",
   mcp: "MCP",
   phone: "手机",
   native: "原生（旧）",
@@ -110,6 +117,13 @@ const TASK_HITTERS = [
   { id: "codex", label: "Codex" },
   { id: "opencode", label: "OpenCode" },
   { id: "doubao", label: "豆包 CLI" },
+  // 2026-12-09 一次性三档（不是 ACP）
+  { id: "copilot", label: "Copilot CLI" },
+  { id: "pi", label: "PI Coding Agent" },
+  { id: "amp", label: "Amp CLI" },
+  { id: "qwen", label: "Qwen Code" },
+  { id: "kimi", label: "Kimi Code" },
+  { id: "minimax", label: "MiniMax Code" },
   { id: "phone", label: "手机" },
 ];
 

@@ -14,12 +14,11 @@ import { scrollToEnd } from "./chat-notice.js";
 import { el } from "./dom.js";
 import { renderMarkdown } from "./markdown.js";
 import { request } from "./net.js";
+import { updateHomeMode } from "./shell.js";
 import { state } from "./state.js";
 import { createToolChips, createTurnWork } from "./tool-chips.js";
 import { TOOL_ICON_PATHS, toolKindOf } from "./tool-meta.js";
 import { taskChipState, taskIsExecuting } from "./task-work-state.js";
-
-const REPORT_ICON = TOOL_ICON_PATHS.say;
 
 let view = null;
 /** 历史回读时最后见到的来信 / 用户消息；等第一次轮询再建视图，避免每条历史消息各建一个空块。 */
@@ -29,6 +28,10 @@ let pendingLetter = false;
 let pendingReport = false;
 /** 同一张单跨多轮共用的事件游标：新视图接着上一轮拉，别把整段历史再铺一遍。 */
 let lastCursor = 0;
+/** 同一时刻只允许一个工作日志请求（openChat 的即时拉取与 1s 轮询会并发）。 */
+let workPolling = false;
+/** 批量铺历史事件时先别逐条滚动（一次刷新可能几百步，逐条 scrollToEnd 会卡）。 */
+let batching = false;
 
 function node(tag, className, text) {
 	const element = document.createElement(tag);
@@ -86,6 +89,9 @@ function buildView(anchor, ticketId, live, lettered) {
 	if (anchor && anchor.isConnected) anchor.after(wrap);
 	else if (el.thread) el.thread.append(wrap);
 	else return null;
+	// 工作视图本身也是线程里的一条「消息」：空会话（刷新后历史还没到 / 只有基线）
+	// 不能因为它是 agent 行 / 工作块而一直停在首页态（居中、顶栏隐藏）。
+	updateHomeMode();
 
 	return {
 		ticketId,
@@ -108,6 +114,11 @@ function buildView(anchor, ticketId, live, lettered) {
 		lastChip: null,
 		lastChipId: "",
 		lastItemFailed: false,
+		/**
+		 * 已发 run、还没等到终态的工具块（2026-12-09）：id → { chips, chip }。
+		 * 终态按同一 id 调 settle 合并进这枚块，不新增第二枚。
+		 */
+		runBlocks: new Map(),
 		/** 当前正在承载运行动画的块（真实步骤或「执行中」状态块）。 */
 		activeChip: null,
 		activeId: "",
@@ -159,7 +170,11 @@ function ensureChips() {
 	return view.chips;
 }
 
-function chipSpecOf(item, id, state = "ok") {
+/**
+ * 一条工作事件 → 一枚灰块 spec（2026-12-09 导出给总管 / 执事页的汇报工作块复用）。
+ * 只做形状映射，不碰 DOM；任务专线的调用方式与输出不变。
+ */
+export function chipSpecOf(item, id, state = "ok") {
 	// 失败步骤如实标红；其余按调用方给的状态（执行中的最新一步是 run）。
 	const chipState = item.failed ? "err" : state;
 	if (item.type === "thinking") {
@@ -337,16 +352,37 @@ function appendItem(item) {
 	} else {
 		// 真实步骤到了：状态占位块该退场，不能和真实步骤并存。
 		removeStatusChip();
-		const id = `w${item.n || view.lastN + 1}`;
-		const chip = ensureChips()?.push(chipSpecOf(item, id, "ok"));
-		if (chip) {
-			view.lastChip = chip;
+		// 块 id 认服务端给的调用 id（2026-12-09）：同一次工具的 run 与终态共用一枚块；
+		// 没有 id 的旧事件仍按 n 编块，行为不变。
+		const id = `w${item.id ?? item.n}`;
+		const runBlock = view.runBlocks.get(id);
+		if (runBlock && (item.state === "done" || item.state === "failed")) {
+			// 终态合并进已经开始的那枚：调 settle，不新增第二枚方块。
+			view.runBlocks.delete(id);
+			runBlock.chips.settle(id, {
+				state: item.failed === true || item.state === "failed" ? "err" : "ok",
+				output: item.detail || "",
+				args: item.detail || "",
+			});
+			view.lastChip = runBlock.chip;
 			view.lastChipId = id;
-			view.lastItemFailed = item.failed === true;
+			view.lastItemFailed = item.failed === true || item.state === "failed";
+		} else if (item.state === "run" && runBlock) {
+			// 重复的起点（重试 / 重放）：已经在跑的那枚就是它，不再多铺一枚。
+		} else {
+			const state = item.state === "run" ? "run" : item.state === "failed" ? "err" : "ok";
+			const chips = ensureChips();
+			const chip = chips?.push(chipSpecOf(item, id, state));
+			if (chip) {
+				if (item.state === "run") view.runBlocks.set(id, { chips, chip });
+				view.lastChip = chip;
+				view.lastChipId = id;
+				view.lastItemFailed = item.failed === true;
+			}
 		}
 	}
 	view.lastEventAt = Date.parse(item.at) || Date.now();
-	if (view.live && state.stick) scrollToEnd();
+	if (!batching && view.live && state.stick) scrollToEnd();
 }
 
 /**
@@ -367,15 +403,19 @@ function hasContent() {
 	return Boolean(view && (view.planData || view.hasBody || view.chips));
 }
 
-/** 汇报到达：最后补一枚「汇报」灰块（发消息给派活人），再把这一轮收成「工作 N 步」。 */
+/**
+ * 汇报到达：先把这一轮收成「工作 N 步」，正文与步骤留着。
+ * 2026-12-10 用户口径：不再补一枚「汇报」灰块——汇报本身就是会话里发出的
+ * 那条消息，工单式的步骤 UI 到此为止。
+ */
 export function noteTaskWorkReport() {
-	// 历史回读时汇报可能先于视图建好（视图要等第一次轮询才建）：先记下，建好再补。
+	// 历史回读时汇报可能先于视图建好（视图要等第一次轮询才建）：先记下，建好再收。
 	if (!view) {
 		pendingReport = true;
 		return;
 	}
 	// 还没拉过工作日志（历史回读：消息先到、步骤后到）：等第一拍拉完再收，
-	// 否则「汇报」会卡在真实步骤前面，后面的步骤反而排在它下面。
+	// 否则收尾会早于真实步骤。
 	if (!view.polled) {
 		pendingReport = true;
 		return;
@@ -384,14 +424,11 @@ export function noteTaskWorkReport() {
 	// 把还在跑的那一枚误判成失败。
 	settleActive("ok");
 	removeStatusChip();
-	if (hasContent()) {
-		ensureChips()?.push({
-			id: "report",
-			verb: "汇报",
-			iconSvg: REPORT_ICON,
-			state: "ok",
-			output: "已把汇报发给派活人。",
-		});
+	// 票还在跑（settle / 续跑窗口）：「工作 N 步 · 进行中」不能因为一封汇报就掉，
+	// 先挂回状态块，等票真到终态再由 syncTaskWorkStatus 收尾。
+	if (taskIsExecuting({ status: taskStatusOf(view.ticketId), live: false })) {
+		ensureStatusChip(taskStatusOf(view.ticketId));
+		return;
 	}
 	finishCurrent();
 }
@@ -429,11 +466,18 @@ async function pollWork() {
 	if (!ticketId) return;
 	// 历史回读没建视图：等这里用最后一个锚点建一次，再把 0 之后的事件全拉回来。
 	if (!view) {
-		if (!pendingAnchor?.isConnected) return;
-		createView(pendingAnchor, false, pendingLetter);
+		if (pendingAnchor?.isConnected) {
+			createView(pendingAnchor, false, pendingLetter);
+		} else if (taskIsExecuting({ status: taskStatusOf(ticketId), live: false })) {
+			// 刷新后历史里还没有可锚定的消息（例如只有键控基线）：先挂在线程末尾，
+			// 让「工作 N 步 · 进行中」立刻出现；下一封来信到达会另起一轮。
+			createView(null, false, false);
+		}
 		if (!view) return;
 	}
 	if (view.ticketId !== ticketId) return;
+	if (workPolling) return;
+	workPolling = true;
 	try {
 		const response = await request(
 			`/api/v1/tickets/${encodeURIComponent(ticketId)}/work?after=${view.lastN}`,
@@ -443,7 +487,13 @@ async function pollWork() {
 		const data = await response.json().catch(() => ({}));
 		if (state.conversationId !== `task-${ticketId}`) return;
 		const items = Array.isArray(data.items) ? data.items : [];
-		for (const item of items) appendItem(item);
+		// 一次可能补几百条（刷新 / 首开）：批量铺完再滚一次，别每条都量一次布局。
+		batching = true;
+		try {
+			for (const item of items) appendItem(item);
+		} finally {
+			batching = false;
+		}
 		view.polled = true;
 		view.lastN = Number(data.lastN) || view.lastN;
 		lastCursor = view.lastN;
@@ -456,8 +506,11 @@ async function pollWork() {
 			pendingReport = false;
 			noteTaskWorkReport();
 		}
+		if (view?.live && items.length > 0 && state.stick) scrollToEnd();
 	} catch {
 		// 展示层轮询失败不打扰；下一拍再试
+	} finally {
+		workPolling = false;
 	}
 }
 

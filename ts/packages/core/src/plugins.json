@@ -123,6 +123,8 @@
 			"keys": [
 				"CHAT_STREAM_REVEAL",
 				"TOOL_CHIP_PAGING",
+				"UNIFIED_REPORT_MESSAGE",
+				"TASK_FAIL_NOTE",
 				"CHAT_HARD_DELETE",
 				"TOOL_PROJECTION",
 				"TOOL_PROJECTION_WORKER",
@@ -731,6 +733,50 @@
 			"hot": true,
 			"freq": "偶尔",
 			"scene": "scene-chat"
+		},
+		{
+			"key": "UNIFIED_REPORT_MESSAGE",
+			"label": "Agent 消息按收发方向渲染",
+			"summary": "总管 / 执事页：收到的 agent 消息显示「谁发来了一条消息」来信行（点开看正文，无线程头 / 状态 / 工作块）；发给工人的 agent 消息按普通回答上墙（无胶囊 / 方向图标 / 工作块）。关 = 回到旧的胶囊全量形态（含线程头 / 状态）。默认开，即时生效。",
+			"group": "ui",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"defaultValue": "true",
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-chat"
+		},
+		{
+			"key": "TASK_FAIL_NOTE",
+			"label": "隐藏失败红条",
+			"summary": "任务详情在失败 / 中止时不再铺错误正文红条，顶部「失败待看」状态片仍在；关 = 回到显示那条红条的原样。默认开，即时生效。",
+			"group": "ui",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"defaultValue": "true",
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-ui"
+		},
+		{
+			"key": "TASK_THREAD_POLL_MS",
+			"label": "任务线程轮询间隔",
+			"summary": "任务专线拉取消息与工作步骤的间隔（毫秒），默认 1000，最低 500；非法值回落默认。只作部署 env / 配置文件项，不在界面显示；改完刷新页面生效。",
+			"group": "ui",
+			"type": "number",
+			"values": [],
+			"surface": "settings",
+			"defaultValue": "1000",
+			"min": 500,
+			"hot": true,
+			"freq": "低频",
+			"scene": "scene-ui"
 		},
 		{
 			"key": "ARCHIVE_AUTO_ENABLED",
@@ -1950,6 +1996,8 @@
 				"USER_PROFILE_ENABLED",
 				"CHAT_STREAM_REVEAL",
 				"TOOL_CHIP_PAGING",
+				"UNIFIED_REPORT_MESSAGE",
+				"TASK_FAIL_NOTE",
 				"CHAT_CONTEXT_INSPECT",
 				"CHAT_CACHE_STATS",
 				"CHAT_CONTEXT_LOOKUP",

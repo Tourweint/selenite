@@ -29,14 +29,72 @@ async function loadChats() {
     const response = await request("/api/v1/agent/chats?limit=50", { cache: "no-store" });
     if (!response.ok) return;
     const data = await response.json();
-    state.chats = data.chats || [];
-    state.archived = data.archived || 0;
-    // 2026-11-15 侧栏按创建者分组：任务专线会话清单（增量键；老服务端没有）
-    state.taskChats = Array.isArray(data.tasks) ? data.tasks : [];
-    refreshTaskCards();
-    renderChats();
+    applyChatsData(data);
+    chatsCheckedAt = Date.now();
   } catch {
     /* 离线时保持旧列表 */
+  }
+}
+
+/** 侧栏要重画的字段签名（会话标题 / 置顶 + 任务行的状态 / 最近活动）。 */
+function chatsSignature(data) {
+  const chats = (Array.isArray(data?.chats) ? data.chats : [])
+    .map((chat) =>
+      [chat.conversationId, chat.title || chat.firstText || "", chat.pinned ? 1 : 0].join("|"),
+    )
+    .join("\n");
+  const tasks = (Array.isArray(data?.tasks) ? data.tasks : [])
+    .map((task) =>
+      [
+        task.ticketId,
+        task.status,
+        task.lastAt,
+        task.title || "",
+        task.hostConversationId || "",
+      ].join("|"),
+    )
+    .join("\n");
+  return `${chats}##${tasks}`;
+}
+
+let chatsSignatureCache = "";
+let chatsCheckedAt = 0;
+let chatsRefreshing = false;
+
+/** 把一次 `/agent/chats` 响应落到 state 并重画侧栏。 */
+function applyChatsData(data) {
+  state.chats = data.chats || [];
+  state.archived = data.archived || 0;
+  // 2026-11-15 侧栏按创建者分组：任务专线会话清单（增量键；老服务端没有）
+  state.taskChats = Array.isArray(data.tasks) ? data.tasks : [];
+  chatsSignatureCache = chatsSignature(data);
+  refreshTaskCards();
+  renderChats();
+  // 会话实时视图（2026-12-10）：状态行按最新的任务清单重算。
+  window.dispatchEvent(new Event("lifediary:chats-updated"));
+}
+
+/**
+ * 轻量轮询（2026-12-10）：任务灯 / 「工人正在处理」要跟着票状态走，
+ * 但侧栏行重建会打断悬停 / 改名——只有签名变了才落 state + 重画。
+ * 8s 节流由调用方的 5s 心跳（autoSyncTick）频繁调用时兜住。
+ */
+async function refreshChatsIfChanged({ force = false } = {}) {
+  if (document.hidden || chatsRefreshing) return false;
+  if (!force && Date.now() - chatsCheckedAt < 8000) return false;
+  chatsRefreshing = true;
+  try {
+    const response = await request("/api/v1/agent/chats?limit=50", { cache: "no-store" });
+    if (!response.ok) return false;
+    const data = await response.json();
+    if (chatsSignature(data) === chatsSignatureCache) return false;
+    applyChatsData(data);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    chatsRefreshing = false;
+    chatsCheckedAt = Date.now();
   }
 }
 
@@ -283,4 +341,10 @@ async function confirmChatArchive(chat) {
   }
 }
 
-export { RECENTS_LIMIT, attachChatContextMenu, chatArchiveConfirm, chatLabel, closeChatArchiveConfirm, confirmChatArchive, loadChats, openChatArchiveConfirm, recentChatsOrdered, renderChats, startRename };
+// 任务会话在派单 / 结算时由任务事件触发侧栏重拉（2026-12-10）：`/agent/chats` 的
+// `tasks` 键带着任务专线行，但 SSE 的 delegate 事件不会自己刷新这份列表。
+window.addEventListener("lifediary:refresh-chats", () => {
+  void loadChats();
+});
+
+export { RECENTS_LIMIT, attachChatContextMenu, chatArchiveConfirm, chatLabel, closeChatArchiveConfirm, confirmChatArchive, loadChats, openChatArchiveConfirm, recentChatsOrdered, refreshChatsIfChanged, renderChats, startRename };

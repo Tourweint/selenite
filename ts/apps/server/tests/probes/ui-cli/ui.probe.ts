@@ -397,13 +397,13 @@ async function main(): Promise<void> {
 		);
 		check(await selectorExists(page, "#view-tasks:not([hidden])"), "任务页 #view-tasks 可见");
 		check(await selectorExists(page, "#tasks-redesign:not([hidden])"), "任务列表容器 #tasks-redesign 可见");
-		await page.waitFor("!!document.querySelector('.tk2-needs')", 10_000, "任务分区 .tk2-needs");
-		const emptyText = await textOf(page, ".tk2-needs-empty");
-		const cardCount = await page.eval<number>("document.querySelectorAll('.tk2-mini').length");
+		await page.waitFor("!!document.querySelector('.tk2-sessions')", 10_000, "任务会话列表 .tk2-sessions");
+		const emptyText = await textOf(page, ".tk2-sessions-empty");
+		const cardCount = await page.eval<number>("document.querySelectorAll('.tk2-session-row').length");
 		check(
 			emptyText.length > 0 || cardCount > 0,
-			"任务空态文案或任务卡出现",
-			emptyText || `${cardCount} 张任务卡`,
+			"任务空态文案或会话行出现",
+			emptyText || `${cardCount} 条会话`,
 		);
 		await recordShot(await page.screenshot(join(shotsDir, "d-tasks.png")), "d-tasks");
 

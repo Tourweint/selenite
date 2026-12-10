@@ -112,13 +112,15 @@ function takeReportMirrors(parent, contextIds) {
   while (node && node.classList.contains("msg")) {
     let text = "";
     let ids = [];
-    if (node.classList.contains("assistant")) {
+    // `data-worker-report` 优先（2026-12-09）：统一汇报消息是普通 assistant 气泡，
+    // 同样带这个标记；先按工单 id 读，别掉进「必须是 `【任务 …】` 镜像」的分支。
+    if (node.dataset.workerReport) {
+      text = String(node.querySelector(".body")?.textContent || "").trim();
+      ids = String(node.dataset.workerReport).split(",").map((id) => id.trim()).filter(Boolean);
+    } else if (node.classList.contains("assistant")) {
       text = String(node.querySelector(".body")?.textContent || "").trim();
       ids = taskTicketIdsOfText(text);
       if (!taskReportMirrorBody(text)) break;
-    } else if (node.dataset.workerReport) {
-      text = String(node.querySelector(".body")?.textContent || "").trim();
-      ids = String(node.dataset.workerReport).split(",").map((id) => id.trim()).filter(Boolean);
     } else {
       break;
     }
@@ -134,6 +136,10 @@ function takeReportMirrors(parent, contextIds) {
     node = node.previousElementSibling;
   }
   for (const report of reports) {
+    // 统一汇报消息前的「工作 N 步」块（2026-12-09）：汇报被合并进唤醒后，
+    // 这块步骤没有归属了，跟着撤掉，别在唤醒来信前留一串无主灰块。
+    const before = report.node.previousElementSibling;
+    if (before?.classList?.contains("report-work")) before.remove();
     report.node.remove();
     for (const id of report.ids) mergedWorkerTickets.add(id);
   }

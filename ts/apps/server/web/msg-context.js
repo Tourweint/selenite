@@ -25,7 +25,7 @@ const CONTEXT_PREFIXES = [
 ];
 
 /** 唤醒正文里"从这里开始是给主人看的汇报"的分节标题。 */
-const REPORT_MARKERS = ["本批终态：", "本批任务：", "来信：", "本批上报："];
+const REPORT_MARKERS = ["本批终态：", "本批消息：", "本批任务：", "来信：", "本批上报："];
 
 const KIND_BY_HEADER = {
 	"Scheduled run": "scheduled",
@@ -113,12 +113,13 @@ export function taskTicketIdsOfText(text) {
 	for (const match of text.matchAll(/【任务\s+([^】\s·]+)/g)) {
 		push(match[1]);
 	}
-	// buildWakePrompt 的单行是 `- 单 3f2a91（done）：…`，不是 `【任务 …】`；
-	// 只认"单 + 至少 6 位十六进制 / t- 开头"，避免把 `- 单 5 块钱` 这种正文当工单。
-	for (const match of text.matchAll(/^\s*-\s*单\s+(t-[\w-]+|[0-9a-f]{6,})/gm)) {
+	// buildWakePrompt 的单行是 `- 会话 3f2a91（done）：…`（旧版 `- 单 3f2a91` 仍认），
+	// 不是 `【任务 …】`；只认"单 / 会话 + 至少 6 位十六进制 / t- 开头"，
+	// 避免把 `- 单 5 块钱` 这种正文当工单。
+	for (const match of text.matchAll(/^\s*-\s*(?:单|会话)\s+(t-[\w-]+|[0-9a-f]{6,})/gm)) {
 		push(match[1]);
 	}
-	// 同一条单可能同时出现短号（唤醒头 `- 单 3f2a91`）与全号（`【任务 t-3f2a91ffffff】`）：
+	// 同一条单可能同时出现短号（唤醒头 `- 会话 3f2a91`）与全号（`【任务 t-3f2a91ffffff】`）：
 	// 有全号就不要短号，author 才能显示完整 ticketId。
 	const fullIds = ids.filter((id) => !/^[0-9a-f]{6,}$/.test(id));
 	return ids.filter((id) => !/^[0-9a-f]{6,}$/.test(id) || !fullIds.some((full) => full.startsWith(`t-${id}`)));
@@ -158,7 +159,7 @@ function cleanReportLines(lines) {
 
 function cleanReportLine(line) {
 	return cleanBracketMarkers(String(line || "").replace(/^[-*\s]+/, ""))
-		.replace(/^(?:单|任务|来自执事)\s+[^：:]*[：:]\s*/, "")
+		.replace(/^(?:单|会话|任务|来自执事)\s+[^：:]*[：:]\s*/, "")
 		.trim();
 }
 

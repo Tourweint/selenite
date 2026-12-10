@@ -548,6 +548,13 @@
 .agent-sender {
   flex: none; font-size: 12.5px; font-weight: var(--fw-emphasis-sm); color: var(--text);
 }
+/* 发出去的消息：行上补一个收件人（2026-12-10）。窄屏时先让位给"发出去一条消息"。 */
+.agent-route {
+  flex: 0 1 auto; min-width: 0;
+  font-size: 12.5px; color: var(--text-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-width: 40%;
+}
 .agent-generic {
   flex: 1 1 auto; min-width: 0;
   font-size: 12.5px; color: var(--text-2);

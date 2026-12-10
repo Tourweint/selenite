@@ -11,7 +11,7 @@ import { renderApprovalCard } from "./approval-card.js";
 import { freezeChatProjectLabel } from "./chat-project.js";
 import { addError, addNotice, attachUsage, fileChangeCollector, hideChatError, hideChatErrorAfterDone, maybeNotify, mountFileSummary, scrollToEnd, syncCtxMeter } from "./chat-notice.js";
 import { addMessage, stampMessageClock, syncEditEntry } from "./chat-thread.js";
-import { renderAgentMessageEvent, stopRunningWatch, watchRunningTurn } from "./chat-open.js";
+import { renderAgentMessageEvent, startChatLiveWatch, stopRunningWatch, syncChatLiveIndicator, watchRunningTurn } from "./chat-open.js";
 import { stopLiveTurn } from "./live-turn.js";
 import { chatDraftKey, mainDrafts } from "./composer-drafts.js";
 import { closeChatArchiveConfirm, loadChats, renderChats } from "./chats-list.js";
@@ -67,6 +67,8 @@ function setSending(value) {
   el.send.classList.toggle("streaming", value);
   el.send.setAttribute("aria-label", value ? "停止" : "发送");
   syncSendEnabled();
+  // 状态行（2026-12-10）：本地流在画时收起，收尾后若工人还在跑再挂回来。
+  syncChatLiveIndicator();
   // 归档防误触（2026-11-13 立；2026-11-21 行尾三图标退役、入口收进 ⋯ 菜单）：
   // 没有归档图标可同步了，忙态在打开 ⋯ 菜单时现算；这里只剩一件事——
   // 当前会话开跑时收掉已开的行内归档确认条，免得确认条悬在跑动的会话行上。
@@ -387,6 +389,18 @@ async function send(text, images = [], files = []) {
   // 派活行（2026-11-07 修）：按 ticketId 一单一行，进度帧更新、终态帧收行。
   // 轮收尾还在跑的由 finally 里 handoff 画「已转后台」——chancellor 比轮活得久。
   const delegateRows = new Map();
+  /**
+   * 本轮发出的 Agent 消息（2026-12-10 用户实测：顺序反了）。
+   * 出站消息是工具调用里写的，SSE 帧也在 assistant 正文之前到达；立刻画就会排在
+   * 工作步骤 / 正文上面。先压住，done（或流收尾）时按「步骤 → 思考 → 正文 → 消息」吐出。
+   * 回读侧（session-transcript.ts）按同一口径排序。
+   */
+  const deferredAgentMessages = [];
+  const flushDeferredAgentMessages = () => {
+    for (const message of deferredAgentMessages.splice(0)) {
+      renderAgentMessageEvent(message, "out", { fresh: true });
+    }
+  };
   const delegateRowOf = (event) => {
     let entry = delegateRows.get(event.ticketId);
     if (!entry) {
@@ -498,13 +512,6 @@ async function send(text, images = [], files = []) {
           label.className = "attention-text";
           label.textContent = `【工人上报】${event.question || "它在等一个决定。"}`;
           card.append(label);
-          if (event.ticketId) {
-            const link = document.createElement("a");
-            link.className = "attention-link";
-            link.href = `#/tasks?ticket=${encodeURIComponent(event.ticketId)}`;
-            link.textContent = "去任务中心看";
-            card.append(link);
-          }
           turn.root.before(card);
           maybeNotify("工人上报了一个问题", event.question || "", state.conversationId, "attention");
         } else if (event.type === "done") {
@@ -706,14 +713,16 @@ async function send(text, images = [], files = []) {
             // 派单回执（2026-11-30）：灰块收尾后会被折进「工作 N 步」，不展开就看不见
             // 派过单；同一张单第一次出现时补一条常驻 notice 留痕（不重复、不掉）。
             // 只认带 ticketId 的 delegate 事件——服务端只在受理后才发该事件，回执才名副其实。
-            if (event.ticketId && !delegateNoticedTickets.has(event.ticketId)) {
+            // 2026-12-10 消息路径：派单本身已是一条 agent.message 行，不再叠工单回执 / 提示。
+            const legacyDelegate = !event.messageId && !event.messagePath;
+            if (legacyDelegate && event.ticketId && !delegateNoticedTickets.has(event.ticketId)) {
               delegateNoticedTickets.add(event.ticketId);
               addNotice(`已派单 ${event.ticketId}`);
             }
             // 新消息路径（messageId 或 messagePath）：这一单由 agent_message 行承载，不再补工具 chip；
             // accepted 帧可能还没有 messageId，用 messagePath 兜住，避免「chip + 消息行」双画。
             // 旧路径两者都没有，保持 2026-11-30 的灰块 + 进度帧。
-            if (!event.messageId && !event.messagePath) {
+            if (legacyDelegate) {
               breakForWork();
               const row = delegateRowOf(event);
               row.setLabel(`${event.done}/${event.total} ${event.current || event.lastAction || ""}`.trim());
@@ -722,13 +731,18 @@ async function send(text, images = [], files = []) {
               } else if (event.phase === "aborted" || event.phase === "failed") {
                 row.close(false, event.message || "");
               }
+              syncDelegateHint(turn.root, event);
             }
-            syncDelegateHint(turn.root, event);
             applyTicketEvent(event);
             if (state.stick) scrollToEnd();
           } else if (event.type === "agent_message") {
-            // 现场推送的 Agent 间消息（2026-12-08 P1）：直接画一行，不再等回读。
-            if (event.message) renderAgentMessageEvent(event.message, event.direction, { fresh: true });
+            // 现场推送的 Agent 间消息（2026-12-08 P1）：入站直接画一行；
+            // 出站先压住，等本轮正文收尾再画（否则会排在工作步骤/正文上面）。
+            if (event.message && event.direction === "out") {
+              deferredAgentMessages.push(event.message);
+            } else if (event.message) {
+              renderAgentMessageEvent(event.message, event.direction, { fresh: true });
+            }
             if (state.stick) scrollToEnd();
           } else if (event.type === "attention") {
             applyTicketEvent({ ...event, phase: "needs_you" });
@@ -738,13 +752,6 @@ async function send(text, images = [], files = []) {
             text.className = "attention-text";
             text.textContent = event.question || "它在等你回答。";
             card.append(text);
-            if (event.ticketId) {
-              const link = document.createElement("a");
-              link.className = "attention-link";
-              link.href = `#/tasks?ticket=${encodeURIComponent(event.ticketId)}`;
-              link.textContent = "去任务中心处理";
-              card.append(link);
-            }
             insertAboveAnswer(card);
             maybeNotify("有任务单需要你处理", event.question || "", streamConv, "attention");
             if (state.stick) scrollToEnd();
@@ -804,13 +811,6 @@ async function send(text, images = [], files = []) {
             });
             actions.append(chiefButton, userButton);
             card.append(actions);
-            if (event.ticketId) {
-              const link = document.createElement("a");
-              link.className = "attention-link";
-              link.href = `#/tasks?ticket=${encodeURIComponent(event.ticketId)}`;
-              link.textContent = "去任务中心看";
-              card.append(link);
-            }
             insertAboveAnswer(card);
             maybeNotify("工人上报了一个问题", event.question || "", streamConv, "attention");
             if (state.stick) scrollToEnd();
@@ -833,6 +833,9 @@ async function send(text, images = [], files = []) {
             // 用时仍按客户端墙钟算，与历史里服务端的 endedAt 口径一致（at + durationMs）。
             stampMessageClock(turn.root, Date.now());
             void syncCtxMeter();
+            // 本轮正文已经收尾：把压住的出站消息画在最后。
+            flushDeferredAgentMessages();
+            if (state.stick) scrollToEnd();
           } else if (event.type === "unanswered") {
             // 后端明确说「这次没能生成回复」：用它的文案与脱敏 detail（批 32），
             // 别让结尾兜底再补一句笼统的"模型没有返回内容。"
@@ -929,6 +932,11 @@ async function send(text, images = [], files = []) {
     mountFileSummary(turn.root, fileChanges.list());
     // 忙时排队的那些话由服务端按序消费（扫尾批 8a），这里不再有轮末补发：
     // 它们要么已经作为插话落进这一轮，要么在 durable 的 inbox 里等下一轮。
+    // 断流 / 中止没等到 done：压住的出站消息也要吐出来（顺序仍在正文之后）。
+    flushDeferredAgentMessages();
+    // 本地流收尾：把会话实时视图交回来（assumeCaughtUp：屏幕已经把这一轮画完，
+    // 第一拍只对齐服务端尾巴，不按时间重画，免得用户 / 回答气泡出现第二份）。
+    startChatLiveWatch(state.conversationId, { assumeCaughtUp: true });
     el.input.focus();
   }
 }

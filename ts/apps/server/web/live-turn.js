@@ -246,6 +246,16 @@ function createLiveTurn({ conversationId, root, options }) {
   const fileChanges = fileChangeCollector();
   const delegateRows = new Map();
   const noticedTickets = new Set();
+  /**
+   * 本轮发出的 Agent 消息（2026-12-10）：与 composer-send 同口径压到本轮收尾再画，
+   * 回放帧里出站消息同样先于 assistant 正文，立刻画会排到工作步骤/正文上面。
+   */
+  const deferredAgentMessages = [];
+  const flushDeferredAgentMessages = () => {
+    for (const message of deferredAgentMessages.splice(0)) {
+      renderAgentMessageEvent(message, "out", { fresh: true });
+    }
+  };
   let work = null;
   let think = null;
   let answer = "";
@@ -379,13 +389,6 @@ function createLiveTurn({ conversationId, root, options }) {
     });
     actions.append(chiefButton, userButton);
     card.append(actions);
-    if (event.ticketId) {
-      const link = document.createElement("a");
-      link.className = "attention-link";
-      link.href = `#/tasks?ticket=${encodeURIComponent(event.ticketId)}`;
-      link.textContent = "去任务中心看";
-      card.append(link);
-    }
     insertAboveAnswer(card);
     maybeNotify("工人上报了一个问题", event.question || "", conversationId, "attention");
   };
@@ -411,13 +414,13 @@ function createLiveTurn({ conversationId, root, options }) {
         addNotice(op.text || "");
       } else if (op.type === "delegate") {
         const event = op.event;
-        if (event.ticketId && !noticedTickets.has(event.ticketId)) {
+        // 2026-12-10 消息路径：派单 = 一条 agent.message 行，不再补工单回执 / 进度提示。
+        const legacyDelegate = !event.messageId && !event.messagePath;
+        if (legacyDelegate && event.ticketId && !noticedTickets.has(event.ticketId)) {
           noticedTickets.add(event.ticketId);
           addNotice(`已派单 ${event.ticketId}`);
         }
-        // 新消息路径（messageId 或 messagePath）：消息本体由 agent_message 行承载，
-        // 续看重放不再补第二枚 chip（与 composer-send 同口径；accepted 帧没有 messageId）。
-        if (!event.messageId && !event.messagePath) {
+        if (legacyDelegate) {
           breakForWork();
           const row = delegateRowOf(event);
           row.setLabel(`${event.done}/${event.total} ${event.current || event.lastAction || ""}`.trim());
@@ -426,14 +429,19 @@ function createLiveTurn({ conversationId, root, options }) {
           } else if (event.phase === "aborted" || event.phase === "failed") {
             row.close(false, event.message || "");
           }
+          syncDelegateHint(turnRoot, event);
         }
-        syncDelegateHint(turnRoot, event);
         applyTicketEvent(event);
       } else if (op.type === "agent_message") {
         // 续看重放里的 Agent 消息（2026-12-08 P1）：与现场同一行；
         // messageId 去重兜住回读与重放的叠帧。
         const event = op.event;
-        if (event?.message) renderAgentMessageEvent(event.message, event.direction, { fresh: true });
+        // 入站立刻画；出站压到本轮 done / finish 再画（见 deferredAgentMessages）。
+        if (event?.message && event.direction === "out") {
+          deferredAgentMessages.push(event.message);
+        } else if (event?.message) {
+          renderAgentMessageEvent(event.message, event.direction, { fresh: true });
+        }
       } else if (op.type === "attention") {
         const event = op.event;
         applyTicketEvent({ ...event, phase: "needs_you" });
@@ -443,13 +451,6 @@ function createLiveTurn({ conversationId, root, options }) {
         text.className = "attention-text";
         text.textContent = event.question || "它在等你回答。";
         card.append(text);
-        if (event.ticketId) {
-          const link = document.createElement("a");
-          link.className = "attention-link";
-          link.href = `#/tasks?ticket=${encodeURIComponent(event.ticketId)}`;
-          link.textContent = "去任务中心处理";
-          card.append(link);
-        }
         insertAboveAnswer(card);
         maybeNotify("有任务单需要你处理", event.question || "", conversationId, "attention");
       } else if (op.type === "approval") {
@@ -479,6 +480,8 @@ function createLiveTurn({ conversationId, root, options }) {
         attachUsage(turnRoot, op.usage || { input: 0, output: 0, cacheRead: 0 }, Date.now() - startedAt);
         stampMessageClock(turnRoot, Date.now());
         void syncCtxMeter();
+        // 本轮正文收尾：出站消息按「步骤 → 思考 → 正文 → 消息」的顺序落在最后。
+        flushDeferredAgentMessages();
       }
     }
     paint();
@@ -507,6 +510,8 @@ function createLiveTurn({ conversationId, root, options }) {
       work.finish({ phase });
     }
     mountFileSummary(turnRoot, fileChanges.list());
+    // 没等到 done（断流 / 降级）也要把出站消息吐出来，顺序仍在正文之后。
+    flushDeferredAgentMessages();
   };
 
   const stopTimers = () => {

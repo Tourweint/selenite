@@ -115,18 +115,12 @@ const el = {
   tasksBadge: document.getElementById("tasks-badge"),
   tasksBack: document.getElementById("tasks-back"),
   tasksRefresh: document.getElementById("tasks-refresh"),
+  tasksReviewOpen: document.getElementById("tasks-review-open"),
   tasksScroll: document.getElementById("tasks-scroll"),
   tasksState: document.getElementById("tasks-state"),
   tasksBody: document.getElementById("tasks-body"),
-  // 任务中心重做 v1（2026-11-13 批 1）：新主视图。旧三列看板 2026-11-21 随
-  // TASKS_REDESIGN_ENABLED 退役整体删除（旧 DOM / renderBoard / 回滚开关）。
+  // 任务中心 = 会话列表（2026-12-10）：旧看板 DOM 已删除，列表整块由 renderTasksRedesign 现算
   tasksRedesign: document.getElementById("tasks-redesign"),
-  tk2Needs: document.getElementById("tk2-needs"),
-  tk2Run: document.getElementById("tk2-run"),
-  tk2Hitters: document.getElementById("tk2-hitters"),
-  tk2Recap: document.getElementById("tk2-recap"),
-  // 「已完结」历史折叠区（2026-11-30）：四区之后，跨整天，默认收起
-  tk2History: document.getElementById("tk2-history"),
   tasksDetail: document.getElementById("task-detail"),
   tasksTitleText: document.getElementById("tasks-title-text"),
   tasksTitleSub: document.getElementById("tasks-title-sub"),

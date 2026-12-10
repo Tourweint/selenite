@@ -58,18 +58,19 @@ function inline(raw) {
 
 /* ── 对话里的派单提示 ─────────────────────────────────────
  * 受理后补一句「任务已派发，可在任务中心查看」，并做成真链接；
- * 后台跑完时同一个任务单的那句会更新成「已完成 / 待你处理 / 失败」。
- * 每条任务单一句话，不堆重复行。 */
+ * 执行停了（done / failed / aborted）时更新同一句。
+ * 2026-12-10 三类事实分开：这里只说执行状态，不替总管判「完成」——
+ * done 只代表这次执行结束了，做完没有要看会话里的消息内容。 */
 const DELEGATE_HINTS = new WeakMap();
 
 function delegateHintText(phase) {
   switch (phase) {
     case "done":
-      return "任务已完成，可以到任务中心查看结果。";
+      return "任务已结束，结论在会话里。";
     case "needs_you":
-      return "任务需要你处理，去任务中心看看。";
+      return "任务在等你回复，去任务中心看看。";
     case "failed":
-      return "任务没做成，任务中心里有失败原因。";
+      return "任务没跑成，任务中心里有失败原因。";
     case "aborted":
       return "任务已中止。";
     default:

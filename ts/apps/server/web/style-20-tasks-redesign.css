@@ -1,133 +1,12 @@
 /*
- * 等你回话 / 在跑 / 打手 / 今日回顾 / 归档管理
+ * 任务中心（会话列表） / 今日回顾 / 归档管理
  *
- * 2026-11-13 从 web/style.css（7,373 行单文件）按分区切出；正文是原文搬运，未改一条规则。
- * 原区间 L6650–L7134。@import 顺序即层叠顺序，改样式只改对应分部。
+ * 2026-11-13 从 web/style.css（7,373 行单文件）按分区切出；@import 顺序即层叠顺序。
+ * 2026-12-10「任务即会话」收口：等你回话 / 在跑 / 打手 / 已完结四区的版式随旧看板删除，
+ * 这里只留会话列表、区块标题、打手徽章（今日回顾页仍在用）与回顾 / 归档样式。
  */
-/* ── 等你回话：大区 ─────────────────────────────────── */
-.tk2-needs {
-  padding: 12px 14px 10px;
-  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
-  border-radius: var(--r-lg);
-  background:
-    linear-gradient(0deg, color-mix(in srgb, var(--warn) 6%, transparent), color-mix(in srgb, var(--warn) 6%, transparent)),
-    var(--card);
-}
-.tk2-np-h { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; }
-.tk2-np-h h2 { margin: 0; font-size: 14.5px; font-weight: var(--fw-emphasis); color: var(--text); }
-.tk2-cnt {
-  padding: 1px 8px;
-  border-radius: var(--r-full);
-  background: var(--warn); color: #fff;
-  font-size: 11px; line-height: 17px; font-weight: var(--fw-emphasis-sm);
-  font-variant-numeric: tabular-nums;
-}
-.tk2-hint { margin-left: auto; font-size: 11px; color: var(--text-3); }
-.tk2-needs-empty { margin: 2px 0; font-size: 12.5px; line-height: 1.6; color: var(--text-2); }
-
-.tk2-ngroup {
-  padding: 9px 12px 8px;
-  border: 1px solid color-mix(in srgb, var(--warn) 26%, transparent);
-  border-radius: var(--r-md);
-  background: color-mix(in srgb, var(--warn) 4%, var(--card));
-}
-.tk2-ngroup + .tk2-ngroup { margin-top: 8px; }
-.tk2-ng-h {
-  display: flex; align-items: center; gap: 10px;
-  padding-bottom: 7px; margin-bottom: 7px;
-  border-bottom: 1px dashed var(--divider);
-}
-/* 单条组（2026-11-23）：组头直接带引文，不再是「组头 + 气泡」两层 */
-.tk2-ng-h-solo {
-  align-items: flex-start; gap: 9px;
-  padding-bottom: 0; margin-bottom: 0;
-  border-bottom: none;
-}
-.tk2-ng-h-solo .tk2-msg-ava { margin-top: 1px; }
-.tk2-ng-h-solo .tk2-btn { margin-top: 1px; }
-.tk2-ng-bd { flex: 1; min-width: 0; }
-.tk2-ng-bd h3 {
-  margin: 0;
-  font-size: 13px; font-weight: var(--fw-emphasis-sm); color: var(--text);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.tk2-ng-bd p { margin: 1px 0 0; font-size: 11px; color: var(--text-3); }
-.tk2-ng-bd p b { color: var(--warn); font-weight: var(--fw-emphasis); }
-.tk2-ng-bd .tk2-ng-quote {
-  margin: 3px 0 0;
-  font-size: 12.5px; line-height: 1.55;
-  color: var(--text);
-}
-
-.tk2-ava {
-  width: 30px; height: 30px; flex: none;
-  display: grid; place-items: center;
-  border-radius: 11px;
-  background: var(--accent-soft); color: var(--accent);
-  font-size: 13px; font-weight: var(--fw-strong);
-}
-.tk2-ava.v2 { background: var(--c-secondary-container); color: var(--c-on-secondary-container); }
-.tk2-ava.v3 {
-  background: color-mix(in srgb, var(--ok) 14%, var(--card));
-  color: var(--ok);
-}
-.tk2-ava.sm { width: 30px; height: 30px; border-radius: 10px; font-size: 13px; }
-
-.tk2-btn {
-  flex: none;
-  padding: 5px 13px;
-  border: 1px solid transparent; border-radius: var(--r-md);
-  background: var(--accent); color: var(--on-accent);
-  font-size: 11.5px; font-weight: var(--fw-medium); cursor: pointer;
-  transition: filter .18s ease;
-}
-.tk2-btn:hover { filter: brightness(1.06); }
-.tk2-btn:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
-
-/* 留言气泡：整块可点（回原对话），引文只放有据文本 */
-.tk2-msg {
-  display: flex; gap: 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--divider); border-radius: var(--r-md);
-  background: var(--bg);
-  cursor: pointer;
-  transition: border-color .18s ease;
-}
-.tk2-msg + .tk2-msg { margin-top: 6px; }
-.tk2-msg:hover { border-color: var(--outline); }
-.tk2-msg:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
-.tk2-msg-ava {
-  width: 26px; height: 26px; flex: none;
-  display: grid; place-items: center;
-  border-radius: 9px;
-  background: var(--accent-soft); color: var(--accent);
-  font-size: 12px; font-weight: var(--fw-strong);
-}
-/* 「系统代发」用中性灰：别让它长得像总管亲口说的话（身份诚实） */
-.tk2-msg-ava.sys { background: var(--card-high); color: var(--text-3); }
-.tk2-msg-bd { flex: 1; min-width: 0; }
-.tk2-who { margin: 0 0 2px; font-size: 11px; color: var(--text-3); }
-.tk2-who b { color: var(--text-2); font-weight: var(--fw-emphasis); }
-.tk2-sys-tag {
-  padding: 0 5px;
-  border: 1px solid var(--divider); border-radius: 6px;
-  font-size: 10px; color: var(--text-3);
-}
-.tk2-quote { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--text); }
-.tk2-msg-tm { flex: none; margin-top: 2px; font-size: 10.5px; color: var(--text-3); }
-
-.tk2-more {
-  display: flex; align-items: center; gap: 8px;
-  width: 100%; margin-top: 8px; padding: 9px 12px;
-  border: none; border-radius: var(--r-md);
-  background: none; color: var(--text-3);
-  font-size: 12px; text-align: left; cursor: pointer;
-}
-.tk2-more:hover { background: var(--card-high); color: var(--text-2); }
-.tk2-more:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
-.tk2-more-caret { width: 11px; height: 11px; flex: none; }
-.tk2-older[hidden] { display: none; }
-.tk2-older { opacity: .8; }
+/* ── 任务中心 = 会话列表（2026-12-10）────────────────────────── */
+.tk2-sessions-empty { margin: 2px 0; font-size: 12.5px; line-height: 1.6; color: var(--text-2); }
 
 /* ── 区块标题 ──────────────────────────────────────── */
 .tk2-sec-h {
@@ -136,71 +15,9 @@
   font-size: 12.5px; font-weight: var(--fw-emphasis-sm); color: var(--text-2);
 }
 .tk2-sec-cnt { font-size: 11.5px; font-weight: 400; color: var(--text-3); }
-/* 排队数（2026-11-22 M2b）：区块头右侧的小字，等宽让数字不随字体抖动 */
-.tk2-sec-queue { font-family: var(--mono); font-size: 10.5px; font-weight: 400; color: var(--text-3); }
 .tk2-sec-ln { flex: 1; height: 1px; background: var(--divider); opacity: .5; }
-.tk2-none { margin: 0; padding: 10px 2px; font-size: 12px; color: var(--text-3); }
-/* 「等你回话」按派活人分小节（2026-11-16）：总管 / 各执事各一块 */
-.tk2-person + .tk2-person { margin-top: 15px; }
-.tk2-person-h {
-  margin-top: 2px;
-  font-size: 12px; color: var(--text-3);
-}
-.tk2-person-h > span:first-child { color: var(--text-2); }
 
-/* ── 在跑：小卡（两列） ─────────────────────────────── */
-.tk2-minis { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
-.tk2-mini {
-  display: flex; align-items: center; gap: 10px;
-  min-width: 0; padding: 10px 12px;
-  border: 1px solid var(--card-border); border-radius: var(--r-md);
-  background: var(--card);
-  color: var(--text); text-align: left; cursor: pointer;
-  box-shadow: var(--card-glow);
-  transition: background-color .18s ease, border-color .18s ease, transform .15s ease;
-}
-.tk2-mini:hover { transform: translateY(-1px); background: var(--card-high); }
-.tk2-mini:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
-.tk2-mini-bd { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.tk2-mini-title {
-  font-size: 12.5px; font-weight: var(--fw-emphasis-sm); color: var(--text);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.tk2-mini-sub {
-  margin-top: 2px;
-  display: flex; align-items: center; gap: 5px;
-  font-size: 11px; color: var(--text-3);
-}
-/* 小卡副行：项目 · 派活人 · 时间，窄了用省略号收尾（2026-11-16） */
-.tk2-mini-meta {
-  min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.tk2-mini-sub i {
-  width: 5px; height: 5px; flex: none;
-  border-radius: var(--r-full);
-  background: var(--text-3);
-}
-.tk2-mini[data-lamp="run"] .tk2-mini-sub i { background: var(--c-primary); animation: breathe 2.4s ease-in-out infinite; }
-.tk2-mini[data-lamp="fail"] .tk2-mini-sub i { background: var(--c-error); }
-.tk2-mini[data-lamp="fail"] .tk2-mini-sub { color: var(--c-error); }
-
-/* ── 打手：手风琴 ──────────────────────────────────── */
-.tk2-hits { display: flex; flex-direction: column; gap: 8px; }
-.tk2-hit {
-  border: 1px solid var(--card-border); border-radius: var(--r-md);
-  background: var(--surface-low);
-  overflow: hidden;
-}
-.tk2-hit-h {
-  display: flex; align-items: center; gap: 9px;
-  width: 100%; padding: 9px 12px;
-  border: none; background: none;
-  color: var(--text); text-align: left; cursor: pointer;
-  transition: background-color .18s ease;
-}
-.tk2-hit-h:hover { background: var(--card-high); }
-.tk2-hit-h:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+/* 打手徽章（今日回顾页仍在用）：tone 四套配色 */
 .tk2-tool {
   width: 22px; height: 22px; flex: none;
   display: grid; place-items: center;
@@ -211,130 +28,6 @@
 .tk2-tool.qi { background: var(--c-secondary-container); color: var(--c-on-secondary-container); }
 .tk2-tool.qc { background: var(--c-tertiary-container); color: var(--c-on-tertiary-container); }
 .tk2-tool.mg { background: color-mix(in srgb, var(--ok) 14%, var(--card)); color: var(--ok); }
-.tk2-hit-nm { font-size: 12.5px; font-weight: var(--fw-emphasis-sm); color: var(--text-2); }
-.tk2-hit-st { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-3); }
-.tk2-hit-st i { width: 6px; height: 6px; border-radius: var(--r-full); background: var(--outline); }
-.tk2-hit-st.busy i { background: var(--c-primary); animation: breathe 2s ease-in-out infinite; }
-.tk2-hit-ct {
-  margin-left: auto; padding: 0 7px;
-  border-radius: var(--r-full);
-  background: var(--accent-soft); color: var(--accent);
-  font-size: 11px; line-height: 17px; font-weight: var(--fw-emphasis-sm);
-  font-variant-numeric: tabular-nums;
-}
-.tk2-caret { margin-left: auto; width: 11px; height: 11px; flex: none; color: var(--text-3); }
-.tk2-hit-ct + .tk2-caret { margin-left: 0; }
-.tk2-hit-b { padding: 4px 12px 8px; border-top: 1px dashed var(--divider); }
-.tk2-hit-b[hidden] { display: none; }
-.tk2-hit-row {
-  display: flex; align-items: center; gap: 9px;
-  width: 100%; padding: 7px 6px;
-  border: none; border-radius: var(--r-sm);
-  background: none; color: var(--text); text-align: left; cursor: pointer;
-  font-size: 12.5px;
-}
-.tk2-hit-row:hover { background: var(--card); }
-.tk2-hit-row:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
-.tk2-hit-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tk2-hit-tm { flex: none; font-size: 10.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
-.tk2-dotst { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-3); }
-.tk2-dotst i { width: 5px; height: 5px; border-radius: var(--r-full); background: var(--outline); }
-.tk2-dotst.run { color: var(--text-2); } .tk2-dotst.run i { background: var(--c-primary); }
-.tk2-dotst.fail { color: var(--c-error); } .tk2-dotst.fail i { background: var(--c-error); }
-.tk2-dotst.ask { color: var(--warn); } .tk2-dotst.ask i { background: var(--warn); }
-.tk2-dotst.done { color: var(--text-2); } .tk2-dotst.done i { background: var(--ok); }
-.tk2-hit-empty { margin: 0; padding: 7px 6px; font-size: 11.5px; color: var(--text-3); }
-
-/* ── 今日回顾卡（右列入口） ─────────────────────────── */
-.tk2-recap {
-  display: block;
-  padding: 14px 16px 15px;
-  border: 1px solid color-mix(in srgb, var(--accent) 12%, transparent);
-  border-radius: var(--r-lg);
-  background-color: var(--card);
-  background-image: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--accent) 7%, transparent),
-    transparent 58%
-  );
-  color: var(--text); text-decoration: none;
-  box-shadow: var(--card-glow);
-  transition: background-color .18s ease, transform .15s ease, border-color .18s ease;
-}
-.tk2-recap:hover {
-  transform: translateY(-1px);
-  background-color: var(--card-high);
-  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
-}
-.tk2-recap:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
-.tk2-recap-top { display: flex; align-items: center; gap: 8px; }
-.tk2-recap h3 {
-  flex: 1; margin: 0; display: flex; align-items: center; gap: 8px;
-  font-size: 13px; font-weight: var(--fw-emphasis-sm); color: var(--text);
-}
-.tk2-recap h3 svg {
-  width: 15px; height: 15px; flex: none;
-  stroke: var(--accent); fill: none; stroke-width: 1.8;
-  stroke-linecap: round; stroke-linejoin: round;
-}
-.tk2-recap-go {
-  font-size: 16px; line-height: 1; color: var(--text-3);
-  transition: transform .18s ease, color .18s ease;
-}
-.tk2-recap:hover .tk2-recap-go { color: var(--accent); transform: translateX(2px); }
-.tk2-recap-day { margin: 6px 0 0; font-size: 11.5px; color: var(--text-3); }
-.tk2-recap-nums {
-  display: flex;
-  margin-top: 11px; padding-top: 11px;
-  border-top: 1px solid var(--divider);
-}
-.tk2-recap-nums > div { flex: 1; min-width: 0; }
-.tk2-recap-nums > div + div {
-  padding-left: 14px; margin-left: 14px;
-  border-left: 1px solid var(--divider);
-}
-.tk2-recap-nums b {
-  display: block;
-  font-size: 17px; font-weight: var(--fw-strong); line-height: 1.2; color: var(--text);
-  font-variant-numeric: tabular-nums;
-}
-.tk2-recap-nums span { font-size: 10.5px; color: var(--text-3); }
-
-/* ── 已完结：历史折叠区（2026-11-30）──────────────────────
- * 2026-11-25 重做时丢掉的「已完结」以全宽折叠区补回，排在四区之后。
- * 组头只有「已完结 N」和一颗箭头（.chev 的旋转由 style-27 管），默认收起。 */
-.tk2-hist { margin-top: 14px; }
-.tk2-hist-h {
-  display: flex; align-items: center; gap: 8px;
-  width: 100%; padding: 8px 2px;
-  border: none; background: none;
-  font-size: 12.5px; font-weight: var(--fw-emphasis-sm); color: var(--text-2);
-  text-align: left; cursor: pointer;
-}
-.tk2-hist-h:hover { color: var(--text); }
-.tk2-hist-h:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
-.tk2-hist-caret { flex: none; width: 11px; height: 11px; color: var(--text-3); }
-.tk2-hist-b { margin-top: 2px; }
-.tk2-hist-b[hidden] { display: none; }
-.tk2-hist-day + .tk2-hist-day { margin-top: 12px; }
-.tk2-hist-day-h { margin: 0 2px 4px; font-size: 11.5px; color: var(--text-3); }
-.tk2-hist-row {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto;
-  align-items: center; gap: 10px;
-  width: 100%; padding: 7px 10px;
-  border: none; border-radius: var(--r-sm);
-  background: none; color: var(--text); text-align: left; cursor: pointer;
-  font: inherit;
-  transition: background-color .15s ease;
-}
-.tk2-hist-row:hover { background: var(--card-high); }
-.tk2-hist-row:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
-.tk2-hist-id { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); }
-.tk2-hist-t {
-  min-width: 0; font-size: 12.5px; color: var(--text);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.tk2-hist-tm { flex: none; font-size: 10.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 
 /* ── 今日回顾（独立视图 #/review） ─────────────────────
  * 2026-11-18 重做：日报版式 = 日期头 + 当日概览 + 上午/下午/晚上分组的流水。
@@ -654,4 +347,38 @@ button.rv-row:focus-visible .rv-go { opacity: 1; color: var(--accent); transform
    和普通对话长得完全一样：来信 = `.msg.letter`，汇报 = 普通助手正文，
    执行过程整段不出现。旧的派单卡 / 过程卡 / 汇报卡 / 「工作 N 步」折叠
    全部撤掉，这里不再留任何 task- 专属版式。 */
+
+/* ── 任务中心 = 会话列表（2026-12-10）──────────────────────────
+   一个任务就是一条会话：一行一条，按最近活动倒序；点行开会话，
+   右侧「详情」才进执行详情（步骤 / 任务 / 取消 / 重试）。 */
+.tk2-sessions { display: flex; flex-direction: column; gap: 1px; }
+.tk2-session-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center; gap: 10px;
+  padding: 9px 10px; border-radius: var(--r-sm);
+  cursor: pointer; transition: background-color .15s ease;
+}
+.tk2-session-row:hover { background: var(--card-high); }
+.tk2-session-row:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.tk2-session-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tk2-session-title {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12.5px; color: var(--text);
+}
+.tk2-session-meta {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 11px; color: var(--text-3);
+}
+.tk2-session-time {
+  flex: none; font-size: 10.5px; color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.tk2-session-detail {
+  flex: none; padding: 2px 6px; border-radius: var(--r-sm);
+  font-size: 11px; color: var(--text-3); text-decoration: none;
+}
+.tk2-session-detail:hover { color: var(--text); background: var(--card); }
+@media (max-width: 720px) {
+  .tk2-session-detail, .tk2-session-time { display: none; }
+}
 

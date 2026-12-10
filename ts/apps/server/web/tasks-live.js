@@ -7,10 +7,12 @@
  * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
  */
 
-import { openConversation } from "./chat-open.js";
 import { el } from "./dom.js";
 import { request } from "./net.js";
-import { openAddProjectModal, openCreateProjectModal, setModalHint } from "./project-modal.js";import { currentRoute, currentTicketId, go, tasksHash } from "./route.js";
+import { syncChatLiveIndicator } from "./chat-open.js";
+import { refreshChatsIfChanged } from "./chats-list.js";
+import { openAddProjectModal, openCreateProjectModal, setModalHint } from "./project-modal.js";
+import { currentRoute, currentTicketId, go } from "./route.js";
 import { openSecMenu } from "./sec-menu.js";
 import { state } from "./state.js";
 import { syncTasksBadge } from "./tasks-board.js";
@@ -117,6 +119,20 @@ function scheduleTicketsSync(delay = 900) {
   }, delay);
 }
 
+let chatsSyncTimer = 0;
+/**
+ * 侧栏任务行（`/agent/chats` 的 `tasks` 键）不会随 delegate 事件自己刷新：
+ * 新单派出去后要等页面重载才看得见（2026-12-10 用户实测：「只能看到派发中」，
+ * 左侧找不到这张任务的会话）。新单 / 终态时通知 chats-list 轻量重拉一次。
+ */
+function scheduleChatsSync(delay = 900) {
+  clearTimeout(chatsSyncTimer);
+  chatsSyncTimer = setTimeout(() => {
+    chatsSyncTimer = 0;
+    window.dispatchEvent(new Event("lifediary:refresh-chats"));
+  }, delay);
+}
+
 function applyTicketEvent(event) {
   const ticketId = event.ticketId;
   if (!ticketId) return;
@@ -124,6 +140,7 @@ function applyTicketEvent(event) {
   if (!status) return;
   const now = new Date().toISOString();
   let ticket = state.tickets.find((item) => item.id === ticketId);
+  const isNew = !ticket;
   if (!ticket) {
     // 新单：先放一张临时单，紧接着的一次静默刷新会补上完整字段。
     // 事件帧不带 conversationId（L3），所以它这一刻可能暂时落在「更早的直派」里，
@@ -165,16 +182,27 @@ function applyTicketEvent(event) {
   refreshRunGlow();
   scheduleTasksRender();
   scheduleTicketsSync(ownerMissing ? 400 : 900);
+  // 新单刚建的任务会话要出现在左侧；终态要让侧栏的灯从"在跑"落到 done/failed。
+  const terminalPhase =
+    event.phase === "done" ||
+    event.phase === "failed" ||
+    event.phase === "needs_you" ||
+    event.phase === "aborted";
+  if (isNew || terminalPhase) scheduleChatsSync(isNew ? 1_500 : 600);
 }
 
 function autoSyncTick() {
   if (document.hidden || state.ticketsLoading) return;
   const route = currentRoute();
   if (route === "settings") return;
+  // 会话实时视图（2026-12-10）：状态行按最新任务清单重算；侧栏任务灯 / 会话行
+  // 在票状态变化时轻量重拉（8s 节流在 refreshChatsIfChanged 内）。
+  syncChatLiveIndicator();
+  void refreshChatsIfChanged();
   // 正在对话且 SSE 在流：delegate / attention 会增量更新，不叠加请求
   if (state.sending && route === "chat") return;
   // 调度状态（2026-11-22 M2b）：任务中心可见时跟同一拍拉；函数内 10s 节流 + hidden 不拉，
-  // 不另开定时器。排在最前是因为它和 tickets 的 4s / 20s 节流无关。
+  // 不另开定时器。列表的 runState 由 /tickets 下发，这里只补「排队 N」的准入队列数。
   if (route === "tasks") void refreshSchedulerStatus();
   const gap = route === "tasks" || route === "review" ? TASKS_POLL_MS : BADGE_POLL_MS;
   if (state.ticketsFetchedAt && Date.now() - state.ticketsFetchedAt < gap) return;
@@ -226,61 +254,21 @@ el.tasksRefresh.addEventListener("click", () => {
   if (currentRoute() === "tasks") void refreshSchedulerStatus({ force: true });
 });
 /**
- * 任务中心的点击代理（L3）：看板、已完结区、直派折叠组都在 tasksBody 里，一处接管。
- * - .tk-conv-head → 回原对话（复用搜索结果的跳转写法：先切路由，再 openChat）
- * - .tk-children-toggle → 就地展开/收起那一行的子单，展开态记 state.tasksChildrenOpen
- * - .tk-row → 打开该单详情
- * 子单行是 <a>，自己的 href 会导航；派活行是 div[role=button]，键盘行为在下面补。
+ * 任务区的点击代理：详情页的取消/重试按钮在 tasksBody 里，一处接管。
+ * 会话列表自己的行点击在 tasks-redesign.js 里（[data-session-open]），不在这里。
+ * 旧看板的 .tk-conv-head / .tk-children-toggle / .tk-row 分支随 2026-12-10 改版删除。
  */
 el.tasksBody.addEventListener("click", (event) => {
-  // 取消/重试按钮（扫尾批 1 A1）：行根是 div[role=button]，按钮必须先拦下，
-  // 否则一点就顺带跳进详情页。真实 <button> 自带键盘语义，不用再补 keydown。
+  // 取消/重试按钮（扫尾批 1 A1）：按钮先拦下，别让行点击顺带跳走。
+  // 真实 <button> 自带键盘语义，不用再补 keydown。
   const actionButton = event.target.closest("[data-ticket-action]");
-  if (actionButton) {
-    event.stopPropagation();
-    const ticketId = actionButton.dataset.ticket || "";
-    const action = actionButton.dataset.ticketAction;
-    if (!ticketId) return;
-    if (action === "cancel") confirmCancelTicket(ticketId);
-    else if (action === "retry") void performTicketAction(ticketId, "retry");
-    return;
-  }
-
-  const head = event.target.closest(".tk-conv-head");
-  if (head) {
-    const conversationId = head.dataset.conv || "";
-    if (conversationId) void openConversation(conversationId);
-    return;
-  }
-
-  const toggle = event.target.closest(".tk-children-toggle");
-  if (toggle) {
-    const ticketId = toggle.dataset.ticket || "";
-    if (!ticketId) return;
-    const open = !state.tasksChildrenOpen.has(ticketId);
-    if (open) state.tasksChildrenOpen.add(ticketId);
-    else state.tasksChildrenOpen.delete(ticketId);
-    toggle.setAttribute("aria-expanded", String(open));
-    const row = toggle.closest(".tk-row");
-    const list = row ? row.querySelector(".tk-children") : null;
-    if (list) list.hidden = !open;
-    return;
-  }
-
-  // 子单行自己导航到子单详情，不能再落回派活行
-  if (event.target.closest(".tk-child-row")) return;
-
-  const row = event.target.closest(".tk-row");
-  if (!row || !row.dataset.ticket) return;
-  location.hash = tasksHash({ ticket: row.dataset.ticket });
-});
-// div[role=button] 的键盘等价行为：Enter / 空格进详情（行内按钮自己处理事件）
-el.tasksBody.addEventListener("keydown", (event) => {
-  if (event.key !== "Enter" && event.key !== " ") return;
-  const row = event.target.closest(".tk-row");
-  if (!row || event.target !== row || !row.dataset.ticket) return;
-  event.preventDefault();
-  location.hash = tasksHash({ ticket: row.dataset.ticket });
+  if (!actionButton) return;
+  event.stopPropagation();
+  const ticketId = actionButton.dataset.ticket || "";
+  const action = actionButton.dataset.ticketAction;
+  if (!ticketId) return;
+  if (action === "cancel") confirmCancelTicket(ticketId);
+  else if (action === "retry") void performTicketAction(ticketId, "retry");
 });
 
 export { applyTicketEvent, autoSyncTick, confirmCancelTicket, performTicketAction, scheduleTasksRender, scheduleTicketsSync, tasksRenderFrame, ticketsSyncTimer };

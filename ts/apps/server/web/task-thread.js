@@ -16,7 +16,8 @@
  *     只按真实步骤走，先空着 → 思考 → 工具调用 → 汇报）。新单本来就不 mirror
  *     进度；老单历史里的这几条直接跳过，不冒充工作步骤。
  *   `【汇报】<正文>` → 一行**发出**的 Agent 消息：执行端头像 + 右下角 ↗ 徽章 +
- *     点击查看的文档图标；点开是完整汇报。
+ *     点击查看的文档图标；点开是完整汇报。2026-12-10 起不再按直派单隐藏：
+ *     消息就是事实，完成与否由总管读内容判断。
  *   `[[keyed:task:acceptance]] …` → 内部压缩块，不渲染（验收标准在任务详情页）。
  * 服务端镜像格式与发送 / 轮询 / steer 均不改。
  *
@@ -31,7 +32,7 @@ import { el } from "./dom.js";
 import { request } from "./net.js";
 import { currentRoute } from "./route.js";
 import { state } from "./state.js";
-import { renderTranscriptMessage, setTaskTranscriptRenderer } from "./chat-open.js";
+import { loadSurfaceFlags } from "./surfaces.js";import { renderTranscriptMessage, setTaskTranscriptRenderer } from "./chat-open.js";
 import {
 	parseTaskNote,
 	parseTaskReport,
@@ -53,9 +54,16 @@ import { toast } from "./ui-atoms.js";
 
 const TASK_PREFIX = "task-";
 const ACTIVE_STATUSES = new Set(["received", "planning", "dispatching", "running"]);
-const POLL_MS = 2000;
+/**
+ * 任务线程轮询间隔（2026-12-09）：默认 1s，最低 500ms。
+ * `TASK_THREAD_POLL_MS` 走 `/agent/flags` 下发（env 是缺省值，浏览器读不到 process.env）；
+ * 非数字 / <= 0 回落默认，低于 500 按 500 取值。每拍现读，开关到达后下一拍自动换档。
+ */
+const TASK_THREAD_POLL_DEFAULT_MS = 1000;
+const TASK_THREAD_POLL_MIN_MS = 500;
 
 let pollTimer = 0;
+let pollStartPending = false;
 let polling = false;
 let currentConv = "";
 let lastAt = 0;
@@ -135,12 +143,17 @@ function renderTaskMessage(message, options = {}) {
 	const ticketId = taskTicketIdOf(conversationId);
 
 	// 新 Agent 信封（2026-12-08 P1）：双向都带 `agent`，一行式消息行承载，
-	// 不再按正文前缀猜人。入站（总管→工人）挂工作锚点；汇报收掉这一轮工作块。
+	// 不再按正文前缀猜人。入站（总管/执事→工人）挂工作锚点；汇报收掉这一轮工作块。
 	if (message.agent) {
+		// `direction` 仍是旧口径（工作锚点 / 直派隐藏用，不改工作块逻辑）。
 		const direction = message.role === "user" ? "in" : "out";
+		// 显示方向（2026-12-09）：非工人发来的都是本线程收到的来信（「总管/执事 发来」）；
+		// 工人自己发的汇报保持旧视觉（legacy 按 from=worker 落 in）。
+		const fromWorker = message.agent.from?.kind === "worker";
 		const shown = renderAgentMessage(options.parent || el.thread, {
 			agent: message.agent,
-			direction,
+			direction: fromWorker ? direction : "in",
+			forceDirection: !fromWorker,
 			fresh: options.fresh,
 			at: message.at,
 			body: message.agent.body,
@@ -288,6 +301,14 @@ export async function sendTaskMessage(text) {
   }
 }
 
+/** 这一拍的间隔：读 flags 缓存里的 TASK_THREAD_POLL_MS；读不到按默认。 */
+function taskThreadPollMs() {
+  const row = state.flagsCache instanceof Map ? state.flagsCache.get("TASK_THREAD_POLL_MS") : null;
+  const raw = Number(row?.effectiveValue ?? row?.value);
+  if (!Number.isFinite(raw) || raw <= 0) return TASK_THREAD_POLL_DEFAULT_MS;
+  return Math.max(TASK_THREAD_POLL_MIN_MS, Math.floor(raw));
+}
+
 async function pollOnce() {
   const conversationId = state.conversationId;
   if (!isTaskConversation(conversationId) || currentRoute() !== "chat") {
@@ -299,7 +320,8 @@ async function pollOnce() {
     currentConv = conversationId;
     lastAt = lastRenderedAt();
     firstSeenAt = Date.now();
-    return;
+    // 不 return：切会话第一拍立即拉一次（messages + work 同一拍发出），
+    // 首屏不再等下一拍；lastAt 已按屏上现有消息记好，历史不会重复渲染。
   }
   // 刚打开会话：openChat 的历史可能还在渲染，等它落定再接管。
   if (lastAt === 0) {
@@ -309,34 +331,40 @@ async function pollOnce() {
   }
   polling = true;
   try {
-    const response = await request(
-      `/api/v1/agent/chat/${encodeURIComponent(conversationId)}/messages?limit=200`,
-      { cache: "no-store" },
-    );
-    if (!response.ok) return;
-    const data = await response.json();
-    if (state.conversationId !== conversationId) return;
-    const messages = Array.isArray(data.messages) ? data.messages : [];
-    for (const message of messages) {
-      const at = Number(message.at || 0);
-      if (!at || at <= lastAt) continue;
-      if (
-        pendingUser &&
-        message.role === "user" &&
-        message.text === pendingUser.text &&
-        at <= pendingUser.until
-      ) {
+    // 2026-12-09：`/messages` 与 `/work` 同一拍并行拉，工作步骤不再排在消息渲染之后。
+    // pollTaskWork 内部仍按自己视图的 anchor（noteTaskWorkAnchor）/ lastN 游标增量拉，
+    // 与消息渲染不共享状态，所以并行不改它的游标语义。
+    const messagesTask = (async () => {
+      const response = await request(
+        `/api/v1/agent/chat/${encodeURIComponent(conversationId)}/messages?limit=200`,
+        { cache: "no-store" },
+      );
+      if (!response.ok) return;
+      const data = await response.json();
+      if (state.conversationId !== conversationId) return;
+      const messages = Array.isArray(data.messages) ? data.messages : [];
+      for (const message of messages) {
+        const at = Number(message.at || 0);
+        if (!at || at <= lastAt) continue;
+        if (
+          pendingUser &&
+          message.role === "user" &&
+          message.text === pendingUser.text &&
+          at <= pendingUser.until
+        ) {
+          lastAt = Math.max(lastAt, at);
+          pendingUser = null;
+          continue;
+        }
+        // 现场新到的消息播入场；工作块也据此走「生长」而不是历史回读的静态铺开。
+        renderTranscriptMessage(message, { fresh: true });
         lastAt = Math.max(lastAt, at);
-        pendingUser = null;
-        continue;
       }
-      // 现场新到的消息播入场；工作块也据此走「生长」而不是历史回读的静态铺开。
-      renderTranscriptMessage(message, { fresh: true });
-      lastAt = Math.max(lastAt, at);
-    }
-    if (pendingUser && Date.now() > pendingUser.until) pendingUser = null;
-    // 工人真实工作过程（2026-12-01）：独立旁路，2s 拉一次增量；与消息轮询共用一个节拍。
-    await pollTaskWork();
+      if (pendingUser && Date.now() > pendingUser.until) pendingUser = null;
+    })();
+    // 工人真实工作过程（2026-12-01）：独立旁路，每拍拉一次增量；与消息轮询同一拍发出。
+    await Promise.allSettled([messagesTask, pollTaskWork()]);
+    if (state.conversationId !== conversationId) return;
     syncTaskWorkStatus();
   } catch {
     // 轮询失败不打扰用户：下一拍再试
@@ -345,11 +373,34 @@ async function pollOnce() {
   }
 }
 
-export function startTaskThreadPolling() {
-  if (pollTimer) return;
-  pollTimer = window.setInterval(() => {
-    void pollOnce();
-  }, POLL_MS);
+function scheduleTaskThreadPoll() {
+  pollTimer = window.setTimeout(() => {
+    pollTimer = 0;
+    // 页面不可见时不拉（与任务中心 autoSyncTick / 调度状态同口径）；
+    // 回前台由下面的 visibilitychange 立即补一拍。
+    if (!document.hidden) void pollOnce();
+    scheduleTaskThreadPoll();
+  }, taskThreadPollMs());
 }
+
+export function startTaskThreadPolling() {
+  if (pollTimer || pollStartPending) return;
+  // 先等一次 flags（缓存已有就立即返回）：开局第一拍就按 TASK_THREAD_POLL_MS 的
+  // 500ms / 1000ms 排，不用先跑一拍旧默认再热切。
+  pollStartPending = true;
+  /* 成败都要排上定时器（2026-12-09 失败兜底）：flags 读失败只该让首拍回落到默认
+     1000ms，不能让任务专线彻底不轮询。promise 只会 settle 一次，同一个 onReady
+     传给 then 的两个分支不会重复排；pollTimer 判空再挡一层外部抢排。 */
+  const onReady = () => {
+    pollStartPending = false;
+    if (!pollTimer) scheduleTaskThreadPoll();
+  };
+  void loadSurfaceFlags().then(onReady, onReady);
+}
+
+/* 回前台立即补一拍（2026-12-09，与任务中心 visibilitychange 同写法）。 */
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) void pollOnce();
+});
 
 startTaskThreadPolling();

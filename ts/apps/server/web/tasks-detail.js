@@ -7,18 +7,16 @@
  * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
  */
 
-import { openConversation } from "./chat-open.js";
-import { createComposerDraftController, taskDraftKey } from "./composer-drafts.js";
 import { el } from "./dom.js";
 import { chevSvg } from "./icons.js";
 import { esc } from "./markdown.js";
 import { request } from "./net.js";
 import { go } from "./route.js";
 import { state } from "./state.js";
+import { flagOn } from "./surfaces.js";
 import { ticketActionButtons } from "./tasks-board.js";
 import { hideTasksState } from "./tasks-cards.js";
 import { SUBTASK_STATUS, TASK_STATUS, employeeText, relativeTime, stalenessHint, statusError, ticketStagesHtml } from "./tasks-model.js";
-import { toast } from "./ui-atoms.js";
 
 async function showTicketDetail(ticketId) {
   hideTasksState();
@@ -64,7 +62,7 @@ async function showTicketDetail(ticketId) {
     const back = document.createElement("button");
     back.type = "button";
     back.className = "ghost";
-    back.textContent = "返回看板";
+    back.textContent = "返回任务中心";
     back.addEventListener("click", () => go("tasks"));
     row.append(back);
     wrap.append(note, row);
@@ -87,6 +85,11 @@ function renderTicketDetail(data, fallbackId) {
   const employee = workerTextOf || employeeText(ticket.employee || ticket.options?.employee);
   const project = data.project?.name || ticket.options?.project?.name || "";
   const error = ticket.error ? String(ticket.error).trim() : "";
+  // 失败红条（2026-12-09 用户口径）：失败 / 中止不再在详情里铺错误正文，只保留顶部状态片「失败待看」；
+  // 「待你处理」（ask）的原因条照旧。回滚开关 TASK_FAIL_NOTE=false 退回显示红条；
+  // 开关读不到按开（flagOn 的缺省口径），即默认新形态。
+  const failTone = ticket.status === "failed" || ticket.status === "aborted";
+  const noteVisible = Boolean(error) && (!failTone || !flagOn("TASK_FAIL_NOTE"));
   // 接口带回这三项后才显示；现在没有就完全不渲染（等后端落盘）
   const lastAction = String(ticket.lastAction || data.lastAction || "").trim();
   const waitingOn = String(ticket.waitingOn || data.waitingOn || "").trim();
@@ -153,57 +156,14 @@ function renderTicketDetail(data, fallbackId) {
       </section>`
     : "";
 
-  // 派活留言（2026-11-07）：把"谁在什么时候说了什么"摆在需求正文之前。
-  // 以前详情只有 ticket.prompt 一段裸文本，看不出是总管说的还是别人转的。
-  const messages = Array.isArray(data.messages) ? data.messages : [];
-  const SENDER_LABEL = { chief: "总管", partner: "", worker: "执行端", system: "系统" };
-  const messageRows = messages.length
-    ? `<section class="td-section td-messages">
-        <h3>派活往来<span>${messages.length}</span></h3>
-        ${messages
-          .map((message) => {
-            const who =
-              message.fromKind === "partner"
-                ? message.fromName || "执事"
-                : message.fromName || SENDER_LABEL[message.fromKind] || "系统";
-            const isOut = message.direction === "out";
-            return `<div class="td-msg" data-dir="${esc(message.direction || "out")}">
-              <div class="td-msg-top">
-                <span class="td-msg-who">${isOut ? "来自" : "回到"} ${esc(who)}</span>
-                <span class="td-stage" title="${esc(message.createdAt || "")}">${esc(relativeTime(message.createdAt))}</span>
-              </div>
-              <p class="td-msg-body">${esc(message.body || "")}</p>
-            </div>`;
-          })
-          .join("")}
-      </section>`
-    : "";
-
   // 动作区（扫尾批 1 A1）：详情与行内共用一套按钮；开关随本页响应下发。
   const actionButtons = ticketActionButtons(
     ticket,
     data.cancelEnabled === true || state.ticketsCancelEnabled,
   );
 
-  // 任务专线（2026-11-08 扫尾批 8g「任务即对话」）：一张单一条 `task-<票号>` 会话。
-  // 旧留言区保留（过渡期兜底），这里只加"回话 + 回读"；打开对话走通用会话页。
-  const taskConversationEnabled = data.taskConversationEnabled === true;
-  const taskConversationId =
-    typeof data.taskConversationId === "string" ? data.taskConversationId : "";
-  const conversationSection = taskConversationEnabled
-    ? `<section class="td-section td-task-convo" data-conv="${esc(taskConversationId)}">
-        <h3>任务对话</h3>
-        <p class="td-sec-hint">这张单的专线会话；在这里回话会直接转给执行端。</p>
-        <div class="td-convo-list" id="td-convo-list"><p class="td-note">正在读专线…</p></div>
-        <div class="td-convo-form">
-          <textarea class="cs-textarea" id="td-convo-input" rows="2" placeholder="在这张单里回话…"></textarea>
-          <div class="td-convo-actions">
-            <button class="primary" type="button" id="td-convo-send">发送</button>
-            <button class="ghost" type="button" id="td-convo-open" hidden>打开对话</button>
-          </div>
-        </div>
-      </section>`
-    : "";
+  // 任务就是会话（2026-12-10）：消息 / 进度 / 回话都在 `task-<票号>` 会话里，
+  // 任务中心的会话行点击即打开。这里不再放「打开会话」按钮（用户口径：不要工单式的会话入口）。
 
   // 计划附件（2026-11-09 §2.4）：默认只显示"现在到哪一步"，点开才展开全部 steps。
   // 没有 steps 就整块不出现；返工单在行尾带上轮次，避免"怎么又回到第一步"的困惑。
@@ -241,140 +201,16 @@ function renderTicketDetail(data, fallbackId) {
         ${heartbeat ? `<span>心跳 ${esc(relativeTime(heartbeat))}${esc(stalenessHint(ticket.status, heartbeat))}</span>` : ""}
       </div>
       ${total > 0 ? `<div class="tk-bar"><i style="width:${percent}%"></i></div>` : ""}
-      ${error ? `<p class="td-note" data-tone="${ticket.status === "failed" || ticket.status === "aborted" ? "fail" : "ask"}">${esc(error)}</p>` : ""}
+      ${noteVisible ? `<p class="td-note" data-tone="${failTone ? "fail" : "ask"}">${esc(error)}</p>` : ""}
     </div>
     ${actionButtons ? `<div class="td-actions">${actionButtons}</div>` : ""}
-    ${conversationSection}
     <section class="td-section">
       <h3>任务<span>${passed}/${total}</span></h3>
       <ul class="td-tasks">${taskRows}</ul>
     </section>
     ${childRows}
     ${deadLetterRows}
-    ${messageRows}
   `;
-
-  if (taskConversationEnabled) {
-    wireTicketConversation(String(ticket.id || fallbackId || ""), taskConversationId);
-  }
 }
 
-/** 当前任务详情回话框的草稿 controller（详情重绘时换绑到新的 textarea）。 */
-let ticketConvoDrafts = null;
-
-/* ── 任务专线：回读 + 回话（2026-11-08 扫尾批 8g）────────────
- * 回读走既有 GET messages（没建过会话 = 404，按"还没有记录"展示）；
- * 回话走 POST /tickets/:id/say，成功后重绘详情（服务端会带回新的会话 id）。
- * 不在详情页维护 SSE：专线是慢通道，发完重读一次足够。 */
-function wireTicketConversation(ticketId, conversationId) {
-  const list = document.getElementById("td-convo-list");
-  const input = document.getElementById("td-convo-input");
-  const send = document.getElementById("td-convo-send");
-  const open = document.getElementById("td-convo-open");
-  if (!list || !input || !send) return;
-
-  // 回话框草稿（2026-12-06）：按任务 id + reply 分键，和主输入框的任务线程分开存
-  // （两个 input 不能共用一份，否则一边发送会清掉另一边屏幕上还没发的字）。
-  // 详情每次重绘都会换掉 textarea：先把旧节点上最后一笔落盘，再解绑换新。
-  ticketConvoDrafts?.flush();
-  ticketConvoDrafts?.detach();
-  const replyDraftKey = taskDraftKey(ticketId, "reply");
-  ticketConvoDrafts = createComposerDraftController();
-  ticketConvoDrafts.attach({
-    input,
-    getKey: () => replyDraftKey,
-  });
-  ticketConvoDrafts.switchTo(replyDraftKey);
-
-  if (open) {
-    open.addEventListener("click", () => {
-      if (conversationId) void openConversation(conversationId);
-    });
-  }
-
-  const load = async () => {
-    if (open) open.hidden = true;
-    if (!conversationId) {
-      list.innerHTML = `<p class="td-note">还没有专线记录；发第一句话会开一条。</p>`;
-      return;
-    }
-    try {
-      const response = await request(
-        `/api/v1/agent/chat/${encodeURIComponent(conversationId)}/messages?limit=200`,
-        { cache: "no-store" },
-      );
-      if (response.status === 404) {
-        list.innerHTML = `<p class="td-note">还没有专线记录；发第一句话会开一条。</p>`;
-        return;
-      }
-      if (!response.ok) throw new Error(String(response.status));
-      const data = await response.json();
-      const messages = Array.isArray(data.messages) ? data.messages : [];
-      // 会话确实存在（哪怕还是空的）才给"打开对话"，否则点了会掉进"新对话"。
-      if (open) open.hidden = false;
-      if (!messages.length) {
-        list.innerHTML = `<p class="td-note">专线还是空的；进度、汇报和回话都会出现在这里。</p>`;
-        return;
-      }
-      list.innerHTML = messages
-        .map((message) => {
-          const mine = message.role === "user";
-          const at = message.at ? new Date(message.at).toISOString() : "";
-          return `<div class="td-msg" data-dir="${mine ? "out" : "in"}">
-            <div class="td-msg-top">
-              <span class="td-msg-who">${mine ? "主人" : "任务专线"}</span>
-              <span class="td-stage" title="${esc(at)}">${esc(at ? relativeTime(at) : "")}</span>
-            </div>
-            <p class="td-msg-body">${esc(message.text || "")}</p>
-          </div>`;
-        })
-        .join("");
-      list.scrollTop = list.scrollHeight;
-    } catch (error) {
-      list.innerHTML = `<p class="td-note" data-tone="fail">专线没读出来（${esc(error.message || "未知错误")}），稍后再试。</p>`;
-    }
-  };
-
-  const submit = async () => {
-    const text = input.value.trim();
-    if (!text || send.disabled) return;
-    send.disabled = true;
-    try {
-      const response = await request(
-        `/api/v1/tickets/${encodeURIComponent(ticketId)}/say`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ text }),
-        },
-      );
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        toast(data?.message || `没发出去：HTTP ${response.status}`);
-        return;
-      }
-      // 服务端受理成功才清草稿；失败时输入框与草稿都保留。
-      ticketConvoDrafts?.clearIfMatches(taskDraftKey(ticketId, "reply"), text);
-      input.value = "";
-      toast("已发到专线");
-      // 重绘一次：服务端会把新建的专线 id 一起带回（首次回话时列表由它变成可读）。
-      await showTicketDetail(ticketId);
-    } catch (error) {
-      if (error.message !== "forbidden") toast(`没发出去：${error.message}`);
-    } finally {
-      send.disabled = false;
-    }
-  };
-
-  send.addEventListener("click", () => void submit());
-  input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      void submit();
-    }
-  });
-
-  void load();
-}
-
-export { renderTicketDetail, showTicketDetail, wireTicketConversation };
+export { renderTicketDetail, showTicketDetail };

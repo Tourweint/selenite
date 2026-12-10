@@ -7,7 +7,7 @@
  * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
  */
 
-import { stopLiveTurn } from "./chat-open.js";
+import { startChatLiveWatch, stopChatLiveWatch, stopLiveTurn } from "./chat-open.js";
 import { el } from "./dom.js";
 import { stopGroupPulse } from "./groups-base.js";
 import { openGroupsView } from "./groups-list.js";
@@ -223,7 +223,14 @@ function applyRoute() {
   // 空白任务页草稿（2026-12-08）：**离开对话路由不再清**——去任务中心 / 设置再回来
   // 仍是任务页。建单成功 / 切会话 / 明确取消时才清（chat-open.js 的 discardDraftTask）。
   // 刷新续看的轮询只服务对话页：进设置 / 任务 / 群聊 / 搜索 / 画板就停（2026-12-07 P2）。
-  if (route !== "chat") stopLiveTurn();
+  // 会话实时视图（2026-12-10）同一口径：离开对话页不再拉 /messages；回到已画好的
+  // 同一条会话时重新挂上（路由切换不会重跑 openChat，线程 DOM 还在）。
+  if (route !== "chat") {
+    stopLiveTurn();
+    stopChatLiveWatch();
+  } else if (state.renderedConv && state.renderedConv === state.conversationId) {
+    startChatLiveWatch(state.conversationId);
+  }
   // 设置页是独立整页：侧栏不占位，侧栏开关只在设置页之外出现；
   // 任务中心保留侧栏（入口就在侧栏底部，也能顺手回对话）。
   document.documentElement.dataset.route = route;
