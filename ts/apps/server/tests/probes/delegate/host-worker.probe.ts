@@ -75,6 +75,7 @@ async function main(): Promise<void> {
 		session = null;
 	}
 	check(session?.runtime === "host", "session.json 的 runtime 是 host");
+	check(session?.store === "host", "session.json 的 store 是 host（2026-12-12 切片 B 铺路）");
 	check(
 		typeof session?.conversationId === "number" && (session?.conversationId as number) > 0,
 		"session.json 落了 conversationId",

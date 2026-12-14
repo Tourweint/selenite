@@ -257,6 +257,7 @@ test("host 跑票载荷：persona 原样进 instructions；run.tools 决定工�
 			bind: () => undefined,
 			unbind: () => undefined,
 			sessionExtra: { runtime: "host" },
+			store: "host",
 			sessionDir: dir,
 			agentCwd: dir,
 		});
@@ -270,6 +271,96 @@ test("host 跑票载荷：persona 原样进 instructions；run.tools 决定工�
 				["write", "edit", "bash", "escalate", "write_plan", "reply"],
 				"run.tools 生效，escalate / reply / write_plan 恒开",
 			);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("thinkingLevel：新会话写进 agent；续跑把快照档位 configure 回同一会话（2026-12-12 一期 C）", async () => {
+	const root = mkdtempSync(join(tmpdir(), "host-ticket-reasoning-"));
+	try {
+		const dir = join(root, "T-1", "01-task");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(
+			join(dir, "REPORT.md"),
+			'```json\n{"status":"ready","summary":"完成"}\n```\n',
+			"utf8",
+		);
+		const configured: Array<Record<string, unknown>> = [];
+		const conversation = {
+			id: 902,
+			submit: async () => ({ wait: async () => undefined }),
+			context: async () => ({ messages: [] }),
+			abort: async () => undefined,
+			configure: async (change: Record<string, unknown>) => {
+				configured.push(change);
+			},
+		};
+		let captured: Record<string, unknown> | null = null;
+		const harness = {
+			createConversation: async (init: Record<string, unknown>) => {
+				captured = init;
+				return conversation;
+			},
+			conversation: async () => conversation,
+		} as unknown as Harness;
+		const registry = {
+			snapshot: () => ({
+				tools: () =>
+					["read", "write", "edit", "bash", "escalate", "write_plan", "reply"].map((name) => ({
+						tool: { name },
+					})),
+			}),
+		} as unknown as Registry;
+		const controller = new AbortController();
+		const handle: RunHandle = {
+			emit: () => undefined,
+			signal: controller.signal,
+			onSay: () => () => undefined,
+		};
+		const base = {
+			ticketId: "T-1",
+			dir,
+			workDir: dir,
+			instruction: "写 REPORT",
+			doneWhen: "REPORT 存在",
+			tools: ["write"],
+		};
+		const args = {
+			harness,
+			registry,
+			ctx: BACKGROUND_CONTEXT,
+			handle,
+			model: { provider: "faux", modelId: "faux-1" },
+			persona: "人设",
+			logPrefix: "[host]",
+			bind: () => undefined,
+			unbind: () => undefined,
+			sessionExtra: { runtime: "host" },
+			store: "host" as const,
+			sessionDir: dir,
+			agentCwd: dir,
+		};
+
+		await runTicketOnHarness({ ...args, run: { ...base, reasoning: "high" } });
+		assert.ok(captured, "已新建会话");
+		assert.equal(
+			(captured as { agent?: { thinkingLevel?: string } }).agent?.thinkingLevel,
+			"high",
+		);
+
+		await runTicketOnHarness({
+			...args,
+			run: { ...base, reasoning: "max", resumeConversationId: 902 },
+		});
+		assert.deepEqual(configured, [{ thinkingLevel: "max" }]);
+		// 续跑没有 reasoning 的旧单：一个字节都不动。
+		configured.length = 0;
+		await runTicketOnHarness({
+			...args,
+			run: { ...base, resumeConversationId: 902 },
+		});
+		assert.deepEqual(configured, []);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

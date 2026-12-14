@@ -122,11 +122,7 @@ function mkResult(status: TicketResult["status"], ticketId = "T-1"): TicketResul
 		line: "结论一行",
 		tasks: [
 			{
-				seq: 1,
-				slug: "note",
-				title: "整理",
 				status: "passed",
-				reason: "",
 				dir: "runs/T-1/1-note",
 			},
 		],

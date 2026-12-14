@@ -62,6 +62,69 @@ test("resume：读 session.json 的 conversationId，忽略 poolIndex", async ()
 	assert.equal(calls[0]?.workDir, dir);
 });
 
+test("resume：新票显式 store:host 直接认领（不依赖 runtime）", async () => {
+	const dir = join(root, "T-1b", "01-task");
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, "session.json"), JSON.stringify({ conversationId: 78, store: "host" }));
+	const calls: Array<Record<string, unknown>> = [];
+	setHostClient({
+		run: async (body: Record<string, unknown>) => {
+			calls.push(body);
+			return { ok: true, reason: "" };
+		},
+		say: async () => ({ ok: true }),
+		abort: async () => ({ ok: true }),
+	});
+
+	await createHostEmployee().resume!(taskAt(dir), "继续", undefined);
+	assert.equal(calls[0]?.resumeConversationId, 78);
+});
+
+test("resume：旧票没有 store 时按 runtime 推断，runtime:pool 不续（不猜 host 库）", async () => {
+	const dir = join(root, "T-1c", "01-task");
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(
+		join(dir, "session.json"),
+		JSON.stringify({ conversationId: 79, poolIndex: 1, runtime: "pool" }),
+	);
+	const calls: Array<Record<string, unknown>> = [];
+	setHostClient({
+		run: async (body: Record<string, unknown>) => {
+			calls.push(body);
+			return { ok: true, reason: "" };
+		},
+		say: async () => ({ ok: true }),
+		abort: async () => ({ ok: true }),
+	});
+
+	await createHostEmployee().resume!(taskAt(dir), "继续", undefined);
+	assert.equal("resumeConversationId" in calls[0]!, false);
+	assert.equal(calls[0]?.resumeText, "继续");
+});
+
+test("resume：显式 store:pool / main 都不由 host 雇员续（不回退旧路径）", async () => {
+	for (const [index, store] of ["pool", "main"].entries()) {
+		const dir = join(root, `T-1d-${index}`, "01-task");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(
+			join(dir, "session.json"),
+			JSON.stringify({ conversationId: 80 + index, store, runtime: "host" }),
+		);
+		const calls: Array<Record<string, unknown>> = [];
+		setHostClient({
+			run: async (body: Record<string, unknown>) => {
+				calls.push(body);
+				return { ok: true, reason: "" };
+			},
+			say: async () => ({ ok: true }),
+			abort: async () => ({ ok: true }),
+		});
+
+		await createHostEmployee().resume!(taskAt(dir), "继续", undefined);
+		assert.equal("resumeConversationId" in calls[0]!, false, `store=${store} 不能续`);
+	}
+});
+
 test("事件映射：escalation 走 onEscalation，work 走 onStep", async () => {
 	const dir = join(root, "T-2", "01-task");
 	mkdirSync(dir, { recursive: true });
@@ -93,8 +156,7 @@ test("事件映射：escalation 走 onEscalation，work 走 onStep", async () =>
 	assert.deepEqual(steps, [{ type: "tool", name: "read" }]);
 });
 
-test("失败原因映射：ok=false 时 error 与 exitCode 如实带回", async () => {
-	const dir = join(root, "T-3", "01-task");
+test("失败原因映射：ok=false 时 error 与 exitCode 如实带回", async () => {	const dir = join(root, "T-3", "01-task");
 	mkdirSync(dir, { recursive: true });
 	setHostClient({
 		run: async () => ({ ok: false, reason: "queue_full" }),
@@ -107,4 +169,25 @@ test("失败原因映射：ok=false 时 error 与 exitCode 如实带回", async 
 	assert.equal(outcome.error, "queue_full");
 	assert.equal(outcome.timedOut, false);
 	assert.equal(outcome.aborted, false);
+});
+
+test("reasoning：建单快照里的思考档随 run 载荷下发给 host（2026-12-12 一期 C）", async () => {
+	const dir = join(root, "T-4", "01-task");
+	mkdirSync(dir, { recursive: true });
+	const calls: Array<Record<string, unknown>> = [];
+	setHostClient({
+		run: async (body: Record<string, unknown>) => {
+			calls.push(body);
+			return { ok: true, reason: "" };
+		},
+		say: async () => ({ ok: true }),
+		abort: async () => ({ ok: true }),
+	});
+	await createHostEmployee().run(
+		{ ...taskAt(dir), settings: { model: "m1", reasoning: "max" } },
+		undefined,
+	);
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0]?.reasoning, "max");
+	assert.equal(calls[0]?.model, "m1");
 });

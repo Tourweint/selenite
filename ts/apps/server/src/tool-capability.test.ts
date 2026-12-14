@@ -15,6 +15,9 @@ import { TOOL_CAPABILITIES, capabilityOf, declaredToolNames } from "@lifediary/t
  */
 
 const GLOBAL_SCOPE: MemoryScope = { type: "global" };
+// 2026-12-12 delegate_batch：条件注册（DELEGATE_BATCH 默认开），这里显式开，
+// 让「注册全集 ⇔ 声明表」不受开发机 env 影响。
+process.env.DELEGATE_BATCH = "true";
 const MOCK_SKILLS: SkillStore = {
 	names: () => [],
 	manual: () => undefined,
@@ -36,6 +39,8 @@ const EXPECTED_TOOLS = [
 	"set_reminder",
 	"propose_project",
 	"delegate",
+	// 2026-12-12 二期 D：批量建子会话（条件注册，DELEGATE_BATCH 默认开）
+	"delegate_batch",
 	"skill",
 	// 2026-12-01 补声明：跨会话检索（只读）
 	"recall_sessions",

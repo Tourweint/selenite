@@ -62,6 +62,13 @@ test("configurePoolModel(真实)：返回 pool provider，模型窗口 131072 / 
 	assert.equal(model!.contextWindow, 131_072);
 	assert.equal(model!.maxTokens, 4096);
 	assert.equal(model!.baseUrl, "https://dashscope.aliyuncs.com/compatible-mode/v1");
+	// 2026-12-12 一期 C：没有这一步，durable 的 streamSimple 会把所有思考档静默丢掉。
+	assert.equal(model!.reasoning, true, "池模型必须声明 reasoning:true");
+	assert.deepEqual(
+		(model as { thinkingLevelMap?: Record<string, string> }).thinkingLevelMap,
+		{ xhigh: "xhigh", max: "max" },
+		"xhigh / max 必须显式映射，否则会被 clamp 成 high",
+	);
 });
 
 test("configurePoolModel(真实无 key)：抛错，不静默空转", () => {

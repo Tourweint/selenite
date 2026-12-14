@@ -200,6 +200,9 @@ process.env.AGENT_POLICY_PATH = fileURLToPath(
 );
 process.env.AGENT_BLOCKED_TOOLS = "ghost_blocked";
 process.env.LLM_PROVIDER = "faux";
+// 2026-12-12 delegate_batch：注册全集要覆盖它；显式开，避免开发机 env 关掉导致
+// 「WRITE_TOOLS 里有却没注册」的假红。
+process.env.DELEGATE_BATCH = "true";
 // 2026-11-25：按需池默认空 → tool_search 不注册；本测试的"注册全集"要覆盖它，
 // 用临时 tool-pool.json 显式开启一个按需工具（不碰真实 .data/）。
 const poolRoot = mkdtempSync(join(tmpdir(), "lifediary-arch-guard-"));
@@ -351,9 +354,12 @@ test("边界：packages/* 不许反向依赖 apps/", () => {
 const WORKSPACE_DEP_ALLOWLIST: Record<string, readonly string[]> = {
 	agent: [
 		"@lifediary/chancellor",
+		// 2026-12-12 工人扩展搬进 agent 包：工具步骤构造 + 任务工具白名单 / 路径判据。
+		"@lifediary/chancellor/employee/steps",
 		"@lifediary/chancellor/manager/registry",
 		"@lifediary/chancellor/store",
 		"@lifediary/chancellor/types",
+		"@lifediary/chancellor/work-task-profile",
 		"@lifediary/core",
 		"@lifediary/llm",
 		"@lifediary/memory",

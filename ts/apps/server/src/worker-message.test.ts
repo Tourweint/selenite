@@ -35,12 +35,22 @@ function sample(overrides: Partial<AgentMessage> = {}): AgentMessage {
 }
 
 function fakeDeps(overrides: Partial<WorkerMessageDeps> = {}) {
-	const owners: Array<{ conversationId: number; agent: AgentMessage; direction: string }> = [];
+	const owners: Array<{
+		conversationId: number;
+		agent: AgentMessage;
+		direction: string;
+		synthesized?: boolean;
+	}> = [];
 	const mirrors: Array<{ ticketId: string; entry: Record<string, unknown> }> = [];
 	const logs: string[] = [];
 	const deps: WorkerMessageDeps = {
 		writeOwner: async (conversationId, input) => {
-			owners.push({ conversationId, agent: input.agent, direction: input.direction });
+			owners.push({
+				conversationId,
+				agent: input.agent,
+				direction: input.direction,
+				...(input.synthesized === true ? { synthesized: true } : {}),
+			});
 			return true;
 		},
 		mirror: (ticketId, entry) => {
@@ -75,6 +85,36 @@ test("入站工人消息：写 owner 会话（direction=in）+ 任务专线（di
 	assert.equal(data.direction, "out", "相对任务专线是工人说的话");
 	assert.equal(data.messageId, message.messageId, "两端共享 messageId");
 	assert.equal(logs.length, 0, "正常路径不该告警");
+});
+
+test("外部终态合成：owner + 任务专线各一条，data 带 synthesized 标记", async () => {
+	const { deps, owners, mirrors } = fakeDeps();
+	const message = sample({ messageKind: "report", body: "外部 CLI 的最终输出" });
+	await handleWorkerAgentMessage(
+		{ type: "agent_message", message, direction: "in", synthesized: true },
+		42,
+		deps,
+	);
+
+	assert.equal(owners.length, 1, "owner 会话只写一条");
+	assert.equal(owners[0]?.synthesized, true, "owner 条目的 data 也要能标记");
+	assert.equal(mirrors.length, 1, "任务专线只写一条");
+	const data = mirrors[0]?.entry.data as Record<string, unknown>;
+	assert.equal(data.messageId, message.messageId, "两端共享 messageId");
+	assert.equal(data.direction, "out");
+	assert.equal(data.synthesized, true, "任务专线条目 data 带合成标记");
+});
+
+test("普通工人回话不带 synthesized 标记", async () => {
+	const { deps, owners, mirrors } = fakeDeps();
+	await handleWorkerAgentMessage(
+		{ type: "agent_message", message: sample({ messageKind: "report" }), direction: "in" },
+		42,
+		deps,
+	);
+	assert.equal(owners[0]?.synthesized, undefined);
+	const data = mirrors[0]?.entry.data as Record<string, unknown>;
+	assert.equal(data.synthesized, undefined);
 });
 
 test("只认入站 + 工人发的：out 投影 / 总管的话都不落库", async () => {

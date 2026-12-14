@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
+	DEFAULT_MIGRATIONS_DIR,
 	MigrationError,
 	migrateEnabled,
 	migrateLifediaryDb,
@@ -156,6 +157,103 @@ test("中途坏 SQL：抛 MigrationError、回滚、版本不前进、库仍可�
 		assert.deepEqual(versionRows(reopened), [1]);
 	} finally {
 		cleanup(reopened);
+	}
+});
+
+test("0005：旧 wake_pending 删三列（含 idx_wake_next），保留其余列与行", () => {
+	const { dbPath, cleanup } = tempCase();
+	const db = openLifediaryDb(dbPath);
+	try {
+		db.exec(`
+			CREATE TABLE schema_migrations (
+				version    INTEGER PRIMARY KEY,
+				name       TEXT NOT NULL,
+				applied_at TEXT NOT NULL
+			);
+			INSERT INTO schema_migrations (version, name, applied_at) VALUES
+				(1, '0001-init.sql', '2026-12-06'),
+				(2, '0002-storage-tables.sql', '2026-12-06'),
+				(3, '0003-event-log.sql', '2026-12-06'),
+				(4, '0004-reminder-runs-conversation.sql', '2026-12-07');
+			CREATE TABLE wake_pending (
+				id                     TEXT PRIMARY KEY,
+				source                 TEXT NOT NULL,
+				target_partner_id      TEXT,
+				target_conversation_id INTEGER,
+				queue_key              INTEGER NOT NULL,
+				payload                TEXT NOT NULL,
+				attempts               INTEGER NOT NULL DEFAULT 0,
+				next_at                INTEGER NOT NULL,
+				created_at             INTEGER NOT NULL
+			);
+			CREATE INDEX idx_wake_next ON wake_pending(next_at);
+			CREATE INDEX idx_wake_queue ON wake_pending(queue_key);
+			INSERT INTO wake_pending
+				(id, source, target_partner_id, target_conversation_id, queue_key, payload, attempts, next_at, created_at)
+			VALUES ('w1', 'bgjob', NULL, 7, 7, '{"a":1}', 3, 100, 50);
+		`);
+
+		// 只跑 0005（真实迁移目录；1-4 已记账）。
+		const result = migrateLifediaryDb(db, DEFAULT_MIGRATIONS_DIR);
+		assert.deepEqual(result, { applied: [5], skipped: false });
+
+		const cols = (
+			db.prepare("PRAGMA table_info(wake_pending)").all() as Array<{ name: string }>
+		).map((column) => column.name);
+		assert.deepEqual(cols, [
+			"id",
+			"source",
+			"target_partner_id",
+			"target_conversation_id",
+			"queue_key",
+			"payload",
+		]);
+		const indexes = (
+			db.prepare("PRAGMA index_list(wake_pending)").all() as Array<{ name: string }>
+		)
+			.map((index) => index.name)
+			.sort();
+		assert.deepEqual(indexes, ["idx_wake_queue", "sqlite_autoindex_wake_pending_1"]);
+		const rows = db
+			.prepare(
+				"SELECT id, source, target_partner_id, target_conversation_id, queue_key, payload FROM wake_pending",
+			)
+			.all()
+			.map((row) => ({ ...row }));
+		assert.deepEqual(rows, [
+			{
+				id: "w1",
+				source: "bgjob",
+				target_partner_id: null,
+				target_conversation_id: 7,
+				queue_key: 7,
+				payload: '{"a":1}',
+			},
+		]);
+	} finally {
+		cleanup(db);
+	}
+});
+
+test("真实迁移目录：空库一路跑到 0005，wake_pending 只剩六列", () => {
+	const { dbPath, cleanup } = tempCase();
+	const db = openLifediaryDb(dbPath);
+	try {
+		const result = migrateLifediaryDb(db, DEFAULT_MIGRATIONS_DIR);
+		assert.deepEqual(result, { applied: [1, 2, 3, 4, 5], skipped: false });
+		const cols = (
+			db.prepare("PRAGMA table_info(wake_pending)").all() as Array<{ name: string }>
+		).map((column) => column.name);
+		assert.deepEqual(cols, [
+			"id",
+			"source",
+			"target_partner_id",
+			"target_conversation_id",
+			"queue_key",
+			"payload",
+		]);
+	} finally {
+		cleanup(db);
 	}
 });
 

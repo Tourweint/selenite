@@ -123,7 +123,7 @@ function makeDeps(overrides: Partial<NonNullable<WakeDeps>> = {}): {
 }
 
 function report(ticketId: string, phase: DelegationReport["phase"] = "done"): DelegationReport {
-	return { ticketId, domain: "前端", phase, text: `汇报-${ticketId}` };
+	return { ticketId, phase, text: `汇报-${ticketId}` };
 }
 
 beforeEach(() => {
@@ -132,8 +132,8 @@ beforeEach(() => {
 
 test("buildWakePrompt：固定头逐字、单号截 6 位、多单合并", () => {
 	const prompt = buildWakePrompt([
-		{ ticketId: "3f2a91ffffff", domain: "前端", phase: "done", text: "示例汇报一" },
-		{ ticketId: "8c04d2", domain: "后端", phase: "failed", text: "示例汇报二" },
+		{ ticketId: "3f2a91ffffff", phase: "done", text: "示例汇报一" },
+		{ ticketId: "8c04d2", phase: "failed", text: "示例汇报二" },
 	]);
 	const expected = [
 		"[Delegation wake context]",
@@ -158,7 +158,6 @@ test("buildWakePrompt：有 body 用工人原话，不把系统语义头塞进�
 	const prompt = buildWakePrompt([
 		{
 			ticketId: "3f2a91ffffff",
-			domain: "前端",
 			phase: "done",
 			text: "【任务 3f2a91ff · 前端】已完成：还剩一步没验",
 			body: "还剩一步没验，先回来同步一下",
@@ -169,7 +168,7 @@ test("buildWakePrompt：有 body 用工人原话，不把系统语义头塞进�
 	assert.ok(!prompt.includes("已完成"), "系统不替工人宣布完成");
 	// 老报告没有 body：退回 text（只读兼容）。
 	const legacy = buildWakePrompt([
-		{ ticketId: "8c04d2", domain: "后端", phase: "done", text: "示例汇报" },
+		{ ticketId: "8c04d2", phase: "done", text: "示例汇报" },
 	]);
 	assert.ok(legacy.endsWith("- 会话 8c04d2（done）：示例汇报"));
 });
@@ -179,7 +178,6 @@ test("buildWakePrompt：带产物指针追加落点行，无指针逐字节同�
 	const withDirs = buildWakePrompt([
 		{
 			ticketId: "3f2a91ffffff",
-			domain: "前端",
 			phase: "done",
 			text: "示例汇报一",
 			productDirs: ["runs/3f2a91/task-1", "runs/3f2a91/task-2"],
@@ -191,7 +189,7 @@ test("buildWakePrompt：带产物指针追加落点行，无指针逐字节同�
 	);
 	// 无指针：与固定头 + 裸单行的旧形态逐字节一致（既有测试 104 行同款断言兜回归）
 	const legacy = buildWakePrompt([
-		{ ticketId: "8c04d2", domain: "后端", phase: "failed", text: "示例汇报二" },
+		{ ticketId: "8c04d2", phase: "failed", text: "示例汇报二" },
 	]);
 	assert.ok(legacy.endsWith("- 会话 8c04d2（failed）：示例汇报二"), "无指针不加落点行");
 	assert.ok(!legacy.includes("\n  落点："), "无指针不出现落点续行（固定头里的「落点」二字除外）");
@@ -201,7 +199,6 @@ test("buildWakePrompt：失败单带续接行（批次二），成功单不加",
 	const withResume = buildWakePrompt([
 		{
 			ticketId: "3f2a91ff-ffff-4fff-8fff-ffffffffffff",
-			domain: "前端",
 			phase: "failed",
 			text: "示例失败汇报",
 			resume: {
@@ -216,7 +213,7 @@ test("buildWakePrompt：失败单带续接行（批次二），成功单不加",
 		"续接行带子单号、子会话与部分报告",
 	);
 	const noResume = buildWakePrompt([
-		{ ticketId: "8c04d2", domain: "后端", phase: "done", text: "示例汇报" },
+		{ ticketId: "8c04d2", phase: "done", text: "示例汇报" },
 	]);
 	assert.ok(!noResume.includes("续接："), "成功单不出现续接行");
 });
@@ -225,14 +222,12 @@ test("buildWakePrompt：失败单带终止回执（失败类型 / 可重试 / �
 	const prompt = buildWakePrompt([
 		{
 			ticketId: "3f2a91ff-ffff-4fff-8fff-ffffffffffff",
-			domain: "前端",
 			phase: "failed",
 			text: "执行器崩了",
 			failure: { class: "crashed", retryable: true, timedOut: false },
 		},
 		{
 			ticketId: "8c04d2aa-ffff-4fff-8fff-ffffffffffff",
-			domain: "后端",
 			phase: "aborted",
 			text: "已停止",
 			failure: { class: "aborted", retryable: false, canceled: true, timedOut: true },
@@ -243,6 +238,26 @@ test("buildWakePrompt：失败单带终止回执（失败类型 / 可重试 / �
 		prompt.includes("\n  终止：aborted（不可重试，超时，已中止）"),
 		"中止单带不可重试 / 超时 / 已中止",
 	);
+});
+
+test("buildWakePrompt：delivered 集合内的汇报只留指针，不重复拼全文（2026-12-13）", () => {
+	const written: DelegationReport = {
+		ticketId: "3f2a91ffffff",
+		phase: "done",
+		text: "摘要",
+		body: "完整汇报正文",
+		alreadyDelivered: true,
+	};
+	const plain: DelegationReport = { ticketId: "8c04d2", phase: "failed", text: "失败正文" };
+	const prompt = buildWakePrompt([written, plain], new Set([written]));
+	assert.ok(
+		prompt.includes("- 会话 3f2a91（done）：上一条是「工人」的汇报，正文见消息"),
+		"已写进会话 → 只留指针",
+	);
+	assert.ok(!prompt.includes("完整汇报正文"), "已写进会话 → 不再拼全文");
+	assert.ok(prompt.includes("- 会话 8c04d2（failed）：失败正文"), "未写入的照旧拼全文");
+	// 不传集合 = 旧口径逐字节不变
+	assert.equal(buildWakePrompt([written]), buildWakePrompt([written], undefined));
 });
 
 test("collectPending：取走即清空、同会话合并、跨会话互不串", () => {
@@ -273,6 +288,60 @@ test("进度消息不唤醒：messageKind=progress 连定时器都不排", async
 	await flushDelegationWake(7, deps);
 	assert.equal(calls.length, 0);
 	assert.equal(sessionCalls.length, 0);
+});
+
+test("唤醒提示去重：已写进会话的汇报只留指针，写回失败仍拼全文（2026-12-13）", async () => {
+	const fullBody = "完整汇报正文：修好了，测试通过，落点 runs/t1";
+	const written: DelegationReport = {
+		ticketId: "t-written",
+		phase: "done",
+		text: "摘要-已写入",
+		body: fullBody,
+		alreadyDelivered: true,
+		delivery: Promise.resolve(true),
+		agent: {
+			messageId: "m-written",
+			threadId: "t-written",
+			from: { kind: "worker", id: "t-written", name: "工人" },
+			to: { kind: "chief", id: "chief", name: "总管" },
+			messageKind: "report",
+			body: fullBody,
+			status: "delivered",
+			createdAt: "2026-12-13T00:00:00.000Z",
+		},
+	};
+	const fallback: DelegationReport = {
+		ticketId: "t-fallback",
+		phase: "done",
+		text: "摘要-未写入",
+		body: "未写入的正文",
+		alreadyDelivered: true,
+		delivery: Promise.resolve(false),
+	};
+	// 落盘恢复形状：JSON 把 promise 序列化成 `{}`，不是 thenable → 按旧口径视为已交付。
+	const restored: DelegationReport = {
+		ticketId: "t-restored",
+		phase: "done",
+		text: "摘要-恢复",
+		body: "恢复后的正文",
+		alreadyDelivered: true,
+		delivery: {} as unknown as Promise<boolean>,
+	};
+	const { deps, clock, calls } = makeDeps();
+	wakeOnDelegationReport(61, written, deps);
+	wakeOnDelegationReport(61, fallback, deps);
+	wakeOnDelegationReport(61, restored, deps);
+	await clock.runAll();
+	assert.equal(calls.length, 1, "同会话合并成一轮");
+	const prompt = calls[0]!.prompt;
+	assert.ok(prompt.includes("上一条是「工人」的汇报，正文见消息"), "写回 ok → 指针");
+	assert.ok(!prompt.includes(fullBody), "写回 ok → 不拼全文");
+	assert.ok(prompt.includes("未写入的正文"), "写回失败 → 仍拼全文");
+	assert.ok(
+		prompt.includes("- 会话 t-rest（done）：上一条是「工人」的汇报，正文见消息"),
+		"恢复后 delivery 不是 thenable → 按已交付留指针，不抛",
+	);
+	assert.ok(!prompt.includes("恢复后的正文"), "恢复后不再拼全文");
 });
 
 test("守卫链：COMPANIONS 关 / partner 停用都不排定时器、不跑唤醒轮", async () => {

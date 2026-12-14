@@ -805,3 +805,83 @@ test("dispatcherOf：前端直派单（宿主就是自己的任务专线）→�
 	assert.equal(dispatcherOf(ticket, "uuid-other").kind, "chief");
 	assert.equal(dispatcherOf(null, "task-T-direct-1").kind, "chief");
 });
+
+test("详情 / 列表：编排组号、组内索引、profileName、childrenCount（2026-12-12 二期 E 纯增量）", async () => {
+	const root = temp("api-orch-fields");
+	try {
+		const workRoot = join(root, "runs");
+		const store = new Store(workRoot);
+		const options = (profileName?: string) => ({
+			dry: true,
+			maxTasks: 8,
+			workRoot,
+			...(profileName
+				? {
+						workerProfile: {
+							name: profileName,
+							description: "审查",
+							persona: "",
+							tools: [],
+						},
+					}
+				: {}),
+		});
+		store.saveTicket(
+			makeTicket("T-g1", workRoot, {
+				groupId: "g-detail",
+				created_at: "2026-12-12T00:00:01.000Z",
+				updated_at: "2026-12-12T00:00:01.000Z",
+				options: options("reviewer"),
+			}),
+		);
+		store.saveTicket(
+			makeTicket("T-g2", workRoot, {
+				groupId: "g-detail",
+				created_at: "2026-12-12T00:00:02.000Z",
+				updated_at: "2026-12-12T00:00:02.000Z",
+				options: options(),
+			}),
+		);
+		store.saveTicket(
+			makeTicket("T-gc", workRoot, {
+				groupId: "g-detail",
+				parentTicketId: "T-g1",
+				created_at: "2026-12-12T00:00:03.000Z",
+				updated_at: "2026-12-12T00:00:03.000Z",
+				options: options(),
+			}),
+		);
+		store.close();
+
+		const app = new Hono();
+		mountDelegationApi(app, { workRoot });
+
+		const detailResponse = await app.request("/api/v1/tickets/T-g1");
+		assert.equal(detailResponse.status, 200);
+		const detail = (await detailResponse.json()) as {
+			childrenCount: number;
+			profileName?: string;
+			orchGroupId?: string;
+			groupIndex?: number;
+			groupSize?: number;
+			children: Array<{ id: string }>;
+		};
+		assert.equal(detail.childrenCount, 1);
+		assert.deepEqual(detail.children.map((child) => child.id), ["T-gc"]);
+		assert.equal(detail.profileName, "reviewer");
+		assert.equal(detail.orchGroupId, "g-detail");
+		assert.equal(detail.groupIndex, 0);
+		assert.equal(detail.groupSize, 3);
+
+		const list = (await (await app.request("/api/v1/tickets?limit=50")).json()) as {
+			tickets: Array<{ id: string; orchGroupId?: string | null; profileName?: string | null }>;
+		};
+		const row = list.tickets.find((ticket) => ticket.id === "T-g1");
+		assert.equal(row?.orchGroupId, "g-detail");
+		assert.equal(row?.profileName, "reviewer");
+		const plain = list.tickets.find((ticket) => ticket.id === "T-g2");
+		assert.equal(plain?.profileName, null);
+	} finally {
+		rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+	}
+});

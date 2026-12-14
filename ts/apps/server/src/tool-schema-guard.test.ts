@@ -100,6 +100,10 @@ const REGISTERED_ORDER = [
 	"mcp_remove",
 	"mcp_test",
 	"tool_search",
+	// delegate_batch（2026-12-12 二期 D）：追加在工具注册末位（tool_search 之后），
+	// 既有工具顺序与描述逐字不变；新增工具本身会改变前缀，已在
+	// docs/变更记录/2026-12-12-delegate_batch批量建树.md 交代。
+	"delegate_batch",
 ];
 
 const CACHE_WARNING =
@@ -110,6 +114,8 @@ const CACHE_WARNING =
 process.env.AGENT_ASK_USER = "true";
 process.env.COMPANIONS_ENABLED = "true";
 process.env.GROUPS_ENABLED = "true";
+// 2026-12-12 delegate_batch：顺序快照要覆盖它；显式开，避免开发机 env 干扰。
+process.env.DELEGATE_BATCH = "true";
 
 // 2026-11-25 起按需池默认空、tool_search 不注册；本快照要覆盖 tool_search 的注册位，
 // 用临时 tool-pool.json 显式开启一个按需工具（不碰真实 .data/）。

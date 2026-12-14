@@ -121,6 +121,7 @@ test("正确 token + 完整 body：200 accepted 并真的开跑", async () => {
 		runBody({
 			upstream: "上一票的结论",
 			model: "p/m",
+			reasoning: "high",
 			tools: ["read"],
 			writes: ["src/a.ts", "docs/**"],
 		}),
@@ -132,6 +133,7 @@ test("正确 token + 完整 body：200 accepted 并真的开跑", async () => {
 	assert.deepEqual(runs[0]!.run.upstream, "上一票的结论");
 	assert.deepEqual(runs[0]!.run.tools, ["read"]);
 	assert.deepEqual(runs[0]!.run.writes, ["src/a.ts", "docs/**"]);
+	assert.equal(runs[0]!.run.reasoning, "high");
 	const health = (await (await server.app.request("/health")).json()) as Record<string, unknown>;
 	assert.equal(health.activeTicket, "t1");
 });
@@ -160,6 +162,17 @@ test("writes 不是字符串数组：400 bad_request，且不排队", async () =
 	assert.equal(runs.length, 0);
 });
 
+test("reasoning 不是七档：400 bad_request，且不排队", async () => {
+	const { server, queue, runs } = setup();
+	const res = await postRun(server.app, runBody({ reasoning: "ultra" }));
+	assert.equal(res.status, 400);
+	const json = (await res.json()) as Record<string, unknown>;
+	assert.equal(json.error, "bad_request");
+	assert.match(String(json.message), /reasoning/);
+	assert.equal(queue.snapshot().activeTicket, null);
+	assert.equal(runs.length, 0);
+});
+
 test("roots：绝对路径进队列；相对路径 / 非法 role 一律 400", async () => {
 	const { server, queue, runs } = setup();
 	const extra = path.resolve("tmp", "repo-phone");
@@ -182,6 +195,47 @@ test("roots：绝对路径进队列；相对路径 / 非法 role 一律 400", as
 	);
 	assert.equal(badRole.status, 400);
 	assert.equal(queue.snapshot().queued.length, 0);
+});
+
+test("resume：resumeConversationId / resumeText / poolIndex 原样进队列", async () => {
+	const { server, runs } = setup();
+	const res = await postRun(
+		server.app,
+		runBody({
+			resumeConversationId: 42,
+			resumeText: "再补一个边界用例",
+			poolIndex: 3,
+		}),
+	);
+	assert.equal(res.status, 200);
+	assert.equal(runs.length, 1);
+	assert.equal(runs[0]!.run.resumeConversationId, 42);
+	assert.equal(runs[0]!.run.resumeText, "再补一个边界用例");
+	assert.equal(runs[0]!.run.poolIndex, 3);
+});
+
+test("resume 字段形状不对：400，且不排队", async () => {
+	const { server, queue, runs } = setup();
+	for (const overrides of [
+		{ resumeConversationId: 0 },
+		{ resumeConversationId: "42" },
+		{ resumeText: 42 },
+		{ poolIndex: -1 },
+		{ poolIndex: 1.5 },
+		{ poolIndex: "3" },
+	]) {
+		const res = await postRun(server.app, runBody(overrides));
+		assert.equal(res.status, 400, `body=${JSON.stringify(overrides)} 必须 400`);
+	}
+	assert.equal(runs.length, 0);
+	assert.equal(queue.snapshot().activeTicket, null);
+});
+
+test("roots：不给 = 旧行为（run.roots 不出现）", async () => {
+	const { server, runs } = setup();
+	assert.equal((await postRun(server.app, runBody())).status, 200);
+	assert.equal(runs.length, 1);
+	assert.equal("roots" in runs[0]!.run, false);
 });
 
 test("body 不是 JSON 对象 / 必填字段是空串：400", async () => {

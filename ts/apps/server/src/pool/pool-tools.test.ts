@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 import { GenerationTask, ToolTask, type ToolHookCall } from "@earendil-works/pi-durable";
+import { WORKER_EXTENSION_NAME } from "@lifediary/agent/agent/worker-extension.ts";
 import { buildPoolRegistry, POOL_ALLOWED_TOOLS, pathBlockReason, poolBoundaryDirs, poolToolCatalog, resetPoolTurnCalls, type EscalationInput, type PoolToolDeps } from "./pool-tools.ts";
 import { POOL_TOOL_NAMES } from "./task-profile.ts";
 
@@ -246,8 +247,8 @@ function beforeToolOf(
 function beforeToolOfRegistry(
 	registry: ReturnType<typeof buildPoolRegistry>,
 ): (call: ToolHookCall, api?: { conversationId?: number }) => { block?: string } | undefined {
-	const extension = registry.snapshot().extension("lifediary-worker-pool");
-	assert.ok(extension, "registry 里缺 lifediary-worker-pool 扩展");
+	const extension = registry.snapshot().extension(WORKER_EXTENSION_NAME);
+	assert.ok(extension, `registry 里缺 ${WORKER_EXTENSION_NAME} 扩展`);
 	const registration = extension.hooks?.find((entry) => entry.task === ToolTask.definition.name);
 	assert.ok(registration, "pi.tool 上缺钩子注册");
 	const handlers = registration.handlers as {
@@ -287,7 +288,7 @@ test("工作事件：afterTool / afterResponse / write_plan 都走 emitWork", as
 		emitWork: (_conversationId, step) => emitted.push(step),
 	};
 	const registry = buildPoolRegistry(deps);
-	const extension = registry.snapshot().extension("lifediary-worker-pool");
+	const extension = registry.snapshot().extension(WORKER_EXTENSION_NAME);
 	assert.ok(extension);
 	const toolHook = extension.hooks?.find((entry) => entry.task === ToolTask.definition.name);
 	const genHook = extension.hooks?.find((entry) => entry.task === GenerationTask.definition.name);
@@ -361,7 +362,7 @@ test("步骤起点：beforeTool 发 run，afterTool 发同一 id 的终态；被
 		emitWork: (_conversationId, step) => emitted.push(step),
 	};
 	const registry = buildPoolRegistry(deps);
-	const extension = registry.snapshot().extension("lifediary-worker-pool");
+	const extension = registry.snapshot().extension(WORKER_EXTENSION_NAME);
 	assert.ok(extension);
 	const toolHook = extension.hooks?.find((entry) => entry.task === ToolTask.definition.name);
 	assert.ok(toolHook);

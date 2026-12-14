@@ -2,9 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   buildTicketTree,
+  budgetLimited,
   eventTimeline,
   failureRatePercent,
   groupApprovalsByTicket,
+  groupIdFromToolOutput,
+  groupIdsFromSteps,
+  groupIdsOfTickets,
+  groupNodeSummary,
+  groupSummaryOf,
   nodeSummary,
   resolveGroupId,
 } from "../web/orchestration-view.js";
@@ -98,4 +104,118 @@ test("审批按票归组：task- 会话映射回票；非 task- / 非本组忽�
   assert.deepEqual(grouped.get("T-1").map((i) => i.callId), ["a", "b"]);
   assert.deepEqual(grouped.get("T-2").map((i) => i.callId), ["c"]);
   assert.equal(grouped.has("OTHER"), false);
+});
+
+test("父子会话组：只从 delegate_batch 结果认「组 <uuid>」，不认票号", () => {
+  const groupId = "123e4567-e89b-12d3-a456-426614174000";
+  assert.equal(
+    groupIdFromToolOutput(
+      "delegate_batch",
+      `派活成功：本批 3 个子会话（新建 3、沿用 0，组 ${groupId}）。\n- #0 t-1`,
+    ),
+    groupId,
+  );
+  assert.equal(groupIdFromToolOutput("delegate", `组 ${groupId}`), "");
+  assert.equal(groupIdFromToolOutput("delegate_batch", "没有组号"), "");
+  assert.equal(groupIdFromToolOutput("delegate_batch", "t-123e4567-e89b-12d3-a456-426614174000"), "");
+});
+
+test("父子会话组：一轮里多个组保序去重，坏步骤跳过", () => {
+  const a = "11111111-1111-4111-8111-111111111111";
+  const b = "22222222-2222-4222-8222-222222222222";
+  const steps = [
+    { name: "delegate_batch", output: `派活成功（组 ${a}）` },
+    null,
+    { name: "read", output: "x" },
+    { name: "delegate_batch", output: `重试（组 ${a}）` },
+    { name: "delegate_batch", output: `派活成功（组 ${b}）` },
+  ];
+  assert.deepEqual(groupIdsFromSteps(steps), [a, b]);
+  assert.deepEqual(groupIdsFromSteps(null), []);
+});
+
+test("预算超限：与 checkBudget 同口径（严格大于，任一项超即算）", () => {
+  const budget = { maxTokens: 100, maxMinutes: 5, maxToolCalls: 10 };
+  assert.equal(budgetLimited({ budget, spent: { tokens: 100, minutes: 5, toolCalls: 10 } }), false);
+  assert.equal(budgetLimited({ budget, spent: { tokens: 101, minutes: 1, toolCalls: 1 } }), true);
+  assert.equal(budgetLimited({ budget, spent: { tokens: 1, minutes: 6, toolCalls: 1 } }), true);
+  assert.equal(budgetLimited({ budget, spent: { tokens: 1, minutes: 1, toolCalls: 11 } }), true);
+  assert.equal(budgetLimited({ budget: null, spent: { tokens: 999 } }), false);
+});
+
+test("组行：预算超限的 done 票显示 budget_limited，不显示「已结束」", () => {
+  const row = groupNodeSummary({
+    ticketId: "T-1",
+    prompt: "第一行\n第二行",
+    status: "done",
+    employee: "pool",
+    profileName: "reviewer",
+    budget: { maxTokens: 100, maxMinutes: 5, maxToolCalls: 10 },
+    spent: { tokens: 120, minutes: 2, toolCalls: 3 },
+  });
+  assert.equal(row.title, "第一行");
+  assert.equal(row.statusLabel, "预算超限");
+  assert.equal(row.statusKey, "budget_limited");
+  assert.equal(row.statusTone, "fail");
+  assert.equal(row.budgetLimited, true);
+  assert.equal(row.canCancel, false);
+  assert.equal(row.canRetry, false);
+  assert.match(row.configText, /进程外运行时/);
+  assert.match(row.configText, /reviewer/);
+  assert.equal(groupNodeSummary({ status: "done", prompt: "完成" }).statusLabel, "已结束");
+});
+
+test("组行：作废票显示已作废且可重试；失败票可重试；在跑票可取消", () => {
+  assert.equal(groupNodeSummary({ status: "dispatching", canceled: true }).statusLabel, "已作废");
+  assert.equal(groupNodeSummary({ status: "dispatching", canceled: true }).canRetry, true);
+  assert.equal(groupNodeSummary({ status: "failed" }).canRetry, true);
+  assert.equal(groupNodeSummary({ status: "failed" }).canCancel, false);
+  assert.equal(groupNodeSummary({ status: "dispatching" }).canCancel, true);
+});
+
+test("组头：N 个子会话 + 组预算条；部分票未设预算如实标记", () => {
+  const summary = groupSummaryOf([
+    {
+      ticketId: "A",
+      status: "done",
+      budget: { maxTokens: 100, maxMinutes: 5, maxToolCalls: 10 },
+      spent: { tokens: 40, minutes: 1, toolCalls: 2 },
+    },
+    {
+      ticketId: "B",
+      status: "dispatching",
+      budget: { maxTokens: 100, maxMinutes: 5, maxToolCalls: 10 },
+      spent: { tokens: 20, minutes: 1, toolCalls: 1 },
+    },
+    { ticketId: "C", status: "dispatching", spent: { tokens: 5, minutes: 0, toolCalls: 0 } },
+  ]);
+  assert.equal(summary.count, 3);
+  assert.equal(summary.totalBudget, 200);
+  assert.equal(summary.totalSpent, 60);
+  assert.equal(summary.percent, 30);
+  assert.equal(summary.over, false);
+  assert.equal(summary.partialBudget, true);
+  assert.equal(summary.cancellable, true);
+  const over = groupSummaryOf([
+    {
+      ticketId: "D",
+      status: "dispatching",
+      budget: { maxTokens: 100, maxMinutes: 5, maxToolCalls: 10 },
+      spent: { tokens: 10, minutes: 6, toolCalls: 1 },
+    },
+  ]);
+  assert.equal(over.over, true, "分钟超限也算组预算超限（与 checkBudget 同口径）");
+  assert.equal(groupSummaryOf([]).count, 0);
+});
+
+test("任务中心按 orchGroupId 去重；fan-out groupId 不冒充编排组", () => {
+  assert.deepEqual(
+    groupIdsOfTickets([
+      { id: "T-1", orchGroupId: "g-1", groupId: "fan-1" },
+      { id: "T-2", orchGroupId: "g-1" },
+      { id: "T-3", orchGroupId: "g-2" },
+      { id: "T-4", orchGroupId: null, groupId: "fan-2" },
+    ]),
+    ["g-1", "g-2"],
+  );
 });

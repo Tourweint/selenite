@@ -24,6 +24,13 @@ process.env.LLM_PROVIDER = "faux";
 
 const { createSetReminderTool } = await import("./scheduler-tools.ts");
 const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
+// 2026-12-14：set_reminder 现在会读 durable 的 live 任务（同一会话第二个任务另开会话），
+// 需要真实的两个 port 才能打开 Harness；收尾时先关 Harness 再删临时目录（Windows 句柄）。
+const { installRealPartnerAgentPort } = await import("./agent-port.test-support.ts");
+installRealPartnerAgentPort();
+const { installRealAgentDelegationPort } = await import("./agent-delegation-port.test-support.ts");
+installRealAgentDelegationPort();
+const lifecycle = await import("@lifediary/agent/agent/lifecycle.ts");
 
 const TOOL = createSetReminderTool();
 const AT = "2030-01-01T08:00:00+08:00";
@@ -72,7 +79,12 @@ store.linkSession({
 	sessionId: 9001,
 });
 
-after(() => {
+after(async () => {
+	try {
+		await lifecycle.closeHarnessForMaintenance();
+	} catch {
+		/* 没开过 */
+	}
 	try {
 		store.close();
 	} catch {

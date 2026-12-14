@@ -150,6 +150,28 @@ test("toolDependencyError：只关 skill 不关 delegate 拒；一起关 / 无�
 	assert.equal(toolDependencyError(["skill"], new Set(["read"])), null);
 });
 
+test("toolDependencyError：delegate_batch 同守 skill 依赖，关 skill 要关掉在架的全部派活入口", () => {
+	const known = new Set(["delegate", "delegate_batch", "skill", "read"]);
+	// 关 skill 只关一个 → 仍拒，并点名还在开的那一个。
+	assert.match(
+		toolDependencyError(["skill", "delegate"], known) ?? "",
+		/delegate_batch/,
+	);
+	assert.match(
+		toolDependencyError(["skill", "delegate_batch"], known) ?? "",
+		/delegate 依赖 skill/,
+	);
+	// 两个一起关 → 合法（这个人不派活）。
+	assert.equal(toolDependencyError(["skill", "delegate", "delegate_batch"], known), null);
+	// skill 还开着时，单关任一派活入口都合法（现有口径不变）。
+	assert.equal(toolDependencyError(["delegate"], known), null);
+	assert.equal(toolDependencyError(["delegate_batch"], known), null);
+	// 目录里只有 batch 时，只关 batch 才能关 skill。
+	const batchOnly = new Set(["delegate_batch", "skill"]);
+	assert.match(toolDependencyError(["skill"], batchOnly) ?? "", /delegate_batch/);
+	assert.equal(toolDependencyError(["skill", "delegate_batch"], batchOnly), null);
+});
+
 test("toolDependencyError：取消 tool_search 一律拒（按需工具的唯一入口）；目录里没有它就不管", () => {
 	assert.match(
 		toolDependencyError(["tool_search"], new Set(["tool_search", "read"])) ?? "",

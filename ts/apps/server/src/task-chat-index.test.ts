@@ -37,7 +37,7 @@ const { chatKindOf, openOrCreateChat } = await import("@lifediary/agent/agent/se
 const { archiveChat } = await import("@lifediary/agent/agent/session-meta.ts");
 const lifecycle = await import("@lifediary/agent/agent/lifecycle.ts");
 const { partnersStore } = await import("@lifediary/agent/partner-rows.ts");
-const { listTaskChats } = await import("./task-chat-index.ts");
+const { listTaskChatDetails, listTaskChats, taskChatEntryOf } = await import("./task-chat-index.ts");
 
 after(async () => {
 	try {
@@ -92,6 +92,10 @@ async function makeTaskTicket(input: {
 	status?: string;
 	worker?: Record<string, unknown>;
 	employee?: string;
+	/** 票面额外字段（P0 执行投影：error / lastAction / lastHeartbeat / waitingOn / groupId …） */
+	ticketExtra?: Record<string, unknown>;
+	/** 要在 `runs/<票号>/` 下建的任务目录名（`01-task` 这类） */
+	taskDirs?: string[];
 }): Promise<string> {
 	const externalId = `task-${input.ticketId}`;
 	const chat = await openOrCreateChat(externalId);
@@ -99,6 +103,7 @@ async function makeTaskTicket(input: {
 	await chat!.conversation.submit({ type: "write", entry: assistantEntry("【进度】已受理") }, CTX);
 	const dir = join(workRoot, input.ticketId);
 	mkdirSync(dir, { recursive: true });
+	for (const name of input.taskDirs ?? []) mkdirSync(join(dir, name), { recursive: true });
 	const now = new Date().toISOString();
 	writeFileSync(
 		join(dir, "ticket.json"),
@@ -115,6 +120,7 @@ async function makeTaskTicket(input: {
 				...(input.worker ? { worker: input.worker } : {}),
 			},
 			...(input.employee ? { employee: input.employee } : {}),
+			...(input.ticketExtra ?? {}),
 		}),
 	);
 	return externalId;
@@ -177,6 +183,73 @@ test("归档排除 / 孤儿票跳过：既有过滤口径不变", async () => {
 		false,
 		"盘上没有票的孤儿会话不出现",
 	);
+});
+
+// ── P0 执行投影（2026-12-12 智能体目录统一）────────────────
+
+test("任务行详情带票面执行事实与 runs/<票号>/ 产物目录；tasks 键仍出旧形状", async () => {
+	const ticketId = "T-exec";
+	const heartbeat = "2026-12-12T03:04:05.000Z";
+	await makeTaskTicket({
+		ticketId,
+		prompt: "把侧栏任务并进目录",
+		status: "needs_you",
+		employee: "pool",
+		taskDirs: ["01-task", "02-review", "notes"],
+		ticketExtra: {
+			error: "需要确认目录归属",
+			lastAction: "等确认",
+			lastHeartbeat: heartbeat,
+			waitingOn: "src/agent-chats-api.ts",
+			groupId: "g-42",
+			originConversationId: "chief-conversation-uuid",
+		},
+	});
+
+	const details = await listTaskChatDetails(50);
+	const hit = details.find((entry) => entry.ticketId === ticketId);
+	assert.ok(hit, "详情索引要有这一条");
+	assert.equal(hit!.firstText, "【进度】已受理", "活动首句来自专线里的 assistant 条目");
+	assert.ok(hit!.createdAt > 0);
+	assert.ok(hit!.ticketCreatedAt && hit!.ticketCreatedAt > 0);
+	assert.deepEqual(hit!.execution, {
+		status: "needs_you",
+		error: "需要确认目录归属",
+		lastAction: "等确认",
+		lastHeartbeat: Date.parse(heartbeat),
+		waitingOn: "src/agent-chats-api.ts",
+		groupId: "g-42",
+		parentConversationId: "chief-conversation-uuid",
+		productDirs: [`runs/${ticketId}/01-task`, `runs/${ticketId}/02-review`],
+	});
+
+	const oldShape = taskChatEntryOf(hit!);
+	assert.equal("execution" in oldShape, false, "tasks 键不带 execution");
+	assert.equal("firstText" in oldShape, false);
+	assert.equal("createdAt" in oldShape, false);
+	const tasks = await listTaskChats(50);
+	const listed = tasks.find((entry) => entry.ticketId === ticketId);
+	assert.ok(listed);
+	assert.equal("execution" in listed!, false, "listTaskChats 仍是旧形状");
+});
+
+test("missingChats：有票的任务会话不被当空壳回收；票没了且会话也没了才回收", async () => {
+	const { missingChats } = await import("@lifediary/agent/agent/session-index.ts");
+	const ticketId = "T-check";
+	const externalId = await makeTaskTicket({
+		ticketId,
+		prompt: "存活核对也要认任务会话",
+		employee: "pool",
+	});
+	// 专线只有 assistant 条目：readChatStats 为 null，但任务会话不该走空壳判定
+	assert.deepEqual(await missingChats([externalId], { existingTaskIds: new Set([ticketId]) }), []);
+	// 票不存在、会话表也没有、未归档 → 真删了才回收
+	assert.deepEqual(
+		await missingChats(["task-T-check-gone"], { existingTaskIds: new Set([ticketId]) }),
+		["task-T-check-gone"],
+	);
+	// 票不存在但会话还在、未归档 → 宁可少回收
+	assert.deepEqual(await missingChats([externalId], { existingTaskIds: new Set() }), []);
 });
 
 // ── 任务会话身份（2026-12-08 ChatKind 增 task）────────────────

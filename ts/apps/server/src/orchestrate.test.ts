@@ -278,6 +278,40 @@ test("O4：观察面板数据——票树/预算/最后动作/三数/回放入�
 	}
 });
 
+test("O4：二期 E 字段——profileName / childrenCount / employee / canceled 纯增量", () => {
+	const workRoot = tempRoot();
+	const store = new Store(workRoot);
+	try {
+		makeTicket(store, "P", {
+			groupId: "g-e",
+			employee: "pool",
+			options: {
+				dry: false,
+				maxTasks: 1,
+				workRoot,
+				workerProfile: {
+					name: "reviewer",
+					description: "审查",
+					persona: "",
+					tools: [],
+				},
+			},
+		});
+		makeTicket(store, "C", { groupId: "g-e", parentTicketId: "P" });
+		const view = buildOrchestrationView(store, "g-e", true, new Set(["C"]));
+		const parent = view.nodes.find((node) => node.ticketId === "P");
+		const child = view.nodes.find((node) => node.ticketId === "C");
+		assert.equal(parent?.profileName, "reviewer");
+		assert.equal(parent?.employee, "pool");
+		assert.equal(parent?.childrenCount, 1);
+		assert.equal(child?.childrenCount, 0);
+		assert.equal(child?.canceled, true);
+		assert.equal(parent?.canceled, undefined);
+	} finally {
+		store.close();
+	}
+});
+
 test("O2：wake 请求复用原票号（不另建执行器）", () => {
 	const workRoot = tempRoot();
 	const store = new Store(workRoot);
