@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-answer-bubble="1">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>发出消息行 · 归位对比（A/B/C）</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' fill='%23faf6ee'/%3E%3Cpath d='M7 17 17 7M7 7h10v10' fill='none' stroke='%23b89b6e' stroke-width='1.8'/%3E%3C/svg%3E">
+<style>
+/* 与 lifediary devin（燕麦）默认主题同一套 token；色值逐项取自 style-01-tokens.css 的 :root。
+   字体用当前默认的等线。行高 / 字号 / 气泡 / 脚注量值取自 style-04-chat-base.css 与 style-05-message-extras.css。 */
+:root{
+  --bg:#faf6ee; --surface-low:#f3ede2; --card:#f3ede2; --card-high:#eae2d3;
+  --text:#2c2520; --text-2:#635b52; --text-3:#948c80;
+  --outline:#d6ccba; --divider:rgba(44,37,32,.12);
+  --c-secondary:#b89b6e;
+  --c-secondary-soft:color-mix(in srgb, var(--c-secondary) 18%, transparent);
+  --accent:#4f5fd8;
+  --accent-soft:color-mix(in srgb, var(--accent) 13%, var(--bg));
+  /* 回答气泡宽度：bubble-mode.js 的 DEFAULT_WIDTH = 80 */
+  --bubble-w:80%;
+  --chat-bubble:color-mix(in srgb, var(--text) 5%, transparent);
+  --chat-hairline:color-mix(in srgb, var(--text) 9%, transparent);
+  --r-sm:8px; --r-md:12px; --r-lg:16px; --r-xl:24px;
+  --font:"DengXian","等线","Microsoft YaHei",system-ui,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  --ease:cubic-bezier(.4,0,.2,1);
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{
+  background:var(--surface-low); color:var(--text); font-family:var(--font);
+  -webkit-font-smoothing:antialiased; font-size:14px; line-height:1.65;
+}
+::selection{background:color-mix(in srgb, var(--c-secondary) 28%, transparent)}
+
+.masthead{
+  max-width:1600px; margin:0 auto; padding:26px 28px 16px;
+  border-bottom:1px solid var(--divider);
+  display:flex; align-items:flex-end; justify-content:space-between; gap:24px; flex-wrap:wrap;
+}
+.masthead h1{font-size:23px; font-weight:600; margin:0 0 5px; letter-spacing:.01em}
+.masthead p{margin:0; font-size:12.5px; color:var(--text-2); max-width:98ch; line-height:1.7}
+.masthead .tag{font-size:11.5px; color:var(--text-3); text-align:right; line-height:1.8; flex:none; font-variant-numeric:tabular-nums}
+
+/* 顶部开关：回答气泡（设置 → 外观 → 回答），默认开。 */
+.controls{
+  max-width:1600px; margin:0 auto; padding:12px 28px 0;
+  display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+}
+.switch{
+  position:relative; flex:none; width:38px; height:22px; padding:0;
+  border:1px solid var(--outline); border-radius:999px;
+  background:var(--surface-low); cursor:pointer;
+  transition:background-color .18s var(--ease), border-color .18s var(--ease);
+}
+.switch-thumb{
+  position:absolute; top:2px; left:2px; width:16px; height:16px;
+  border-radius:50%; background:var(--text-3);
+  transition:transform .18s var(--ease), background-color .18s var(--ease);
+}
+.switch[aria-checked="true"]{background:var(--accent); border-color:var(--accent)}
+.switch[aria-checked="true"] .switch-thumb{transform:translateX(16px); background:#fff}
+.switch:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+.control-text{display:flex; flex-direction:column; line-height:1.35}
+.control-title{font-size:12.5px; font-weight:600; color:var(--text)}
+.control-sub{font-size:10.5px; color:var(--text-3)}
+.control-state{
+  font-size:11.5px; color:var(--accent); background:var(--accent-soft);
+  border-radius:999px; padding:2px 8px;
+}
+.control-state[data-off="1"]{color:var(--text-3); background:var(--surface-low)}
+.control-hint{margin-left:auto; font-size:11px; color:var(--text-3)}
+
+.grid{
+  display:grid; grid-template-columns:repeat(3, minmax(0,1fr));
+  gap:18px; padding:20px 28px 46px; max-width:1600px; margin:0 auto; align-items:start;
+}
+@media (max-width: 1100px){
+  .grid{grid-template-columns:1fr; max-width:760px}
+}
+
+.variant{
+  min-width:0; background:var(--bg); border:1px solid var(--divider); border-radius:var(--r-xl);
+  overflow:hidden; box-shadow:0 8px 26px rgba(44,37,32,.06);
+}
+.vlabel{
+  display:flex; align-items:center; gap:9px; min-width:0;
+  padding:10px 15px; border-bottom:1px solid var(--divider);
+  font-size:12.5px; color:var(--text-2); background:var(--surface-low);
+}
+.vlabel b{
+  flex:none; font-weight:600; color:var(--c-secondary); font-size:11.5px; letter-spacing:.06em;
+  background:var(--c-secondary-soft); border-radius:999px; padding:2px 8px;
+}
+.vlabel span{
+  min-width:0; font-weight:600; color:var(--text);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.vlabel em{
+  flex:none; margin-left:auto; font-style:normal; color:var(--text-3);
+  font-size:10.5px; white-space:nowrap;
+}
+.vnote{
+  display:flex; align-items:flex-start; gap:6px; min-height:38px;
+  padding:7px 15px 0; font-size:11px; line-height:1.55; color:var(--text-3);
+}
+.vnote::before{
+  content:"代价"; flex:none; margin-top:1px;
+  padding:0 5px; border:1px solid color-mix(in srgb, var(--c-secondary) 50%, transparent); border-radius:999px;
+  color:var(--c-secondary); font-size:10px; line-height:1.5; letter-spacing:.05em;
+}
+
+/* ── 对话列（.thread 18px gap / 26px 22px padding 的真实值收窄到卡片里） ── */
+.thread{
+  min-width:0; min-height:300px;
+  padding:20px 20px 24px;
+  display:flex; flex-direction:column; gap:18px;
+}
+.msg-day{
+  display:flex; align-items:center; justify-content:center; gap:10px;
+  margin:0 0 2px; color:var(--text-3); font-size:10.5px; letter-spacing:.12em;
+}
+.msg-day::before,.msg-day::after{content:""; flex:0 0 46px; height:1px}
+.msg-day::before{background:linear-gradient(90deg, transparent, var(--divider))}
+.msg-day::after{background:linear-gradient(90deg, var(--divider), transparent)}
+
+.msg{display:flex; min-width:0}
+.msg.assistant{flex-direction:column; gap:8px; position:relative; min-width:0}
+.msg.assistant .body{
+  min-width:0; overflow-wrap:anywhere;
+  font-size:14.5px; line-height:1.68; color:var(--text);
+}
+.msg.assistant .body p{margin:0 0 12px}
+.msg.assistant .body p:last-child{margin-bottom:0}
+
+.msg.user{flex-direction:column; align-items:flex-end; min-width:0}
+.msg.user .body{
+  max-width:480px; padding:10px 14px;
+  background:var(--chat-bubble); border:1px solid var(--chat-hairline);
+  color:var(--text); border-radius:var(--r-lg) var(--r-lg) var(--r-sm) var(--r-lg);
+  font-size:14.5px; line-height:1.6; white-space:pre-wrap;
+}
+
+/* 脚注：复制 / 分支；产品里默认 opacity:0，hover 整条回答才出现。
+   静态对比稿统一按半显画（页面底部有说明），否则 B 版同排的图标看不见。 */
+.msg-foot{
+  display:flex; align-items:flex-start; flex-wrap:wrap; gap:4px 8px;
+  min-height:20px; margin-top:2px; min-width:0;
+  font-size:11px; color:var(--text-3);
+}
+.foot-btn{
+  flex:none; width:24px; height:20px; padding:0;
+  display:grid; place-content:center;
+  border:0; border-radius:var(--r-sm); background:transparent;
+  color:var(--text-3); opacity:.45; cursor:pointer;
+  transition:opacity .15s var(--ease), color .15s var(--ease), background .15s var(--ease);
+}
+.foot-btn svg{width:13px; height:13px}
+.foot-btn:hover{opacity:1; color:var(--text); background:var(--card-high)}
+.msg.assistant:hover .foot-btn{opacity:1}
+
+/* ── 回答气泡模式（默认开）────────────────────────────────
+   照 style-21-answer-memory.css 18-56 行：只包 .body；宽度 80%（bubble-mode.js 默认）；
+   圆角 16/16/16/8；padding 10px 14px；脚注 14px 缩进。A 的出站行在 .body 内，
+   B 在 .msg-foot 内，C 在 .body 与 .msg-foot 之间——开关只换皮，不换归属。 */
+html[data-answer-bubble="1"] .msg.assistant .body{
+  width:fit-content;
+  max-width:var(--bubble-w, 80%);
+  padding:10px 14px;
+  background:var(--chat-bubble);
+  border:1px solid var(--chat-hairline);
+  border-radius:var(--r-lg) var(--r-lg) var(--r-lg) var(--r-sm);
+  font-size:14.5px;
+  line-height:1.6;
+}
+html[data-answer-bubble="1"] .msg.assistant .msg-foot{margin-left:14px}
+
+/* ── 出站行共用骨架：结构照 .agent-msg / .agent-line / .agent-expand ── */
+.agent-msg{min-width:0}
+.agent-line{
+  display:flex; align-items:center; gap:7px;
+  width:fit-content; max-width:100%; min-width:0;
+  cursor:pointer; background:transparent;
+  transition:color .15s var(--ease), background-color .15s var(--ease);
+}
+.agent-line:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+.agent-corner{flex:none; display:grid; place-content:center; color:var(--c-secondary)}
+.agent-generic,.agent-route{
+  min-width:0; color:inherit;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.agent-route{flex:0 1 auto}
+.agent-time{
+  flex:none; color:var(--text-3); font-variant-numeric:tabular-nums;
+  opacity:0; transition:opacity .15s var(--ease);
+}
+.agent-line:hover .agent-time,
+.agent-msg[data-expanded="1"] .agent-time{opacity:1}
+.agent-chevron{
+  flex:none; display:grid; place-content:center; color:var(--text-3);
+  transition:transform .16s var(--ease);
+}
+.agent-msg[data-expanded="1"] .agent-chevron{transform:rotate(180deg)}
+
+/* 展开：grid 0fr → 1fr + 淡入，Cindy 式左边框引文（同产品 2026-12-11 口径） */
+.agent-expand{
+  display:grid; grid-template-rows:0fr; opacity:0;
+  border-left:2px solid var(--divider);
+  transition:grid-template-rows 200ms var(--ease), opacity 120ms var(--ease);
+}
+.agent-expand > .agent-expand-inner{overflow:hidden; min-height:0}
+.agent-msg[data-expanded="1"] .agent-expand{
+  grid-template-rows:1fr; opacity:1;
+  transition:grid-template-rows 240ms var(--ease), opacity 180ms var(--ease) 40ms;
+}
+.agent-expand-content{padding:1px 0 6px 10px}
+.agent-expand-meta{
+  display:flex; align-items:center; gap:6px;
+  margin-bottom:2px; font-size:10.5px; line-height:1.5; color:var(--text-3);
+}
+.agent-expand-action{color:var(--c-secondary); font-weight:500}
+.agent-expand-body{
+  font-size:12px; line-height:1.7; color:var(--text-2);
+  white-space:pre-wrap; overflow-wrap:anywhere;
+}
+
+/* ══ A · 并进正文末尾（推荐） ══════════════════════════════
+   这一行就是回复的最后一段：无 padding / 无圆角 / 无灰底，
+   与正文同一左缘；字号 12.5、角标 15px，hover 只加深字色。 */
+.v-a .body p:last-of-type{margin-bottom:0}
+.v-a .agent-msg{margin-top:2px}
+.v-a .agent-line{gap:4px; padding:0; border-radius:0; color:var(--text-2); font-size:13px; line-height:1.4}
+.v-a .agent-line:hover{background:transparent; color:var(--text)}
+.v-a .agent-corner{width:15px; height:15px}
+.v-a .agent-corner svg{width:11px; height:11px}
+.v-a .agent-generic,.v-a .agent-route{font-size:inherit; color:inherit}
+.v-a .agent-route{max-width:26ch}
+.v-a .agent-time{font-size:10.5px}
+.v-a .agent-chevron{width:14px; height:14px}
+.v-a .agent-chevron svg{width:11px; height:11px}
+.v-a .agent-expand{margin:3px 0 0 19px}
+.v-a .agent-expand-content{padding:1px 0 2px 10px}
+.v-a .agent-expand-body{font-size:12.5px; line-height:1.7}
+
+/* ══ B · 脚注化 ════════════════════════════════════════════
+   并进 .msg-foot 同一行：11.5px，默认低透明度，hover 才明显；
+   展开仍在行下方，脚注整行会被撑高。 */
+/* 脚注一行不换行：出站行占剩余宽度，复制/分支图标收在同排右端。
+   窄窗时 line 的 max-width:100% 会先省略目标，不把图标挤下去。 */
+.v-b .msg-foot{gap:2px 8px; flex-wrap:nowrap}
+.v-b .foot-msg{
+  flex:1 1 auto; min-width:0; opacity:.6;
+  transition:opacity .15s var(--ease);
+}
+.v-b .msg.assistant:hover .foot-msg,
+.v-b .foot-msg[data-expanded="1"]{opacity:1}
+.v-b .agent-line{gap:4px; padding:0 1px; border-radius:0; color:var(--text-3); font-size:11.5px; line-height:1.55}
+.v-b .agent-line:hover{background:transparent; color:var(--text-2)}
+.v-b .agent-corner{width:13px; height:13px}
+.v-b .agent-corner svg{width:9px; height:9px}
+.v-b .agent-generic,.v-b .agent-route{font-size:inherit; color:inherit}
+.v-b .agent-route{max-width:24ch}
+.v-b .agent-time{font-size:10px}
+.v-b .agent-chevron{width:13px; height:13px}
+.v-b .agent-chevron svg{width:10px; height:10px}
+.v-b .agent-expand{margin:2px 0 0 17px}
+.v-b .agent-expand-content{padding:1px 0 3px 8px}
+.v-b .agent-expand-meta{font-size:10px}
+.v-b .agent-expand-body{font-size:11.5px; line-height:1.65}
+
+/* ══ C · 轻量独立行 ════════════════════════════════════════
+   位置仍在正文外、脚注上方（.msg.assistant 的最后一个 flex 子项，
+   在 .msg-foot 之前）；只把行做轻：12px、text-3、无灰底，
+   借 -4px margin 把与正文的 8px gap 压到 4px。 */
+.v-c .agent-msg{margin-top:-4px}
+.v-c .agent-line{gap:5px; padding:0; border-radius:0; color:var(--text-3); font-size:12px; line-height:1.5}
+.v-c .agent-line:hover{background:transparent; color:var(--text-2)}
+.v-c .agent-corner{width:14px; height:14px}
+.v-c .agent-corner svg{width:10px; height:10px}
+.v-c .agent-generic,.v-c .agent-route{font-size:inherit; color:inherit}
+.v-c .agent-route{max-width:25ch}
+.v-c .agent-time{font-size:10px}
+.v-c .agent-chevron{width:13px; height:13px}
+.v-c .agent-chevron svg{width:10px; height:10px}
+.v-c .agent-expand{margin:2px 0 0 19px}
+.v-c .agent-expand-content{padding:1px 0 3px 9px}
+.v-c .agent-expand-body{font-size:12px; line-height:1.7}
+
+.footnote{
+  max-width:1600px; margin:0 auto; padding:0 28px 36px;
+  color:var(--text-3); font-size:11.5px; line-height:1.75;
+}
+.footnote b{color:var(--text-2); font-weight:600}
+.footnote code{
+  font-family:var(--mono); font-size:11px;
+  background:var(--card); border:1px solid var(--divider); border-radius:4px; padding:0 4px;
+}
+
+@media (prefers-reduced-motion: reduce){
+  .agent-expand,.agent-chevron,.foot-btn,.foot-msg{transition:none}
+}
+</style>
+</head>
+<body>
+
+<header class="masthead">
+  <div>
+    <h1>发出消息行 · 归位对比</h1>
+    <p>同一段对话：总管回复 → 发出去一条消息 → 主人接话。三版只动这一行的归属与重量，正文、目标、文案都不变。顶部开关切「回答气泡 / 贴纸面」，默认开；<strong>点行可展开全文</strong>。</p>
+  </div>
+  <div class="tag">2026-12-12 · 纯静态对比稿<br>未改产品代码 · 1440 宽三版并排</div>
+</header>
+
+<div class="controls">
+  <button class="switch" type="button" role="switch" aria-checked="true" id="bubble-switch" aria-label="回答气泡">
+    <span class="switch-thumb" aria-hidden="true"></span>
+  </button>
+  <div class="control-text">
+    <span class="control-title">回答气泡</span>
+    <span class="control-sub">设置 → 外观 → 回答</span>
+  </div>
+  <span class="control-state" id="bubble-state">已开 · 宽度 80%</span>
+  <span class="control-hint">默认开；关掉回到贴纸面</span>
+</div>
+
+<main class="grid">
+
+  <!-- ══ A · 并进正文末尾（推荐） ══ -->
+  <section class="variant v-a">
+    <div class="vlabel"><b>A</b><span>· 并进正文末尾（推荐）</span><em>用户点名方向</em></div>
+    <div class="vnote">复制全文时会把这一行带进剪贴板，落地要改复制逻辑。</div>
+    <div class="thread">
+      <div class="msg-day">今天</div>
+
+      <div class="msg assistant">
+        <div class="body">
+          <p>我把登录超时这件事拆成了三步：先定位超时是从哪一层冒出来的，再把阈值从 60 秒收到 30 秒，最后跑一遍 e2e。已经交给工人去做了，这次不动重试次数。结果回来我再跟你说。</p>
+
+          <div class="agent-msg" data-out>
+            <div class="agent-line" role="button" tabindex="0" aria-expanded="false">
+              <span class="agent-corner"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg></span>
+              <span class="agent-generic">发出去一条消息</span>
+              <span class="agent-route">→ 工人·修登录超时</span>
+              <span class="agent-chevron"><svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+              <span class="agent-time">14:32</span>
+            </div>
+            <div class="agent-expand"><div class="agent-expand-inner"><div class="agent-expand-content">
+              <div class="agent-expand-meta"><span class="agent-expand-action">派活</span><span>14:32</span></div>
+              <div class="agent-expand-body">把登录超时那件事修一下，超时改 30s，改完跑一遍 e2e，结果回我。</div>
+            </div></div></div>
+          </div>
+        </div>
+
+        <div class="msg-foot">
+          <button class="foot-btn" type="button" aria-label="复制回答">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+          </button>
+          <button class="foot-btn" type="button" aria-label="从这里分支">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="msg user">
+        <div class="body">好，修完叫我。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══ B · 脚注化 ══ -->
+  <section class="variant v-b">
+    <div class="vlabel"><b>B</b><span>· 脚注化</span><em>最安静</em></div>
+    <div class="vnote">信息量最弱，容易看漏；常驻一行也会改变脚注「静默」的性格。</div>
+    <div class="thread">
+      <div class="msg-day">今天</div>
+
+      <div class="msg assistant">
+        <div class="body">
+          <p>我把登录超时这件事拆成了三步：先定位超时是从哪一层冒出来的，再把阈值从 60 秒收到 30 秒，最后跑一遍 e2e。已经交给工人去做了，这次不动重试次数。结果回来我再跟你说。</p>
+        </div>
+
+        <div class="msg-foot">
+          <div class="agent-msg foot-msg" data-out>
+            <div class="agent-line" role="button" tabindex="0" aria-expanded="false">
+              <span class="agent-corner"><svg viewBox="0 0 24 24" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg></span>
+              <span class="agent-generic">发出去一条消息</span>
+              <span class="agent-route">→ 工人·修登录超时</span>
+              <span class="agent-chevron"><svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+              <span class="agent-time">14:32</span>
+            </div>
+            <div class="agent-expand"><div class="agent-expand-inner"><div class="agent-expand-content">
+              <div class="agent-expand-meta"><span class="agent-expand-action">派活</span><span>14:32</span></div>
+              <div class="agent-expand-body">把登录超时那件事修一下，超时改 30s，改完跑一遍 e2e，结果回我。</div>
+            </div></div></div>
+          </div>
+          <button class="foot-btn" type="button" aria-label="复制回答">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+          </button>
+          <button class="foot-btn" type="button" aria-label="从这里分支">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="msg user">
+        <div class="body">好，修完叫我。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══ C · 轻量独立行 ══ -->
+  <section class="variant v-c">
+    <div class="vlabel"><b>C</b><span>· 轻量独立行</span><em>改动最小</em></div>
+    <div class="vnote">仍是外挂的一截，只是把外挂做轻了；展开后依然会把脚注和下文推开。</div>
+    <div class="thread">
+      <div class="msg-day">今天</div>
+
+      <div class="msg assistant">
+        <div class="body">
+          <p>我把登录超时这件事拆成了三步：先定位超时是从哪一层冒出来的，再把阈值从 60 秒收到 30 秒，最后跑一遍 e2e。已经交给工人去做了，这次不动重试次数。结果回来我再跟你说。</p>
+        </div>
+
+        <div class="agent-msg" data-out>
+          <div class="agent-line" role="button" tabindex="0" aria-expanded="false">
+            <span class="agent-corner"><svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg></span>
+            <span class="agent-generic">发出去一条消息</span>
+            <span class="agent-route">→ 工人·修登录超时</span>
+            <span class="agent-chevron"><svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+            <span class="agent-time">14:32</span>
+          </div>
+          <div class="agent-expand"><div class="agent-expand-inner"><div class="agent-expand-content">
+            <div class="agent-expand-meta"><span class="agent-expand-action">派活</span><span>14:32</span></div>
+            <div class="agent-expand-body">把登录超时那件事修一下，超时改 30s，改完跑一遍 e2e，结果回我。</div>
+          </div></div></div>
+        </div>
+
+        <div class="msg-foot">
+          <button class="foot-btn" type="button" aria-label="复制回答">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+          </button>
+          <button class="foot-btn" type="button" aria-label="从这里分支">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="msg user">
+        <div class="body">好，修完叫我。</div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="footnote">
+  <b>读法：</b>三版共用同一条回复、同一条出站消息与同一条主人回话；差别只在出站行的位置与视觉重量。<br>
+  <b>开关：</b>回答气泡只换 <code>.body</code> 的皮与 <code>.msg-foot</code> 的 14px 缩进；A 的行始终在 <code>.body</code> 内，B 在 <code>.msg-foot</code> 内，C 在两者之间。<br>
+  <b>静态说明：</b>复制 / 分支图标在产品里默认 <code>opacity:0</code>、hover 整条回答才出现；本稿为了看清 B 版「同排」关系，统一按 45% 半显画出。行上的时刻仍是 hover 才显。<br>
+  <b>来源：</b>token 取 devin 默认主题（<code>style-01-tokens.css</code> 现行 <code>:root</code>）；正文 14.5px / 1.68、脚注 20px 高、原出站行 12.5px / 18px 角标均照 <code>style-04-chat-base.css</code>、<code>style-05-message-extras.css</code> 现行量值，各版按归位需要收小。
+</footer>
+
+<script>
+(() => {
+  for (const row of document.querySelectorAll("[data-out]")) {
+    const line = row.querySelector(".agent-line");
+    if (!line) continue;
+    const toggle = () => {
+      const open = row.getAttribute("data-expanded") === "1";
+      if (open) row.removeAttribute("data-expanded");
+      else row.setAttribute("data-expanded", "1");
+      line.setAttribute("aria-expanded", String(!open));
+    };
+    line.addEventListener("click", toggle);
+    line.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      toggle();
+    });
+  }
+
+  const bubbleSwitch = document.getElementById("bubble-switch");
+  const bubbleState = document.getElementById("bubble-state");
+  if (bubbleSwitch && bubbleState) {
+    const setBubble = (on) => {
+      if (on) document.documentElement.setAttribute("data-answer-bubble", "1");
+      else document.documentElement.removeAttribute("data-answer-bubble");
+      bubbleSwitch.setAttribute("aria-checked", String(on));
+      bubbleState.textContent = on ? "已开 · 宽度 80%" : "已关 · 贴纸面";
+      if (on) delete bubbleState.dataset.off;
+      else bubbleState.dataset.off = "1";
+    };
+    bubbleSwitch.addEventListener("click", () => {
+      setBubble(bubbleSwitch.getAttribute("aria-checked") !== "true");
+    });
+  }
+})();
+</script>
+</body>
+</html>
