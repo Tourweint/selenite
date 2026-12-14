@@ -34,6 +34,7 @@ import type {
   EmployeePermission,
   EmployeeProfile,
 } from "@lifediary/chancellor/types";
+import { capabilitiesOf } from "@lifediary/chancellor/employee/index";
 import {
   normalizeCustomExecutors,
   normalizeExecutorBin,
@@ -730,6 +731,76 @@ function providerRouteFor(
 }
 
 /**
+ * 已配置模型目录里的一个模型（2026-12-12 一期 C）：给 profile / 按单模型做校验与路由。
+ * `thinkingLevels` 与设置页 / 聊天档位同源（`providers.json` 声明优先、缺省 off/low/high）。
+ */
+export type ConfiguredModelLookup =
+  | {
+      ok: true;
+      modelId: string;
+      providerId: string;
+      thinkingLevels: string[];
+      route: { baseUrl: string; keyEnv: string } | null;
+    }
+  | {
+      ok: false;
+      reason: "unknown_model" | "provider_mismatch" | "catalog_unavailable";
+      /** 未知模型时给已知模型 id；供应商不匹配时给含该模型的供应商 id。 */
+      candidates: string[];
+    };
+
+export function lookupConfiguredModel(
+  modelId: string,
+  providerId?: string,
+): ConfiguredModelLookup {
+  const id = String(modelId ?? "").trim();
+  try {
+    const catalog = providerCatalog();
+    const candidates = catalog.providers.filter((provider) => provider.models.includes(id));
+    if (candidates.length === 0) {
+      const known = [...new Set(catalog.providers.flatMap((provider) => provider.models))].sort();
+      return { ok: false, reason: "unknown_model", candidates: known.slice(0, 40) };
+    }
+    const wanted = providerId?.trim();
+    const chosen = wanted
+      ? candidates.find((provider) => provider.id === wanted)
+      : candidates[0];
+    if (!chosen) {
+      return {
+        ok: false,
+        reason: "provider_mismatch",
+        candidates: candidates.map((provider) => provider.id),
+      };
+    }
+    return {
+      ok: true,
+      modelId: id,
+      providerId: chosen.id,
+      thinkingLevels: [...(chosen.modelThinkingLevels[id] ?? ["off", "low", "high"])],
+      route: providerRouteFor(chosen.id, id),
+    };
+  } catch {
+    return { ok: false, reason: "catalog_unavailable", candidates: [] };
+  }
+}
+
+/**
+ * 执行器能不能表达思考档（2026-12-12 一期 C）：看 chancellor 的能力表。
+ * pool / host 为 true；外部 CLI 目前都没有原生 reasoning 参数，返回 false，
+ * 由调用方明确拒绝（不传假参数）。
+ */
+export function executorSupportsReasoning(
+  kind: ExecutorKind,
+  custom?: CustomExecutorDef,
+): boolean {
+  try {
+    return capabilitiesOf(kind, custom)?.reasoning === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 本机池的干活模型解析（2026-11-19 模型分工；2026-11-23 从 native 平移）：
  * 显式 model > 运行时默认（开关开）> 不覆盖（开关关 / 无可选模型）。
  * 返回值 null = 不覆盖池进程的启动 env。
@@ -980,30 +1051,55 @@ export interface TicketWorkerSnapshot {
   label: string;
   model?: string;
   permission?: EmployeePermission;
+  /** 用的哪个命名模板（2026-12-12）；没套模板不落键。 */
+  profileName?: string;
+  /** 思考档（2026-12-12）；只对能表达的 runtime 落键，没有就不落。 */
+  reasoning?: EmployeeProfile["reasoning"];
 }
 
 export function ticketWorkerOf(
   employee: ExecutorKind,
   profile: EmployeeProfile,
   custom?: CustomExecutorDef,
+  extras?: { profileName?: string; reasoning?: EmployeeProfile["reasoning"] },
 ): TicketWorkerSnapshot {
   const model = profile.model?.trim();
+  const profileName = extras?.profileName?.trim();
+  // 「派给谁」只记执行器**真能表达**的权限档（2026-12-12）：pool / host / ACP / 手机 / MCP
+  // 没有预设权限档，写进去就是假档（如「执行器池 · 只读」），与真实执行面不符。
+  const info = EXECUTOR_KIND_INFO.find((item) => item.id === employee);
+  const supportsPermission = custom
+    ? Object.keys(custom.permissions ?? {}).length > 0
+    : (info?.permissions?.length ?? 0) > 0;
   return {
     kind: employee,
     label: custom?.label ?? executorLabel(employee),
     // 空串 / 没填 = 跟随该执行器自己的缺省，不落键（落成 "" 等于在票据里说谎）
     ...(model ? { model } : {}),
-    // 权限只记"显式给定的那档"；执行器不支持权限档（pool / 手机 / MCP）时没有这一键
-    ...(profile.permission ? { permission: profile.permission } : {}),
+    ...(supportsPermission && profile.permission ? { permission: profile.permission } : {}),
+    ...(profileName ? { profileName } : {}),
+    ...(extras?.reasoning ? { reasoning: extras.reasoning } : {}),
   };
 }
 
-/** 一行给人看的目标说明：`执行器池 · 模型 X · 全权`（没有的段自动省掉）。 */
+/** 思考档的中文短标签（与 shared `ThinkingLevel` 注释同口径；只给展示用）。 */
+const THINKING_TEXT: Record<string, string> = {
+  off: "关",
+  minimal: "极低",
+  low: "低",
+  medium: "中",
+  high: "高",
+  xhigh: "极高",
+  max: "最多",
+};
+
+/** 一行给人看的目标说明：`执行器池 · 模型 X · 档位 高 · 全权`（没有的段自动省掉）。 */
 export function ticketWorkerText(worker: {
   kind?: string;
   label?: string;
   model?: string;
   permission?: EmployeePermission;
+  reasoning?: string;
 } | null | undefined): string {
   if (!worker) return "";
   const label =
@@ -1012,6 +1108,10 @@ export function ticketWorkerText(worker: {
   if (!label) return "";
   const parts = [label];
   if (worker.model?.trim()) parts.push(`模型 ${worker.model.trim()}`);
+  if (worker.reasoning?.trim()) {
+    const level = worker.reasoning.trim();
+    parts.push(`档位 ${THINKING_TEXT[level] ?? level}`);
+  }
   if (worker.permission) parts.push(PERMISSION_TEXT[worker.permission] ?? worker.permission);
   return parts.join(" · ");
 }

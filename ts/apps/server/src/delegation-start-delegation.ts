@@ -6,18 +6,24 @@
  */
 
 import { ChancellorEvent, ChancellorRequest, TicketResult } from "@lifediary/chancellor";
-import type { EmployeeProfile } from "@lifediary/chancellor/types";
+import type { EmployeePermission, EmployeeProfile } from "@lifediary/chancellor/types";
 import { CHIEF_PARTNER_ID } from "@lifediary/agent/partner-contract.ts";
-import { agentMessageEnabled } from "@lifediary/agent/agent-message-write.ts";
+import { agentMessageDeliveryOf, agentMessageEnabled } from "@lifediary/agent/agent-message-write.ts";
 import { randomUUID } from "node:crypto";
 import { TAKEOVER_HINT } from "@lifediary/agent/agent/turn-gate.ts";
 import { authorityRecheckEnabled, recheckAuthority } from "./delegation-authority.ts";
 import {
 	executorForDelegation,
 	ticketWorkerOf,
+	EXECUTOR_KIND_INFO,
+	RUNTIME_EXECUTOR_KINDS,
+	DEPLOYMENT_EXECUTOR_KINDS,
 	type CustomExecutorDef,
 	type ExecutorKind,
 } from "./executor-config.ts";
+import { POOL_TOOL_NAMES } from "@lifediary/chancellor/work-task-profile";
+import { isAcpTargetKind } from "@lifediary/chancellor/employee/acp/targets";
+import type { WorkerProfileSnapshot } from "@lifediary/chancellor/types";
 import { failureStreak, takeoverHintEnabled } from "@lifediary/core";
 import { noteWorkSettlementForConversation } from "@lifediary/agent/partner-living.ts";
 import { WorkStatus } from "@lifediary/agent/work-record.ts";
@@ -25,7 +31,6 @@ import { AgentMessageSchema, DelegationPhase, type AgentMessage } from "@lifedia
 import {
 	chancellorWorkRoot,
 	formatMessageLine,
-	formatProgressLine,
 	formatReport,
 	truncate,
 	type DelegationSenderKind,
@@ -73,6 +78,12 @@ export function startDelegation(
 	 * 不再新建第二条汇报消息，只复用它去唤醒（见 settle 的 reusedReport）。
 	 */
 	let lastWorkerReport: AgentMessage | null = null;
+	/**
+	 * 最后一条工人 report 是不是外部运行时的终态合成（2026-12-12 F 第 3 档）。
+	 * 合成消息在 settle 之前已经由 worker-message 写进 owner + task；settle 必须
+	 * 复用同一 messageId，不能再造第二条（done 以外的终态同样复用）。
+	 */
+	let lastWorkerReportSynthesized = false;
 	// M0 取消语义（2026-11-22 合并方案 §5.3）：每次派单一个控制器，只由"取消这张单"触发，
 	// 不跟聊天轮次结束挂钩；signal 经 runtime.run 传到 supervisor / employee.run。
 	const ticketAbort = new AbortController();
@@ -106,14 +117,11 @@ export function startDelegation(
 			...(messagePathOn ? { messagePath: true } : {}),
 		});
 		// 双写（8g）：同一刻、同一内容进专线会话，不额外合并进度。
-		// 2026-12-01 工作视图：开着时派单进度不再进专线——工人的真实工作过程由 work.jsonl 提供，
+		// 2026-12-01 工作视图：派单进度不再进专线——工人的真实工作过程由 work.jsonl 提供，
 		// 专线里只留来信与汇报；任务中心的 delegate 事件不受影响。
-		if (!flagEnabled("WORKER_WORK_VIEW")) {
-			runtime.mirror?.(ticketId, {
-				kind: "notice",
-				text: formatProgressLine({ phase, done, total, current, ...(waitingOn ? { waitingOn } : {}) }),
-			});
-		}
+		// 2026-12-13：WORKER_WORK_VIEW=false 时任务线程同样丢弃【进度】消息
+		// （task-thread.js 的 progress 分支），写了也没人看；关着不再白写这一条。
+		// 开关默认开，行为与改动前一致（开 / 关都不再产生【进度】消息）。
 	};
 
 	const translate = (event: ChancellorEvent): void => {
@@ -219,7 +227,14 @@ export function startDelegation(
 			// progress/report 只落会话，唤醒仍只由 escalation 与 settle 的 REPORT 触发。
 			case "agent_message": {
 				if (runtime.isCanceled?.(event.ticketId)) break;
-				const parsed = AgentMessageSchema.safeParse(event.agentMessage);
+				// 合成标记在消息本体上是纯增量字段（AgentMessageSchema 会剥掉它），
+				// 所以在 parse 之前读原始值，再单独带给下游投影。
+				const raw = event.agentMessage;
+				const synthesized =
+					raw !== null &&
+					typeof raw === "object" &&
+					(raw as { synthesized?: unknown }).synthesized === true;
+				const parsed = AgentMessageSchema.safeParse(raw);
 				if (!parsed.success) {
 					runtime.log?.(
 						`[delegate] 工人消息形状不对，已忽略 ticket=${event.ticketId.slice(0, 12)}`,
@@ -229,11 +244,13 @@ export function startDelegation(
 				// 记下最后一条工人主动汇报：settle 时若已有它，就不再补第二条终态汇报。
 				if (parsed.data.from.kind === "worker" && parsed.data.messageKind === "report") {
 					lastWorkerReport = parsed.data;
+					lastWorkerReportSynthesized = synthesized;
 				}
 				runtime.emit(kick.conversationId, {
 					type: "agent_message",
 					message: parsed.data,
 					direction: "in",
+					...(synthesized ? { synthesized: true } : {}),
 				});
 				break;
 			}
@@ -343,8 +360,14 @@ export function startDelegation(
 		// 2026-12-11 用户口径：工人已经用 `reply(report)` 把终态汇报发回来了，
 		// 结算就不再补第二条（会话里一条汇报就够）。只在正常 done 时复用；
 		// failed / aborted 仍要写一条失败汇报，不能让一条"看起来成功"的旧消息当终态。
+		// 2026-12-12 F 第 3 档：外部运行时没有 reply 通道，终态 report 由入口层在
+		// settle 之前合成。done 以外的终态（needs_you / failed / idle）也复用它——
+		// 否则合成一条 + settle 再补一条，会话里会出现两条终态。pool / host 的
+		// reply(report) 仍只按 done 复用（行为不变）。
+		const synthesizedReuse =
+			lastWorkerReportSynthesized && result.status !== "aborted";
 		const reusedReport =
-			result.status === "done" &&
+			(result.status === "done" || synthesizedReuse) &&
 			!questionPending &&
 			agentMessageEnabled() &&
 			lastWorkerReport &&
@@ -386,6 +409,9 @@ export function startDelegation(
 		if (reusedReport) {
 			// 汇报已经由 worker-message 写进 owner 会话与任务专线；这里只把它交给唤醒链路，
 			// `alreadyDelivered` 让 reportDelegationResult 跳过第二次写入。
+			// 但"写了"只是旁路的异步动作，可能失败：把投递 promise 一并交过去，
+			// 由写入端等结果，失败时补一条等价文本（2026-12-12）。
+			const delivery = agentMessageDeliveryOf(reusedReport.messageId);
 			reportPayload = {
 				...report,
 				messageId: reusedReport.messageId,
@@ -394,6 +420,7 @@ export function startDelegation(
 				body: reusedReport.body.slice(0, 20_000),
 				agent: reusedReport,
 				alreadyDelivered: true,
+				...(delivery ? { delivery } : {}),
 			};
 		} else if (inbound) {
 			reportPayload = {
@@ -534,7 +561,6 @@ export function startDelegation(
 		if (runtime.autoReport && runtime.report) {
 			runtime.report(kick.conversationId, {
 				ticketId: ticketId || "(未受理)",
-				domain: kick.domain,
 				phase: "failed",
 				text: truncate(
 					`【任务 ${ticketId || "未受理"}${kick.domain ? ` · ${kick.domain}` : ""}】派单失败，请稍后再试`,
@@ -560,11 +586,30 @@ export function startDelegation(
 		// 2026-12-05 自定义 CLI：完整定义只随**新单**下发；续跑由 chancellor 读票面
 		// `ticket.options.customEmployee` 快照，不拿当前配置覆盖老票。
 		const customEmployee = !request.resumeTicketId ? executor.custom : undefined;
+		// 命名工人配置（2026-12-11）：只随新单下发；续跑由 chancellor 读票面快照。
+		const workerProfile = !request.resumeTicketId ? kick.workerProfile : undefined;
 		// 2026-11-17：按单指定的权限档只覆盖**新单**；续跑沿用原单快照，不在这里改。
-		const profile: EmployeeProfile =
-			!request.resumeTicketId && kick.employeePermission
-				? { ...executor.profile, permission: kick.employeePermission }
-				: executor.profile;
+		// 2026-12-12：显式档、profile 推导档、执行器设置档三层取更窄（只减不加）；
+		// 收窄表达不了时建单阶段已由调用方拒绝，这里只做防御性兜底（不再静默放宽）。
+		const isNewOrder = !request.resumeTicketId;
+		const permissionPlan = planProfilePermission({
+			...(isNewOrder && kick.workerProfile ? { profile: kick.workerProfile } : {}),
+			kind: executor.employee,
+			...(customEmployee ? { custom: customEmployee } : {}),
+			...(executor.profile.permission ? { executorPermission: executor.profile.permission } : {}),
+			...(isNewOrder && kick.employeePermission
+				? { explicitPermission: kick.employeePermission }
+				: {}),
+		});
+		if (!permissionPlan.ok && isNewOrder) {
+			// 正常链路（delegate / 直派任务）在解析阶段就带 message 拒了；走到这里说明是
+			// 其它调用方把不兼容的 profile 硬塞进来——不假装收窄生效，也不放宽。
+			runtime.log?.(`[delegate] ${permissionPlan.message}`);
+		}
+		const effectivePermission = permissionPlan.ok ? permissionPlan.permission : undefined;
+		const profile: EmployeeProfile = effectivePermission
+			? { ...executor.profile, permission: effectivePermission }
+			: executor.profile;
 		// 只有新单才把执行器回传给工具层；续跑沿用原单，不在结果里谎报当前默认。
 		if (!request.resumeTicketId) {
 			dispatchedExecutor = {
@@ -575,7 +620,10 @@ export function startDelegation(
 		}
 		// 「派给谁」快照（2026-11-30）：只对新单落盘——续跑沿用原单的工人，写当前默认等于说谎。
 		const worker = !request.resumeTicketId
-			? ticketWorkerOf(executor.employee, profile, customEmployee)
+			? ticketWorkerOf(executor.employee, profile, customEmployee, {
+					...(kick.workerProfile?.name ? { profileName: kick.workerProfile.name } : {}),
+					...(profile.reasoning ? { reasoning: profile.reasoning } : {}),
+				})
 			: null;
 		if (worker) workerEvent = { kind: worker.kind, label: worker.label };
 		const promise = runtime.run(
@@ -585,6 +633,7 @@ export function startDelegation(
 				employeeProfile: profile,
 				// 新单把完整定义交给 chancellor 落进票面；续跑不带。
 				...(customEmployee ? { customEmployee } : {}),
+				...(workerProfile ? { workerProfile } : {}),
 				...(worker ? { worker } : {}),
 			},
 			{ onEvent: translate, signal: ticketAbort.signal },
@@ -820,4 +869,151 @@ export function startDelegation(
 		...(dispatchedExecutor ? { executor: dispatchedExecutor } : {}),
 		...(outMessageId ? { messageId: outMessageId } : {}),
 	};
+}
+
+/** 权限档的宽窄：read < edit < full。 */
+const PERMISSION_RANK: Record<EmployeePermission, number> = { read: 0, edit: 1, full: 2 };
+
+function narrowerPermission(
+	a: EmployeePermission,
+	b: EmployeePermission,
+): EmployeePermission {
+	return PERMISSION_RANK[a] <= PERMISSION_RANK[b] ? a : b;
+}
+
+/**
+ * 模板工具子集 → 外部 CLI 权限档（2026-12-11 一期）。
+ *
+ * 只减不加：`bash` 在场才可能 `full`；`write` / `edit` 只要一个就到 `edit`；
+ * 只剩 read + 协议三件 = `read`。`permission` 显式值再与工具推导取更窄的一档，
+ * 避免「写了 permission: full 却只给 read 工具」把收窄反向打开。
+ */
+function permissionFromProfileTools(tools: readonly string[]): EmployeePermission {
+	if (tools.includes("bash")) return "full";
+	if (tools.includes("write") || tools.includes("edit")) return "edit";
+	return "read";
+}
+
+/** 权限档的中文短标签（与执行器设置页同一套文案；只用于用户可见的拒绝原因）。 */
+const PERMISSION_TEXT: Record<EmployeePermission, string> = {
+	read: "只读",
+	edit: "可改",
+	full: "全权",
+};
+
+export type ProfilePermissionFailureCode = "profile_not_supported" | "permission_not_supported";
+
+export interface ProfilePermissionPlan {
+	/** 新单最终生效的权限档；undefined = 不动执行器设置 / 执行器不读权限档。 */
+	permission?: EmployeePermission;
+}
+
+export type ProfilePermissionVerdict =
+	| ({ ok: true } & ProfilePermissionPlan)
+	| { ok: false; code: ProfilePermissionFailureCode; message: string };
+
+/**
+ * 命名工人配置的工具 / 权限 → 实际权限档（2026-12-12 三运行时对齐）。
+ *
+ * 只减不加，三层取最窄：**显式** `delegate.permission`、**profile 推导档**
+ *（`permission` 与工具子集推导取更窄）、**执行器设置档**。显式参数只能收窄，
+ * 不能把 profile 的只读反向放开。
+ *
+ * 收窄表达不了时返回明确失败，由建单阶段（delegate / 直派任务）带着 message 拒绝：
+ * - ACP（qwen / kimi / minimax）：协议本身没有工具白名单与预设权限档 → `profile_not_supported`；
+ * - 外部 CLI 没有对应档（如 Copilot / PI / Amp 没有只读档）→ `permission_not_supported`。
+ *
+ * 运行时（pool / host）的工具收窄走 run payload，权限档不适用；部署形态（phone / mcp）
+ * 沿用旧口径不读 profile 权限——这两类都不在这里改动。
+ */
+export function planProfilePermission(args: {
+	profile?: WorkerProfileSnapshot;
+	kind: ExecutorKind;
+	custom?: CustomExecutorDef;
+	executorPermission?: EmployeePermission;
+	explicitPermission?: EmployeePermission;
+}): ProfilePermissionVerdict {
+	const { profile, kind, custom } = args;
+	const info = EXECUTOR_KIND_INFO.find((item) => item.id === kind);
+	const label = custom?.label ?? info?.label ?? kind;
+	const notCli =
+		(RUNTIME_EXECUTOR_KINDS as readonly string[]).includes(kind) ||
+		(DEPLOYMENT_EXECUTOR_KINDS as readonly string[]).includes(kind);
+	const supported: readonly EmployeePermission[] = custom
+		? (Object.keys(custom.permissions ?? {}) as EmployeePermission[])
+		: (info?.permissions ?? []);
+	const narrowedTools = profile !== undefined && profile.tools.length < POOL_TOOL_NAMES.length;
+	const expressesNarrowing = Boolean(profile?.permission) || narrowedTools;
+
+	// 没有 profile = 旧口径（显式档直接生效，不在这里改）；运行时 / 部署形态也不映射。
+	if (!profile || notCli) {
+		return {
+			ok: true,
+			...(args.explicitPermission ? { permission: args.explicitPermission } : {}),
+		};
+	}
+
+	const restoreHint = "请换一个执行器，或把配置的 tools 恢复全开并去掉 permission。";
+	if (isAcpTargetKind(kind)) {
+		if (!expressesNarrowing) {
+			return {
+				ok: true,
+				...(args.explicitPermission ? { permission: args.explicitPermission } : {}),
+			};
+		}
+		const what = [
+			narrowedTools ? "工具白名单" : "",
+			profile.permission ? "预设权限档" : "",
+		]
+			.filter(Boolean)
+			.join(" / ");
+		return {
+			ok: false,
+			code: "profile_not_supported",
+			message: `派活失败：执行器「${label}」走 ACP 协议，无法表达${what}；配置「${profile.name}」的收窄不会生效。${restoreHint}`,
+		};
+	}
+
+	if (supported.length === 0) {
+		if (!expressesNarrowing) {
+			return {
+				ok: true,
+				...(args.explicitPermission ? { permission: args.explicitPermission } : {}),
+			};
+		}
+		return {
+			ok: false,
+			code: "permission_not_supported",
+			message: `派活失败：执行器「${label}」没有可表达的预设权限档；配置「${profile.name}」的收窄无法生效。${restoreHint}`,
+		};
+	}
+
+	const caps: EmployeePermission[] = [];
+	if (expressesNarrowing) {
+		caps.push(
+			profile.permission
+				? narrowerPermission(profile.permission, permissionFromProfileTools(profile.tools))
+				: permissionFromProfileTools(profile.tools),
+		);
+	}
+	if (args.executorPermission) caps.push(args.executorPermission);
+	if (args.explicitPermission) caps.push(args.explicitPermission);
+	if (caps.length === 0) return { ok: true };
+	const capped = caps.reduce(narrowerPermission);
+
+	// 在支持档里取「不超过 capped」的最宽一档；一档都没有 = 这个收窄表达不了。
+	const usable = supported
+		.filter((item) => PERMISSION_RANK[item] <= PERMISSION_RANK[capped])
+		.sort((a, b) => PERMISSION_RANK[b] - PERMISSION_RANK[a]);
+	if (usable.length === 0) {
+		return {
+			ok: false,
+			code: "permission_not_supported",
+			message:
+				`派活失败：执行器「${label}」没有「${PERMISSION_TEXT[capped]}」或更窄的权限档` +
+				`（支持：${supported.map((item) => PERMISSION_TEXT[item]).join(" / ")}）；` +
+				`配置「${profile.name}」的收窄无法表达。请换一个执行器，或调整配置的 tools / permission。`,
+		};
+	}
+	return { ok: true, permission: usable[0] };
 }

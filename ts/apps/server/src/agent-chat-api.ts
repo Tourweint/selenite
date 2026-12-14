@@ -125,6 +125,7 @@ import {
   Chats as ChatsDoc,
   ChatKinds as ChatKindsDoc,
   CTX,
+  TASK_CONVERSATION_PREFIX,
   noteSessionFiles,
   sessionCwd,
 } from "@lifediary/agent/agent/shared.ts";
@@ -272,6 +273,11 @@ import { forwardWorkerMessageAction, projectHasInFlightTickets } from "./delegat
 import { buildTaskProfileSections } from "./pool/task-profile.ts";
 import { poolToolCatalog } from "./pool/pool-tools.ts";
 import { mirrorTaskNotice, taskConversationMirror } from "./task-conversation.ts";
+import { ticketRunsOnMainHarness } from "./task-execution-route.ts";
+// 任务会话只读投影（2026-12-12 切片 A；Batch 2 起按票的 store 分发 host / pool）：
+// `TASK_SESSION_UNIFY` 或 `TASK_SESSION_POOL_READ` 开启时尝试。
+import { hostTaskTranscriptEnabled, projectTaskTranscript } from "./host-transcript.ts";
+import { poolSessionReadEnabled } from "./task-session-unify.ts";
 import { readWorkerPersona } from "./worker-persona.ts";
 import { setAgentApprovalPort } from "@lifediary/agent/agent-approval-port.ts";
 import { setAgentMemoryBankPort } from "@lifediary/agent/agent-memory-bank-port.ts";
@@ -411,6 +417,23 @@ app.post("/api/v1/agent/chat", async (c) => {
   // 会话 id 只能由服务端发出去：不带 = 新建，带了就必须是发过的那个。
   // durable 内部用的是自增整数，对外仍然映射成 uuid —— 整数猜得到，uuid 猜不到。
   const requestedId = request.conversationId;
+  // 2026-12-12 B3b：主 Harness 的执行会话就是 `task-<票号>` 本身，直接往这里
+  // 发消息会和跑票交错（还会把一句话喂给执行工人）。任务线程的人话只走两条
+  // 既有通道：运行中 `POST /agent/delegations/:id/message`（steer / followUp），
+  // 结束后 `POST /tickets/:id/say`（续跑）。这里明确拒绝，不新造排队状态。
+  if (requestedId?.startsWith(TASK_CONVERSATION_PREFIX)) {
+    const ticketId = requestedId.slice(TASK_CONVERSATION_PREFIX.length);
+    if (ticketRunsOnMainHarness(ticketId)) {
+      return c.json(
+        {
+          error: "task_conversation_read_only",
+          message:
+            "任务会话是执行会话，不能直接对话。运行中请用任务页插话（steer / 排队），结束后请用任务回话。",
+        },
+        400,
+      );
+    }
+  }
   // 普通助手会话（2026-11-06 B2 回滚开关；2026-11-23 起默认关 = 产品退役）：
   // 只拦**新建**；已经落盘的 worker 保持原身份、照旧可读可续。前端已无任何新建入口，
   // 这道闸只兜外部客户端 / 旧深链，临时恢复把它开成 true 即可。
@@ -941,16 +964,27 @@ export function mountAgentChatReadApi(app: Hono): void {
 app.get("/api/v1/agent/chat/:conversationId/messages", async (c) => {
   if (!readLlmConfig()) return c.json({ messages: [] });
 
-  const chat = await openChat(c.req.param("conversationId"));
-  if (!chat) return c.json({ error: "unknown_conversation" }, 404);
-
+  const conversationId = c.req.param("conversationId");
   const beforeRaw = c.req.query("before");
   const paged = c.req.query("page") === "1" || (beforeRaw ?? "") !== "";
+  const chat = await openChat(conversationId);
+  // 2026-12-12 切片 A：任务会话开启 host-read 时，消息可来自 host 真实执行 transcript
+  // 的只读投影；Batch 2 起 pool 读穿也走同一入口，按票的 store 分发。分页 / sinceSeq
+  // 补帧仍走旧路径（投影只支持 limit 全量，且执行端消息没有事件 seq，混进补帧会让
+  // 客户端拿到两套 id）。
+  const taskProjection =
+    !paged &&
+    (c.req.query("sinceSeq") ?? "") === "" &&
+    (hostTaskTranscriptEnabled() || poolSessionReadEnabled()) &&
+    conversationId.startsWith(TASK_CONVERSATION_PREFIX);
+  if (!chat && !taskProjection) return c.json({ error: "unknown_conversation" }, 404);
 
   let messages: Awaited<ReturnType<typeof readTranscript>>;
   /** 分页模式才带；空对象 spread 后老响应形状不变 */
   const pageFields: { hasMore?: boolean; nextBefore?: string } = {};
   if (paged) {
+    // 分页分支要求真实的展示会话；投影不接管 page/before。
+    if (!chat) return c.json({ error: "unknown_conversation" }, 404);
     const limitRaw = c.req.query("limit");
     const limit =
       limitRaw === undefined || limitRaw === "" ? HISTORY_PAGE_DEFAULT : Number(limitRaw);
@@ -977,28 +1011,63 @@ app.get("/api/v1/agent/chat/:conversationId/messages", async (c) => {
     if (page.nextBefore) pageFields.nextBefore = page.nextBefore;
   } else {
     const limit = Number(c.req.query("limit") ?? 50);
-    messages = await readTranscript(chat, Number.isFinite(limit) ? limit : 50);
+    const bounded = Number.isFinite(limit) ? limit : 50;
+    if (!chat) {
+      // 只有任务专线会走到这里：展示会话还没建，但 host 可能已经跑过。
+      const projected = await projectTaskTranscript({
+        workRoot: chancellorWorkRoot(),
+        ticketId: conversationId.slice(TASK_CONVERSATION_PREFIX.length),
+        limit: bounded,
+        displayMessages: [],
+      });
+      if (!projected.ok) return c.json({ error: "unknown_conversation" }, 404);
+      messages = projected.messages;
+    } else if (taskProjection) {
+      // 展示镜像读全量再合并：host 与镜像的时间窗不能各自截断，否则去重会漏。
+      const displayMessages = await readTranscript(chat, 0);
+      const projected = await projectTaskTranscript({
+        workRoot: chancellorWorkRoot(),
+        ticketId: conversationId.slice(TASK_CONVERSATION_PREFIX.length),
+        limit: bounded,
+        displayMessages,
+      });
+      messages = projected.ok
+        ? projected.messages
+        : bounded > 0
+          ? displayMessages.slice(-bounded)
+          : displayMessages;
+    } else {
+      messages = await readTranscript(chat, bounded);
+    }
   }
   // 会话种类（2026-11-06 B2）：前端据此恢复"普通 worker / 总管"身份，不按 id 猜
-  const chatKind = await chatKindOf(chat);
+  // 投影-only（展示会话还没建）时任务专线的身份仍是 task。
+  const chatKind = chat ? await chatKindOf(chat) : "task";
   // 分支来源（2026-11-17 批3b，纯增量）：只有副本会话才有；分页 / 全量与补帧两条路都带。
-  const origin = (await (await getHarness()).snapshot(ChatOrigins, CTX))?.byExternal?.[chat.externalId];
+  const origin = chat
+    ? (await (await getHarness()).snapshot(ChatOrigins, CTX))?.byExternal?.[chat.externalId]
+    : undefined;
   // 会话工作归属（2026-11-18，纯增量）：只给普通 worker 会话，输入框左下角只读标签用。
   // 开关关着 = 不下发（回滚到旧响应形状）；总管 / 执事 / 任务专线不带。
   const chatWorkdir =
-    chatKind === "worker" && chatProjectLabelEnabled() ? await chatWorkdirOf(chat) : null;
+    chat && chatKind === "worker" && chatProjectLabelEnabled() ? await chatWorkdirOf(chat) : null;
   // 这一轮是否还在后台跑（2026-11-25，纯增量）：刷新页面 / 切回会话时，前端据此
   // 显示「还在跑，完成后自动刷新」并轮询；否则客户端只看得到半截历史，像是卡住了。
-  const running = await conversationIsBusy(chat.conversation).catch(() => false);
+  const running = chat
+    ? await conversationIsBusy(chat.conversation).catch(() => false)
+    : false;
   // 会话最后一次错误（2026-12-08 方案《会话错误持久化》）：刷新 / 重开会话时前端据此
   // 恢复同一张错误卡，直到下一次正常回合成功或用户主动关掉。没有错误 / 开关关着 = 不带字段。
-  const lastError = await readChatLastError(chat.internalId).catch(() => undefined);
+  const lastError = chat
+    ? await readChatLastError(chat.internalId).catch(() => undefined)
+    : undefined;
 
   const sinceRaw = c.req.query("sinceSeq");
   const eventStore = chatEventStoreOf();
-  if (sinceRaw === undefined || sinceRaw === "" || !eventStore) {
+  // 投影-only（没有展示会话）没有可补的帧存储：直接回全量，客户端按重建处理。
+  if (sinceRaw === undefined || sinceRaw === "" || !eventStore || !chat) {
     return c.json({
-      conversationId: chat.externalId,
+      conversationId: chat?.externalId ?? conversationId,
       messages,
       chatKind,
       running,
@@ -1014,7 +1083,7 @@ app.get("/api/v1/agent/chat/:conversationId/messages", async (c) => {
   }
   const { from, events } = eventStore.replaySince(chat.internalId, Math.floor(sinceSeq));
   return c.json({
-    conversationId: chat.externalId,
+    conversationId: chat?.externalId ?? conversationId,
     messages,
     chatKind,
     running,

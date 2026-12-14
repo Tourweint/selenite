@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 import { RELAY_STREAM_CAPABILITY } from "@lifediary/shared";
+import { runRelayInternal } from "@lifediary/core";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { RelayClient, RelayInvokeError, type RelayHttpStreamSink } from "./relay-client.ts";
@@ -69,12 +70,16 @@ function relayAppRequest(request: RelayHttpRequest): Promise<Response> {
   const agentToken = process.env.AGENT_TOKEN?.trim();
   if (agentToken) headers.authorization = `Bearer ${agentToken}`;
   const method = request.method.toUpperCase();
-  return Promise.resolve(
-    app.request(`${request.path}${request.query}`, {
-      method,
-      headers,
-      ...(request.body !== null && method !== "GET" && method !== "HEAD" ? { body: request.body } : {}),
-    }),
+  // 进程内标记"这是中继反代请求"（2026-12-13）：没有真实 socket，鉴权中间件会把它
+  // 当外部直连记一笔外部活口；ALS 只在这次调用栈里可见，外部 HTTP 伪造不了。
+  return runRelayInternal(() =>
+    Promise.resolve(
+      app.request(`${request.path}${request.query}`, {
+        method,
+        headers,
+        ...(request.body !== null && method !== "GET" && method !== "HEAD" ? { body: request.body } : {}),
+      }),
+    ),
   );
 }
 

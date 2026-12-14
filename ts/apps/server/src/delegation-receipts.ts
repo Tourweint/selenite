@@ -346,6 +346,35 @@ export class DelegationReceipts {
 
 	// ── 作废位（2026-11-07 扫尾批 1 A1）──────────────────────
 	/**
+	 * 删除一张单的全部簿记（2026-12-11 任务会话删除级联）：回执 / 作废位 / 死信。
+	 *
+	 * 只按 ticket_id 精确匹配；返回各表实际删除行数，供调用方记日志（不含正文）。
+	 * 死信两列都查：这张单既可能当过父单，也可能当过迟到的子单。
+	 */
+	purgeTicket(ticketId: string): {
+		receipts: number;
+		cancellations: number;
+		deadLetters: number;
+	} {
+		const receipts = this.db
+			.prepare("DELETE FROM delegation_receipts WHERE ticket_id = ?")
+			.run(ticketId);
+		const cancellations = this.db
+			.prepare("DELETE FROM delegation_cancellations WHERE ticket_id = ?")
+			.run(ticketId);
+		const deadLetters = this.db
+			.prepare(
+				"DELETE FROM delegation_dead_letters WHERE parent_ticket_id = ? OR child_ticket_id = ?",
+			)
+			.run(ticketId, ticketId);
+		return {
+			receipts: Number(receipts.changes),
+			cancellations: Number(cancellations.changes),
+			deadLetters: Number(deadLetters.changes),
+		};
+	}
+
+	/**
 	 * 记一条作废。幂等 upsert：重复取消只保留第一次的 canceled_at，返回是否新插入。
 	 * conversation_id 是原单的宿主会话（内部自增整数），重试时用它把新单挂回同一条对话。
 	 */

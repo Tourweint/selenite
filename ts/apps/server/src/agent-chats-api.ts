@@ -124,6 +124,7 @@ import {
   Chats as ChatsDoc,
   ChatKinds as ChatKindsDoc,
   CTX,
+  TASK_CONVERSATION_PREFIX,
   noteSessionFiles,
   sessionCwd,
 } from "@lifediary/agent/agent/shared.ts";
@@ -288,7 +289,8 @@ import { ReminderTask } from "./reminder.ts";
 import { makeReminderAdviceSaver } from "./reminder-advice.ts";
 import { RoutineTask, routineSelfServiceEnabled } from "./routines.ts";
 import { setAgentDelegationPort } from "@lifediary/agent/agent-delegation-port.ts";
-import { listTaskChats } from "./task-chat-index.ts";
+import { listTaskChatDetails, taskChatEntryOf } from "./task-chat-index.ts";
+import { agentDirectoryV2Enabled, buildAgentDirectoryChats } from "./agent-directory.ts";
 import {
 	collectDeadLetters,
 	recoverReportEnabled,
@@ -328,6 +330,40 @@ import { startStorageRetention } from "./storage-retention.ts";
 import { gateAuditPath } from "@lifediary/core";
 import { backfillGateBlocks } from "./event-log.ts";
 
+/**
+ * 请求里 `task-<票号>` 的票是否还在盘上（2026-12-12 P0）。
+ *
+ * `/chats/check` 不能只按 `task-` 前缀判死：任务会话已并进 `/agent/chats` 的 `chats`，
+ * 无脑回收会让手机删掉有效任务行。这里用票据事实源 `runs/<票号>/ticket.json` 判定；
+ * 读盘异常按“还在”保守处理——宁可少回收。
+ */
+function existingTaskIdsOf(ids: readonly string[]): ReadonlySet<string> {
+  const ticketIds = [
+    ...new Set(
+      ids
+        .filter((id) => id.startsWith(TASK_CONVERSATION_PREFIX))
+        .map((id) => id.slice(TASK_CONVERSATION_PREFIX.length))
+        .filter(Boolean),
+    ),
+  ];
+  if (ticketIds.length === 0) return new Set();
+  let workRoot: string;
+  try {
+    workRoot = chancellorWorkRoot();
+  } catch {
+    return new Set(ticketIds);
+  }
+  const existing = new Set<string>();
+  for (const ticketId of ticketIds) {
+    try {
+      if (findTicket(workRoot, ticketId)) existing.add(ticketId);
+    } catch {
+      existing.add(ticketId);
+    }
+  }
+  return existing;
+}
+
 const archiveChatHandler = async (c: Context) => {
   const conversationId = c.req.param("conversationId");
   if (!conversationId) return c.json({ error: "bad_request" }, 400);
@@ -336,16 +372,40 @@ const archiveChatHandler = async (c: Context) => {
   return c.json({ ok: true });
 };
 
+/**
+ * `tasks` 键回滚开关（2026-12-12 P0b 退役）。
+ *
+ * `chats[]` 已是唯一列表数据源（任务会话带 `execution`），响应默认不再带 `tasks`。
+ * 只有显式 `true` / `1` / `on` 才照旧下发，给旧前端 / 联调旧形状留一口；
+ * 与 `AGENT_DIRECTORY_V2=false` 同时开才是完整的 P0 前形状回滚。
+ */
+export function agentChatsTasksKeyEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = env.AGENT_CHATS_TASKS_KEY?.trim().toLowerCase();
+	return raw === "true" || raw === "1" || raw === "on";
+}
+
 export function mountAgentChatsApi(app: Hono): void {
 /** 会话索引（只元数据，供手机重装后重建历史列表） */
 app.get("/api/v1/agent/chats", async (c) => {
   const limit = Number(c.req.query("limit") ?? 50);
-  const chats = await listChats(Number.isFinite(limit) ? limit : 50);
+  const safeLimit = Number.isFinite(limit) ? limit : 50;
+  const [chats, taskChats] = await Promise.all([
+    listChats(safeLimit),
+    listTaskChatDetails(safeLimit),
+  ]);
   // 2026-11-12 归档模块：`removed` → `archived`（计数）。手机端只读 `chats`，改名不断手机。
-  // 2026-11-15 侧栏按创建者分组：增量 `tasks` 键带任务专线会话（手机 / 旧客户端忽略未知键）。
-  // 回滚开关 SIDEBAR_TASK_GROUPS 2026-11-21 退役，tasks 键恒下发。
-  const body: Record<string, unknown> = { chats, archived: chatMetaSummary().archived };
-  body.tasks = await listTaskChats(Number.isFinite(limit) ? limit : 50);
+  // 2026-11-15 侧栏按创建者分组：曾增量下发 `tasks` 键带任务专线会话。
+  // 2026-12-12 P0b：`tasks` 键退役，`chats[]` 是唯一列表数据源（任务行带 execution）；
+  // 仅 AGENT_CHATS_TASKS_KEY=true/1/on 时照旧下发（回滚）。AGENT_DIRECTORY_V2=false
+  // 只回滚 chats 过滤，旧形状需两个开关同时打开。
+  const directoryChats = agentDirectoryV2Enabled()
+    ? buildAgentDirectoryChats(chats, taskChats, safeLimit)
+    : chats.map((chat) => ({ ...chat, execution: null }));
+  const body: Record<string, unknown> = {
+    chats: directoryChats,
+    archived: chatMetaSummary().archived,
+  };
+  if (agentChatsTasksKeyEnabled()) body.tasks = taskChats.map(taskChatEntryOf);
   return c.json(body);
 });
 
@@ -358,6 +418,9 @@ app.get("/api/v1/agent/chats", async (c) => {
  * 只查 durable 的会话表与 chat-meta 归档表，**不读正文**（对比 `GET /agent/chats`
  * 逐会话读 context 的已知代价），可以跟着列表刷新同频调用。
  * 请求非法 / 空 → `{missing: []}`（宁可少回收，不可误删）。
+ *
+ * 2026-12-12 P0：`task-` 前缀不再一律判 missing。只有「会话表没有 + 归档没有 +
+ * 票也不存在」才算 missing；票存在性在服务端用 `findTicket` 判定后注入。
  */
 app.post("/api/v1/agent/chats/check", async (c) => {
 	const body = (await c.req.json().catch(() => null)) as { ids?: unknown } | null;
@@ -370,7 +433,9 @@ app.post("/api/v1/agent/chats/check", async (c) => {
 				),
 			].slice(0, 500)
 		: [];
-	return c.json({ missing: await missingChats(ids) });
+	return c.json({
+		missing: await missingChats(ids, { existingTaskIds: existingTaskIdsOf(ids) }),
+	});
 });
 
 /**

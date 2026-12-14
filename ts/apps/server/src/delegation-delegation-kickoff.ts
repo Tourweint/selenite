@@ -13,7 +13,7 @@
  */
 
 import { ChancellorEvent, ChancellorRequest, TicketResult } from "@lifediary/chancellor";
-import type { EmployeeProfile } from "@lifediary/chancellor/types";
+import type { EmployeeProfile, WorkerProfileSnapshot } from "@lifediary/chancellor/types";
 import { TAKEOVER_HINT } from "@lifediary/agent/agent/turn-gate.ts";
 import type { CustomExecutorDef, ExecutorKind } from "./executor-config.ts";
 import { CHIEF_PARTNER_ID } from "@lifediary/agent/partner-contract.ts";
@@ -21,7 +21,7 @@ import { ProjectRef } from "@lifediary/agent/projects.ts";
 import { taskConversationExternalId } from "./task-conversation.ts";
 import { WorkSettlementInput } from "@lifediary/agent/work-record.ts";
 import { DelegationPhase, type AgentMessage, type AgentMessageKind } from "@lifediary/shared";
-import path from "node:path";
+import { chancellorWorkRoot } from "./ticket-locate.ts";
 // 事件 / 汇报 / 镜像类型与派活纪律提示词已下沉 delegation-vocab.ts（B7）：
 // agent 与 delegation 都要用，放任一侧都会造成反向依赖；这里再导出保持旧引用。
 import type {
@@ -198,6 +198,11 @@ export interface DelegationKickoff {
 	 */
 	employeePermission?: EmployeeProfile["permission"];
 	/**
+	 * 命名工人模板快照（2026-12-11 一期）：delegate 已解析好；只对新派生效。
+	 * 续跑按原单票面快照走，不重新解析 profile 文件。
+	 */
+	workerProfile?: WorkerProfileSnapshot;
+	/**
 	 * 按单隔离（2026-11-23）：auto / 不传 = 跟随全局 `CHANCELLOR_TASK_ISOLATION`；
 	 * worktree = 这张单强制隔离；direct = 直接在项目目录干。只对新单生效，
 	 * 续跑沿用原单快照。
@@ -226,10 +231,8 @@ export interface DelegationKickoff {
 	budgetJson?: import("@lifediary/chancellor/types").TicketBudget;
 }
 
-export function chancellorWorkRoot(): string {
-	const configured = process.env.CHANCELLOR_WORK_ROOT?.trim();
-	return path.resolve(configured || path.join(process.cwd(), "runs"));
-}
+// 工作根定义已下沉到 ticket-locate.ts（B3b）；这里原样转出，旧调用方零改动。
+export { chancellorWorkRoot };
 
 type Sink = (event: DelegationEvent) => void;
 
@@ -380,7 +383,6 @@ export function formatReport(
 			: undefined;
 	return {
 		ticketId: result.ticketId,
-		domain,
 		phase,
 		text: truncate(`${head}${body}`, 80),
 		...(result.tasks?.some((task) => task.dir)

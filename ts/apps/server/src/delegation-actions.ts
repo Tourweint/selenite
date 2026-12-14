@@ -27,9 +27,10 @@ import { CANCEL_TERMINAL_STATUSES, RETRYABLE_STATUSES } from "./delegation-check
 import type { TicketActionResult } from "./delegation-checks.ts";
 import { readTicketJson } from "./delegation-summary.ts";
 import { findTicket } from "./delegation-mount.ts";
+import { ticketRunDirs } from "./ticket-locate.ts";
 import { abortWorkerTicket, abortTicket, sayWorker } from "./worker-control.ts";
 import { flagEnabled } from "@lifediary/core";
-import { activeEscalationOf } from "./escalation.ts";
+import { activeEscalationOf, clearEscalation } from "./escalation.ts";
 
 function internalConversationId(
 	ticket: Ticket,
@@ -191,6 +192,162 @@ export function cancelTicketAction(
 	}
 }
 
+/**
+ * 一个编排组（票面 `groupId`）里的全部票（2026-12-12 二期 E）。
+ *
+ * 组可能落在顶层 workRoot，也可能落在某个领域的 `managers/<domain>/runs`；逐目录
+ * 读 `ticketsInGroup`，去重后按创建时间稳定排序。读不出的目录跳过，不让一个坏目录
+ * 把整组取消带成 500。组概念不是新实体——这里只读既有票表。
+ */
+export function groupTicketsOf(workRoot: string, groupId: string): Ticket[] {
+	const safeGroup = groupId.trim();
+	if (!safeGroup) return [];
+	const seen = new Set<string>();
+	const tickets: Ticket[] = [];
+	for (const dir of ticketRunDirs(workRoot)) {
+		let store: Store | null = null;
+		try {
+			store = new Store(dir);
+			for (const ticket of store.ticketsInGroup(safeGroup)) {
+				if (seen.has(ticket.id)) continue;
+				seen.add(ticket.id);
+				tickets.push(ticket);
+			}
+		} catch {
+			/* 单个 runs 目录读不出来不影响其他目录 */
+		} finally {
+			store?.close();
+		}
+	}
+	return tickets.sort(
+		(a, b) =>
+			String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")) ||
+			a.id.localeCompare(b.id),
+	);
+}
+
+/**
+ * 组取消顺序：组内有父子票时先子后父；只有同级票时按创建时间逐张停。
+ *
+ * 复用既有 `cancellationOrder`（后代在前、父在最后），但**只把组内票放进顶层清单**：
+ * 组外父票不因「子票在组里」被顺带取消（组取消 = 停这一组，不是停它的上游）。
+ * 每张组票自己的后代仍由 `cancelTicketAction` 的既有级联负责。
+ */
+export function groupCancellationOrder(workRoot: string, groupId: string): string[] {
+	const tickets = groupTicketsOf(workRoot, groupId);
+	if (tickets.length === 0) return [];
+	const byId = new Map(tickets.map((ticket) => [ticket.id, ticket]));
+	const roots = tickets.filter(
+		(ticket) => !ticket.parentTicketId || !byId.has(ticket.parentTicketId),
+	);
+	const seen = new Set<string>();
+	const order: string[] = [];
+	for (const root of roots) {
+		const found = findTicket(workRoot, root.id);
+		if (!found) {
+			if (!seen.has(root.id)) {
+				seen.add(root.id);
+				order.push(root.id);
+			}
+			continue;
+		}
+		try {
+			for (const id of cancellationOrder(found.store, root.id)) {
+				if (!byId.has(id) || seen.has(id)) continue;
+				seen.add(id);
+				order.push(id);
+			}
+		} finally {
+			found.store.close();
+		}
+	}
+	// 防御异常数据（环 / 父票缺失）：没进过清单的组内票最后补上。
+	for (const ticket of tickets) {
+		if (seen.has(ticket.id)) continue;
+		seen.add(ticket.id);
+		order.push(ticket.id);
+	}
+	return order;
+}
+
+/**
+ * 整组取消（2026-12-12 二期 E，`POST /agent/orchestration/groups/:groupId/cancel`）。
+ *
+ * 只逐张调用既有 `cancelTicketAction`，不另写停执行通道：
+ * - 有父子票的组先子后父（`groupCancellationOrder`）；
+ * - 无父票的组只停同级；
+ * - 已终态的票记 `alreadyTerminal`，不回滚、不算失败；
+ * - 已在作废簿记里的票记 `alreadyCanceled`（重试同一请求是幂等的）。
+ *
+ * 返回 404 = 组不存在 / 没有票；400 = 组存在但全部逐张取消都失败（附明细）；
+ * 部分成功仍 200，`failed` 里给失败明细，调用方不静默吞掉。
+ */
+export function cancelGroupAction(
+	store: DelegationReceipts,
+	workRoot: string,
+	groupId: string,
+): TicketActionResult {
+	const tickets = groupTicketsOf(workRoot, groupId);
+	if (tickets.length === 0) {
+		return {
+			status: 404,
+			body: { ok: false, error: "not_found", message: "组不存在或没有子会话" },
+		};
+	}
+	const order = groupCancellationOrder(workRoot, groupId);
+	const canceled: string[] = [];
+	const alreadyCanceled: string[] = [];
+	const alreadyTerminal: Array<{ ticketId: string; status: string }> = [];
+	const failed: Array<{ ticketId: string; error: string; message?: string }> = [];
+	for (const ticketId of order) {
+		const found = findTicket(workRoot, ticketId);
+		if (!found) {
+			failed.push({ ticketId, error: "not_found", message: "票在索引里，但 ticket.json 读不出来" });
+			continue;
+		}
+		try {
+			const wasCanceled = store.isCanceled(ticketId);
+			const result = cancelTicketAction(store, workRoot, ticketId);
+			if (result.status === 200) {
+				(wasCanceled ? alreadyCanceled : canceled).push(ticketId);
+				continue;
+			}
+			if (result.status === 400 && result.body.error === "ticket_terminal") {
+				alreadyTerminal.push({
+					ticketId,
+					status: String(found.ticket.status ?? ""),
+				});
+				continue;
+			}
+			failed.push({
+				ticketId,
+				error: String(result.body.error ?? "cancel_failed"),
+				...(result.body.message ? { message: String(result.body.message) } : {}),
+			});
+		} finally {
+			found.store.close();
+		}
+	}
+	const ok = failed.length === 0;
+	// 部分成功（至少一张真停了）仍算业务成功：200 + failed 明细；全部失败才 400。
+	const changed = canceled.length + alreadyCanceled.length + alreadyTerminal.length;
+	console.log(
+		`[orch] 组取消 group=${groupId.slice(0, 12)} total=${tickets.length} canceled=${canceled.length} already=${alreadyCanceled.length + alreadyTerminal.length} failed=${failed.length}`,
+	);
+	return {
+		status: ok || changed > 0 ? 200 : 400,
+		body: {
+			ok,
+			partial: !ok && changed > 0,
+			groupId,
+			canceled,
+			alreadyCanceled,
+			alreadyTerminal,
+			failed,
+		},
+	};
+}
+
 export function retryTicketAction(
 	store: DelegationReceipts,
 	workRoot: string,
@@ -229,6 +386,15 @@ export function retryTicketAction(
 		const retryCount = store.countRetries(ticketId) + 1;
 		const requestId = `retry:${ticketId}:${retryCount}`;
 		const fingerprint = requestFingerprint({ ticketId, requirement, domain, retryCount });
+		// 父子会话控制面（2026-12-12 二期 E）：组内单重试沿用票面 groupId / dependsOn，
+		// 否则重试出来的新单会掉出组、父会话里看不到。编排总闸关着时不读这两个字段。
+		const orchestrationOn = flagEnabled("ORCHESTRATION_ENABLED");
+		const retryGroupId = orchestrationOn ? String(ticket.groupId ?? "").trim() : "";
+		const retryDependsOn =
+			orchestrationOn && Array.isArray(ticket.dependsOn)
+				? ticket.dependsOn.filter((id): id is string => typeof id === "string" && id.trim() !== "")
+				: [];
+		const retryBudget = orchestrationOn ? ticket.budgetJson : undefined;
 		const begun = store.begin(requestId, fingerprint, {
 			explicit: true,
 			workRoot,
@@ -251,6 +417,9 @@ export function retryTicketAction(
 				requirement,
 				requestId,
 				...(project ? { project } : {}),
+				...(retryGroupId ? { groupId: retryGroupId } : {}),
+				...(retryDependsOn.length > 0 ? { dependsOn: retryDependsOn } : {}),
+				...(retryBudget ? { budgetJson: retryBudget } : {}),
 			},
 			runtime,
 		);
@@ -503,15 +672,25 @@ export async function continueTaskReplyAction(
 				};
 			}
 			// 异步收口：回话已记进会话，但执行端没接住——在专线里如实留一句。
-			void appendTaskEvent(ticket.id, {
-				kind: "notice",
-				text: "【系统】这张单已经不在等回答，回话没有送到执行端。",
-			});
+			// host-main 的执行会话里没有这句话的对应事实，必须强制留痕。
+			void appendTaskEvent(
+				ticket.id,
+				{
+					kind: "notice",
+					text: "【系统】这张单已经不在等回答，回话没有送到执行端。",
+				},
+				{ force: true },
+			);
 			return {
 				status: 202,
 				body: { ok: true, ticketId: ticket.id, conversationId: chat.externalId, status: "accepted" },
 			};
 		}
+		// 2026-12-12 P0：任务线程里回答工人提问，也要清掉这张单的活跃上报。
+		// 以前只有 escalation.ts 的 answerEscalation 会清；从任务线程回话这条路径不清，
+		// questionPending 一直为真：后续 report 不唤醒、attention 不弹、新提问被限流拒。
+		// 只在续跑真的被接住（上面 fellBack 分支已 return）后清，失败路径保留状态。
+		clearEscalation(ticket.id);
 		console.log(
 			`[ticket] 回话 ticket=${ticket.id.slice(0, 12)} chars=${text.length} continue=${continueDone}`,
 		);

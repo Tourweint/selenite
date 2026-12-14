@@ -269,6 +269,8 @@ import { setApprovalLevelSource } from "./delegation-authority.ts";
 import { workerSteerEnabled } from "./delegation-gates.ts";
 import { executorLine } from "./executor-config.ts";
 import { forwardWorkerMessageAction, projectHasInFlightTickets } from "./delegation-actions.ts";
+// 任务会话删除（2026-12-11 方案 B）：agent 侧闸门需要的票据生命周期端口。
+import { installTaskChatDeletePort } from "./task-chat-delete-port.ts";
 import { buildTaskProfileSections } from "./pool/task-profile.ts";
 import { poolToolCatalog } from "./pool/pool-tools.ts";
 import { mirrorTaskNotice, taskConversationMirror } from "./task-conversation.ts";
@@ -473,6 +475,9 @@ setAgentDelegationPort({
 	workerToolsPayload,
 });
 
+// 任务会话删除端口（2026-12-11 方案 B）：票据目录 / chancellor 索引 / 派单回执 /
+// 专线缓存的收尾实现在 server，启动早期注入 agent 的删除闸门。
+installTaskChatDeletePort();
 
 // 其余三个 agent 端口（2026-12-06 拆包）：审批 / 记忆库 / 工具 / 调度实现都在 server，
 // 启动早期统一注入。纯工具底座已搬 @lifediary/tools，不在这里。

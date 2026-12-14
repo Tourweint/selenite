@@ -13,7 +13,7 @@ import {
  * 纯函数：不读文件、不碰 env，人设与项目记忆由调用方读好传进来，
  * 单测能直接断言「拼了什么、没拼什么」而不用起 Harness。
  *
- * 拼进去的固定顺序：纪律 → 注入防线 → 验证铁律 → 人设 → 任务 → 项目记忆
+ * 拼进去的固定顺序：纪律 → 注入防线 → 验证铁律 → 人设 → 模板人设 → 任务 → 项目记忆
  * → 前置材料 → 交付契约 → 工作边界。前四段与宿主共用同一份常量，不另写一份。
  *
  * 刻意不拼（§5.6「不加」那几行）：记忆召回、技能索引、低频工具索引、关于我、
@@ -34,6 +34,11 @@ export interface TaskProjectRoot {
 export interface TaskProfileInput {
 	/** 人设正文，调用方从 `.data/worker-persona.md` 读好传进来 */
 	persona: string;
+	/**
+	 * 命名工人模板的人设补充（2026-12-11 一期）：追加在全局人设之后，
+	 * 与全局人设各占一段；只有 pool / host 读它。
+	 */
+	profilePersona?: string;
 	/** 任务要求 */
 	instruction: string;
 	/** 完成标准 */
@@ -103,7 +108,7 @@ const DELIVERY_CONTRACT = `## 交付契约（硬性要求）
    **没读到就不许写 \`status:"ready"\`**。
 6. \`done_when\` 指定的文件名、格式、条数照抄，不要自己改名。`;
 
-/** 写入边界（§5.6：安全边界，不可改）。真正的强制在 `pool-tools.ts` 的路径守卫。 */
+/** 写入边界（§5.6：安全边界，不可改）。真正的强制在工人扩展的路径守卫（`worker-extension.ts`）。 */
 function boundarySection(input: TaskProfileInput): string {
 	const writes = input.writes ?? [];
 	const roots = input.roots ?? [];
@@ -140,6 +145,7 @@ export type TaskProfileSectionKey =
 	| "injection_guard"
 	| "verification_iron_law"
 	| "persona"
+	| "profile_persona"
 	| "task"
 	| "project_memory"
 	| "upstream"
@@ -190,6 +196,17 @@ export function buildTaskProfileSections(input: TaskProfileInput): TaskProfileSe
 			label: "人设",
 			text: renderPersonaInner(persona),
 			editable: true,
+			stability: "fixed",
+		});
+	}
+
+	// 模板人设（2026-12-11）：只追加在全局人设之后；不可编辑（文件在 profile 里，不在这张卡）。
+	const profilePersona = input.profilePersona?.trim() ?? "";
+	if (profilePersona) {
+		sections.push({
+			key: "profile_persona",
+			label: "模板人设",
+			text: renderPersonaInner(profilePersona),
 			stability: "fixed",
 		});
 	}

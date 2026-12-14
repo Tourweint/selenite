@@ -223,6 +223,7 @@ import {
   detectProviderModel,
   isFaux,
   modelCatalog,
+  previewProviderModels,
   providerCatalog,
   readLlmConfig,
   removeProvider,
@@ -688,6 +689,7 @@ app.post("/api/v1/agent/providers", async (c) => {
     modelMeta: body.modelMeta,
     modelThinkingLevels: body.modelThinkingLevels,
     modelApis: body.modelApis,
+    defaultApi: body.defaultApi,
     allowEmptyModels: body.allowEmptyModels === true,
   });
   if (!result.ok) return c.json({ error: result.error, message: result.message }, result.status);
@@ -696,6 +698,26 @@ app.post("/api/v1/agent/providers", async (c) => {
     provider: result.provider,
     ...(result.message ? { message: result.message } : {}),
   });
+});
+
+/**
+ * 临时预览上游模型清单（2026-12-13，接口文档 §2.10）：**不落盘、不记 Key**。
+ * 放在 `:id` 路由之前；`models/preview` 是静态段，不会和 `:id` 冲突。
+ * 鉴权沿用 `/api/v1/*` 中间件，不新增豁免。
+ */
+app.post("/api/v1/agent/providers/models/preview", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return c.json({ error: "bad_request", message: "需要 JSON 请求体" }, 400);
+  }
+  const result = await previewProviderModels({
+    baseUrl: body.baseUrl,
+    apiKey: body.apiKey,
+    providerId: body.providerId,
+  });
+  if (!result.ok) return c.json({ error: result.error, message: result.message }, result.status);
+  // items = 同一批模型的 id + 推荐协议（2026-12-13 追加）；models 保留给旧客户端
+  return c.json({ ok: true, models: result.models, items: result.items });
 });
 
 /**

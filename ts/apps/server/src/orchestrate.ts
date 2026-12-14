@@ -361,7 +361,14 @@ export function parseSpent(raw: string | TicketSpent | undefined | null): Ticket
 
 export type BudgetAction = "none" | "pause" | "degrade" | "escalate";
 
-/** O2：判定是否超预算 + 该做什么动作。未超返回 none。 */
+/**
+ * O2：判定是否超预算 + 该做什么动作。未超返回 none。
+ *
+ * **目前只做记录 / 展示，不执行**（2026-12-13 核实）：本函数只有单测调用，
+ * `onExceed`（pause / degrade / escalate）只进日志与观察面板，不会暂停、降级
+ * 或升级任何票；`budget_json` / `spent_json` 仍用于展示（ticket.json 是事实源）。
+ * 未来要真正执行，需接入调度（准入 / 续跑 / 取消链），另写方案。
+ */
 export function checkBudget(budget: TicketBudget, spent: TicketSpent): BudgetAction {
   const over =
     spent.tokens > budget.maxTokens ||
@@ -475,6 +482,14 @@ export interface OrchestrationNode {
   spent: TicketSpent;
   lastAction?: string;
   lastHeartbeat?: string;
+  /** 执行器 id（2026-12-12 二期 E）：组行显示「执行器 / 配置」用；老票没有就不出现。 */
+  employee?: Ticket["employee"];
+  /** 命名工人配置名（票面快照，2026-12-12 二期 E）；未配 / 老票不出现。 */
+  profileName?: string;
+  /** 本组内直接子票数（2026-12-12 二期 E，纯增量）。 */
+  childrenCount: number;
+  /** 已作废位（2026-12-12 二期 E）：只投影服务端簿记，不改原始 status。 */
+  canceled?: boolean;
 }
 export interface OrchestrationView {
   groupId: string;
@@ -489,11 +504,15 @@ export interface OrchestrationView {
 /**
  * O4：构造观察面板数据。enabled=false 时节点列表为空（等于能力未启用），
  * 不读新列——回滚路径连新列都不碰。
+ *
+ * `canceledIds` 是任务中心同一本作废簿记（2026-12-12 二期 E）：组取消后票面 status
+ * 未必立刻变，但「已作废」是服务端事实，观察视图按同一口径投影，前端不本地造。
  */
 export function buildOrchestrationView(
   store: Store,
   groupId: string,
   enabled: boolean,
+  canceledIds: Set<string> = new Set(),
 ): OrchestrationView {
   const empty: OrchestrationView = {
     groupId,
@@ -504,6 +523,14 @@ export function buildOrchestrationView(
   };
   if (!enabled || !groupId) return empty;
   const all = groupTickets(store, groupId);
+  const childCount = new Map<string, number>();
+  for (const ticket of all) {
+    if (!ticket.parentTicketId) continue;
+    childCount.set(
+      ticket.parentTicketId,
+      (childCount.get(ticket.parentTicketId) ?? 0) + 1,
+    );
+  }
   const nodes: OrchestrationNode[] = all.map((t) => ({
     ticketId: t.id,
     prompt: t.prompt.slice(0, 200),
@@ -516,6 +543,12 @@ export function buildOrchestrationView(
     spent: parseSpent(t.spentJson),
     ...(t.lastAction ? { lastAction: t.lastAction } : {}),
     ...(t.lastHeartbeat ? { lastHeartbeat: t.lastHeartbeat } : {}),
+    ...(t.employee ? { employee: t.employee } : {}),
+    ...(t.options?.workerProfile?.name
+      ? { profileName: String(t.options.workerProfile.name).trim() }
+      : {}),
+    childrenCount: childCount.get(t.id) ?? 0,
+    ...(canceledIds.has(t.id) ? { canceled: true } : {}),
   }));
   const running = nodes.filter(
     (n) => !isTerminalLike(n.status) && !n.blockedReason,

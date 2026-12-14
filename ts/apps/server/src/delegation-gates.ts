@@ -39,3 +39,14 @@ export function ticketsHideArchived(env: NodeJS.ProcessEnv = process.env): boole
 	return raw !== "false" && raw !== "0" && raw !== "off";
 }
 
+/**
+ * 父子会话控制面（2026-12-12 子智能体二期 E）。缺省开；
+ * `ORCH_CONTROL_PLANE=false` / `0` / `off` → 组取消端点 404、前端组区块整体隐藏。
+ * 单票取消 / 重试与既有编排不变。
+ */
+export function orchControlPlaneEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.ORCH_CONTROL_PLANE ?? "").trim().toLowerCase();
+	if (!raw) return true;
+	return raw !== "false" && raw !== "0" && raw !== "off";
+}
+

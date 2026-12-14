@@ -7,6 +7,7 @@ import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import QRCode from "qrcode";
 import {
@@ -151,6 +152,7 @@ import { mountSearch } from "./search-api.ts";
 import { COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
 import { ensurePartnerSession } from "@lifediary/agent/partner-runtime.ts";
+import { resolveNewScheduledTaskOwner } from "@lifediary/agent/scheduled-task-owner.ts";
 // 定时任务重做（2026-11-17）：暂停/可见性归一 + 执行历史存储 + 立即跑回调。
 import { reminderEnabledOf, reminderVisibilityOf, type ReminderRepeat, type ReminderVisibility } from "./reminder.ts";
 import { listReminderRuns, recordReminderRun } from "./reminder-runs.ts";
@@ -396,20 +398,48 @@ app.post("/api/v1/agent/reminders", async (c) => {
     return c.json({ error: "bad_request", message: "partnerId 必须是字符串或 null" }, 400);
   }
 
-  const chat = partnerId
-    ? await ensurePartnerSession(partnerId)
-    : await openChat(body?.conversationId);
-  if (!chat) {
-    return partnerId
-      ? c.json({ error: "partner_not_found", message: "执事不存在或已暂停" }, 404)
-      : c.json({ error: "unknown_conversation" }, 404);
+  if (
+    body?.conversationId !== undefined &&
+    body.conversationId !== null &&
+    typeof body.conversationId !== "string"
+  ) {
+    return c.json({ error: "bad_request", message: "conversationId 必须是字符串" }, 400);
+  }
+  const requestedConversationId =
+    typeof body?.conversationId === "string" && body.conversationId.trim()
+      ? body.conversationId.trim()
+      : null;
+  // 2026-12-14 定时任务落点专用会话（方案 §4.6）：
+  //   1. 带 conversationId → 任务 owner 就是这条会话，partnerId 只留作人格/模型归属；
+  //   2. 只带 partnerId（设置页全局新建）→ 临时绑 canonical 作为 owner，执行侧判它不可用，
+  //      首跑再建专用会话并绑定；
+  //   3. 两者都不带 → 400，不在创建时新建一条随机 chief 会话（避免"预建了却不是任务会话"）。
+  let chat;
+  if (requestedConversationId) {
+    chat = await openChat(requestedConversationId);
+    if (!chat) return c.json({ error: "unknown_conversation" }, 404);
+  } else if (partnerId) {
+    chat = await ensurePartnerSession(partnerId);
+    if (!chat) return c.json({ error: "partner_not_found", message: "执事不存在或已暂停" }, 404);
+  } else {
+    return c.json({ error: "bad_request", message: "需要 conversationId 或 partnerId" }, 400);
   }
   const enabled = reminderEnabledOf(body?.enabled);
   const visibility = reminderVisibilityOf(body?.visibility);
-  const taskId = await addReminder(chat, {
+  const reminderId = randomUUID();
+  // 2026-12-14 方案 §4.4 / §12-6：目标会话已有另一个 live 定时任务时，这条新任务
+  // 另开一条专用会话；原会话不动。回滚开关关 / 判定失败时仍留在原会话。
+  const owner = await resolveNewScheduledTaskOwner(chat.internalId, {
+    reminderId,
+    partnerId,
+    text,
+  });
+  const taskChat = owner.chat ?? chat;
+  const taskId = await addReminder(taskChat, {
     text,
     ...schedule,
     partnerId,
+    reminderId,
     enabled,
     visibility,
   });
@@ -417,7 +447,7 @@ app.post("/api/v1/agent/reminders", async (c) => {
     {
       ok: true,
       taskId,
-      conversationId: chat.externalId,
+      conversationId: taskChat.externalId,
       repeat: schedule.repeat,
       ...(schedule.weekdays ? { weekdays: schedule.weekdays } : {}),
       ...(schedule.dayOfMonth ? { dayOfMonth: schedule.dayOfMonth } : {}),
@@ -543,6 +573,7 @@ app.post("/api/v1/agent/reminders/:taskId/run_now", async (c) => {
     partnerId: task.partnerId,
     text: task.text,
     visible: task.visibility === "visible",
+    reminderId: task.reminderId,
   });
   if (!result) {
     return c.json(

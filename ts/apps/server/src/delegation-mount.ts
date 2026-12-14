@@ -5,8 +5,8 @@
  */
 
 import { listManagers } from "@lifediary/chancellor/manager/registry";
-import { readJson, Store } from "@lifediary/chancellor/store";
-import { Ticket } from "@lifediary/chancellor/types";
+import { readJson } from "@lifediary/chancellor/store";
+import { findTicket, readTicket } from "./ticket-locate.ts";
 import { bashJobsDir, listBgJobs } from "./bash-background.ts";
 import { DelegationReceipts } from "./delegation-receipts.ts";
 import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
@@ -17,11 +17,11 @@ import path from "node:path";
 import { delegationCancelEnabled, fanoutGroupEnabled, ticketsHideArchived } from "./delegation-gates.ts";
 import { projectTicketBgJobs, ticketBgJobsEnabled } from "./delegation-checks.ts";
 import { applyCancelProjection, deadLetterStore, messagesOf, runSourceOfTicket, runStateOf } from "./delegation-jobs.ts";
-import type { TicketLocation, TicketSummary } from "./delegation-jobs.ts";
+import type { TicketSummary } from "./delegation-jobs.ts";
 import { chiefNamesLoader, conversationIdOf, conversationTitlesLoader, externalChatIdsLoader, summarizeFanoutGroup, summarizeTickets } from "./delegation-summary.ts";
 import type { DelegationApiOptions } from "./delegation-summary.ts";
 import { ticketWorkerView } from "./ticket-worker.ts";
-import { cancelTicketAction, continueTaskReplyAction, defaultRetryRuntime, forwardWorkerMessageAction, internalConversationId, retryTicketAction } from "./delegation-actions.ts";
+import { cancelTicketAction, continueTaskReplyAction, defaultRetryRuntime, forwardWorkerMessageAction, groupTicketsOf, internalConversationId, retryTicketAction } from "./delegation-actions.ts";
 import { createDirectTask } from "./direct-task.ts";
 import { CreateDirectTaskSchema } from "@lifediary/shared";
 import { chancellorRuntimeEnabled } from "@lifediary/core";
@@ -86,6 +86,8 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 			executor: body.executor,
 			model: body.model,
 			providerId: body.providerId,
+			reasoning: body.reasoning,
+			profile: body.profile,
 		});
 		if (!result.ok) return c.json(result.body, result.status);
 		return c.json(result, 201);
@@ -211,6 +213,19 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 					})()
 				: [];
 			const worker = ticketWorkerView(found.ticket);
+			const children = found.store.childrenOf(found.ticket.id);
+			// 父子会话控制面（2026-12-12 二期 E，纯增量）：票面编排组号 + 命名工人配置名 +
+			// 组内索引。老票没有这些字段 → 键不出现；组索引只按既有票表算，不建新实体。
+			const profileName = String(found.ticket.options?.workerProfile?.name ?? "").trim();
+			const orchGroupId = String(found.ticket.groupId ?? "").trim();
+			let groupIndex: number | null = null;
+			let groupSize = 0;
+			if (orchGroupId) {
+				const members = groupTicketsOf(workRootOf(), orchGroupId);
+				groupSize = members.length;
+				const at = members.findIndex((member) => member.id === found.ticket.id);
+				groupIndex = at >= 0 ? at : null;
+			}
 			return c.json({
 				ok: true,
 				ticket: projected,
@@ -229,6 +244,11 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 				...(runSource ? { runSource } : {}),
 				// 多副本归并（批 19 §五）：同 requestId 的单带同一个 groupId。
 				...(groupId ? { groupId } : {}),
+				// 编排组（2026-12-12 二期 E）：与上面的 fan-out groupId 不是一回事；
+				// 这里给票面 groupId + 组内索引 / 总数，老票 / 不在组里 → 键不出现。
+				...(orchGroupId ? { orchGroupId, groupIndex, groupSize } : {}),
+				...(profileName ? { profileName } : {}),
+				childrenCount: children.length,
 				// 后台任务摘要（批 23 §二）：开关关 / 窗口内没有时**不出现**（正文在 /bg-jobs/:id/log）。
 				...(bgJobs.length > 0 ? { bgJobs } : {}),
 				cancelEnabled: delegationCancelEnabled(),
@@ -239,7 +259,7 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 				taskConversationId: getTaskConversation(found.ticket.id)?.conversationId ?? null,
 				// 派活留言（2026-11-07）：谁在什么时候说了什么。老单没有记录 = 空数组。
 				// 2026-12-10：新单从 task-<票号> 会话投影，旧留言表只给存量单兜底。
-				messages: await messagesOf(found.ticket.id),
+					messages: await messagesOf(found.ticket.id, workRootOf()),
 				// 路径只给相对项目信息，不把 workRoot 绝对路径下发给客户端。
 				project: found.ticket.options.project ?? null,
 				// 计划附件（2026-11-09 §2.3）：可选字段，不出现 = 前端零影响。
@@ -254,7 +274,7 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 					);
 					return last === null ? task : { ...task, ...last };
 				}),
-				children: found.store.childrenOf(found.ticket.id).map((child) => ({
+				children: children.map((child) => ({
 					id: child.id,
 					status: child.status,
 					parentTicketId: child.parentTicketId ?? found.ticket.id,
@@ -349,10 +369,14 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 					opts.sayRuntime?.() ?? defaultRetryRuntime(storeOf()),
 				);
 				if (result.status === 400 && result.body.error === "continue_rejected") {
-					void appendTaskEvent(ticketId, {
-						kind: "notice",
-						text: "【系统】这张单没能续跑：原单没有可用的工人会话或任务计划。",
-					});
+					void appendTaskEvent(
+						ticketId,
+						{
+							kind: "notice",
+							text: "【系统】这张单没能续跑：原单没有可用的工人会话或任务计划。",
+						},
+						{ force: true },
+					);
 				}
 				return c.json(result.body, result.status);
 			} finally {
@@ -482,36 +506,6 @@ function reportPhaseOfText(text: string): string {
 	if (text.includes("】有一项需要你处理：")) return "needs_you";
 	if (text.includes("】已中断：")) return "aborted";
 	return "failed";
-}
-
-function findTicket(workRoot: string, ticketId: string): TicketLocation | null {
-	const safeId = ticketId.trim();
-	if (!safeId || safeId.includes("/") || safeId.includes("\\") || safeId.includes("..")) {
-		return null;
-	}
-	const direct = readTicket(workRoot, safeId);
-	if (direct) return { ticket: direct.ticket, store: direct.store, domain: null };
-	for (const entry of listManagers(workRoot)) {
-		const runsDir = entry.meta?.runs_dir;
-		if (!runsDir) continue;
-		const found = readTicket(runsDir, safeId);
-		if (found) return { ticket: found.ticket, store: found.store, domain: entry.domain };
-	}
-	return null;
-}
-
-function readTicket(
-	runsDir: string,
-	ticketId: string,
-): { ticket: Ticket; store: Store } | null {
-	const file = path.join(runsDir, ticketId, "ticket.json");
-	if (!fs.existsSync(file)) return null;
-	try {
-		const ticket = JSON.parse(fs.readFileSync(file, "utf8")) as Ticket;
-		return { ticket, store: new Store(runsDir) };
-	} catch {
-		return null;
-	}
 }
 
 /**

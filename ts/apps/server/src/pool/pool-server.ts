@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { streamSSE, type SSEStreamingApi } from "hono/streaming";
+import { ThinkingLevelSchema, type ThinkingLevel } from "@lifediary/shared";
 import type { QueuedRun, RunQueue, TicketEvent } from "./run-queue.ts";
 import { parsePoolRoots } from "./run-queue.ts";
 
@@ -211,6 +212,24 @@ function parseRun(
 	if (tools !== undefined && (!Array.isArray(tools) || tools.some((item) => typeof item !== "string"))) {
 		return { ok: false, message: "tools 必须是字符串数组" };
 	}
+	// 命名工人模板（2026-12-11）：7 件子集 + 追加人设；形状不对 400，不猜。
+	const profileTools = raw.profileTools;
+	if (
+		profileTools !== undefined &&
+		(!Array.isArray(profileTools) || profileTools.some((item) => typeof item !== "string"))
+	) {
+		return { ok: false, message: "profileTools 必须是字符串数组" };
+	}
+	const profilePersona = raw.profilePersona;
+	if (profilePersona !== undefined && typeof profilePersona !== "string") {
+		return { ok: false, message: "profilePersona 必须是字符串" };
+	}
+	if (typeof profilePersona === "string" && profilePersona.length > maxInstructionChars) {
+		return {
+			ok: false,
+			message: `profilePersona 超过上限（${profilePersona.length} > ${maxInstructionChars} 字符）`,
+		};
+	}
 	const writes = raw.writes;
 	if (
 		writes !== undefined &&
@@ -253,6 +272,18 @@ function parseRun(
 	if (poolIndex !== undefined && (typeof poolIndex !== "number" || !Number.isInteger(poolIndex) || poolIndex < 0)) {
 		return { ok: false, message: "poolIndex 必须是非负整数" };
 	}
+	// 思考档（2026-12-12 一期 C）：只收七档；形状 / 值不对 400，不静默降级。
+	let reasoning: ThinkingLevel | undefined;
+	if (raw.reasoning !== undefined) {
+		const parsed = ThinkingLevelSchema.safeParse(raw.reasoning);
+		if (!parsed.success) {
+			return {
+				ok: false,
+				message: "reasoning 只能是 off / minimal / low / medium / high / xhigh / max",
+			};
+		}
+		reasoning = parsed.data;
+	}
 	// 供应商 route：只收 baseUrl + keyEnv 两个字符串。**密钥值不走这条路**——
 	// keyEnv 是变量名，池进程从自己的 env 里取。
 	let modelRoute: { baseUrl: string; keyEnv: string } | undefined;
@@ -291,7 +322,10 @@ function parseRun(
 			...(typeof raw.upstream === "string" ? { upstream: raw.upstream } : {}),
 			...(typeof raw.model === "string" ? { model: raw.model } : {}),
 			...(modelRoute ? { modelRoute } : {}),
+			...(reasoning ? { reasoning } : {}),
 			...(Array.isArray(tools) ? { tools: tools as string[] } : {}),
+			...(Array.isArray(profileTools) ? { profileTools: profileTools as string[] } : {}),
+			...(typeof profilePersona === "string" ? { profilePersona } : {}),
 			...(Array.isArray(writes) ? { writes: writes as string[] } : {}),
 			...(roots.roots ? { roots: roots.roots } : {}),
 			...(typeof resumeConversationId === "number" ? { resumeConversationId } : {}),

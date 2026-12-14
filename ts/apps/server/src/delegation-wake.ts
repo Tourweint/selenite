@@ -515,8 +515,15 @@ function guardWake(
 /**
  * 唤醒提示词（固定字节，可单测）。单号取前 6 位，`phase` / `text` 直用上游口径
  * （text 上限 80 字已由 delegation.ts 保证）。
+ *
+ * `delivered`（2026-12-13）：已经作为会话消息写进本会话的汇报集合。模型当轮
+ * 在上下文里已经能看到那条 user 消息的全文，这里只留指针，避免同一份汇报
+ * 出现两次；未写入 / 走文本兜底的不在集合里，仍拼全文。不传 = 旧口径逐字节不变。
  */
-export function buildWakePrompt(reports: DelegationReport[]): string {
+export function buildWakePrompt(
+	reports: DelegationReport[],
+	delivered?: ReadonlySet<DelegationReport>,
+): string {
 	const header = [
 		"[Delegation wake context]",
 		"turnAuthority: autonomous",
@@ -533,7 +540,10 @@ export function buildWakePrompt(reports: DelegationReport[]): string {
 		// 正文优先用完整消息体（新路径 = 工人原话）；老报告没有 body 才退回 80 字摘要。
 		// 摘要带「【任务 …】已完成：」语义头，是系统替工人下结论——新路径不再往
 		// 唤醒上下文里塞这个头（2026-12-10 三类事实分开）。
-		const body = report.body ?? report.text;
+		// 已写进会话的汇报只给指针（2026-12-13）：全文那条 user 消息就在本轮上下文里。
+		const body = delivered?.has(report)
+			? `上一条是「${report.agent?.from.name ?? "工人"}」的汇报，正文见消息`
+			: (report.body ?? report.text);
 		const line = `- 会话 ${report.ticketId.slice(0, 6)}（${report.phase}）：${body}`;
 		// 批 31：有产物目录才追加落点行；无指针时逐字节与改动前一致。
 		let out = report.productDirs?.length ? `${line}\n  落点：${report.productDirs.join("、")}` : line;
@@ -652,8 +662,13 @@ export function buildEscalationWakePrompt(payloads: AgentMessageWakePayload[]): 
 /**
  * 一批信封 → 唤醒提示词（批3）。纯 delegation 批逐字节走 buildWakePrompt（回归底线）；
  * 混批 / 纯新来源按来源分节拼接，每节自带固定头。
+ *
+ * `delivered` 透传给 buildWakePrompt（2026-12-13，已写进会话的汇报只留指针）。
  */
-export function buildEnvelopeWakePrompt(envelopes: WakeEnvelope[]): string {
+export function buildEnvelopeWakePrompt(
+	envelopes: WakeEnvelope[],
+	delivered?: ReadonlySet<DelegationReport>,
+): string {
 	const delegationPayloads = envelopes.filter(isDelegationEnvelope).map((e) => e.payload);
 	const bgPayloads = envelopes
 		.filter((e): e is Extract<WakeEnvelope, { source: "bgjob" }> => e.source === "bgjob")
@@ -662,13 +677,46 @@ export function buildEnvelopeWakePrompt(envelopes: WakeEnvelope[]): string {
 		.filter((e): e is Extract<WakeEnvelope, { source: "agent-message" }> => e.source === "agent-message")
 		.map((e) => e.payload);
 	if (bgPayloads.length === 0 && messagePayloads.length === 0) {
-		return buildWakePrompt(delegationPayloads);
+		return buildWakePrompt(delegationPayloads, delivered);
 	}
 	const sections: string[] = [];
-	if (delegationPayloads.length > 0) sections.push(buildWakePrompt(delegationPayloads));
+	if (delegationPayloads.length > 0) sections.push(buildWakePrompt(delegationPayloads, delivered));
 	if (bgPayloads.length > 0) sections.push(buildBgJobWakePrompt(bgPayloads));
 	if (messagePayloads.length > 0) sections.push(buildAgentMessageWakePrompt(messagePayloads));
 	return sections.join("\n\n");
+}
+
+/**
+ * 2026-12-13：哪些汇报已经作为会话消息写进本会话（唤醒提示只留指针）。
+ *
+ * 只认 settle 复用工人 `reply(report)` 的路径（`alreadyDelivered`）：
+ * `delivery` 是 worker-message 那次写入的 promise（reportDelegationResult 也等它，
+ * 失败会改走文本兜底）。结果为 false 的汇报正文仍需完整拼进唤醒提示。
+ * 没有 `delivery`（旧调用方 / 重启恢复的队列）按既有口径视为已交付。
+ * 普通 settle 新建的入站消息在唤醒入队时拿不到写入结果，保持拼全文
+ * （不新造状态通道，沿用 `alreadyDelivered` / `delivery` 的既有语义）。
+ */
+async function deliveredDelegationReports(
+	envelopes: WakeEnvelope[],
+): Promise<Set<DelegationReport>> {
+	const delivered = new Set<DelegationReport>();
+	for (const envelope of envelopes) {
+		if (!isDelegationEnvelope(envelope)) continue;
+		const report = envelope.payload;
+		if (!report.alreadyDelivered) continue;
+		// 落盘恢复后 `delivery` 会被 JSON 序列化成 `{}`（promise 不是可序列化值）：
+		// 不是 thenable 就按「没有投递承诺」的旧口径视为已交付，别在这里抛。
+		const delivery = report.delivery;
+		const ok =
+			typeof delivery?.then === "function"
+				? await delivery.then(
+						(value) => value,
+						() => false,
+					)
+				: true;
+		if (ok) delivered.add(report);
+	}
+	return delivered;
 }
 
 /**
@@ -1007,7 +1055,10 @@ export async function flushDelegationWake(
 			persistWakeQueue();
 			rounds += 1;
 			const started = Date.now();
-			const prompt = buildEnvelopeWakePrompt(envelopes);
+			// 2026-12-13：已写进会话的汇报（settle 复用 reply(report) 且写回 ok）
+			// 唤醒提示只留指针，不把同一份正文再拼一遍。
+			const delivered = await deliveredDelegationReports(envelopes);
+			const prompt = buildEnvelopeWakePrompt(envelopes, delivered);
 			const result =
 				target.kind === "partner"
 					? await deps.runTurn(target.partnerId, prompt, {

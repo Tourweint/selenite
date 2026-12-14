@@ -247,12 +247,24 @@ function toRunBody(run: QueuedRun): Record<string, unknown> {
 	if (run.upstream !== undefined) body.upstream = run.upstream;
 	if (run.model !== undefined) body.model = run.model;
 	if (run.modelRoute !== undefined) body.modelRoute = run.modelRoute;
+	// 2026-12-12 一期 C：思考档随票进池进程；池进程再写进会话的 thinkingLevel。
+	if (run.reasoning !== undefined) body.reasoning = run.reasoning;
 	if (run.tools !== undefined) body.tools = run.tools;
+	// 命名工人配置的收窄面（2026-12-12）：池服务端的 parseRun / run-ticket 早就读这两个字段，
+	// 这里以前没转发——选了只读 profile，池里仍按全局工具面跑（P0）。续跑字段不在这里补。
+	if (run.profileTools !== undefined) body.profileTools = run.profileTools;
+	if (run.profilePersona !== undefined) body.profilePersona = run.profilePersona;
 	if (run.writes !== undefined) body.writes = run.writes;
 	if (run.roots !== undefined) body.roots = run.roots;
 	// 2026-12-08 P2-A：首条消息正文与收件人；不给 = 池按旧形状跑（resumeText / "开始"）。
 	if (run.messageBody !== undefined) body.messageBody = run.messageBody;
 	if (run.messageOwner !== undefined) body.messageOwner = run.messageOwner;
+	// 2026-12-12：续跑三字段以前没转发，池里的跟进消息会退化成新会话。
+	// 字段名与池侧 `pool-server.ts` 的 parseRun / `run-queue.ts` 的 QueuedRun 一致；
+	// 用 `!== undefined` 而不是真值判断——poolIndex 0 是合法槽位。
+	if (run.resumeConversationId !== undefined) body.resumeConversationId = run.resumeConversationId;
+	if (run.resumeText !== undefined) body.resumeText = run.resumeText;
+	if (run.poolIndex !== undefined) body.poolIndex = run.poolIndex;
 	return body;
 }
 

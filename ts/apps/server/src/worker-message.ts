@@ -20,13 +20,14 @@ import { randomUUID } from "node:crypto";
 import { AgentMessageSchema, type AgentMessage, type AgentParty } from "@lifediary/shared";
 import {
 	agentMessageEnabled,
+	trackAgentMessageDelivery,
 	writeAgentMessageInConversation,
 } from "@lifediary/agent/agent-message-write.ts";
 import { CHIEF_PARTNER_ID } from "@lifediary/agent/partner-contract.ts";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
 import { watchAllDelegationEvents } from "./delegation-delegation-kickoff.ts";
 import type { DelegationEvent, DelegationMirrorEntry } from "./delegation-delegation-kickoff.ts";
-import { taskConversationMirror } from "./task-conversation.ts";
+import { isMainTaskConversation, taskConversationMirror } from "./task-conversation.ts";
 
 /** 缺省收件人：总管。与 P1 结算路径同一口径（id 用 `CHIEF_PARTNER_ID`）。 */
 export function defaultMessageOwner(): AgentParty {
@@ -89,7 +90,7 @@ export function workerMessageOf(input: {
 export interface WorkerMessageDeps {
 	writeOwner: (
 		conversationId: number,
-		input: { agent: AgentMessage; direction: "in" },
+		input: { agent: AgentMessage; direction: "in"; synthesized?: boolean },
 	) => Promise<boolean>;
 	mirror: (ticketId: string, entry: DelegationMirrorEntry) => void;
 	log: (line: string) => void;
@@ -131,16 +132,47 @@ export async function handleWorkerAgentMessage(
 	// 池进程先按缺省总管造消息；落到宿主时按真实会话改写收件方。
 	const message = { ...parsed.data, to: ownerPartyOf(conversationId) };
 	if (message.from.kind !== "worker") return;
+	// 外部运行时没有真实执行 transcript，终态 report 由入口层合成（2026-12-12
+	// F 第 3 档）：标记只进条目 data，`AgentMessage` 契约本身不变。
+	const synthesized = event.synthesized === true;
 
-	// owner 会话：失败（会话不存在 / 存储异常）只告警。
+	// settle 复用的就是这条 `reply(report)`（2026-12-12）：把「owner 是否真写下」
+	// 记成 promise，交给 reportDelegationResult 判断要不要补文本。必须在第一个
+	// `await` 之前登记，否则 settle 在 emit 返回后立刻查可能还看不到。
+	let settleDelivery: ((delivered: boolean) => void) | null = null;
+	if (message.messageKind === "report") {
+		let resolveDelivery!: (delivered: boolean) => void;
+		const delivery = new Promise<boolean>((resolve) => {
+			resolveDelivery = resolve;
+		});
+		trackAgentMessageDelivery(message.messageId, delivery);
+		settleDelivery = resolveDelivery;
+	}
+
+	// owner 会话 == 这张票的主 Harness 执行会话（B3b）：消息本来就在工人的
+	// transcript 里，再按「入站消息」写一条 model 消息只会让工人看见自己的话
+	// 被当成别人说的；只保留下面任务专线的展示投影（不带 model）。
+	const ownerIsExecution = await isMainTaskConversation(conversationId, message.threadId).catch(
+		() => false,
+	);
+	let ownerWritten = true;
+	// owner 会话：失败（会话不存在 / 存储异常）只告警；投递结果交给 settle 兜底。
 	try {
-		const written = await deps.writeOwner(conversationId, { agent: message, direction: "in" });
-		if (!written) {
-			deps.log(
-				`[worker-message] owner 会话 ${conversationId} 不存在，消息未落库 ticket=${short(message.threadId)}`,
-			);
+		if (!ownerIsExecution) {
+			const written = await deps.writeOwner(conversationId, {
+				agent: message,
+				direction: "in",
+				...(synthesized ? { synthesized: true } : {}),
+			});
+			if (!written) {
+				ownerWritten = false;
+				deps.log(
+					`[worker-message] owner 会话 ${conversationId} 不存在，消息未落库 ticket=${short(message.threadId)}`,
+				);
+			}
 		}
 	} catch (error) {
+		ownerWritten = false;
 		deps.log(
 			`[worker-message] 写 owner 会话失败 ticket=${short(message.threadId)}: ${
 				error instanceof Error ? error.message.slice(0, 120) : "unknown"
@@ -148,21 +180,31 @@ export async function handleWorkerAgentMessage(
 		);
 	}
 
+	let mirrorWritten = true;
 	// 任务专线：同一组条目的人类可读投影；方向相对专线是 out（工人说的话）。
 	try {
 		deps.mirror(message.threadId, {
 			kind: "message",
 			text: message.body,
 			entryKind: "agent.message",
-			data: { ...message, direction: "out" },
+			data: {
+				...message,
+				direction: "out",
+				...(synthesized ? { synthesized: true } : {}),
+			},
 		});
 	} catch (error) {
+		mirrorWritten = false;
 		deps.log(
 			`[worker-message] 写任务专线失败 ticket=${short(message.threadId)}: ${
 				error instanceof Error ? error.message.slice(0, 120) : "unknown"
 			}`,
 		);
 	}
+
+	// 「送到父会话」的口径：owner 不是执行会话时看 owner 写入；owner 就是执行
+	// 会话时那条话本来就在工人上下文里，看任务专线投影。任一失败 = 未交付。
+	settleDelivery?.(ownerIsExecution ? mirrorWritten : ownerWritten);
 }
 
 function short(ticketId: string): string {

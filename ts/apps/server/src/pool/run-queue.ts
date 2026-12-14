@@ -1,5 +1,5 @@
 import { basename, isAbsolute } from "node:path";
-import type { AgentMessage, AgentParty } from "@lifediary/shared";
+import type { AgentMessage, AgentParty, ThinkingLevel } from "@lifediary/shared";
 import type { CliStepEvent } from "@lifediary/chancellor/employee/steps";
 import type { EscalationInput } from "./pool-tools.ts";
 
@@ -87,7 +87,18 @@ export interface QueuedRun {
 	 * 密钥本身不过 HTTP、不进日志。
 	 */
 	modelRoute?: { baseUrl: string; keyEnv: string };
+	/**
+	 * 思考档（2026-12-12 一期 C）：建单快照解析好的七档之一；不传 = 关（旧行为）。
+	 * 池 / host 用它设置会话的 `thinkingLevel`，续跑沿用同一快照。
+	 */
+	reasoning?: ThinkingLevel;
 	tools?: string[];
+	/**
+	 * 命名工人模板（2026-12-11 一期）：7 件工具子集 + 追加人设。
+	 * `profileTools` 不传 = 旧行为（只按全局 `tools`）；传了就在全局之上再收窄（只减不加）。
+	 */
+	profileTools?: string[];
+	profilePersona?: string;
 	/** 本任务声明的可写路径（项目内相对路径）；不传 = 池按只读渲染边界。 */
 	writes?: string[];
 	/**

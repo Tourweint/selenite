@@ -33,6 +33,10 @@ import { recordToolLoad } from "./tool-usage.ts";
 import { disabledToolsOfConversation } from "@lifediary/agent/tool-visibility.ts";
 // 领域 handler 工厂（C 批 2026-12-07）
 import { createProposeProjectTool, createDelegateTool } from "./delegation-tools.ts";
+import {
+	createDelegateBatchTool,
+	delegateBatchEnabled,
+} from "./delegation-batch-tools.ts";
 import { createRememberTool, createRecallTool } from "./memory-tools.ts";
 import { createRecallSessionsTool } from "./session-tools.ts";
 import { createSkillTool, createSaveSkillAdviceTool } from "./skill-tools.ts";
@@ -342,6 +346,11 @@ export function createTools(deps: ToolDeps) {
 			})
 			: []),
 		...(hasDeferredToolNames() ? [toolSearch] : []),
+		// 批量建子会话（2026-12-12 二期 D）：注册在末位，既有工具顺序逐字不变；
+		// DELEGATE_BATCH=false → 不注册（一行回滚）。派活总闸关闭时同样不上架。
+		...(deps.delegate !== false && delegateBatchEnabled()
+			? [createDelegateBatchTool(delegationDeps)]
+			: []),
 	];
 
 	return tools;

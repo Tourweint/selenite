@@ -15,6 +15,7 @@ import { performRoutineAction, defaultRoutineManageContext, type RoutineManageAc
 import type { RoutineTrigger } from "@lifediary/agent/partner-types.ts";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
 import { SAVE_REMINDER_ADVICE_DESCRIPTION, type ReminderAdviceSaveResult } from "./reminder-advice.ts";
+import { resolveNewScheduledTaskOwner } from "@lifediary/agent/scheduled-task-owner.ts";
 import { encodeToolResult, err, ok, type ToolResult } from "@lifediary/tools";
 import { textToolResult, writeToolResult } from "./tool-handler-common.ts";
 
@@ -143,6 +144,14 @@ export function createSetReminderTool(): ToolRegistration {
 				} catch {
 					// 读库失败按总管兜底；不把原始错误回给模型
 				}
+				const reminderId = randomUUID();
+				// 2026-12-14 方案 §4.4 / §12-6：同一会话里已有另一个 live 定时任务时，
+				// 新任务另开一条专用会话，别把两条任务的历史写进同一条会话。
+				const owner = await resolveNewScheduledTaskOwner(Number(api.conversationId), {
+					reminderId,
+					partnerId,
+					text: args.text,
+				});
 				await api.commit(
 					(tx) =>
 						tx.createTask(
@@ -155,9 +164,14 @@ export function createSetReminderTool(): ToolRegistration {
 								dayOfMonth,
 								until,
 								partnerId,
-								reminderId: randomUUID(),
+								reminderId,
 							},
-							{ ownership: { kind: "conversation" } },
+							{
+								ownership: { kind: "conversation" },
+								...(owner.created
+									? { conversationId: owner.conversationId as never }
+									: {}),
+							},
 						),
 					context,
 				);
@@ -171,7 +185,9 @@ export function createSetReminderTool(): ToolRegistration {
 								: "";
 				return textToolResult(
 					ok({
-						message: `好，${label ? `${label} ` : ""}${new Date(at).toLocaleString("zh-CN")} 提醒你：${args.text}`,
+						message: `好，${label ? `${label} ` : ""}${new Date(at).toLocaleString("zh-CN")} 提醒你：${args.text}${
+							owner.created ? "（这条任务会单独开一条会话）" : ""
+						}`,
 					}),
 				);
 			},

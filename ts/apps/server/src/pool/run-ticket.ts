@@ -3,11 +3,12 @@ import process from "node:process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 
-import type { ConversationId, Harness, ModelRef, Registry } from "@earendil-works/pi-durable";
+import type { Conversation, ConversationId, Harness, ModelRef, Registry, ToolRegistration } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
 import type { FauxResponseFactory } from "@earendil-works/pi-ai";
 
-import type { AgentParty } from "@lifediary/shared";
+import type { AgentParty, ThinkingLevel } from "@lifediary/shared";
+import type { WorkerExtensionSelection } from "@lifediary/agent/agent/worker-extension.ts";
 import { agentMessageEnabled } from "@lifediary/agent/agent-message-write.ts";
 
 import type { QueuedRun, RunHandle, RunResult } from "./run-queue.ts";
@@ -15,6 +16,8 @@ import { poolBoundaryDirs, resetPoolTurnCalls } from "./pool-tools.ts";
 import { buildTaskProfile } from "./task-profile.ts";
 import { poolEscalationWaitMs } from "./pool-settings.ts";
 import { poolFauxResponseFactory } from "./pool-models.ts";
+import { workerToolAllowed } from "@lifediary/chancellor/work-task-profile";
+import type { WorkerSessionStore } from "@lifediary/chancellor/employee/session-store";
 // 续行预算 / 无进展保险丝 / REPORT 状态解析：与 worker-main 共用同一套纯函数
 // （`worker-continue.ts` 是 chancellor 的零 IO 模块，宿主 import 它不破依赖方向）。
 import {
@@ -55,6 +58,23 @@ export interface TicketRunState {
 	messageOwner?: AgentParty;
 }
 
+/**
+ * 既有会话的完整 configure 计划（2026-12-12 切片 B 第一步）。
+ *
+ * 只给主 Harness 路径用：会话由调用方先按 `task-<票号>` 打开，这里在**每次**
+ * 首次 / 续跑都把任务提示词、工具面、扩展选择、模型 / 推理档、cwd 一次性写全。
+ * 字段缺省 = 用本票从 `run` / `buildTaskProfile` 算出的默认值（与新建路径同源）。
+ */
+export interface TicketSessionConfigure {
+	instructions?: string;
+	tools?: readonly ToolRegistration[];
+	extensions?: WorkerExtensionSelection;
+	model?: ModelRef;
+	/** `null` = 清掉推理档（任务会话缺省 off）；`undefined` = 本路径不写。 */
+	thinkingLevel?: ThinkingLevel | null;
+	cwd?: string;
+}
+
 export interface TicketRunArgs {
 	harness: Harness;
 	registry: Registry;
@@ -80,6 +100,11 @@ export interface TicketRunArgs {
 	unbind: (conversationId: number) => void;
 	/** session.json 的额外字段；池传 {poolIndex}，host 传 {runtime:"host"} */
 	sessionExtra?: Record<string, unknown>;
+	/**
+	 * 本票会话所在的库；写进 session.json 的 `store`（2026-12-12 切片 B 铺路）。
+	 * 池传 `"pool"`、host 传 `"host"`：数字 conversation id 只在对应库里有效。
+	 */
+	store: WorkerSessionStore;
 	/** faux 测试钩子；不传 = 不装 */
 	armFaux?: (factory: FauxResponseFactory) => void;
 	/** 写 session.json 的绝对目录（就是 run.dir） */
@@ -89,6 +114,16 @@ export interface TicketRunArgs {
 	 * 行为不变；host 并发多票时按会话传 workDir，env 的 `target.cwd` 才是这一票的目录。
 	 */
 	agentCwd?: string;
+	/**
+	 * 已打开的既有会话（主 Harness `task-<票号>` 路径）。给了就用它，不再按
+	 * `resumeConversationId` 查 / 新建；`configure` 在提交首条输入前整套写一遍。
+	 * 缺省 = 原路径，逐字节不变。
+	 */
+	conversation?: Conversation;
+	/** 本票对外会话 id（`task-<票号>`）：只进日志与扩展选择，不参与库路由。 */
+	externalId?: string;
+	/** 既有会话的 configure 计划（见 `TicketSessionConfigure`）。 */
+	configure?: TicketSessionConfigure;
 }
 
 /**
@@ -113,8 +148,23 @@ export function firstInputOf(run: Pick<QueuedRun, "messageBody" | "resumeText">)
 }
 
 export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult> {
-	const { harness, registry, ctx, run, handle, model, persona, logPrefix, sessionExtra, armFaux, sessionDir } =
-		args;
+	const {
+		harness,
+		registry,
+		ctx,
+		run,
+		handle,
+		model,
+		persona,
+		logPrefix,
+		sessionExtra,
+		store,
+		armFaux,
+		sessionDir,
+		conversation: givenConversation,
+		externalId,
+		configure,
+	} = args;
 	const state: TicketRunState = {
 		dirs: poolBoundaryDirs(run.dir, run.workDir, run.roots ?? []),
 		escalation: { pending: false, asked: null, wake: null },
@@ -129,6 +179,7 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 
 		const profile = buildTaskProfile({
 			persona,
+			...(run.profilePersona ? { profilePersona: run.profilePersona } : {}),
 			instruction: run.instruction,
 			doneWhen: run.doneWhen,
 			...(run.upstream ? { upstream: run.upstream } : {}),
@@ -141,10 +192,11 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 			replyEnabled: agentMessageEnabled(),
 		});
 
-		// 工具面（2026-11-22）：宿主把 worker 勾选（canonical 四件）随票带下来。
-		// 没带 = 池默认全开（旧行为）；带了就按交集，但 escalate / write_plan 恒开——
-		// 前者是上报通道，后者是目标卡通道，都不能被"取消勾选"掉。
-		const wanted = Array.isArray(run.tools) ? new Set(run.tools) : null;
+		// 工具面（2026-11-22；2026-12-11 AgentProfile 一期）：全局勾选（canonical 四件）
+		// 仍是上限；`run.profileTools` 是模板给的 7 件子集，只减不加。
+		// `write_plan` / `escalate` / `reply` 是协议通道，恒开——任何一层都摘不掉。
+		const globalAllowed = Array.isArray(run.tools) ? run.tools : null;
+		const profileTools = Array.isArray(run.profileTools) ? run.profileTools : undefined;
 		const registrations = registry
 			.snapshot()
 			.tools()
@@ -152,32 +204,66 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 			.filter(
 				(tool) =>
 					profile.tools.includes(tool.name) &&
-					(wanted === null ||
-						wanted.has(tool.name) ||
-						tool.name === "escalate" ||
-						tool.name === "reply" ||
-						tool.name === "write_plan"),
+					workerToolAllowed(tool.name, globalAllowed, profileTools),
 			);
 
 		// 续跑同一个池会话（2026-12-02）：上一轮落过 conversation id 就重新打开；
 		// 读不到（老单 / 换了池库）才新建——新建时第一条输入仍是主人的返工说明。
-		let conversation = run.resumeConversationId
-			? await harness.conversation(run.resumeConversationId as ConversationId, ctx)
-			: undefined;
-		const resumed = conversation !== undefined;
-		if (!conversation) {
-			conversation = await harness.createConversation(
+		// 2026-12-12：会话号由工人侧按 session.json 的 store 认领后传入（host/pool 各认各库）；
+		// 本函数只拿 run 载荷、不读票目录，不做二次跨库校验。
+		//
+		// 主 Harness 路径（切片 B 第一步）：调用方已经按 `task-<票号>` 打开会话，这里
+		// 不查 `resumeConversationId`、也不新建；在提交前把整套 configure 写全。
+		let conversation = givenConversation;
+		let resumed = conversation !== undefined;
+		if (conversation) {
+			const effectiveModel = configure?.model ?? model;
+			const effectiveCwd = configure?.cwd ?? args.agentCwd;
+			await conversation.configure(
 				{
-					ownership: { kind: "ownerless" },
-					agent: {
-					model,
-					tools: registrations,
-					instructions: profile.systemPrompt,
-					...(args.agentCwd ? { cwd: args.agentCwd } : {}),
-				},
+					instructions: configure?.instructions ?? profile.systemPrompt,
+					tools: configure?.tools ? [...configure.tools] : registrations,
+					...(configure?.extensions ? { extensions: configure.extensions } : {}),
+					...(effectiveModel ? { model: effectiveModel } : {}),
+					// 主 Harness 的执行会话要显式写票面档位（含 off / 清空），不吃主聊天默认档。
+					...(configure?.thinkingLevel !== undefined
+						? { thinkingLevel: configure.thinkingLevel }
+						: run.reasoning
+							? { thinkingLevel: run.reasoning }
+							: {}),
+					...(effectiveCwd ? { cwd: effectiveCwd } : {}),
 				},
 				ctx,
 			);
+			console.log(
+				`${logPrefix} ticket=${run.ticketId} ${externalId ?? `conversation=${conversation.id}`} 已 configure`,
+			);
+		} else {
+			conversation = run.resumeConversationId
+				? await harness.conversation(run.resumeConversationId as ConversationId, ctx)
+				: undefined;
+			resumed = conversation !== undefined;
+			if (conversation && run.reasoning) {
+				// 续跑沿用建单快照（2026-12-12）：老会话可能建立在本功能之前（thinkingLevel=off），
+				// 这里把快照里的档位显式写回同一会话；没有快照的老单一个字节都不动。
+				await conversation.configure({ thinkingLevel: run.reasoning }, ctx);
+			}
+			if (!conversation) {
+				conversation = await harness.createConversation(
+					{
+						ownership: { kind: "ownerless" },
+						agent: {
+						model,
+						tools: registrations,
+						instructions: profile.systemPrompt,
+						// 思考档只在有快照时落；不传 = 内核缺省 off（旧行为）。
+						...(run.reasoning ? { thinkingLevel: run.reasoning } : {}),
+						...(args.agentCwd ? { cwd: args.agentCwd } : {}),
+					},
+					},
+					ctx,
+				);
+			}
 		}
 
 		// 会话一建立就交给调用方：工具边界 / 上报出口都要能按会话号找到这一票。
@@ -191,6 +277,9 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 				JSON.stringify({
 					conversationId: conversation.id,
 					...(sessionExtra ?? {}),
+					// 会话在哪个库（2026-12-12 切片 B 铺路）：放在 extra 之后，声明值不会被覆盖；
+					// 旧票缺省时读取方按 runtime 推断。
+					store,
 					updatedAt: new Date().toISOString(),
 					...(resumed && run.resumeConversationId ? { resumedFrom: run.resumeConversationId } : {}),
 				}),

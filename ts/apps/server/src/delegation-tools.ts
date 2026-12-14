@@ -17,7 +17,7 @@ import {
 	normalizeDelegationIsolation,
 	normalizeDelegationSteps,
 } from "./delegation-delegation-kickoff.ts";
-import { startDelegation } from "./delegation-start-delegation.ts";
+import { planProfilePermission, startDelegation } from "./delegation-start-delegation.ts";
 import type { DelegationMirrorEntry, DelegationReport } from "./delegation-delegation-kickoff.ts";
 import {
 	appendDelegationProjectMemory,
@@ -57,6 +57,12 @@ import {
 import { recordWorkSettlement } from "@lifediary/agent/work-record.ts";
 import { writeAgentMessageInConversation } from "@lifediary/agent/agent-message-write.ts";
 import type { MemoryEngine } from "@lifediary/memory";
+import {
+	agentProfileEnabled,
+	readWorkerProfile,
+	workerProfileSnapshot,
+} from "./worker-profiles.ts";
+import { selectWorkerModel } from "./worker-model-selection.ts";
 import { err, ok } from "@lifediary/tools";
 import {
 	envFlag,
@@ -170,8 +176,14 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 				"**新活必须带 `project`**（已登记项目名或 id；手机/设备活豁免）；" +
 				"没有可用项目会返回 needs_project 和项目清单——先问用户、用 `propose_project` 提交、等确认再派。" +
 				"多张单并行改同一项目时用 `isolation:\"worktree\"` 隔离副本；只读查证 / 单张小改可用 `isolation:\"direct\"`；不填 = auto（跟随全局默认）。" +
-				"**注意**：写文件用相对路径；手机工人碰不到你电脑上的文件，交回来的是一句话。" +
-				'**第一次派活前先调 skill({name:"delegate"}) 读完整手册**：任务书四段 / tasks / resume / 四行回报 / 裁决纪律。',
+					"**注意**：写文件用相对路径；手机工人碰不到你电脑上的文件，交回来的是一句话。" +
+					'**第一次派活前先调 skill({name:"delegate"}) 读完整手册**：任务书四段 / tasks / resume / 四行回报 / 裁决纪律。' +
+					// 2026-12-11 AgentProfile 一期：只追加末尾一句，不重排既有参数（前缀资产）。
+					"`profile` 可指定命名工人配置（只对新单生效）：配置的人设追加在全局人设之后，" +
+					"工具只从固定 7 件里收窄、不能新增；未知模板明确报错，不静默回落。" +
+					// 2026-12-12 一期 C：只追加末尾一句，不重排既有参数（前缀资产）。
+					" `model` / `reasoning` 可按单覆盖模型与思考档（显式 > 模板 > 执行器干活模型），" +
+					"同样只对新单生效；外部 CLI 不支持思考档时会明确拒绝。",
 			parameters: Type.Object({
 				requirement: Type.Optional(
 					Type.String({
@@ -393,7 +405,62 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 						dependsOn: Type.Optional(Type.Array(Type.String())),
 						parentTicketId: Type.Optional(Type.String()),
 						groupId: Type.Optional(Type.String()),
+						profile: Type.Optional(Type.String()),
+						// 2026-12-12 一期 C：按单覆盖 profile / 干活模型（纯增量，追加在组尾）。
+						model: Type.Optional(Type.String()),
+						providerId: Type.Optional(Type.String()),
+						reasoning: Type.Optional(
+							Type.Union([
+								Type.Literal("off"),
+								Type.Literal("minimal"),
+								Type.Literal("low"),
+								Type.Literal("medium"),
+								Type.Literal("high"),
+								Type.Literal("xhigh"),
+								Type.Literal("max"),
+							]),
+						),
 					}),
+				),
+				// 2026-12-11 AgentProfile 一期：追加在参数表末尾，不动既有参数顺序 / 描述。
+				profile: Type.Optional(
+					Type.String({
+						description:
+							"命名工人配置名（`.data/worker-profiles/<name>.md` 的文件名）。只对新单生效；" +
+							"模板只收窄工具子集、追加人设，模型 / 推理档只能从本机已配置清单里选。未知模板会返回 unknown_profile 与候选名单；" +
+							"续跑沿用原单快照、忽略本参数。",
+					}),
+				),
+				// 2026-12-12 一期 C：按单模型 / 思考档（只对新单生效；续跑沿用快照）。
+				model: Type.Optional(
+					Type.String({
+						description:
+							"这次派单用的模型（覆盖 profile 与执行器干活模型；只对 pool / host 校验本机模型清单）。" +
+							"不填 = 按 profile → 执行器干活模型 → 默认。续跑不生效。",
+					}),
+				),
+				providerId: Type.Optional(
+					Type.String({
+						description: "模型所属供应商 id（同名模型消歧；必须和 model 一起给）。只对新单生效。",
+					}),
+				),
+				reasoning: Type.Optional(
+					Type.Union(
+						[
+							Type.Literal("off"),
+							Type.Literal("minimal"),
+							Type.Literal("low"),
+							Type.Literal("medium"),
+							Type.Literal("high"),
+							Type.Literal("xhigh"),
+							Type.Literal("max"),
+						],
+						{
+							description:
+								"思考档（off / minimal / low / medium / high / xhigh / max）。覆盖 profile；" +
+								"只对能表达的 runtime（pool / host）生效，外部 CLI 会明确拒绝、不传假参数。只对新单生效。",
+						},
+					),
 				),
 			}),
 				execute: async (args, api, context) => {
@@ -407,6 +474,14 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 				const execution = args.execution ?? {};
 				const pickField = <T,>(top: T | undefined, nested: T | undefined): T | undefined =>
 					top ?? nested;
+				// 命名工人模板（2026-12-11）：回滚开关关着时整段当没传——先记一条日志，
+				// 让「为什么模板没生效」在服务端查得到；不报错（回滚语义是忽略，不是拒单）。
+				const rawProfile = (pickField(args.profile, execution.profile) ?? "").trim();
+				const profileOn = agentProfileEnabled();
+				if (rawProfile && !profileOn) {
+					console.log(`[delegate] AGENT_PROFILE=false，忽略 profile「${rawProfile}」`);
+				}
+				const requestedProfile = profileOn ? rawProfile : "";
 				const requestedRuntime = pickField(
 					(args as { runtime?: unknown }).runtime,
 					execution.runtime,
@@ -489,6 +564,17 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 				// 远程分支（2026-11-05 阶段二）：点名另一台电脑执行。
 				// 本机的项目前置不参与（project 语义归目标机）；离线直接失败不排队。
 				const targetDevice = (pickField(args.targetDevice, execution.targetDevice) ?? "").trim();
+				// profile 是**本机** `.data/worker-profiles` 里的模板；远端设备不一定有同名文件。
+				// 不静默忽略：点名设备 + profile 直接拒绝，让模型改派本机或去掉 profile。
+				if (targetDevice && requestedProfile) {
+					return delegateFailedResult(
+						err(
+							"profile_remote_unsupported",
+							`派活失败：profile「${requestedProfile}」只在本机生效，不能和 targetDevice 一起用；` +
+								"请去掉 profile 或改为本机派活。",
+						),
+					);
+				}
 				const projectArg = pickField(args.project, execution.project);
 				const permission = pickField(args.permission, execution.permission);
 				// 自动挑机落回本机时，给最终的派活回话加一行前缀（方案 §2.4：挑不出必须可见）
@@ -568,6 +654,28 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 							`，回答=${JSON.stringify(bodyText.slice(0, 120))}`,
 					);
 				}
+				// 命名工人模板（2026-12-11）：只对新单解析一次并落快照；续跑 / 跟进
+				// 只读原单 `ticket.options.workerProfile`，不重读文件（改 profile 只影响下一单）。
+				let workerProfile: ReturnType<typeof workerProfileSnapshot> | undefined;
+				if (requestedProfile) {
+					if (resumeTicketId !== undefined) {
+						console.log(`[delegate] 续跑忽略 profile「${requestedProfile}」（沿用原单快照）`);
+					} else {
+						const found = readWorkerProfile(requestedProfile);
+						if (!found.ok) {
+							return delegateFailedResult(
+								ok({
+									error: found.code,
+									message: `派活失败：${found.message}`,
+									...(found.candidates && found.candidates.length > 0
+										? { candidates: found.candidates }
+										: {}),
+								}),
+							);
+						}
+						workerProfile = workerProfileSnapshot(found.profile);
+					}
+				}
 	
 				// 项目前置（方案 §5.5）：派新活必须过登记表；续跑沿用原单 / 上一轮的项目。
 				// 没有项目时**不建单、不建目录、不写文件**，只把清单交回给模型。
@@ -605,6 +713,69 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 					if (executorIssue) {
 						return delegateFailedResult(err("executor_disabled", executorIssue));
 					}
+					// 2026-12-12 三运行时对齐：配置的收窄表达不了（ACP 没有工具 / 权限档，
+					// CLI 没有对应权限档）就在建单阶段明确拒绝，不静默按执行器默认档跑。
+					const permissionPlan = planProfilePermission({
+						...(workerProfile ? { profile: workerProfile } : {}),
+						kind: plannedExecutor.employee,
+						...(plannedExecutor.custom ? { custom: plannedExecutor.custom } : {}),
+						...(plannedExecutor.profile.permission
+							? { executorPermission: plannedExecutor.profile.permission }
+							: {}),
+						...(permission ? { explicitPermission: permission } : {}),
+					});
+					if (!permissionPlan.ok) {
+						return delegateFailedResult(
+							ok({ error: permissionPlan.code, message: permissionPlan.message }),
+						);
+					}
+					// 2026-12-12 一期 C：模型 / 思考档优先级
+					// 显式 > profile > 执行器干活模型 > 默认；只对新单解析，续跑只读快照。
+					const selected = selectWorkerModel({
+						executorKind: plannedExecutor.employee,
+						...(plannedExecutor.custom ? { custom: plannedExecutor.custom } : {}),
+						...(plannedExecutor.profile.model !== undefined
+							? { workModel: plannedExecutor.profile.model }
+							: {}),
+						...(plannedExecutor.profile.providerId
+							? { workProviderId: plannedExecutor.profile.providerId }
+							: {}),
+						...(workerProfile?.model ? { profileModel: workerProfile.model } : {}),
+						...(workerProfile?.providerId ? { profileProviderId: workerProfile.providerId } : {}),
+						...(workerProfile?.reasoning ? { profileReasoning: workerProfile.reasoning } : {}),
+						...(pickField(args.model, execution.model)
+							? { explicitModel: pickField(args.model, execution.model) }
+							: {}),
+						...(pickField(args.providerId, execution.providerId)
+							? { explicitProviderId: pickField(args.providerId, execution.providerId) }
+							: {}),
+						...(pickField(args.reasoning, execution.reasoning)
+							? { explicitReasoning: pickField(args.reasoning, execution.reasoning) }
+							: {}),
+					});
+					if (!selected.ok) {
+						return delegateFailedResult(
+							ok({
+								error: selected.code,
+								message: `派活失败：${selected.message}`,
+								...(selected.candidates && selected.candidates.length > 0
+									? { candidates: selected.candidates }
+									: {}),
+							}),
+						);
+					}
+					const pick = selected.selection;
+					const nextProfile = {
+						...plannedExecutor.profile,
+						...(pick.model ? { model: pick.model } : {}),
+						...(pick.providerId ? { providerId: pick.providerId } : {}),
+						...(pick.reasoning ? { reasoning: pick.reasoning } : {}),
+					};
+					// route=null 表示显式 / profile 换了模型但该模型没有可用 key：必须清掉旧 route，
+					// 不能把新模型指向旧供应商（池进程会回落到自己的启动 env）。
+					if (pick.route === null) delete nextProfile.modelRoute;
+					else if (pick.route) nextProfile.modelRoute = pick.route;
+					plannedExecutor.profile = nextProfile;
 				}
 	
 				// 工作目录（2026-11-17）：总管按单指定，不填 = 项目主文件夹。
@@ -781,6 +952,8 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 							// 续跑没有这个键，chancellor 沿用原单 ticket.employee。
 							...(plannedExecutor ? { executor: plannedExecutor } : {}),
 							project,
+							// 命名工人模板快照（2026-12-11）：只对新单；chancellor 原样落 ticket.options。
+							...(workerProfile ? { workerProfile } : {}),
 						...(steps ? { steps } : {}),
 						...(tasksForDispatch !== undefined ? { tasks: tasksForDispatch } : {}),
 						...(requestId ? { requestId } : {}),

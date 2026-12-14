@@ -23,14 +23,31 @@
  * 键控基线（2026-11-10 批 21 §四）：验收标准（ticket.steps + 计划任务的 writes）以
  * `[[keyed:task:acceptance]]` 块随专线双写，压缩吃掉后在下次写消息前整块补回。
  * 回滚 `TASK_KEYED_BASELINE=false`（默认开）。
+ *
+ * 2026-12-12 切片 B3b：`TASK_SESSION_UNIFY=host-main` 的单 task 新票，展示会话就是
+ * 主 Harness 执行会话。本模块按 `task-execution-route.ts` 判定：
+ *   - 不对执行会话 `configureTaskChat`（防覆盖）；
+ *   - 不写进度 / 汇报文本镜像；`agent.message` 保留但不带 `model`；
+ *   - 不预写 `pi.user`（续跑 `resumeText` 是唯一用户输入）。
  */
 
+import { randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { contentText } from "@earendil-works/pi-ai";
 import type { EntryDraft } from "@earendil-works/pi-durable";
 import type { ResolvedChat } from "@lifediary/agent/agent/shared.ts";
 import type { DelegationMirrorEntry } from "./delegation-delegation-kickoff.ts";
 import { TASK_CONVERSATION_PREFIX } from "@lifediary/agent/agent/shared.ts";
+import {
+	isMainExecutionSession,
+	unmarkMainExecutionSession,
+} from "./task-session-unify.ts";
+import {
+	forgetTaskExecutionRoute,
+	planTaskMirrorWrite,
+	taskConversationShouldSkipConfigure,
+	ticketRunsOnMainHarness,
+} from "./task-execution-route.ts";
 
 const CTX = BACKGROUND_CONTEXT;
 
@@ -195,6 +212,21 @@ const queues = new Map<string, Promise<void>>();
 /** 没模型时只告警一次，别每条进度都刷一行。 */
 const warned = new Set<string>();
 
+/**
+ * 清掉一张单的进程内缓存（2026-12-11 任务会话删除）。
+ * 会话已从 durable 删除，`chats` 里不能留失效句柄；`creating` / `queues` 也一并清，
+ * 避免删除后还有排队写入把会话重新建出来。只在票据已确认结束 / 不存在时调用。
+ */
+export function forgetTaskConversation(ticketId: string): void {
+	const chat = chats.get(ticketId);
+	if (chat) unmarkMainExecutionSession(chat.internalId);
+	chats.delete(ticketId);
+	creating.delete(ticketId);
+	queues.delete(ticketId);
+	warned.delete(ticketId);
+	forgetTaskExecutionRoute(ticketId);
+}
+
 function short(ticketId: string): string {
 	return ticketId.slice(0, 12);
 }
@@ -262,8 +294,17 @@ async function openTaskConversation(ticketId: string): Promise<ResolvedChat | nu
 				undefined,
 				"task",
 			);
-			// 与研究回合同一套"跳过"：摘掉 lifediaryExt = 不注入记忆 / 不挂工具 / 不带人格。
-			await agent.configureTaskChat(chat, renderTaskConversationPrompt(ticketId));
+			// 2026-12-12 B3b 防覆盖：展示路径不得把主 Harness 执行会话换成
+			// 回声提示词 + tools:[]。判定 = 进程内执行标记（host-worker 打开后登记）
+			// 或票目录 session.json store:"main" / host-main 即将执行的单 task host 票；
+			// 票目录读不出来时保守不覆盖。
+			const skipConfigure =
+				isMainExecutionSession(chat.internalId, ticketId) ||
+				taskConversationShouldSkipConfigure(ticketId);
+			if (!skipConfigure) {
+				// 与研究回合同一套"跳过"：摘掉 lifediaryExt = 不注入记忆 / 不挂工具 / 不带人格。
+				await agent.configureTaskChat(chat, renderTaskConversationPrompt(ticketId));
+			}
 			chats.set(ticketId, chat);
 			return chat;
 		} catch (error) {
@@ -296,7 +337,11 @@ export interface TaskSessionMessage {
 	fromName: string;
 	body: string;
 	createdAt: string;
-	messageId?: string;
+	/**
+	 * 外部运行时终态合成标记（2026-12-12，纯增量）：外部 CLI / ACP 没有真实执行
+	 * transcript，终态 report 由入口层合成。界面据此显示轻量注记；普通消息不带。
+	 */
+	synthesized?: true;
 }
 
 /**
@@ -327,7 +372,7 @@ export async function readTaskMessages(
 					fromName: agent.from.name,
 					body: agent.body,
 					createdAt: agent.createdAt,
-					messageId: agent.messageId,
+					...(message.synthesized === true ? { synthesized: true as const } : {}),
 				});
 				continue;
 			}
@@ -371,46 +416,96 @@ function buildUserEntry(text: string): EntryDraft {
  *
  * 2026-12-08 双向消息 P1：`entryKind` / `data` 有值时写成应用条目（如
  * `agent.message`），`model` 仍按 assistant 文本——专线是展示投影，不喂模型。
+ * 2026-12-12 B3b：`options.model:false` 时完全不带 `model`，用于主 Harness
+ * 执行会话里的展示条目（不进入工人上下文）。
  */
 export function buildEntry(
 	text: string,
 	entryKind: string = "pi.assistant",
 	data?: Record<string, unknown>,
+	options: { model?: boolean } = {},
 ): EntryDraft {
 	const at = Date.now();
+	const includeModel = options.model !== false;
 	return {
 		kind: entryKind,
 		...(data ? { data: data as never } : {}),
-		model: [
-			{
-				role: "assistant",
-				content: [{ type: "text", text }],
-				api: "lifediary.say",
-				provider: "lifediary",
-				model: "lifediary.say",
-				usage: {
-					input: 0,
-					output: 0,
-					cacheRead: 0,
-					cacheWrite: 0,
-					totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-				},
-				stopReason: "stop",
-				timestamp: at,
-			},
-		],
+		...(includeModel
+			? {
+					model: [
+						{
+							role: "assistant",
+							content: [{ type: "text", text }],
+							api: "lifediary.say",
+							provider: "lifediary",
+							model: "lifediary.say",
+							usage: {
+								input: 0,
+								output: 0,
+								cacheRead: 0,
+								cacheWrite: 0,
+								totalTokens: 0,
+								cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+							},
+							stopReason: "stop",
+							timestamp: at,
+						},
+					],
+				}
+			: {}),
 	};
 }
 
-async function writeTaskEvent(ticketId: string, entry: DelegationMirrorEntry): Promise<void> {
+/** 强制留痕：系统提示写成无 model 的 `agent.message`，既有 `data` 可读、又不进模型上下文。 */
+function forceNoticeEntry(ticketId: string, text: string): DelegationMirrorEntry {
+	const createdAt = new Date().toISOString();
+	return {
+		kind: "message",
+		text,
+		entryKind: "agent.message",
+		data: {
+			messageId: randomUUID(),
+			threadId: ticketId,
+			from: { kind: "system", id: "system", name: "系统" },
+			to: { kind: "human", id: "owner", name: "主人" },
+			messageKind: "notice",
+			body: text,
+			status: "delivered",
+			createdAt,
+			direction: "out",
+		},
+	};
+}
+
+async function writeTaskEvent(
+	ticketId: string,
+	entry: DelegationMirrorEntry,
+	force: boolean,
+): Promise<void> {
+	// 2026-12-12 B3b 镜像收敛：主 Harness 执行会话 = 展示会话，进度 / 汇报不再
+	// 双写；`agent.message` 保留投影但去掉 model；首条输入 / resumeText 已提交的
+	// 出站请求与答复不再镜像。判定先于 ensure——纯文本镜像连会话都不必建。
+	// `force` = 投递失败等「执行会话里没有对应事实」的系统提示，必须留下。
+	const main = ticketRunsOnMainHarness(ticketId);
+	const plan = planTaskMirrorWrite(entry, main);
+	if (!plan.write && !force) return;
+	// 强制留痕的文本（投递失败等）在没有 model 的 `pi.assistant` 上读不出来，
+	// 改写成一条系统 `agent.message`（同样不带 model）。
+	const effective =
+		!plan.write && force ? forceNoticeEntry(ticketId, entry.text) : entry;
 	const chat = await ensureTaskConversation(ticketId);
 	if (!chat) return;
 	// 还原点（批 21 §四）：压缩可能吃掉验收标准；每次写之前确认它还在。
-	await ensureBaselineOf(chat, ticketId);
+	// 主执行会话不写基线：它是回声会话的提示词补丁，写进去只会污染工人上下文。
+	if (!main) await ensureBaselineOf(chat, ticketId);
 	try {
 		await chat.conversation.submit(
-			{ type: "write", entry: buildEntry(entry.text, entry.entryKind, entry.data) },
+			{
+				type: "write",
+				entry: buildEntry(effective.text, effective.entryKind, effective.data, {
+					model: plan.includeModel,
+				}),
+			},
 			CTX,
 		);
 	} catch (error) {
@@ -430,12 +525,17 @@ async function writeTaskEvent(ticketId: string, entry: DelegationMirrorEntry): P
  * 返回 Promise 方便调用方按需等待；delegation 侧通过 `mirror` 同步调用、不等待
  * ——派活主链路不能被旁路簿记拖住。
  */
-export function appendTaskEvent(ticketId: string, entry: DelegationMirrorEntry): Promise<void> {
+export function appendTaskEvent(
+	ticketId: string,
+	entry: DelegationMirrorEntry,
+	options: { force?: boolean } = {},
+): Promise<void> {
+	const force = options.force === true;
 	const previous = queues.get(ticketId) ?? Promise.resolve();
 	// 前一条失败也必须接着写：用 then 的两个分支，队列永不断链。
 	const next = previous.then(
-		() => writeTaskEvent(ticketId, entry),
-		() => writeTaskEvent(ticketId, entry),
+		() => writeTaskEvent(ticketId, entry, force),
+		() => writeTaskEvent(ticketId, entry, force),
 	);
 	queues.set(ticketId, next);
 	const done = (): void => {
@@ -459,9 +559,32 @@ export function taskConversationMirror(ticketId: string, entry: DelegationMirror
 export function mirrorTaskNotice(conversationId: number, text: string): void {
 	for (const [ticketId, chat] of chats) {
 		if (chat.internalId === conversationId) {
+			// 主 Harness 执行会话：播报已经发生在当事人的上下文里，不再写镜像。
+			if (ticketRunsOnMainHarness(ticketId)) return;
 			void appendTaskEvent(ticketId, { kind: "notice", text });
 			return;
 		}
+	}
+}
+
+/**
+ * 这个内部会话是不是这张主 Harness 票的执行会话（B3b）。
+ *
+ * 缓存命中（`chats`）直接答；缓存空（进程重启 / 会话刚由执行端打开）时按
+ * `task-<票号>` 回读主库一次。不是主 Harness 票 → false，不额外打开 Harness。
+ */
+export async function isMainTaskConversation(
+	conversationId: number,
+	ticketId: string,
+): Promise<boolean> {
+	if (!ticketRunsOnMainHarness(ticketId)) return false;
+	if (taskTicketIdOfConversation(conversationId) === ticketId) return true;
+	try {
+		const session = await import("@lifediary/agent/agent/session.ts");
+		const chat = await session.openChat(taskConversationExternalId(ticketId));
+		return chat?.internalId === conversationId;
+	} catch {
+		return false;
 	}
 }
 
@@ -476,6 +599,11 @@ export async function appendTaskUserMessage(
 	ticketId: string,
 	text: string,
 ): Promise<ResolvedChat | null> {
+	// 2026-12-12 B3b 用户消息去重：host-main 票的这句话会由续跑链路的 `resumeText`
+	// 作为 `pi.user` 提交进同一个执行会话；这里再写一次就是两条用户消息。
+	if (ticketRunsOnMainHarness(ticketId)) {
+		return ensureTaskConversation(ticketId);
+	}
 	const chat = await ensureTaskConversation(ticketId);
 	if (!chat) return null;
 	// 还原点（批 21 §四）：主人回话前先确认验收标准还在（同一句话触发的一次写）。

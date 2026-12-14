@@ -169,6 +169,8 @@ async function main(): Promise<void> {
 				releasePoolConversation(registry, conversationId);
 			},
 			sessionExtra: { poolIndex },
+			// 会话在池库；旧票没有这个字段时读取方按 runtime / 旧路径处理。
+			store: "pool",
 			...(armFaux ? { armFaux } : {}),
 			sessionDir: run.dir,
 		});

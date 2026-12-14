@@ -336,9 +336,8 @@ export function saveWakePending(list: Array<{ conversationId: number; envelopes:
 	try {
 		db.exec("DELETE FROM wake_pending");
 		const insert = db.prepare(
-			"INSERT INTO wake_pending (id, source, target_partner_id, target_conversation_id, queue_key, payload, attempts, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			"INSERT INTO wake_pending (id, source, target_partner_id, target_conversation_id, queue_key, payload) VALUES (?, ?, ?, ?, ?, ?)",
 		);
-		const now = Date.now();
 		for (const row of rows) {
 			insert.run(
 				randomUUID(),
@@ -347,9 +346,6 @@ export function saveWakePending(list: Array<{ conversationId: number; envelopes:
 				row.envelope.targetConversationId ?? null,
 				row.queueKey,
 				JSON.stringify(row.envelope.payload),
-				0,
-				now,
-				now,
 			);
 		}
 		db.exec("COMMIT");
@@ -481,9 +477,8 @@ export function backfillWakePending(file: string): number {
 			return 0;
 		}
 		const insert = db.prepare(
-			"INSERT INTO wake_pending (id, source, target_partner_id, target_conversation_id, queue_key, payload, attempts, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			"INSERT INTO wake_pending (id, source, target_partner_id, target_conversation_id, queue_key, payload) VALUES (?, ?, ?, ?, ?, ?)",
 		);
-		const now = Date.now();
 		for (const row of rows) {
 			insert.run(
 				randomUUID(),
@@ -492,9 +487,6 @@ export function backfillWakePending(file: string): number {
 				row.envelope.targetConversationId ?? null,
 				row.queueKey,
 				JSON.stringify(row.envelope.payload),
-				0,
-				now,
-				now,
 			);
 		}
 		const total = tableCount(db, "wake_pending");

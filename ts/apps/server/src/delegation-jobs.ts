@@ -8,6 +8,8 @@ import { Store } from "@lifediary/chancellor/store";
 import { Ticket } from "@lifediary/chancellor/types";
 import { agentMessageEnabled } from "@lifediary/agent/agent-message-write.ts";
 import { DelegationReceipts } from "./delegation-receipts.ts";
+import { projectTaskTranscript, hostTaskTranscriptEnabled, toTaskSessionMessages } from "./host-transcript.ts";
+import { poolSessionReadEnabled } from "./task-session-unify.ts";
 import { readTaskMessages } from "./task-conversation.ts";
 import type { RunSource } from "./run-source.ts";
 import { projectRunSource } from "./run-source.ts";
@@ -52,15 +54,25 @@ function runSourceOfTicket(ticketId: string): RunSource | undefined {
  *
  * 直接读 `task-<ticketId>` 会话（Agent 消息 + 主人插话）。旧留言表随第二批退役，
  * 不再回退——存量单的历史消息不再从本接口展示（表与历史行原样留在库里）。
+ *
+ * 2026-12-12 切片 A：`TASK_SESSION_UNIFY=host-read` 时先尝试 host 执行 transcript
+ * 的只读投影（与专线 `agent.message` 镜像合并）；任何失败都回退原投影，不挡详情。
+ * 2026-12-12 Batch 2：pool 读穿开启时同一入口按票的 store 分发到 pool 只读库；
+ * 混合 / 外部 / 未知来源整单回退。
  */
-async function messagesOf(ticketId: string): Promise<Array<{
+async function messagesOf(ticketId: string, workRoot: string): Promise<Array<{
 	direction: string;
 	fromKind: string;
 	fromName: string;
 	body: string;
 	createdAt: string;
-	messageId?: string;
+	/** 外部运行时终态合成（2026-12-12，纯增量）：界面显示轻量注记。 */
+	synthesized?: true;
 }>> {
+	if (hostTaskTranscriptEnabled() || poolSessionReadEnabled()) {
+		const projected = await projectTaskTranscript({ workRoot, ticketId, limit: 200 });
+		if (projected.ok) return toTaskSessionMessages(projected.messages, 200);
+	}
 	if (!agentMessageEnabled()) return [];
 	return readTaskMessages(ticketId);
 }
@@ -129,6 +141,13 @@ interface TicketSummary {
 	canceled: boolean;
 	/** 多副本归并（批 19 §五）：同一 requestId 的单共用这个值；没有 requestId → null。 */
 	groupId: string | null;
+	/**
+	 * 编排组号（2026-12-12 二期 E）：票面 `ticket.groupId`，与上面的 fan-out `groupId`
+	 * 不是一回事。`ORCHESTRATION_ENABLED=false` / 老票 → null（纯增量）。
+	 */
+	orchGroupId: string | null;
+	/** 命名工人配置名（票面快照，2026-12-12 二期 E）；未配 / 老票 → null。 */
+	profileName: string | null;
 	/** 作废单显示 status="canceled"，原始状态放在这里不丢事实。 */
 	originStatus?: string;
 	/**

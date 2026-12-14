@@ -69,7 +69,14 @@ function modelSpec(
 		api: "openai-completions",
 		provider: POOL_PROVIDER_ID,
 		baseUrl,
-		reasoning: false,
+		// 2026-12-12 一期 C 探针：pi-ai 的 openai-completions 适配层能表达七档；
+		// `reasoning:false` 会让所有档位被静默丢掉，这里必须打开。
+		reasoning: true,
+		// 不声明 xhigh/max 时，durable 的 streamSimple 会把它们 clamp 成 high（假装降级成功）。
+		// 显式映射成同名字符串，七档才逐档透传成 `reasoning_effort`；off 不映射 =
+		// 不发 reasoning 参数（与旧行为一致）。上游真正支持域由宿主建单时按
+		// providers.json 的 modelThinkingLevels 校验，不在这里猜。
+		thinkingLevelMap: { xhigh: "xhigh", max: "max" },
 		input: ["text"],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow,

@@ -1,8 +1,9 @@
 import path from "node:path";
 import process from "node:process";
+import { existsSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 
-import { Harness, type Registry } from "@earendil-works/pi-durable";
+import { Harness, type Conversation, type ConversationId, type Registry } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -22,6 +23,22 @@ import { runTicketOnHarness, type TicketRunState } from "../pool/run-ticket.ts";
 import { workerMessageOf } from "../worker-message.ts";
 import { contextWindowsByRef } from "@lifediary/llm";
 import { readWorkerPersona } from "../worker-persona.ts";
+import { Chats, TASK_CONVERSATION_PREFIX } from "@lifediary/agent/agent/shared.ts";
+import {
+	ensureMainWorkerExtension,
+	getHarness,
+	lifediaryExt,
+	registryOfHarness,
+} from "@lifediary/agent/agent/lifecycle.ts";
+import { ensureChatIdentityOn, openOrCreateChatOn } from "@lifediary/agent/agent/session-open.ts";
+import {
+	planTaskSessionModel,
+	type TaskSessionModelSpec,
+} from "@lifediary/agent/agent/task-session-model.ts";
+import type { InstalledWorkerExtension } from "@lifediary/agent/agent/worker-extension.ts";
+import { markTaskSession } from "@lifediary/agent/unattended.ts";
+import { sessionStoreHint } from "@lifediary/chancellor/employee/session-store";
+import { hostMainExecutionEnabled, markMainExecutionSession } from "../task-session-unify.ts";
 
 /**
  * host 运行时（2026-12-05 双运行时方案 §4）。
@@ -51,6 +68,13 @@ export interface HostRunResult {
 	reason: string;
 }
 
+/** 主 Harness 的跑票依赖（切片 B 第一步）：库、registry、已安装的工人扩展。 */
+export interface HostMainRuntime {
+	harness: Harness;
+	registry: Registry;
+	worker: InstalledWorkerExtension;
+}
+
 export interface HostWorkerOptions {
 	/** 并发槽数；缺省读 `WORKER_HOST_SIZE`（默认 1，夹到 1–8）。 */
 	size?: number;
@@ -63,6 +87,8 @@ export interface HostWorkerOptions {
 	 * 只验队列选槽、事件转发与 say / abort 路由。
 	 */
 	runTicket?: (run: QueuedRun, handle: RunHandle) => Promise<RunResult>;
+	/** 单测注入：替换主 Harness 运行时（默认 `getHarness()` + 主 registry 工人扩展）。 */
+	mainRuntime?: () => Promise<HostMainRuntime>;
 }
 
 /**
@@ -83,6 +109,93 @@ export function hostDbDir(env: Record<string, string | undefined> = process.env)
 	return path.resolve(process.cwd(), env.WORKER_HOST_DB_DIR?.trim() || ".data/worker-host");
 }
 
+// ── 执行选路（2026-12-12 切片 B 第一步）────────────────────────────────────
+
+type SessionFileRead =
+	| { kind: "missing" }
+	| { kind: "bad" }
+	| { kind: "ok"; hint: ReturnType<typeof sessionStoreHint>; conversationId?: number };
+
+/** 读任务目录里的 `session.json`；坏 JSON 与文件缺失分开，坏文件按旧库处理。 */
+function readSessionFile(taskDir: string): SessionFileRead {
+	const file = path.join(taskDir, "session.json");
+	if (!existsSync(file)) return { kind: "missing" };
+	try {
+		const record = JSON.parse(readFileSync(file, "utf8")) as {
+			conversationId?: unknown;
+			store?: unknown;
+			runtime?: unknown;
+		};
+		const conversationId = Number(record.conversationId);
+		return {
+			kind: "ok",
+			hint: sessionStoreHint(record),
+			...(Number.isInteger(conversationId) && conversationId > 0
+				? { conversationId }
+				: {}),
+		};
+	} catch {
+		return { kind: "bad" };
+	}
+}
+
+/** 票面任务数：`runs/<ticketId>/plan.json` 的 `tasks`。读不到 = null（按旧库）。 */
+function ticketTaskCount(taskDir: string): number | null {
+	try {
+		const plan = JSON.parse(
+			readFileSync(path.join(path.dirname(taskDir), "plan.json"), "utf8"),
+		) as { tasks?: unknown };
+		return Array.isArray(plan.tasks) ? plan.tasks.length : null;
+	} catch {
+		return null;
+	}
+}
+
+export type HostExecutionRoute =
+	/** 主 Harness：`task-<票号>` 执行（`resumeConversationId` 来自 session.json store=main）。 */
+	| { route: "main"; resumeConversationId?: number }
+	/** 旧 `host.sqlite`：旧票 / 多 task / 开关关 / 无法判断。 */
+	| { route: "host"; reason: string }
+	/** 显式标记属于主库但会话号坏了：不猜、不回退旧库。 */
+	| { route: "fail"; reason: string };
+
+/**
+ * 这一票用哪个 Harness 跑（2026-12-12 切片 B 第一步）。
+ *
+ * 规则（顺序即优先级）：
+ * 1. 票面 `plan.json` 的任务数 > 1：多 task 票一律旧库（硬规则，先于 session 标记）；
+ * 2. `session.json store:"main"`：续跑主 Harness 的 `task-<票号>` 会话（显式标记优先，
+ *    与开关无关——切回 off 也不能把已有主库会话续到旧库去）；
+ * 3. 已有 `session.json`（store=host / 旧票无标记 / 他库）：旧库，不猜；
+ * 4. 没有 `session.json`（新票）+ 单 task + 开关 `host-main`（2026-12-12 起缺省）：主 Harness；
+ * 5. 其余（开关 off / host-read / 读不到 plan）：旧库，行为与切片前一致。
+ */
+export function planHostTicketRoute(
+	run: Pick<QueuedRun, "dir">,
+	env: NodeJS.ProcessEnv = process.env,
+): HostExecutionRoute {
+	const session = readSessionFile(run.dir);
+	// 多 task 是硬规则（票面拆过的单永远不进主库），先于 session 标记判。
+	const tasks = ticketTaskCount(run.dir);
+	if (tasks !== null && tasks > 1) return { route: "host", reason: "multi_task" };
+	if (session.kind === "ok" && session.hint.kind === "store" && session.hint.store === "main") {
+		return session.conversationId !== undefined
+			? { route: "main", resumeConversationId: session.conversationId }
+			: { route: "fail", reason: "bad_main_session" };
+	}
+	if (session.kind === "bad") return { route: "host", reason: "bad_session" };
+	if (session.kind === "ok") {
+		return {
+			route: "host",
+			reason: session.hint.kind === "legacy" ? "legacy_session" : "other_store",
+		};
+	}
+	// 到这里 session 一定是 missing：新票。
+	if (!hostMainExecutionEnabled(env)) return { route: "host", reason: "switch_off" };
+	if (tasks === 1) return { route: "main" };
+	return { route: "host", reason: tasks === null ? "no_plan" : "not_single_task" };
+}
+
 /**
  * 这一票模型的上下文窗口：复用宿主 `contextWindowsByRef()` 的供应商目录
  * （键是 `${providerId}/${modelId}`，按模型 id 跨供应商取第一个登记值）。
@@ -100,9 +213,16 @@ function contextWindowOf(modelId: string): number {
 export class HostWorkerSupervisor {
 	private readonly queues: RunQueue[];
 	private readonly ticketQueues = new Map<string, RunQueue>();
+	/** 旧 `host.sqlite` 的按会话表。 */
 	private readonly states = new Map<number, HostTicketState>();
+	/**
+	 * 主 Harness 的按会话表（2026-12-12 切片 B 第一步）。与 `states` 分开：
+	 * 两个库的自增 id 各有自己的空间，同一个数字可能同时属于两张票。
+	 */
+	private readonly mainStates = new Map<number, HostTicketState>();
 	private readonly dbDir: string;
 	private readonly injectedRunTicket?: HostWorkerOptions["runTicket"];
+	private readonly injectedMainRuntime?: HostWorkerOptions["mainRuntime"];
 	private cursor = 0;
 
 	// 懒开：首次 run 才建库 / 开 Harness，启动时零副作用（方案 §4.1）。
@@ -120,6 +240,7 @@ export class HostWorkerSupervisor {
 		const size = options.size ?? hostWorkerSize();
 		this.dbDir = options.dbDir ?? hostDbDir();
 		this.injectedRunTicket = options.runTicket;
+		this.injectedMainRuntime = options.mainRuntime;
 		const maxQueue = options.maxQueue;
 		this.queues = Array.from(
 			{ length: size },
@@ -202,6 +323,7 @@ export class HostWorkerSupervisor {
 		this.harness = null;
 		this.harnessReady = null;
 		this.states.clear();
+		this.mainStates.clear();
 		if (!harness) return;
 		try {
 			await harness.close(CTX);
@@ -249,18 +371,18 @@ export class HostWorkerSupervisor {
 		return this.harnessReady;
 	}
 
-	private async openHarness(): Promise<Harness> {
-		const { models, armFaux } = createPoolModels(process.env);
-		this.models = models;
-		this.armFaux = armFaux ?? null;
-
-		const registry = buildPoolRegistry({
+	/**
+	 * 一份 registry 依赖：按**给定的**按会话表路由（旧 host 库 / 主 Harness 各一份）。
+	 * 闭包里只拿 Map 引用，不拿"当前票"——票结束时表自然清。
+	 */
+	private workerDeps(states: Map<number, HostTicketState>): Parameters<typeof buildPoolRegistry>[0] {
+		return {
 			// host 并发多票：按会话号路由，取不到（票已结算 / 空闲）= 空数组 = 一律 block。
 			dirsOf: (conversationId) =>
-				conversationId === undefined ? [] : (this.states.get(conversationId)?.dirs ?? []),
+				conversationId === undefined ? [] : (states.get(conversationId)?.dirs ?? []),
 			bashTimeoutSeconds: bashTimeoutSeconds(process.env),
 			submitEscalation: (conversationId, input) => {
-				const state = conversationId === undefined ? undefined : this.states.get(conversationId);
+				const state = conversationId === undefined ? undefined : states.get(conversationId);
 				if (!state) return { ok: false, message: "当前没有在跑的票" };
 				// 2026-12-10 收敛：默认「发消息 + 结束本轮」，与池同语义。
 				const endsTurn = questionEndsTurn(process.env);
@@ -277,7 +399,7 @@ export class HostWorkerSupervisor {
 				return { ok: true };
 			},
 			submitReply: (conversationId, input) => {
-				const state = conversationId === undefined ? undefined : this.states.get(conversationId);
+				const state = conversationId === undefined ? undefined : states.get(conversationId);
 				if (!state) return { ok: false, message: "当前没有在跑的票" };
 				state.emit({
 					type: "agent_message",
@@ -293,12 +415,20 @@ export class HostWorkerSupervisor {
 			},
 			emitWork: (conversationId, step) => {
 				if (conversationId === undefined) return;
-				this.states.get(conversationId)?.emit({ type: "work", work: step });
+				states.get(conversationId)?.emit({ type: "work", work: step });
 			},
 			releaseConversation: (conversationId) => {
-				this.states.delete(conversationId);
+				states.delete(conversationId);
 			},
-		});
+		};
+	}
+
+	private async openHarness(): Promise<Harness> {
+		const { models, armFaux } = createPoolModels(process.env);
+		this.models = models;
+		this.armFaux = armFaux ?? null;
+
+		const registry = buildPoolRegistry(this.workerDeps(this.states));
 		this.registry = registry;
 
 		const harness = await Harness.open(
@@ -323,13 +453,32 @@ export class HostWorkerSupervisor {
 	}
 
 	/**
-	 * 真正跑一票：模型按这一票现配（与池同一条供应商配置），再交给共享的跑票循环。
+	 * 真正跑一票：先按 session.json / plan.json 选库（2026-12-12 切片 B 第一步），
+	 * 再交给对应路径。off / 旧票 / 多 task 逐字节走 `runTicketOnHost`。
+	 */
+	private async runTicket(run: QueuedRun, handle: RunHandle): Promise<RunResult> {
+		const route = planHostTicketRoute(run);
+		if (route.route === "fail") {
+			console.error(`[host] ticket=${run.ticketId} 主库会话标记损坏，按失败处理`);
+			return { ok: false, reason: route.reason };
+		}
+		if (route.route === "main") {
+			console.log(
+				`[host] ticket=${run.ticketId} runtime=main${route.resumeConversationId !== undefined ? " resume" : ""}`,
+			);
+			return this.runTicketOnMain(run, handle, route.resumeConversationId);
+		}
+		return this.runTicketOnHost(run, handle);
+	}
+
+	/**
+	 * 旧 `host.sqlite` 路径：模型按这一票现配（与池同一条供应商配置），再交给共享的跑票循环。
 	 *
 	 * 已知边界（方案 §4.5 之外的实现限制）：`configurePoolModel` 写的是同一个
 	 * `pool-bailian` provider，`settings` 也是全局一份。`WORKER_HOST_SIZE>1` 且两票
 	 * **模型不同**时会互相覆盖——默认 1 不受影响，调大并发前要先确认模型一致。
 	 */
-	private async runTicket(run: QueuedRun, handle: RunHandle): Promise<RunResult> {
+	private async runTicketOnHost(run: QueuedRun, handle: RunHandle): Promise<RunResult> {
 		let harness: Harness;
 		try {
 			harness = await this.ensureHarness();
@@ -380,9 +529,144 @@ export class HostWorkerSupervisor {
 				releasePoolConversation(registry, conversationId);
 			},
 			sessionExtra: { runtime: "host" },
+			// 会话在 host 库；旧票缺 store 时读取方按 runtime:"host" 推断。
+			store: "host",
 			...(this.armFaux ? { armFaux: this.armFaux } : {}),
 			sessionDir: run.dir,
 			agentCwd: run.workDir,
+		});
+		return result;
+	}
+
+	/** 主 Harness 运行时：懒开主库 + 主 registry 的工人扩展（每 Harness 只装一次）。 */
+	private async openMainRuntime(): Promise<HostMainRuntime> {
+		const harness = await getHarness();
+		const registry = registryOfHarness(harness);
+		if (!registry) throw new Error("主 Harness registry 未就绪");
+		const worker = await ensureMainWorkerExtension(harness, this.workerDeps(this.mainStates));
+		return { harness, registry, worker };
+	}
+
+	/**
+	 * 主 Harness 路径（2026-12-12 切片 B 第一步）：展示会话 = 执行会话，
+	 * 外部 id 恒为 `task-<票号>`；首次建 / 续跑都先按 main 库的会话号（session.json）
+	 * 打开，再在提交前把任务提示词 / 工具面 / 扩展 / 模型 / 推理档 / cwd 整套 configure。
+	 */
+	private async runTicketOnMain(
+		run: QueuedRun,
+		handle: RunHandle,
+		resumeConversationId: number | undefined,
+	): Promise<RunResult> {
+		const modelId = (run.model ?? "").trim() || "deepseek-v4.1-flash";
+		const spec: TaskSessionModelSpec = {
+			...(run.model ? { model: run.model } : {}),
+			...(run.modelRoute ? { route: run.modelRoute } : {}),
+			...(run.reasoning ? { reasoning: run.reasoning } : {}),
+			contextWindow: contextWindowOf(modelId),
+		};
+		let plan;
+		try {
+			plan = planTaskSessionModel(spec);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			console.error(`[host] ticket=${run.ticketId} 主会话模型不可用: ${message.slice(0, 200)}`);
+			return { ok: false, reason: message.slice(0, 200) };
+		}
+		if (!plan.model) {
+			return { ok: false, reason: "主 Harness 执行会话没有可用模型" };
+		}
+
+		let runtime: HostMainRuntime;
+		try {
+			runtime = this.injectedMainRuntime
+				? await this.injectedMainRuntime()
+				: await this.openMainRuntime();
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			console.error(`[host] ticket=${run.ticketId} 主 Harness 不可用: ${message.slice(0, 200)}`);
+			return { ok: false, reason: message.slice(0, 200) };
+		}
+
+		const externalId = `${TASK_CONVERSATION_PREFIX}${run.ticketId}`;
+		const extensions = runtime.worker.extensionSelection(externalId, {
+			...(lifediaryExt ? { without: [lifediaryExt] } : {}),
+		});
+
+		let conversation: Conversation | undefined;
+		try {
+			if (resumeConversationId !== undefined) {
+				// 映射指向别的会话 = 票目录与主库对不上，宁可失败也不把两张单接在一起。
+				const chats = await runtime.harness.snapshot(Chats, CTX);
+				const mapped = chats?.byExternal?.[externalId];
+				if (mapped !== undefined && mapped !== resumeConversationId) {
+					return { ok: false, reason: "session_mapping_mismatch" };
+				}
+				const direct = await runtime.harness.conversation(
+					resumeConversationId as ConversationId,
+					CTX,
+				);
+				if (direct) {
+					await ensureChatIdentityOn(runtime.harness, externalId, resumeConversationId, "task");
+					markTaskSession(resumeConversationId);
+					conversation = direct;
+				}
+			}
+			if (!conversation) {
+				// 新票：展示路径可能已经建过 `task-<票号>`；openOrCreate 复用并补齐身份表。
+				const chat = await openOrCreateChatOn(
+					runtime.harness,
+					externalId,
+					plan.model,
+					"task",
+					undefined,
+					{ extensions },
+				);
+				conversation = chat.conversation;
+			}
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			console.error(`[host] ticket=${run.ticketId} 主会话打开失败: ${message.slice(0, 200)}`);
+			return { ok: false, reason: message.slice(0, 200) };
+		}
+
+		// 2026-12-12 B3b：会话一打开就登记为「主 Harness 执行会话」。session.json
+		// 要等 runTicketOnHarness configure / bind 之后才写；在这个窗口里展示路径
+		// 若重新 configure，会把工具面清空。登记后 ensureTaskConversation 只读不覆盖。
+		markMainExecutionSession(conversation.id, run.ticketId);
+
+		const runForTicket: QueuedRun =
+			resumeConversationId !== undefined
+				? { ...run, resumeConversationId }
+				: run;
+		const result = await runTicketOnHarness({
+			harness: runtime.harness,
+			registry: runtime.registry,
+			ctx: CTX,
+			run: runForTicket,
+			handle,
+			model: plan.model,
+			persona: readWorkerPersona(process.env, "host"),
+			logPrefix: "[host]",
+			bind: (conversationId, state) => {
+				this.mainStates.set(conversationId, { ...state, emit: handle.emit, workDir: run.workDir });
+			},
+			unbind: (conversationId) => {
+				this.mainStates.delete(conversationId);
+				releasePoolConversation(runtime.registry, conversationId);
+			},
+			sessionExtra: { runtime: "host" },
+			// 主库（2026-12-12 切片 B 第一步）：数字 id 只在主 Harness 里有效。
+			store: "main",
+			sessionDir: run.dir,
+			agentCwd: run.workDir,
+			conversation,
+			externalId,
+			configure: {
+				extensions,
+				model: plan.model,
+				thinkingLevel: plan.thinkingLevel ?? null,
+				cwd: run.workDir,
+			},
 		});
 		return result;
 	}

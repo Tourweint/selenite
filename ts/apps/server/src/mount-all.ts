@@ -142,6 +142,8 @@ import { initEscalationRouting, mountEscalationApi } from "./escalation-api.ts";
 import { initWorkerMessageRouting } from "./worker-message.ts";
 // 执行器设置（2026-11-16 多 CLI 打手适配）：任务中心派活用哪个 CLI + 模型/权限。
 import { mountExecutorApi } from "./executor-mount.ts";
+// 命名工人模板管理（2026-12-12）：设置页列表 / 编辑 / 删除；AGENT_PROFILE=false 整组 404。
+import { mountWorkerProfilesApi } from "./worker-profiles-api.ts";
 // 内部质检（2026-11-16）：拆单/验收/目标核对用核心模型，不再借 Qoder CLI。
 import { installInternalAsk } from "@lifediary/llm";
 import { installWorkerPersonaDispatch } from "./worker-persona.ts";
@@ -405,6 +407,8 @@ initWorkerMessageRouting();
 
 // 执行器设置（2026-11-16）：派活用哪个 CLI + 各 CLI 的模型/权限；落 .data/executor.json。
 mountExecutorApi(app);
+// 命名工人模板管理（2026-12-12）：模板就是 `.data/worker-profiles/*.md`，不建表。
+mountWorkerProfilesApi(app);
 
 // 执事管理（2026-11-05 批次B B2）：档案 CRUD + 手动跑一轮。开关关着一个路由都不挂（404 = 未启用）。
 mountCompanions(app);

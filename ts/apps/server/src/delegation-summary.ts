@@ -14,6 +14,7 @@ import { TASK_CONVERSATION_PREFIX } from "@lifediary/agent/agent/shared.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { fanoutGroupEnabled } from "./delegation-gates.ts";
+import { flagEnabled } from "@lifediary/core";
 import { applyCancelProjection, deadLetterStore, runStateOf } from "./delegation-jobs.ts";
 import type { TicketSummary } from "./delegation-jobs.ts";
 import { ticketWorkerView } from "./ticket-worker.ts";
@@ -166,6 +167,8 @@ async function summarizeTickets(
 			row,
 			ticket: readTicketJson(runsDir, row.id),
 		}));
+		// 编排组（2026-12-12 二期 E）：总闸关着时不读票面 groupId（回滚路径连新字段都不投影）。
+		const orchestrationOn = flagEnabled("ORCHESTRATION_ENABLED");
 		const summaries = await Promise.all(
 			rows.map(async ({ row, ticket }) => {
 				// 派给谁（2026-11-30，纯增量）：新票读 options.worker，旧票按 employee 兜底；
@@ -198,6 +201,11 @@ async function summarizeTickets(
 					groupId: fanoutGroupEnabled()
 						? String(ticket?.idempotencyKey ?? "").trim() || null
 						: null,
+					// 编排组号 / 命名工人配置（2026-12-12 二期 E，纯增量）。
+					orchGroupId: orchestrationOn
+						? String(ticket?.groupId ?? "").trim() || null
+						: null,
+					profileName: String(ticket?.options?.workerProfile?.name ?? "").trim() || null,
 				};
 			}),
 		);

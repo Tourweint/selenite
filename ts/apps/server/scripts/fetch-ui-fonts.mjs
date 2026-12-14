@@ -23,11 +23,15 @@
  *   - Monaspace Argon      SIL OFL 1.1                       https://github.com/githubnext/monaspace
  *   - Maple Mono CN        SIL OFL 1.1（字体） https://github.com/subframe7536/maple-font
  *                          npm 分片包 @mogeko/maple-mono-cn 为 MIT
+ *   拉丁
+ *   - Allo                 SIL OFL 1.1（Copyright 2026 Josh Puckett；基于 Inter，
+ *                          Copyright 2016 The Inter Project Authors） https://github.com/joshpuckett/allo
  *
  * 下载源：汉字用 @fontpkg/* 的 jsDelivr 镜像（官方站多为需 UA 的 ZIP，脚本不伪装 UA）；
  *     代码字体用 fontsource CDN 的 latin-400-normal.woff2；OpenMono 用 GitHub v1.001 的 woff2；
- *     Maple Mono CN 用 npm registry 的 tgz，解包后复制 result.css + woff2 分片。
- * 以上 URL 均在 2026-12-07 实测 HTTP 200 且字节数与本地对照文件一致。
+ *     Maple Mono CN 用 npm registry 的 tgz，解包后复制 result.css + woff2 分片；
+ *     Allo 用 jsDelivr 的 GitHub v1.2.4 tag（上游 README 推荐自托管 AlloVariable.woff2）。
+ * 以上 URL 均实测 HTTP 200 且字节数与上游/本地对照一致（2026-12-07；Allo 2026-12-12）。
  *
  * 2026-12-08 补 600 face（中文界面字体加粗太粗）：界面 CSS 有 600/700 字重，
  * 之前每款汉字只有 400 face，浏览器做合成加粗导致发黑。这里补真实字重映射为 600：
@@ -81,6 +85,8 @@ const FILES = [
 	{ file: "jetbrains-mono.woff2", url: "https://cdn.jsdelivr.net/npm/@fontsource/jetbrains-mono@5/files/jetbrains-mono-latin-400-normal.woff2", min: MIN_WOFF2_BYTES },
 	{ file: "geist-mono.woff2", url: "https://cdn.jsdelivr.net/npm/@fontsource/geist-mono@5/files/geist-mono-latin-400-normal.woff2", min: MIN_WOFF2_BYTES },
 	{ file: "monaspace-argon.woff2", url: "https://cdn.jsdelivr.net/npm/@fontsource/monaspace-argon@5/files/monaspace-argon-latin-400-normal.woff2", min: MIN_WOFF2_BYTES },
+	/* 拉丁（2026-12-12）：Allo 只有拉丁字母与数字，无汉字；界面里中文由字体栈后续项回退。 */
+	{ file: "allo-variable.woff2", url: "https://cdn.jsdelivr.net/gh/joshpuckett/allo@v1.2.4/fonts/webfonts/AlloVariable.woff2", min: MIN_WOFF2_BYTES },
 ];
 
 const force = process.argv.includes("--force");
