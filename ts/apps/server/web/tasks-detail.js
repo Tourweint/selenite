@@ -1,216 +1,239 @@
 /**
- * 任务详情页 + 专线回读回话
+ * 任务会话执行抽屉正文（2026-12-12 P3；2026-12-14 按状态简化）。
  *
- * 2026-11-13 从 web/app.js（25,467 行单文件）按职责拆出；正文是原文搬运，未改写行为。
- * 原文件只有一个作用域、函数互调没有固定方向，拆开后模块之间必然互相 import（环）。
- * ESM 允许循环引用，前提是模块顶层求值时不向别的模块取值；本层把启动代码全放在入口
- * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
+ * 三档各自只留必要信息（用户口径「简化它」）：
+ * - 终态 done / canceled / aborted：一行结果（状态片 + 完成时间 + 任务 passed/total）、
+ *   产物、看工作过程、删除会话；不再铺阶段条 / 目标原文 / 验收项 / 心跳 / 进度条。
+ * - failed：失败原因置顶（票面 error + 任务 failureClass / 第几次），「重试」主按钮，
+ *   产物与看工作过程保留。
+ * - queued / running / waiting / needs_you：最近动作、心跳 / 等文件、极简阶段点（4 个）、
+ *   步骤、取消；不再重复目标原文。
+ *
+ * 只拼字符串，不碰 DOM；点击行为由 execution-ui.js 委托。
  */
 
-import { el } from "./dom.js";
-import { chevSvg } from "./icons.js";
-import { esc } from "./markdown.js";
-import { request } from "./net.js";
-import { go } from "./route.js";
+import { attr, esc } from "./markdown.js";
 import { state } from "./state.js";
 import { flagOn } from "./surfaces.js";
-import { ticketActionButtons } from "./tasks-board.js";
-import { hideTasksState } from "./tasks-cards.js";
-import { SUBTASK_STATUS, TASK_STATUS, employeeText, relativeTime, stalenessHint, statusError, ticketStagesHtml } from "./tasks-model.js";
+import { SUBTASK_STATUS, TASK_STATUS, relativeTime, stalenessHint } from "./tasks-model.js";
 
-async function showTicketDetail(ticketId) {
-  hideTasksState();
-  // 详情页压住新视图，回来时由 renderTasksView 重画（旧看板 2026-11-21 已退役）
-  el.tasksRedesign.hidden = true;
-  el.tasksDetail.hidden = false;
-  el.tasksBack.hidden = false;
-  el.tasksTitleText.textContent = "任务单";
-  el.tasksTitleSub.textContent = ticketId;
-  const loading = document.createElement("p");
-  loading.className = "td-note";
-  loading.textContent = "正在读取任务单…";
-  el.tasksDetail.replaceChildren(loading);
-
-  try {
-    const response = await request(`/api/v1/tickets/${encodeURIComponent(ticketId)}`, {
-      cache: "no-store",
-    });
-    if (!response.ok) throw statusError(response.status);
-    const data = await response.json();
-    renderTicketDetail(data, ticketId);
-  } catch (error) {
-    const notFound = error && error.status === 404;
-    const wrap = document.createElement("div");
-    wrap.className = "td-card";
-    const note = document.createElement("p");
-    note.className = "td-note";
-    note.dataset.tone = "fail";
-    note.textContent = notFound
-      ? "找不到这张任务单，可能已经被清理了。"
-      : "任务单详情没读出来，稍后再试一次。";
-    const row = document.createElement("div");
-    row.className = "tasks-actions";
-    row.style.marginTop = "12px";
-    if (!notFound) {
-      const retry = document.createElement("button");
-      retry.type = "button";
-      retry.className = "ghost";
-      retry.textContent = "重试";
-      retry.addEventListener("click", () => void showTicketDetail(ticketId));
-      row.append(retry);
-    }
-    const back = document.createElement("button");
-    back.type = "button";
-    back.className = "ghost";
-    back.textContent = "返回任务中心";
-    back.addEventListener("click", () => go("tasks"));
-    row.append(back);
-    wrap.append(note, row);
-    el.tasksDetail.replaceChildren(wrap);
-  }
+/** 票面 passed/total 优先（终态摘要），老票没有就从任务列表数。 */
+function countsOf(data) {
+  const ticket = data?.ticket || {};
+  const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
+  const total = Number.isFinite(Number(ticket.total)) ? Number(ticket.total) : tasks.length;
+  const passed = Number.isFinite(Number(ticket.passed))
+    ? Number(ticket.passed)
+    : tasks.filter((task) => task.status === "passed").length;
+  return { total, passed };
 }
 
-function renderTicketDetail(data, fallbackId) {
+/** 终态结果：状态片 + 完成/结束时间 + 任务 passed/total（一行，同一基线）。 */
+function summarySectionHtml(data) {
   const ticket = data.ticket || {};
-  const tasks = Array.isArray(data.tasks) ? data.tasks : [];
-  const reviews = Array.isArray(data.reviews) ? data.reviews : [];
-  const children = Array.isArray(data.children) ? data.children : [];
-  const [statusLabel, statusTone] = TASK_STATUS[ticket.status] || [ticket.status || "未知", "idle"];
-  const total = tasks.length;
-  const passed = tasks.filter((task) => task.status === "passed").length;
-  const percent = total > 0 ? Math.min(100, Math.round((passed / total) * 100)) : 0;
-  // 派给谁（2026-11-30）：服务端给 worker.text（`执行器池 · 模型 X · 全权`）；
-  // 老服务端 / 老票没有这个键 → 退回原来的 employeeText，只显示执行器名。
-  const workerTextOf = String(data.worker?.text || "").trim();
-  const employee = workerTextOf || employeeText(ticket.employee || ticket.options?.employee);
-  const project = data.project?.name || ticket.options?.project?.name || "";
-  const error = ticket.error ? String(ticket.error).trim() : "";
-  // 失败红条（2026-12-09 用户口径）：失败 / 中止不再在详情里铺错误正文，只保留顶部状态片「失败待看」；
-  // 「待你处理」（ask）的原因条照旧。回滚开关 TASK_FAIL_NOTE=false 退回显示红条；
-  // 开关读不到按开（flagOn 的缺省口径），即默认新形态。
-  const failTone = ticket.status === "failed" || ticket.status === "aborted";
-  const noteVisible = Boolean(error) && (!failTone || !flagOn("TASK_FAIL_NOTE"));
-  // 接口带回这三项后才显示；现在没有就完全不渲染（等后端落盘）
+  const status = String(ticket.status || "");
+  const [label, tone] = TASK_STATUS[status] || ["已结束", "idle"];
+  const when = relativeTime(ticket.updated_at);
+  const verb = status === "done" ? "完成于" : "结束于";
+  const { total, passed } = countsOf(data);
+  return `<section class="ex-summary" aria-label="执行结果">
+      <span class="tk-chip" data-tone="${tone}">${esc(label)}</span>
+      ${when ? `<span class="ex-summary-time">${verb} ${esc(when)}</span>` : ""}
+      ${total > 0 ? `<span class="ex-summary-count">任务 <b>${passed}/${total}</b></span>` : ""}
+    </section>`;
+}
+
+/** 活跃态极简阶段点：最多 4 个，只有当前档和「已过」两档颜色，不做大阶段条。 */
+const ACTIVE_STAGES = ["受理", "规划", "执行", "验收"];
+const ACTIVE_STAGE_OF_STATUS = {
+  received: 0,
+  planned: 0,
+  planning: 1,
+  dispatching: 2,
+  idle: 2,
+  running: 2,
+  reviewing: 3,
+  needs_you: 3,
+};
+
+function activeStagesHtml(status) {
+  const index = ACTIVE_STAGE_OF_STATUS[status];
+  if (!Number.isInteger(index)) return "";
+  const nodes = ACTIVE_STAGES.map((label, i) => {
+    const stateOf = i < index ? "done" : i === index ? "now" : "todo";
+    return `<li data-state="${stateOf}">${label}</li>`;
+  }).join("");
+  return `<ol class="ex-stages" aria-label="执行阶段">${nodes}</ol>`;
+}
+
+/** 活跃态：阶段点 + 最近动作 + 心跳 / 等文件；needs_you 的原因补一行。 */
+function activeMetaHtml(data) {
+  const ticket = data.ticket || {};
+  const status = String(ticket.status || "");
   const lastAction = String(ticket.lastAction || data.lastAction || "").trim();
   const waitingOn = String(ticket.waitingOn || data.waitingOn || "").trim();
   const heartbeat = ticket.lastHeartbeat || data.lastHeartbeat || "";
-  // 计划附件（2026-11-09 §2.4）：没有 steps 时整块不渲染（零影响）。
-  // "现在到哪一步"按已过任务数估（任务中心没有逐 step 状态，不编一个假进度）。
-  const steps = Array.isArray(data.steps)
-    ? data.steps
-    : Array.isArray(ticket.steps)
-      ? ticket.steps
-      : [];
-  const stepIndex = steps.length > 0 ? Math.min(passed, steps.length - 1) : -1;
-
-  const taskRows = tasks.length
-    ? tasks
-        .map((task) => {
-          const [label, tone] = SUBTASK_STATUS[task.status] || [task.status || "未知", "idle"];
-          return `<li class="td-task">
-            <span class="td-seq">${String(task.seq).padStart(2, "0")}</span>
-            <span class="td-task-title">${esc(task.title || task.slug || "")}</span>
-            <span class="tk-chip" data-tone="${tone}">${esc(label)}</span>
-          </li>`;
-        })
-        .join("")
-    : `<div class="td-note">任务还没拆出来；等负责人规划后会出现在这里。</div>`;
-
-  const childRows = children.length
-    ? `<section class="td-section">
-        <h3>子任务单<span>${children.length}</span></h3>
-        ${children
-          .map((child) => {
-            const [label, tone] = TASK_STATUS[child.status] || [child.status || "未知", "idle"];
-            return `<a class="td-child" href="#/tasks?ticket=${encodeURIComponent(child.id)}">
-              <span>任务单</span>
-              <span class="td-child-id">${esc(child.id)}</span>
-              <span class="tk-chip" data-tone="${tone}">${esc(label)}</span>
-            </a>`;
-          })
-          .join("")}
-      </section>`
-    : "";
-
-
-  // 迟到的回报（E2 #2）：父单终态后才回来的子单结果，只读记账，不自动并入。
-  // 空数组整节不渲染；每行照 reviewRows 的写法：子单 id · 状态 pill · note · 时间。
-  const deadLetters = Array.isArray(data.deadLetters) ? data.deadLetters : [];
-  const deadLetterRows = deadLetters.length
-    ? `<section class="td-section">
-        <h3>迟到的回报<span>${deadLetters.length}</span></h3>
-        <p class="td-sec-hint">父单已终态后子单才回的结果，记账在此，不会自动并入。</p>
-        ${deadLetters
-          .map((letter) => {
-            const [label, tone] = TASK_STATUS[letter.childStatus] || [letter.childStatus || "未知", "idle"];
-            return `<div class="td-review">
-              <div class="td-review-top">
-                <span class="td-deadletter-id">${esc(letter.childTicketId || "")}</span>
-                <span class="tk-chip" data-tone="${tone}">${esc(label)}</span>
-                <span class="td-stage" title="${esc(letter.createdAt || "")}">${esc(relativeTime(letter.createdAt))}</span>
-              </div>
-              <p>${esc(letter.note || "（没有说明）")}</p>
-            </div>`;
-          })
-          .join("")}
-      </section>`
-    : "";
-
-  // 动作区（扫尾批 1 A1）：详情与行内共用一套按钮；开关随本页响应下发。
-  const actionButtons = ticketActionButtons(
-    ticket,
-    data.cancelEnabled === true || state.ticketsCancelEnabled,
-  );
-
-  // 任务就是会话（2026-12-10）：消息 / 进度 / 回话都在 `task-<票号>` 会话里，
-  // 任务中心的会话行点击即打开。这里不再放「打开会话」按钮（用户口径：不要工单式的会话入口）。
-
-  // 计划附件（2026-11-09 §2.4）：默认只显示"现在到哪一步"，点开才展开全部 steps。
-  // 没有 steps 就整块不出现；返工单在行尾带上轮次，避免"怎么又回到第一步"的困惑。
-  const stepsSection =
-    steps.length > 0
-      ? `<details class="td-steps">
-          <summary>
-            ${chevSvg("td-step-chev chev")}
-            <span class="td-step-label">现在到哪一步</span>
-            <span class="td-step-now">第 ${stepIndex + 1}/${steps.length} 步：${esc(steps[stepIndex] || "")}</span>
-          </summary>
-          <ol class="td-step-list">
-            ${steps.map((step) => `<li>${esc(step)}</li>`).join("")}
-          </ol>
-        </details>`
-      : "";
-
-  el.tasksDetail.innerHTML = `
-    <div class="td-card"${ticket.status === "needs_you" ? ' data-attn="1"' : ""}>
-      <div class="td-head">
-        <span class="tk-chip" data-tone="${statusTone}">${esc(statusLabel)}</span>
-        <span class="td-domain">${esc(data.domain || ticket.options?.domain || "")}</span>
-        ${project ? `<span class="td-proj">项目 ${esc(project)}</span>` : ""}
-        <span class="td-time">${esc(relativeTime(ticket.updated_at))}${esc(stalenessHint(ticket.status, ticket.updated_at))}</span>
-      </div>
-      <h2 class="td-prompt">${esc(String(ticket.prompt || "").trim() || "（没有说明）")}</h2>
-      ${ticketStagesHtml(ticket.status)}
-      ${stepsSection}
-      <div class="td-meta">
-        <span>任务 <b>${passed}/${total}</b></span>
-        ${employee ? `<span>派给 ${esc(employee)}</span>` : ""}
-        <span>任务单 ${esc(ticket.id || fallbackId)}</span>
-        ${lastAction ? `<span>最近 ${esc(lastAction)}</span>` : ""}
-        ${waitingOn ? `<span>等文件 ${esc(waitingOn)}</span>` : ""}
-        ${heartbeat ? `<span>心跳 ${esc(relativeTime(heartbeat))}${esc(stalenessHint(ticket.status, heartbeat))}</span>` : ""}
-      </div>
-      ${total > 0 ? `<div class="tk-bar"><i style="width:${percent}%"></i></div>` : ""}
-      ${noteVisible ? `<p class="td-note" data-tone="${failTone ? "fail" : "ask"}">${esc(error)}</p>` : ""}
-    </div>
-    ${actionButtons ? `<div class="td-actions">${actionButtons}</div>` : ""}
-    <section class="td-section">
-      <h3>任务<span>${passed}/${total}</span></h3>
-      <ul class="td-tasks">${taskRows}</ul>
-    </section>
-    ${childRows}
-    ${deadLetterRows}
-  `;
+  const error = String(ticket.error || "").trim();
+  const parts = [];
+  const stages = activeStagesHtml(status);
+  if (stages) parts.push(stages);
+  if (lastAction) {
+    parts.push(
+      `<p class="ex-last"><span class="ex-last-k">最近动作</span><span class="ex-last-v" title="${attr(lastAction)}">${esc(lastAction)}</span></p>`,
+    );
+  }
+  const facts = [];
+  if (heartbeat) {
+    facts.push(`<span>心跳 ${esc(relativeTime(heartbeat))}${esc(stalenessHint(status, heartbeat))}</span>`);
+  }
+  if (waitingOn) facts.push(`<span>等文件 ${esc(waitingOn)}</span>`);
+  if (facts.length) parts.push(`<div class="ex-facts">${facts.join("")}</div>`);
+  if (status === "needs_you" && error) {
+    parts.push(`<p class="td-note" data-tone="ask">${esc(error)}</p>`);
+  }
+  return parts.length ? `<section class="ex-active">${parts.join("")}</section>` : "";
 }
 
-export { renderTicketDetail, showTicketDetail };
+/** 任务（步骤）列表：一行一个执行子任务 + 状态片；没有任务就整节省掉。 */
+function taskSectionHtml(tasks) {
+  if (!Array.isArray(tasks) || tasks.length === 0) return "";
+  const passed = tasks.filter((task) => task.status === "passed").length;
+  const rows = tasks
+    .map((task) => {
+      const [label, tone] = SUBTASK_STATUS[task.status] || [task.status || "未知", "idle"];
+      return `<li class="td-task">
+          <span class="td-seq">${String(task.seq).padStart(2, "0")}</span>
+          <span class="td-task-title">${esc(task.title || task.slug || "")}</span>
+          <span class="tk-chip" data-tone="${tone}">${esc(label)}</span>
+        </li>`;
+    })
+    .join("");
+  return `<section class="td-section">
+      <h3>步骤<span>${passed}/${tasks.length}</span></h3>
+      <ul class="td-tasks">${rows}</ul>
+    </section>`;
+}
+
+/** 产物目录：一行一个相对路径；整行可点复制（键盘可达的是原生 button）。 */
+function productsSectionHtml(dirs) {
+  const list = [...new Set((Array.isArray(dirs) ? dirs : []).map((dir) => String(dir || "").trim()).filter(Boolean))];
+  if (!list.length) return "";
+  const rows = list
+    .map(
+      (dir) =>
+        `<li><button class="td-product" type="button" data-exec-copy="${attr(dir)}"
+           title="复制路径" aria-label="复制路径 ${attr(dir)}"><code>${esc(dir)}</code></button></li>`,
+    )
+    .join("");
+  return `<section class="td-section td-exec-products">
+      <h3>产物<span>${list.length}</span></h3>
+      <ul class="td-product-list">${rows}</ul>
+    </section>`;
+}
+
+/** 失败原因（failed 档置顶）：票面 error + 任务 failureClass / 第几次。 */
+function failureSectionHtml(data) {
+  const ticket = data.ticket || {};
+  const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+  const error = String(ticket.error || "").trim();
+  const rows = tasks
+    .filter((task) => String(task.failureClass || "").trim())
+    .map((task) => {
+      const seq = Number.isFinite(Number(task.seq)) ? String(task.seq).padStart(2, "0") : "";
+      const title = String(task.title || task.slug || task.dir || "").trim();
+      const attempt = Number.isFinite(Number(task.attempt)) ? `第 ${task.attempt} 次` : "";
+      return `<li class="td-fail">
+          <span class="td-seq">${esc(seq)}</span>
+          <span class="td-task-title">${esc(title)}</span>
+          <span class="td-fail-class">${esc(task.failureClass)}</span>
+          ${attempt ? `<span class="td-fail-attempt">${esc(attempt)}</span>` : ""}
+        </li>`;
+    });
+  return `<section class="td-section ex-failures">
+      <h3>失败原因${rows.length ? `<span>${rows.length}</span>` : ""}</h3>
+      ${error ? `<p class="td-note" data-tone="fail">${esc(error)}</p>` : ""}
+      ${rows.length ? `<ul class="td-fail-list">${rows.join("")}</ul>` : ""}
+      ${!error && rows.length === 0 ? '<p class="td-note">票面没有记录失败原因，看工作过程或服务端日志。</p>' : ""}
+    </section>`;
+}
+
+/**
+ * 父子会话组容器（2026-12-12 二期 E）：组号来自票面 `groupId` / 顶层 `orchGroupId`。
+ * 执行抽屉由 `execution-ui.js` 挂载后调共享组面板，组件只有一份。
+ */
+function groupSectionHtml(data) {
+  const ticket = data.ticket || {};
+  const groupId = String(ticket.groupId || data.orchGroupId || "").trim();
+  if (!groupId) return "";
+  return `<div class="orch-group-host" data-orch-group-host="${attr(groupId)}"></div>`;
+}
+
+function actionsEnabled(data) {
+  return data.cancelEnabled === true || state.ticketsCancelEnabled;
+}
+
+/** 动作按钮：取消 / 重试只在服务端允许操作时出现；删除跟 CHAT_HARD_DELETE 走。 */
+function cancelButtonHtml(data, fallbackId) {
+  if (!actionsEnabled(data)) return "";
+  return `<button class="tk-act" type="button" data-ticket-action="cancel"
+      data-ticket="${attr(data.ticket?.id || fallbackId)}">取消</button>`;
+}
+
+function retryButtonHtml(data, fallbackId) {
+  if (!actionsEnabled(data)) return "";
+  return `<button class="btn-primary" type="button" data-ticket-action="retry"
+      data-ticket="${attr(data.ticket?.id || fallbackId)}">重试</button>`;
+}
+
+function deleteButtonHtml(data, fallbackId) {
+  if (!flagOn("CHAT_HARD_DELETE")) return "";
+  const ticket = data.ticket || {};
+  const title = String(ticket.conversationTitle || ticket.prompt || fallbackId).replace(/\s+/g, " ").trim();
+  return `<button class="tk-act is-danger" type="button" data-ticket-action="delete-chat"
+      data-ticket="${attr(ticket.id || fallbackId)}" data-ticket-title="${attr(title)}"
+      data-ticket-status="${attr(ticket.status || "")}">删除会话</button>`;
+}
+
+function workButtonHtml() {
+  return '<button class="tk-act" type="button" data-exec-work>看工作过程</button>';
+}
+
+function actionsRowHtml(buttons) {
+  const html = buttons.filter(Boolean).join("");
+  return html ? `<div class="ex-actions">${html}</div>` : "";
+}
+
+/**
+ * 执行抽屉正文：按 `mode`（execution-view.js 的 executionModeOf）分流。
+ * `productDirs` 由调用方从 `execution.productDirs` 或任务目录还原。
+ */
+function executionDrawerHtml(data, fallbackId, { productDirs = [], mode = "active" } = {}) {
+  const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+  const group = groupSectionHtml(data);
+  if (mode === "terminal") {
+    return (
+      summarySectionHtml(data) +
+      group +
+      productsSectionHtml(productDirs) +
+      actionsRowHtml([workButtonHtml(), deleteButtonHtml(data, fallbackId)])
+    );
+  }
+  if (mode === "failed") {
+    return (
+      failureSectionHtml(data) +
+      group +
+      actionsRowHtml([retryButtonHtml(data, fallbackId), deleteButtonHtml(data, fallbackId)]) +
+      productsSectionHtml(productDirs) +
+      actionsRowHtml([workButtonHtml()])
+    );
+  }
+  return (
+    activeMetaHtml(data) +
+    group +
+    actionsRowHtml([cancelButtonHtml(data, fallbackId)]) +
+    taskSectionHtml(tasks) +
+    productsSectionHtml(productDirs)
+  );
+}
+
+export { executionDrawerHtml, failureSectionHtml, groupSectionHtml, productsSectionHtml, taskSectionHtml };

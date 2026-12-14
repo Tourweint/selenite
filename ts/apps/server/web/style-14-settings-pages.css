@@ -292,43 +292,50 @@
 .rm-hint { min-height: 16px; margin: 0; font-size: 12px; color: var(--text-3); }
 .rm-hint.is-error { color: var(--danger, #c0392b); }
 
-/* ── 项目页（2026-12-09 B 版）：左目录 340px + 右详情 ─────────────
-   左目录 = 待确认 + 工作区根 + 活跃项目；右详情 = 选中项的全部信息。
-   左右各是一张单层卡，页面上不再出现「外层大卡套带边框小卡」。
-   归档项目仍在会话页管理；2026-12-09 修订：这一页不再放「已归档 N」入口。 */
-/* 高度按视口算：左目录自己滚；右详情内容长了也在卡内滚，页面不回顶。
-   窄屏改成上下堆叠（见文末媒体查询）。 */
+/* ── 项目页（2026-12-13 A 版）：左目录 320px + 右详情 ─────────────
+   左目录 = 待确认 + 工作区根 + 活跃项目；右详情 = 选中项。
+   两张单层卡，高度都跟内容走——不再按视口拉高（半屏空白是这一页最扎眼的问题）。
+   左行去掉「›」：点行只切右边详情、不跳页；副行直接显示主文件夹路径。
+   右详情去掉小标题与底部说明句，只留 标题 / 路径 / 动作 / 文件夹。
+   归档项目仍在会话页管理；待确认请求仍挂在左目录顶部。 */
 .proj-workbench {
   display: grid;
-  grid-template-columns: 340px minmax(0, 1fr);
-  gap: 18px; align-items: stretch;
-  height: clamp(460px, calc(100dvh - 260px), 2000px);
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: 18px; align-items: start;
 }
 .proj-dir-panel {
-  display: flex; flex-direction: column; min-height: 0;
   background: var(--card); border: 1px solid var(--card-border);
-  border-radius: 18px; overflow: hidden;
+  border-radius: 16px; overflow: hidden;
 }
-/* 左目录顶部：小标题与「添加项目」同一行、两端对齐（2026-12-10：原页级工具栏并入这里） */
+/* 左目录顶部：小标题 + 数量 + 「添加项目」一行（2026-12-10 原页级工具栏并入这里） */
 .proj-dir-top {
-  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 14px 16px 12px; border-bottom: 1px solid var(--divider);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  height: 50px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--divider);
 }
-.proj-dir-kicker { flex: none; font-size: 10.5px; line-height: 1.5; letter-spacing: .1em; color: var(--text-3); }
-.proj-dir-add { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; font-size: 11.5px; }
+.proj-dir-kicker { font-size: 11px; line-height: 1.5; letter-spacing: .08em; color: var(--text-3); }
+.proj-dir-count { margin-left: 7px; font-variant-numeric: tabular-nums; }
+.proj-dir-add {
+  flex: none; display: inline-flex; align-items: center; gap: 4px;
+  height: 26px; padding: 0 9px;
+  border: 1px solid var(--card-border); border-radius: 8px;
+  background: transparent; color: var(--text-2); font-size: 11.5px;
+  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+}
 .proj-dir-add svg { width: 13px; height: 13px; }
-.proj-dir-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 10px 10px; }
+.proj-dir-add:hover { background: var(--bg); border-color: var(--outline); color: var(--text); }
+.proj-dir-scroll { padding: 8px; }
 .proj-dir-label {
   padding: 12px 10px 4px;
-  font-size: 10.5px; line-height: 1.5; letter-spacing: .06em; color: var(--text-3);
+  font-size: 10px; line-height: 1.5; letter-spacing: .1em; color: var(--text-3);
 }
 .proj-dir-empty { padding: 10px; }
-/* 左目录行：工作区根与活跃项目同一种行；选中 = 软底 + 左缘竖条（同插件页 / 工具页）。 */
+/* 左目录行：工作区根与活跃项目同一种行，整行可点。
+   选中 = 软底 + 左缘竖条（同插件页 / 工具页）；行内不再画「›」。 */
 .proj-dir-row {
   position: relative;
-  display: flex; align-items: center; gap: 10px;
-  width: 100%; padding: 8px 10px;
-  border: 0; border-radius: 10px; background: transparent;
+  display: flex; align-items: center; gap: 9px;
+  width: 100%; padding: 9px 10px;
+  border: 0; border-radius: 9px; background: transparent;
   font: inherit; text-align: left; cursor: pointer;
   transition: background-color .14s ease;
 }
@@ -342,64 +349,88 @@
 .proj-dir-icon { flex: none; width: 15px; height: 15px; color: var(--text-3); }
 .proj-dir-row.is-selected .proj-dir-icon { color: var(--accent); }
 .proj-dir-row.is-warn .proj-dir-icon { color: var(--warn); }
-.proj-dir-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.proj-dir-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .proj-dir-name {
-  font-size: 13px; line-height: 1.45; color: var(--text-2);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  display: flex; align-items: center; gap: 5px; min-width: 0;
+  font-size: 12.5px; line-height: 1.45; color: var(--text-2);
 }
+.proj-dir-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .proj-dir-row.is-selected .proj-dir-name { color: var(--text); font-weight: var(--fw-medium); }
+/* 「研究」是纯前端标记；「丢失」是主文件夹不在了。两枚都只占几个字，不抢行。 */
+.proj-dir-badge {
+  flex: none; padding: 0 5px; border-radius: 4px;
+  background: var(--accent-soft); color: var(--accent);
+  font-size: 9.5px; line-height: 15px; letter-spacing: .02em;
+}
+.proj-dir-badge.is-warn { background: color-mix(in srgb, var(--warn) 12%, var(--bg)); color: var(--warn); }
 .proj-dir-sub {
-  font-size: 11px; line-height: 1.5; color: var(--text-3);
+  font-size: 10.5px; line-height: 1.5; color: var(--text-3);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .proj-dir-sub.is-mono { font-family: var(--mono); font-size: 10.5px; }
-.proj-dir-chev { flex: none; width: 12px; height: 12px; color: var(--text-3); }
+/* 多文件夹时的小数字；单文件夹不出现，避开整列重复「1 个文件夹」。 */
+.proj-dir-n {
+  flex: none; min-width: 17px; padding: 1px 5px; border-radius: 5px;
+  background: var(--card-high); color: var(--text-3);
+  font-size: 10px; line-height: 1.5; text-align: center; font-variant-numeric: tabular-nums;
+}
+.proj-dir-row.is-selected .proj-dir-n { background: var(--bg); color: var(--text-2); }
 
-/* 右详情：卡片本体只一层，内部不再套带边框的小卡；元信息只走横线与缩进。 */
+/* 右详情：一层卡；标题与动作同一行，路径在标题下，文件夹区一条横线分开。 */
 .proj-detail-panel {
-  min-height: 0; overflow-y: auto;
   background: var(--card); border: 1px solid var(--card-border);
-  border-radius: 18px;
+  border-radius: 16px;
 }
-.proj-detail-inner { display: flex; flex-direction: column; padding: 22px 26px 24px; }
-.proj-detail-crumb {
-  display: flex; align-items: center; gap: 8px;
-  font-size: 10.5px; line-height: 1.5; letter-spacing: .1em; color: var(--text-3);
-}
-.proj-detail-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); opacity: .75; }
-.proj-detail-head { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
-.proj-detail-name {
+.proj-detail-inner { display: flex; flex-direction: column; padding: 24px 26px 22px; }
+.proj-wb-head { display: flex; align-items: flex-start; gap: 16px; }
+.proj-wb-head-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.proj-wb-titleline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.proj-wb-title {
   margin: 0; min-width: 0;
-  font-size: 23px; font-weight: var(--fw-emphasis); line-height: 1.3; color: var(--text);
-  overflow-wrap: anywhere;
+  font-size: 24px; font-weight: var(--fw-emphasis); line-height: 1.3;
+  letter-spacing: -.01em; color: var(--text); overflow-wrap: anywhere;
 }
-.proj-detail-head .proj-row-more { margin-left: auto; flex: none; }
-.proj-detail-meta {
-  display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 7px 12px;
-  margin-top: 14px; padding: 12px 0;
-  border-top: 1px solid var(--divider); border-bottom: 1px solid var(--divider);
+.proj-wb-path { display: flex; align-items: center; gap: 5px; margin-top: 6px; min-width: 0; }
+.proj-wb-path.is-field { margin-top: 12px; }
+.proj-wb-path-text {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--mono); font-size: 11.5px; color: var(--text-2);
 }
-.proj-detail-label { font-size: 11px; line-height: 1.7; color: var(--text-3); }
-.proj-detail-value {
-  min-width: 0; font-size: 12px; line-height: 1.7; color: var(--text-2);
-  overflow-wrap: anywhere;
+.proj-wb-copy {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; padding: 0;
+  border: 0; border-radius: 6px; background: transparent; color: var(--text-3);
 }
-.proj-detail-value.is-mono { font-family: var(--mono); font-size: 11.5px; }
-.proj-detail-actions {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 14px 0; border-bottom: 1px solid var(--divider);
+.proj-wb-copy svg { width: 12px; height: 12px; }
+.proj-wb-copy:hover { background: var(--card-high); color: var(--text); }
+.proj-wb-tools { flex: none; display: flex; align-items: center; gap: 6px; margin-top: -2px; }
+.proj-wb-tool {
+  height: 27px; padding: 0 11px;
+  border: 1px solid var(--card-border); border-radius: 8px;
+  background: transparent; color: var(--text-2); font-size: 11.5px;
+  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
 }
-.proj-detail-actions .ghost { height: 28px; }
-.proj-detail-section-head { display: flex; align-items: baseline; gap: 8px; padding: 14px 0 4px; }
-.proj-detail-section-title { margin: 0; font-size: 12.5px; font-weight: var(--fw-medium); color: var(--text); }
-.proj-detail-count { font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
-.proj-detail-panel .proj-root-row { min-height: 36px; }
-.proj-detail-note { margin: 14px 0 0; font-size: 11px; line-height: 1.65; color: var(--text-3); }
-.proj-detail-field {
-  display: flex; flex-direction: column; gap: 8px;
-  margin-top: 14px; padding: 14px 0;
-  border-top: 1px solid var(--divider); border-bottom: 1px solid var(--divider);
+.proj-wb-tool:hover { background: var(--bg); border-color: var(--outline); color: var(--text); }
+.proj-dir-add:focus-visible,
+.proj-wb-tool:focus-visible,
+.proj-wb-copy:focus-visible,
+.proj-wb-save:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+/* 归档：危险动作仍常驻，但平时只留一圈淡红，不抢标题。 */
+.proj-wb-tool.is-danger { color: var(--c-error); border-color: color-mix(in srgb, var(--c-error) 22%, transparent); }
+.proj-wb-tool.is-danger:hover {
+  background: color-mix(in srgb, var(--c-error) 8%, var(--bg));
+  border-color: color-mix(in srgb, var(--c-error) 40%, transparent);
 }
+.proj-wb-tools .proj-row-more { margin-left: -2px; }
+.proj-wb-save { height: 27px; padding: 0 12px; font-size: 11.5px; }
+.proj-wb-head-main .proj-card-hint { margin-top: 6px; }
+.proj-wb-sect { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--divider); }
+.proj-wb-sect-head { display: flex; align-items: center; gap: 8px; }
+/* 文件夹区在项目页恒展开（2026-12-14 撤掉折叠入口），不再有箭头需要贴左。 */
+.proj-wb-sect-title { margin: 0; font-size: 12.5px; font-weight: var(--fw-medium); color: var(--text); }
+.proj-wb-sect-count { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.proj-wb-addroot { margin-left: auto; height: 27px; padding: 0 10px; font-size: 11.5px; }
+.proj-wb-sect .proj-card-hint { margin-top: 8px; }
 
 /* 归档项目行（会话页「已归档的项目目录」）：单层扁平行，不再一张项目一个边框卡。
    2026-12-10 收口：默认只露一行（箭头 + 名字 + 主文件夹路径 + 数量 + 状态 + 恢复 + ⋯），
@@ -430,7 +461,11 @@
   font-size: 13px; font-weight: var(--fw-medium); line-height: 1.4; color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.proj-card-line .proj-card-title { max-width: 220px; }
+/* 2026-12-13 用户反馈路径列把名称挤成省略：名称优先占宽（上限 60% / 480px），
+   剩下的才给路径；路径再长也只是自己省略，不再反向压缩名称。
+   flex-shrink 必须为 0——路径的 flex-basis 是整条路径的宽度，允许按比例收缩时
+   它仍会分走名称的宽度（实测 320px 名称被压到 184px）。 */
+.proj-card-line .proj-card-title { flex: 0 0 auto; max-width: min(60%, 480px); }
 .proj-card-path {
   font-family: var(--mono); font-size: 11.5px; line-height: 1.5; color: var(--text-2);
   overflow-wrap: anywhere;
@@ -450,22 +485,19 @@
 .proj-card-line > .btn-primary,
 .proj-card-line > .ghost { height: 34px; }
 
-/* 工作区详情：路径一行可改，按钮与这一行平级（桌面壳「选择目录」软底 + 「保存」实心）。 */
-.proj-ws-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
-.proj-ws-label { flex: none; width: 150px; font-size: 12.5px; color: var(--text-2); }
-.proj-ws-path {
-  flex: 1 1 auto; min-width: 0; height: 30px; padding: 0;
-  border: 0; border-bottom: 1px solid transparent; border-radius: 0;
-  background: transparent; color: var(--text-2);
+/* 工作区详情（2026-12-13）：标题下就是根目录输入框——有可见的输入面，
+   否则这一页只剩一行字，看不出能改。按钮仍在标题右侧。 */
+.proj-wb-path .proj-ws-path {
+  flex: 1 1 auto; width: 100%; min-width: 0; height: 34px; padding: 0 10px;
+  border: 1px solid var(--card-border); border-radius: 8px;
+  background: var(--bg); color: var(--text);
   font-family: var(--mono); font-size: 11.5px;
-  outline: none; transition: border-color .15s ease, color .15s ease;
+  outline: none;
+  transition: border-color .15s ease, background-color .15s ease;
 }
-.proj-ws-path:hover { border-bottom-color: var(--divider); color: var(--text); }
-.proj-ws-path:focus { border-bottom-color: var(--accent-line); color: var(--text); }
-.proj-ws-path::placeholder { color: var(--text-3); font-family: var(--font); font-size: 12.5px; }
-/* 行尾动作：与路径同一行、右对齐；窗口窄时整组折到下一行 */
-.proj-ws-actions { flex: none; display: flex; align-items: center; gap: 8px; margin-left: auto; }
-.proj-detail-field .proj-card-hint { margin-top: 0; }
+.proj-wb-path .proj-ws-path:hover { border-color: var(--outline); }
+.proj-wb-path .proj-ws-path:focus { border-color: var(--accent-line); background: var(--surface); }
+.proj-wb-path .proj-ws-path::placeholder { color: var(--text-3); font-family: var(--font); font-size: 12.5px; }
 
 /* ── 会话页（2026-12-10 A 版：单页分栏）─────────────
    左栏导航退役：四项短设置只有两三行，硬做「目录 + 详情」会空掉一整列。
@@ -522,7 +554,7 @@
   padding: 0; border: 0; border-radius: 0; background: transparent;
 }
 .chats-archive-card .archive-row { border-top: 0; padding: 9px 0; }
-.chats-archive-card .archive-group-body { padding: 2px 0 10px; }
+.chats-archive-card .archive-group-inner { padding: 2px 0 10px; }
 .chats-archive-card .archive-empty { padding: 24px 0; }
 
 /* 已归档项目：项目之间一条淡线，项目内的文件夹行不画线。 */
@@ -541,6 +573,8 @@
 }
 .tk-act:hover { border-color: var(--accent-line); color: var(--text); }
 .tk-act:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+/* 2026-12-11 任务会话删除：详情动作区的危险按钮，hover 才显警示色。 */
+.tk-act.is-danger:hover { border-color: var(--c-error); color: var(--c-error); }
 .td-actions { display: flex; gap: 8px; margin: 12px 0; }
 .td-actions .tk-act { padding: 5px 14px; font-size: 12.5px; }
 
@@ -551,23 +585,48 @@
    圆角一律 --r-md；行内 ⋯ 是 28×28 的无边框图标按钮，点开才有文字菜单。 */
 .proj-card-line .proj-card-actions { margin-left: auto; }
 .proj-roots { display: flex; flex-direction: column; }
-.proj-roots[hidden] { display: none; }
-/* 行：名字 / 路径 / ⋯（三列）。主文件夹只靠「主」徽标 + 名字加粗认，不再画彩色竖条。
-   每行都有上边线（含第一行）：标题行与文件夹行之间也就有一条线分开。 */
+/* 文件夹区开合（2026-12-13）：归档项目卡与项目设置页右详情共用同一套结构。
+   .proj-roots-fold 只负责轨道 1fr/0fr 过渡，.proj-roots-clip 是裁切层；
+   行仍直接挂在 .proj-roots 下，单行 33/67 布局不变。
+   展开 240ms 减速、收起 160ms 加速；首屏按终态渲染，点击才播。 */
+.proj-roots-fold {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--dur-slow) var(--ease-decelerate);
+}
+.proj-roots-clip { min-height: 0; overflow: hidden; }
+.proj-roots-fold.is-closed {
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 160ms var(--ease-accelerate);
+}
+@media (prefers-reduced-motion: reduce) {
+  .proj-roots-fold { transition: none; }
+}
+/* 行：单行 33/67（2026-12-13 用户拍板方案 A）——
+   名称列固定占 33%（容器窄时保底 160px），路径列吃剩余宽度，操作列钉在行右端。
+   名称与路径都单行省略；主文件夹只靠「主」徽标 + 名字加粗认，不画彩色竖条；
+   每行都有上边线（含第一行）。 */
 .proj-root-row {
   display: grid;
-  grid-template-columns: 150px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(160px, 33%) minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  column-gap: 12px;
   padding: 6px 0;
   border-top: 1px solid var(--divider);
   font-size: 12px;
 }
 /* 行不做整行浮动底色：鼠标停在哪，只给行尾那个小圆圈一点反馈，
    不要刷出一块暗色方块（用户："这个框有没有用？去掉最好"）。 */
-/* 编辑态那一列要装「保存 / 取消」两个按钮，交给内容定宽 */
-.proj-root-row.is-editing { grid-template-columns: 150px minmax(0, 1fr) auto; }
-.proj-root-label { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--text); }
+.proj-root-label {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+  color: var(--text);
+}
+/* 只服务归档页：项目名行有 20px 箭头 + 8px gap - 2px 左偏 = 26px，
+   文件夹行留出同样的空位，名称与项目名同 x；项目设置页的文件夹行自带图标，不加这层占位。
+   箭头尺寸 / 间距改了要同步这里。 */
+.chats-archive-card .proj-root-label { padding-left: 26px; }
+.proj-root-label > .proj-tag,
+.proj-root-label > .pill-tag { flex: none; }
 .proj-root-row.is-primary .proj-root-label { font-weight: var(--fw-medium); }
 .proj-root-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .proj-root-path {
@@ -575,6 +634,28 @@
   font-family: var(--mono); font-size: 11.5px; color: var(--text-2);
 }
 .proj-root-path.is-missing { color: var(--warn); }
+
+/* 项目页右详情的文件夹行（2026-12-13 A 版）：在单行 33/67 行样式上加文件夹图标，
+   行间发丝线走底部（第一条线由 .proj-wb-sect 的顶线负责），
+   行内「设为主」收成文字钮，不跟主文件夹抢视线。归档页仍用原行样式。 */
+.proj-root-row.is-wb { padding: 9px 0; border-top: 0; border-bottom: 1px solid var(--divider); }
+.proj-root-row.is-wb:last-child { border-bottom: 0; }
+.proj-root-icon { flex: none; width: 14px; height: 14px; color: var(--text-3); }
+.proj-root-row.is-wb.is-primary .proj-root-icon { color: var(--accent); }
+.proj-root-row.is-wb.is-missing .proj-root-icon { color: var(--warn); }
+.proj-root-row.is-wb .proj-root-label { gap: 7px; font-size: 12.5px; }
+.proj-root-row.is-wb .proj-root-path { font-size: 11.5px; color: var(--text-2); }
+.proj-root-row.is-wb .proj-root-acts { gap: 2px; }
+.proj-root-row.is-wb .proj-root-acts .btn-primary {
+  height: 24px; padding: 0 7px;
+  background: transparent; color: var(--text-2);
+  font-size: 11px; font-weight: 400;
+}
+.proj-root-row.is-wb .proj-root-acts .btn-primary:hover {
+  background: var(--surface-low); color: var(--text); filter: none;
+}
+/* 编辑态：路径原位换成输入框 + 核对行，仍占第二列 */
+.proj-root-path-edit { min-width: 0; }
 .proj-root-acts { display: flex; align-items: center; gap: 4px; justify-self: end; }
 /* 行内的「设为主」：与其它卡内动作用同一档软底，只把左右内衬收窄，好跟 ⋯ 并排 */
 .proj-root-acts .btn-primary { padding: 0 8px; font-size: 11.5px; }
@@ -1238,6 +1319,13 @@ button.flag-chip:hover { color: var(--accent); border-color: var(--accent-line);
 .executor-form { display: flex; flex-direction: column; gap: 12px; }
 .executor-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .executor-form-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+/* 工人模板工具勾选（2026-12-12）：两列排，协议三件带「恒开」标；沿用执行器表单的勾选样式。 */
+.wp-tool-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 16px; }
+.wp-tool-grid .executor-form-check { min-height: 30px; }
+.wp-tool-grid .flag-tag { margin-left: auto; }
+@media (max-width: 640px) {
+  .wp-tool-grid { grid-template-columns: 1fr; }
+}
 .executor-form .field textarea.executor-textarea { min-height: 84px; }
 .executor-form .field textarea.executor-textarea-sm { min-height: 54px; }
 .executor-form-default {
@@ -1624,12 +1712,12 @@ button.executor-hero-ava { cursor: pointer; }
   .executor-runtime-bar > .flag-tag { margin-left: 0; }
 }
 
-/* 项目页窄屏（2026-12-09）：简单上下堆叠——左目录限高自己滚，右详情跟着页面走。 */
+/* 项目页窄屏（2026-12-13）：上下堆叠；左列不再单独限高滚动，整页跟着内容走。 */
 @media (max-width: 900px) {
-  .proj-workbench { grid-template-columns: minmax(0, 1fr); height: auto; gap: 14px; }
-  .proj-dir-panel { max-height: 60vh; }
-  .proj-detail-panel { overflow: visible; }
-  .proj-detail-inner { padding: 22px 20px 30px; }
+  .proj-workbench { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .proj-detail-inner { padding: 22px 20px 24px; }
+  .proj-wb-head { flex-wrap: wrap; }
+  .proj-wb-tools { margin-left: auto; }
 }
 
 /* 会话页窄屏（2026-12-10 A 版）：卡片一列；归档页签移到标题下面。 */

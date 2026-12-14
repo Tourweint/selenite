@@ -16,10 +16,11 @@
  * 视觉上不占位。头像元素随返回值交出，花名册晚到时由调用方补画（收起行不画头像）。
  */
 
-import { actionWordOf, bodyTextOf, collapsedLabelOf, partyLabel } from "./agent-message-model.js";
+import { actionWordOf, bodyTextOf, rowPartsOf } from "./agent-message-model.js";
 import { paintAvatar } from "./avatar.js";
 import { el } from "./dom.js";
 import { updateHomeMode } from "./shell.js";
+import { state } from "./state.js";
 import { taskInjectedSummary } from "./task-thread-parse.js";
 import { openModal } from "./ui-atoms.js";
 
@@ -83,16 +84,78 @@ function avatarWithBadge(role, avatar, name, direction, className) {
  * 跨页后同一条消息只留第一条（2026-12-10 起不再画工人线程头：
  * 消息就是事实，不再挂「工人 · t-xxx / 状态 / 打开会话」那套工单皮）。
  * 页边界会各自渲染一次，插进 thread 后在这里按 messageId 收口。
+ *
+ * 2026-12-11：出站行会嵌进助手块内部，直接子节点已经扫不到它了；
+ * 改成整棵子树按文档顺序扫（嵌套行也会在它所在的位置被访问到）。
  */
 export function normalizeAgentThreadHeads(container) {
 	if (!container) return;
 	const seenMessages = new Set();
-	for (const child of [...container.children]) {
-		if (!child.classList.contains("agent-msg")) continue;
-		const messageId = String(child.dataset.agentMessageId || "");
+	for (const row of container.querySelectorAll(".agent-msg")) {
+		const messageId = String(row.dataset.agentMessageId || "");
 		if (!messageId) continue;
-		if (seenMessages.has(messageId)) child.remove();
+		if (seenMessages.has(messageId)) row.remove();
 		else seenMessages.add(messageId);
+	}
+}
+
+/* ── 出站行归位（2026-12-12 用户拍板 A 版，替换 2026-12-11 方案 a）──
+ * 「发出去一条消息 → 目标」属于它前面那条回复：并进该助手块的**最后一段正文**
+ * （`.body` 的末尾），成为回答正文的最后一截；收到的行不动。
+ * A 版与旧行为的差别只有落点：从「助手块内、`.msg-foot` 之前」改到「正文 `.body` 内」。
+ * 回滚开关（前端）：`localStorage["lifediary.outboundInBody"] = "0"` 回到旧落点。
+ * 幂等：已经嵌在助手块里的行直接跳过，所以每条改 DOM 的路径都可以重复调用。
+ * 任务专线由 task-thread.js 单独渲染（来信/汇报行下面挂工作块），不改结构。 */
+function outboundRowsIntoBody() {
+	try {
+		return globalThis.localStorage?.getItem("lifediary.outboundInBody") !== "0";
+	} catch {
+		// 读不到 storage（隐私模式 / 非浏览器环境）就走新行为。
+		return true;
+	}
+}
+
+export function nestOutboundRows(container) {
+	if (!container) return;
+	if (String(state.conversationId || "").startsWith("task-")) return;
+	const intoBody = outboundRowsIntoBody();
+	for (const row of container.querySelectorAll('.agent-msg[data-direction="out"]')) {
+		// 已归位（父级就在助手块里）：重复跑不再动它。
+		if (row.parentElement?.closest(".msg.assistant")) continue;
+		let assistant = null;
+		for (let node = row.previousElementSibling; node; node = node.previousElementSibling) {
+			if (node.classList.contains("msg") && node.classList.contains("assistant")) {
+				assistant = node;
+				break;
+			}
+			if (!node.classList.contains("msg")) continue; // 日期条 / 状态行等不是消息，跨过去
+			if (node.classList.contains("user") || node.classList.contains("letter")) {
+				// 回合边界：主人/来信说的那一句之前，不是这条回复的回合。
+				break;
+			}
+			if (node.classList.contains("agent-msg")) {
+				// 现场出站行压到 done 才画，期间收到的 Agent 消息会排在它前面
+				//（DOM 顺序 ≠ transcript 顺序）。只有时间上更晚的那条可以跨过去；
+				// 更早的就是回合边界，不往更早的回复里塞。
+				const at = Number(row.dataset.at || 0);
+				const nodeAt = Number(node.dataset.at || 0);
+				if (!(at > 0 && nodeAt > 0 && nodeAt > at)) break;
+			}
+			// .msg.notice / .msg.stopped / .msg.error 等通知类节点不是边界，继续往前找。
+		}
+		// 找不到前一条回复（页边界把两半分开了）：先留在原位，整条线程插好后
+		// 由调用方的容器级调用再收口。
+		if (!assistant) continue;
+		const foot = [...assistant.children].find((child) => child.classList.contains("msg-foot"));
+		// A 版（2026-12-12）：并进最后一段正文。历史回读里一段话可能在 `.flow > .body`
+		// （中间说过的话）或助手块的直接子 `.body`（收尾回答），取文档顺序的最后一段。
+		const body = intoBody
+			? [...assistant.querySelectorAll(":scope > .body, :scope > .flow > .body")].at(-1)
+			: null;
+		if (body) body.append(row);
+		// 空回复只有 steps（没有 `.body`）：回退旧落点，仍然属于这条回复。
+		else if (foot) assistant.insertBefore(row, foot);
+		else assistant.append(row);
 	}
 }
 
@@ -149,6 +212,8 @@ function handlesOf(root) {
  * - `forceDirection`：true 时 `direction` 压过 legacy 的 from 判定（任务专线入站用）；
  * - `showStatus`：默认 true；传 false 去掉行上的排队 / 失败徽标；
  *   工人线程头（工单状态 / 打开会话）2026-12-10 起一律不画，本函数不再收 `showThreadHead`；
+ * - `synthesized`：true 时行内补一枚「外部运行时 · 无真实执行会话」浅色注记
+ *   （2026-12-12 F 第 3 档；普通 pool / host 消息不传）；
  * - `fresh`：现场新到，播入场；
  * - `at` / `body` / `name` / `avatar` / `avatarOf` / `worker` / `injected`：兼容旧调用方。
  *
@@ -224,13 +289,20 @@ export function renderAgentMessageRow(host, payload = {}) {
 
 	const corner = node("span", "agent-corner");
 	corner.innerHTML = svg(direction === "out" ? ARROW_OUT : CORNER, 13);
-	line.append(corner, node("span", "agent-sender", partyLabel(from)));
-	// 发出去的消息：收起来也要能看出"发给谁"（2026-12-10 用户口径）。
-	// 收到的消息发送者本身就是信息，不需要再写一遍收件人。
-	if (direction === "out" && agent.to) {
-		line.append(node("span", "agent-route", `→ ${partyLabel(agent.to)}`));
+	line.append(corner);
+	// 发出：不写发送者，顺序是「发出去一条消息 → 收件人」（2026-12-11 用户口径）；
+	// 收到：发送者本身就是信息，保持「<发送者> 发来了一条消息」。
+	for (const part of rowPartsOf(direction, from, agent.to)) {
+		line.append(node("span", part.className, part.text));
 	}
-	line.append(node("span", "agent-generic", collapsedLabelOf(direction)));
+
+	if (payload.synthesized === true) {
+		// 外部运行时终态合成（2026-12-12）：轻量注记，不改正文、不加大卡片；
+		// 普通 pool / host 消息调用方不传这个字段，不会出现。
+		const note = node("span", "agent-synth-note", "外部运行时 · 无真实执行会话");
+		note.title = "这条终态报告由外部 CLI / ACP 合成，没有真实执行会话过程";
+		line.append(note);
+	}
 
 	if (payload.showStatus !== false && (agent.status === "queued" || agent.status === "failed")) {
 		const status = node("span", "agent-status", agent.status === "queued" ? "排队中" : "失败");
@@ -243,7 +315,10 @@ export function renderAgentMessageRow(host, payload = {}) {
 	line.append(chevron);
 
 	const when = clockText(at);
-	if (when) {
+	// 2026-12-13 用户口径：发出去的消息行不挂时刻。
+	// 原来 hover 这一行，末尾会淡入「几点发的」；用户嫌多余——发消息的人关心它去了哪，
+	// 不关心几点发的。要看时间点开这一行，抬头里仍有（下面的 agent-expand-meta）。
+	if (when && direction !== "out") {
 		const time = node("time", "agent-time", when);
 		time.dateTime = new Date(at).toISOString();
 		line.append(time);
@@ -302,6 +377,8 @@ export function renderAgentMessageRow(host, payload = {}) {
 
 	wrap.append(line, expand, text);
 	host.append(wrap);
+	// 2026-12-11 用户拍板：发出的消息属于这条回复，渲染完立刻归位到助手块里。
+	nestOutboundRows(host);
 	// 这张行也是线程里的一条「消息」：空会话的第一条若是工人来信 / 任务来信，
 	// 不能一直停在首页态（居中、顶栏隐藏、输入框抬到中间）。
 	updateHomeMode();

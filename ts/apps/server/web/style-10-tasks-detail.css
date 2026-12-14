@@ -82,7 +82,8 @@
 .tk-fanout > .tk-children-toggle { margin-top: 2px; }
 .tk-fanout .tk-children .tk-row { padding-left: 8px; border-left: 2px solid var(--divider); }
 .td-meta { margin-top: 8px; font-size: 12px; color: var(--text-2); display: flex; gap: 12px; flex-wrap: wrap; }
-/* 计划附件（2026-11-09 §2.4）：默认一行"现在到哪一步"，点开才展开全部 */
+/* 验收项 / 核对项（2026-11-09 §2.4 计划附件；2026-12-12 改为只列条目、不显示假进度）：
+   默认一行「验收项 / 核对项 + 条数」，点开才展开全部；进度看任务区，不在这里。 */
 .td-steps { margin-top: 10px; font-size: 12.5px; color: var(--text-2); }
 .td-steps > summary {
   display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
@@ -92,7 +93,7 @@
 /* 2026-11-21（箭头统一批）：▸/▾ 换字符 → 统一 chevSvg，展开转 90°（行为在 style-27） */
 .td-step-chev { flex: none; width: 12px; height: 12px; align-self: center; color: var(--text-3); }
 .td-step-label { color: var(--text-3); }
-.td-step-now { color: var(--text); }
+.td-step-count { color: var(--text-3); font-variant-numeric: tabular-nums; }
 .td-step-round { color: var(--text-3); font-size: 11.5px; }
 .td-step-list { margin: 8px 0 0; padding-left: 22px; line-height: 1.7; color: var(--text-2); }
 .td-step-list li { margin: 2px 0; }
@@ -110,6 +111,8 @@
   background: color-mix(in srgb, var(--c-tertiary) 13%, transparent);
   color: color-mix(in srgb, var(--c-tertiary) 76%, var(--text));
 }
+/* 外部运行时终态合成（2026-12-12）：只一行浅色注记，不铺消息列表 */
+.td-synth-note { color: var(--text-3); }
 
 .td-section { display: flex; flex-direction: column; gap: 8px; }
 .td-section h3 {

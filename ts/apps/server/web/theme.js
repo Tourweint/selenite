@@ -251,6 +251,13 @@ const FONT_FAMILIES = {
       '"Lifediary WenKai", "LXGW WenKai", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif',
   },
 };
+/* 英文字体槽（2026-12-12，全局不分区）：只把拉丁家族前置到生效字体栈，
+   汉字仍逐字回退到后面的中文栈。`inherit` 不加前缀，输出与旧版逐字节一致。
+   刻意不并入 FONT_FAMILIES：否则区域中文字体下拉会冒出 Allo。 */
+const FONT_LATIN_FAMILIES = {
+  inherit: { label: "跟随中文字体" },
+  allo: { label: "Allo", stack: '"Lifediary Allo"' },
+};
 /* 代码字体（2026-12-07 新增，全局不分区）：system 沿用现有 --mono 系统栈。 */
 const CODE_FONT_FAMILIES = {
   commit: {
@@ -297,10 +304,11 @@ const FONT_SIZES = {
 const FONT_SCOPES = [
   { id: "chat", label: "聊天区", hint: "对话正文与输入框" },
   { id: "settings", label: "设置区", hint: "设置页正文与卡片" },
-  { id: "other", label: "其他界面", hint: "任务中心、搜索、群组" },
+  { id: "other", label: "其他界面", hint: "会话、搜索、群组" },
 ];
 const DEFAULT_FONT_SETTINGS = {
   base: "dengxian",
+  latin: "inherit",
   code: "commit",
   chat: { font: "inherit", size: "md" },
   settings: { font: "inherit", size: "md" },
@@ -312,6 +320,7 @@ function normalizeFontSettings(raw) {
   const source = raw && typeof raw === "object" ? raw : {};
   const settings = {
     base: Object.hasOwn(FONT_FAMILIES, source.base) ? source.base : "dengxian",
+    latin: Object.hasOwn(FONT_LATIN_FAMILIES, source.latin) ? source.latin : "inherit",
     code: Object.hasOwn(CODE_FONT_FAMILIES, source.code) ? source.code : "commit",
   };
   for (const scope of FONT_SCOPES) {
@@ -341,18 +350,28 @@ function saveFontSettings(settings) {
   localStorage.setItem(KEY_FONTS, JSON.stringify(settings));
 }
 
+/** 拉丁槽只做前缀：inherit 原样返回（不改一个字符）；allo 前置家族名。 */
+function withLatinFont(stack, latin) {
+  const item = FONT_LATIN_FAMILIES[latin];
+  return item?.stack ? `${item.stack}, ${stack}` : stack;
+}
+
 /** 把字体设置写到 :root 的 CSS 变量；不选分区的项删除覆盖，回落到全站 --font。
     强调字重同理：字体有 preset 才写，没有就删掉覆盖回落 CSS 默认。 */
 function applyFontSettings(settings = loadFontSettings()) {
   const next = normalizeFontSettings(settings);
   const root = document.documentElement;
-  root.style.setProperty("--font", FONT_FAMILIES[next.base].stack);
+  root.style.setProperty("--font", withLatinFont(FONT_FAMILIES[next.base].stack, next.latin));
   root.style.setProperty("--mono", CODE_FONT_FAMILIES[next.code].stack);
   applyFontWeights(root, FONT_WEIGHT_PRESETS[next.base] || FONT_FAMILIES[next.base].weights);
   for (const scope of FONT_SCOPES) {
     const item = next[scope.id];
     if (item.font === "inherit") root.style.removeProperty(`--font-${scope.id}`);
-    else root.style.setProperty(`--font-${scope.id}`, FONT_FAMILIES[item.font].stack);
+    else
+      root.style.setProperty(
+        `--font-${scope.id}`,
+        withLatinFont(FONT_FAMILIES[item.font].stack, next.latin),
+      );
     root.style.setProperty(`--zoom-${scope.id}`, String(FONT_SIZES[item.size].scale));
   }
 }
@@ -402,9 +421,19 @@ function codeFontOptions(selected) {
     .join("");
 }
 
+function latinFontOptions(selected) {
+  return Object.entries(FONT_LATIN_FAMILIES)
+    .map(
+      ([id, item]) =>
+        `<option value="${id}"${selected === id ? " selected" : ""}>${esc(item.label)}</option>`,
+    )
+    .join("");
+}
+
 function readFontForm(body) {
   const next = {
     base: body.querySelector("[data-font-base]")?.value || "dengxian",
+    latin: body.querySelector("[data-font-latin]")?.value || "inherit",
     code: body.querySelector("[data-font-code]")?.value || "commit",
   };
   for (const scope of FONT_SCOPES) {
@@ -433,8 +462,12 @@ function openFontModal() {
             <select class="font-select" data-font-base aria-label="全站字体">${fontOptions(settings.base, false)}</select>
           </div>
           <div class="font-row font-row-base">
-            <div class="font-row-name"><span>代码字体</span></div>
-            <select class="font-select" data-font-code aria-label="代码字体">${codeFontOptions(settings.code)}</select>
+            <div class="font-row-name"><span>英文字体（拉丁）</span></div>
+            <select class="font-select" data-font-latin aria-label="英文字体（拉丁）">${latinFontOptions(settings.latin)}</select>
+          </div>
+          <div class="font-row font-row-base">
+            <div class="font-row-name"><span>等宽字体（代码）</span></div>
+            <select class="font-select" data-font-code aria-label="等宽字体（代码）">${codeFontOptions(settings.code)}</select>
           </div>
           <div class="font-divider"></div>
           <div class="font-row font-row-head" aria-hidden="true">
@@ -464,7 +497,7 @@ function openFontModal() {
         if (saved) saved.textContent = "已保存";
       };
       for (const select of body.querySelectorAll(
-        "select[data-font-base], select[data-font-code], select[data-font-scope]",
+        "select[data-font-base], select[data-font-latin], select[data-font-code], select[data-font-scope]",
       )) {
         select.addEventListener("change", update);
       }
@@ -473,6 +506,8 @@ function openFontModal() {
         applyFontSettings(DEFAULT_FONT_SETTINGS);
         const base = body.querySelector("[data-font-base]");
         if (base) base.value = DEFAULT_FONT_SETTINGS.base;
+        const latin = body.querySelector("[data-font-latin]");
+        if (latin) latin.value = DEFAULT_FONT_SETTINGS.latin;
         const code = body.querySelector("[data-font-code]");
         if (code) code.value = DEFAULT_FONT_SETTINGS.code;
         for (const scope of FONT_SCOPES) {
@@ -493,4 +528,4 @@ function openFontModal() {
   );
 }
 
-export { ACCENT_CUSTOM_FALLBACK, CODE_FONT_FAMILIES, DEFAULT_FONT_SETTINGS, FONT_FAMILIES, FONT_SCOPES, FONT_SIZES, FONT_WEIGHT_PRESETS, KEY_ACCENT, KEY_ACCENT_CUSTOM, KEY_FONTS, KEY_SEND, KEY_THEME, THEMES, THEME_IDS, applyAccentStyle, applyFontSettings, applyFontWeights, applyTheme, codeFontOptions, currentThemeChoice, fontOptions, fontSizeOptions, loadFontSettings, normalizeFontSettings, openFontModal, readFontForm, saveFontSettings, setAccent, setThemeChoice, storedAccent, syncThemeControls };
+export { ACCENT_CUSTOM_FALLBACK, CODE_FONT_FAMILIES, DEFAULT_FONT_SETTINGS, FONT_FAMILIES, FONT_LATIN_FAMILIES, FONT_SCOPES, FONT_SIZES, FONT_WEIGHT_PRESETS, KEY_ACCENT, KEY_ACCENT_CUSTOM, KEY_FONTS, KEY_SEND, KEY_THEME, THEMES, THEME_IDS, applyAccentStyle, applyFontSettings, applyFontWeights, applyTheme, codeFontOptions, currentThemeChoice, fontOptions, fontSizeOptions, latinFontOptions, loadFontSettings, normalizeFontSettings, openFontModal, readFontForm, saveFontSettings, setAccent, setThemeChoice, storedAccent, syncThemeControls };

@@ -361,6 +361,23 @@
    弹层复用 .composer-pop 的 morph 动效，内部复用 .model-row / .model-item。 */
 #draft-executor-chip { display: none; }
 .main[data-draft-task="1"] #draft-executor-chip { display: inline-flex; }
+/* 工人模板 chip（2026-12-12）：与执行器 chip 同一行、同一套 pill；只在草稿态出现。
+   hidden 由 JS 在端点 404（AGENT_PROFILE=false）时保留，需要显式盖过下面的 display。 */
+#draft-profile-chip { display: none; }
+.main[data-draft-task="1"] #draft-profile-chip { display: inline-flex; }
+#draft-profile-chip[hidden] { display: none !important; }
+#draft-profile-chip .draft-executor-label {
+  max-width: min(200px, 30vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#draft-profile-menu {
+  left: auto; right: 0;
+  width: min(280px, 92vw);
+  max-height: min(320px, 56vh);
+  overflow-y: auto; padding: 6px;
+}
+#draft-profile-menu .model-item {
+  width: 100%; justify-content: flex-start; text-align: left;
+}
 #draft-executor-chip .draft-executor-label {
   max-width: min(280px, 34vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }

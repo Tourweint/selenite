@@ -141,6 +141,9 @@
 .task-work { margin: 2px 0; }
 /* 挂在来信下面：与气泡左缘对齐（28px 头像 + 8px 间距），不贴着整个线程的左墙。 */
 .task-work.is-lettered { margin-left: 36px; }
+/* 2026-12-12：工作块已经挂进来信行内部（task-work-view.js），行内 gap 2px + 这里 4px，
+   来信行到目标卡 / 步骤块只隔 6px；原来作为线程同级要隔 18px + 2px。 */
+.agent-msg > .task-worker-view { margin-top: 4px; }
 
 /* 目标卡常显在灰块上方；步骤 done 打勾、doing 高亮、todo 灰。 */
 .task-worker-plan { margin: 0 0 4px; }

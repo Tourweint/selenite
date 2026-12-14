@@ -1,0 +1,168 @@
+/*
+ * 会话页执行入口 + 执行抽屉（2026-12-12 智能体目录统一 P3；2026-12-14 简化批）。
+ *
+ * 入口从标题下面一整行 .exec-head 收成标题右侧的小胶囊（状态点 + 状态词）；
+ * 抽屉骨架复用 style-12 的 .side-drawer / .side-overlay / .cs-head / .cs-body，
+ * 正文里步骤 / 产物 / 失败的原因子沿用 style-10 的 .td-*，这里只补新形态：
+ * 结果摘要、极简阶段点、动作行、可复制的产物行。
+ */
+
+/* ── 标题右侧入口 ───────────────────────────────────────── */
+.exec-entry {
+  flex: none;
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 22px; padding: 0 9px;
+  border: 1px solid var(--divider); border-radius: var(--r-full);
+  background: transparent; color: var(--text-2);
+  font-family: var(--font-chat, var(--font));
+  font-size: 11.5px; line-height: 1;
+  white-space: nowrap; cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+.exec-entry[hidden] { display: none; }
+.exec-entry:hover { background: var(--card); border-color: var(--outline); color: var(--text); }
+.exec-entry:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.exec-entry[aria-expanded="true"] { background: var(--card); color: var(--text); }
+.exec-entry .task-lamp { flex: none; }
+
+/* ── 执行抽屉 ─────────────────────────────────────────────
+   与对话设置 / 群设置同一副骨架；标题行只放任务名 + 小号票号。 */
+#chat-exec-drawer {
+  max-width: 520px;
+  font-family: var(--font-chat, var(--font));
+}
+#chat-exec-drawer .ex-drawer-head { padding-left: 18px; }
+.ex-drawer-id {
+  flex: 1; min-width: 0;
+  display: flex; align-items: baseline; gap: 8px;
+}
+.ex-drawer-title {
+  min-width: 0;
+  font-size: 14.5px; font-weight: var(--fw-emphasis); color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ex-drawer-ticket {
+  flex: none;
+  font-family: var(--mono); font-size: 11px; color: var(--text-3);
+}
+#chat-exec-drawer .exec-drawer-body {
+  display: flex; flex-direction: column; gap: 14px;
+  padding: 14px 18px 28px;
+}
+
+/* 终态结果：状态片 + 完成时间 + 任务数，一行同基线 */
+.ex-summary {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  font-size: 12px; line-height: 1.5;
+}
+.ex-summary-time { color: var(--text-2); }
+.ex-summary-count { margin-left: auto; color: var(--text-3); }
+.ex-summary-count b {
+  margin-left: 2px;
+  font-weight: var(--fw-medium); color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 活跃态：极简阶段点（4 个） + 最近动作 + 心跳 / 等文件 */
+.ex-active { display: flex; flex-direction: column; gap: 8px; }
+.ex-stages {
+  margin: 0; padding: 0; list-style: none;
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+}
+.ex-stages li {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11px; color: var(--text-3); white-space: nowrap;
+}
+.ex-stages li::before {
+  content: ""; flex: none;
+  width: 5px; height: 5px; border-radius: var(--r-full);
+  background: var(--divider);
+}
+.ex-stages li[data-state="done"] { color: var(--text-2); }
+.ex-stages li[data-state="done"]::before { background: var(--text-3); }
+.ex-stages li[data-state="now"] { color: var(--accent); font-weight: var(--fw-emphasis-sm); }
+.ex-stages li[data-state="now"]::before {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.ex-last {
+  margin: 0;
+  display: flex; align-items: baseline; gap: 6px; min-width: 0;
+  font-size: 12.5px;
+}
+.ex-last-k { flex: none; font-size: 11.5px; color: var(--text-3); }
+.ex-last-v {
+  min-width: 0; color: var(--text-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ex-facts {
+  display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;
+  font-size: 11.5px; color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 动作行：左对齐，主操作（重试）用 .btn-primary，其余沿用 .tk-act；
+   两种按钮在抽屉里统一成 26px 高的小胶囊，不混两种圆角语言。 */
+.ex-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ex-actions:empty { display: none; }
+#chat-exec-drawer .ex-actions .tk-act { padding: 4px 12px; font-size: 12px; }
+#chat-exec-drawer .ex-actions .btn-primary {
+  height: 26px; padding: 0 14px;
+  border-radius: var(--r-full); font-size: 12px;
+}
+
+/* 步骤行：抽屉里不再套卡，低底 + hover 才显边，和产物行同一质感 */
+#chat-exec-drawer .td-tasks { gap: 6px; }
+#chat-exec-drawer .td-task {
+  padding: 7px 10px;
+  border-color: transparent;
+  background: var(--surface-low);
+}
+#chat-exec-drawer .td-task:hover { border-color: var(--divider); }
+
+/* 产物行：整行是原生 button（键盘可达），点一下复制路径 */
+.td-product-list {
+  margin: 0; padding: 0; list-style: none;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.td-product {
+  display: block; width: 100%; box-sizing: border-box;
+  padding: 7px 10px;
+  border: 1px solid transparent; border-radius: var(--r-md);
+  background: var(--surface-low); color: var(--text-2);
+  font: inherit; text-align: left; cursor: copy;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+.td-product:hover { border-color: var(--divider); background: var(--card); color: var(--text); }
+.td-product:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.td-product code {
+  font-family: var(--mono); font-size: 11.5px; color: inherit;
+  overflow-wrap: anywhere;
+}
+
+/* 失败原因：票面 error 一条 + 任务失败类几行 */
+.ex-failures .td-note { margin-top: 0; }
+.td-fail-list {
+  margin: 0; padding: 0; list-style: none;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.td-fail {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--c-error) 28%, var(--card-border));
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--c-error) 6%, var(--surface-low));
+}
+.td-fail .td-seq {
+  flex: none; width: 22px;
+  font-family: var(--mono); font-size: 11px; color: var(--text-3);
+}
+.td-fail-class {
+  flex: none;
+  font-family: var(--mono); font-size: 11.5px; color: var(--c-error);
+}
+.td-fail-attempt { flex: none; font-size: 11px; color: var(--text-3); }
+
+@media (max-width: 760px) {
+  #chat-exec-drawer { max-width: 100%; }
+}

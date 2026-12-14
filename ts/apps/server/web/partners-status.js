@@ -292,14 +292,16 @@ el.chiefEntry.addEventListener("keydown", (event) => {
 });
 
 // 右键（2026-11-23）：总管行原本没有右键菜单。行尾「选择会话」小图标退役后，
-// 选择器入口收到这里；插件关时只留「打开对话」。
+// 选择器入口收到这里；2026-12-11「打开对话」与左键点行重复已删，插件关时没有菜单项，
+// 就不拦原生右键。
 el.chiefEntry.addEventListener("contextmenu", (event) => {
   if (!inShell()) return;
-  event.preventDefault();
-  const items = [{ label: "打开对话", run: () => openChiefChat() }];
+  const items = [];
   if (state.sideSessionsEnabled) {
     items.push({ label: "选择会话", run: () => void openPartnerSessions("chief") });
   }
+  if (!items.length) return;
+  event.preventDefault();
   openMenuAt(event.clientX, event.clientY, items, chiefDisplayName());
 });
 

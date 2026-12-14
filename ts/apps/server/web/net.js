@@ -95,13 +95,17 @@ function authHeaders(extra) {
 const REQUEST_TIMEOUT_MS = 5000;
 
 async function request(path, init = {}) {
+  // 调用方可传 timeoutMs 覆盖（2026-12-12：执行器 probe 要 spawn 慢 CLI，
+  // Qoder 冷启动约 120 秒；默认 5 秒会在服务端还在读清单时就把前端截断）。
+  const { timeoutMs, ...fetchInit } = init;
+  const limitMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : REQUEST_TIMEOUT_MS;
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, REQUEST_TIMEOUT_MS);
-  const callerSignal = init.signal;
+  }, limitMs);
+  const callerSignal = fetchInit.signal;
   const relayAbort = () => controller.abort();
   if (callerSignal) {
     if (callerSignal.aborted) controller.abort();
@@ -109,11 +113,11 @@ async function request(path, init = {}) {
   }
   try {
     const response = await fetch(path, {
-      ...init,
+      ...fetchInit,
       signal: controller.signal,
       headers: authHeaders({
-        ...(init.body ? { "Content-Type": "application/json" } : {}),
-        ...(init.headers || {}),
+        ...(fetchInit.body ? { "Content-Type": "application/json" } : {}),
+        ...(fetchInit.headers || {}),
       }),
     });
     if (response.status === 403) {

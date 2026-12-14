@@ -82,6 +82,18 @@ function offValueOf(row) {
 }
 
 /**
+ * 单键开关（2026-12-12 从 tasks-redesign.js 迁入）：先保证 flags 已拉过，再按键取值。
+ * 端点不可用 / 没这个键 → 用调用方给的 fallback；不同开关各自决定默认形态。
+ * 与 flagOn 的区别：这里返回调用方指定的缺省值（只认字面 "false"），
+ * 给的是「首屏一次性的老开关」用；界面显隐仍走 flagOn / SURFACES。
+ */
+export async function ensureFlag(key, fallback) {
+  await loadSurfaceFlags();
+  const flag = state.flagsCache instanceof Map ? state.flagsCache.get(key) : null;
+  return flag ? (flag.effectiveValue ?? flag.value) !== "false" : fallback;
+}
+
+/**
  * 这个开关是不是「开」。
  * 读 effectiveValue ?? value（总闸关着时 effectiveValue 是关，自己存的值不作数）。
  * 行上带 offValue（多档插件的关 = 某个既有档，如 AGENT_TOOL_POLICY 的 "full"）就按它判；

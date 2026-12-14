@@ -86,8 +86,13 @@ function buildView(anchor, ticketId, live, lettered) {
 	const flow = node("div", "flow");
 	wrap.append(plan, flow);
 
-	if (anchor && anchor.isConnected) anchor.after(wrap);
-	else if (el.thread) el.thread.append(wrap);
+	// 2026-12-12 用户口径：工作块紧贴它所属的来信行，不再吃 .thread 的 18px 消息间距。
+	// 入站来信行（.agent-msg）本身就是这一轮的抬头，工作块挂进行内当它的下一截；
+	// 用户气泡仍按原样挂在线程层（直接塞进 .msg.user 会跟着右对齐，版式不对）。
+	if (anchor && anchor.isConnected) {
+		if (anchor.classList.contains("agent-msg")) anchor.append(wrap);
+		else anchor.after(wrap);
+	} else if (el.thread) el.thread.append(wrap);
 	else return null;
 	// 工作视图本身也是线程里的一条「消息」：空会话（刷新后历史还没到 / 只有基线）
 	// 不能因为它是 agent 行 / 工作块而一直停在首页态（居中、顶栏隐藏）。

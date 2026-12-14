@@ -5,6 +5,12 @@
  * node --test 直接 import（见 src/web-orchestration-panel.test.mjs）。
  */
 
+import { TASK_STATUS, employeeText } from "./tasks-model.js";
+
+/** 票面 uuid（组号 / 票号同形）；只认带「组 」前缀的那一个，避免把票号误当组号。 */
+const TERMINAL_TICKET = new Set(["done", "failed", "aborted"]);
+const RETRYABLE_TICKET = new Set(["failed", "aborted"]);
+
 /**
  * group 取值口径：当前群上下文优先，否则退回节点自带的 groupId。
  * 节点 groupId 不一致时以第一个非空为准（同一批派活的节点应同群）。
@@ -100,4 +106,148 @@ export function groupApprovalsByTicket(items, tickets) {
   }
   return map;
 }
+
+/* ── 父子会话组（2026-12-12 二期 E，纯函数）──────────────────
+ * 组号从 delegate_batch 的工具结果里认（结果首行「…，组 <uuid>）」）；票面 groupId
+ * 走任务详情 / 列表。这里不造状态：状态只认服务端 node.status + canceled，预算超限
+ * 只按服务端给的 budget / spent 做同一套 `>` 判定。 */
+
+/** delegate_batch 的工具结果 → 组号；其它工具 / 认不出 → 空串。 */
+export function groupIdFromToolOutput(name, output) {
+  if (String(name || "") !== "delegate_batch") return "";
+  const matched = /组\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(
+    String(output || ""),
+  );
+  return matched ? matched[1] : "";
+}
+
+/** 一轮的步骤里出现过哪些组（保序去重）；历史回读与现场工具结束共用。 */
+export function groupIdsFromSteps(steps) {
+  const ids = [];
+  for (const step of Array.isArray(steps) ? steps : []) {
+    const id = groupIdFromToolOutput(step?.name, step?.output);
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+/** 预算是否超限：与 orchestrate.checkBudget 同口径（严格大于；任一项超即算）。 */
+export function budgetLimited(node) {
+  const budget = node?.budget && typeof node.budget === "object" ? node.budget : null;
+  if (!budget) return false;
+  const spent = node?.spent && typeof node.spent === "object" ? node.spent : {};
+  return [
+    [spent.tokens, budget.maxTokens],
+    [spent.minutes, budget.maxMinutes],
+    [spent.toolCalls, budget.maxToolCalls],
+  ].some(([used, max]) => {
+    const cap = Number(max);
+    if (!Number.isFinite(cap)) return false;
+    return (Number(used) || 0) > cap;
+  });
+}
+
+function shortCount(value) {
+  const n = Math.max(0, Math.floor(Number(value) || 0));
+  return n >= 10000 ? `${Math.round(n / 1000)}k` : String(n);
+}
+
+/**
+ * 组内一行的展示模型：标题 / 执行器·配置 / 状态 / 预算·消耗 / 可取消·可重试。
+ * 预算超限时状态片固定显示「预算超限」，**不显示「已结束」**（用户 2026-12-12 口径）。
+ */
+export function groupNodeSummary(node) {
+  const status = String(node?.status || "");
+  const canceled = node?.canceled === true;
+  const limited = budgetLimited(node);
+  const [label, tone] = TASK_STATUS[status] || [status || "未知", "idle"];
+  const budget = node?.budget && typeof node.budget === "object" ? node.budget : null;
+  const rawSpent = node?.spent && typeof node.spent === "object" ? node.spent : {};
+  const spent = {
+    tokens: Math.max(0, Math.floor(Number(rawSpent.tokens) || 0)),
+    minutes: Math.max(0, Math.floor(Number(rawSpent.minutes) || 0)),
+    toolCalls: Math.max(0, Math.floor(Number(rawSpent.toolCalls) || 0)),
+  };
+  const profileName = String(node?.profileName || "").trim();
+  const workerText = employeeText(node?.employee || "");
+  const configText = [workerText, profileName ? `配置 ${profileName}` : ""]
+    .filter(Boolean)
+    .join(" · ");
+  let budgetPercent = 0;
+  if (budget) {
+    const ratios = [
+      [spent.tokens, Number(budget.maxTokens)],
+      [spent.minutes, Number(budget.maxMinutes)],
+      [spent.toolCalls, Number(budget.maxToolCalls)],
+    ].map(([used, max]) => (Number.isFinite(max) && max > 0 ? used / max : 0));
+    budgetPercent = Math.min(100, Math.round(Math.max(...ratios) * 100));
+  }
+  return {
+    ticketId: String(node?.ticketId || ""),
+    title: String(node?.prompt || "").trim().split(/\r?\n/)[0] || "（没有说明）",
+    status,
+    // 机器可读的状态键：预算超限时不冒充 done（UI 文案用上面的中文）。
+    statusKey: canceled ? "canceled" : limited ? "budget_limited" : status,
+    statusLabel: canceled ? "已作废" : limited ? "预算超限" : label,
+    statusTone: canceled ? "idle" : limited ? "fail" : tone,
+    canceled,
+    budgetLimited: limited,
+    budget,
+    spent,
+    budgetPercent,
+    budgetText: budget
+      ? `预算 ${shortCount(budget.maxTokens)} tokens / ${Number(budget.maxMinutes) || 0} 分 · 已用 ${shortCount(spent.tokens)} tokens / ${spent.minutes} 分`
+      : `已用 ${shortCount(spent.tokens)} tokens / ${spent.minutes} 分`,
+    profileName,
+    workerText,
+    configText,
+    canCancel: !canceled && !TERMINAL_TICKET.has(status),
+    canRetry: canceled || RETRYABLE_TICKET.has(status),
+    dependsOn: Array.isArray(node?.dependsOn)
+      ? node.dependsOn.filter((id) => typeof id === "string")
+      : [],
+    blockedReason: typeof node?.blockedReason === "string" ? node.blockedReason : "",
+    lastAction: typeof node?.lastAction === "string" ? node.lastAction : "",
+  };
+}
+
+/** 组头：N 个子会话 + 组预算条（只汇总设了预算的票；部分票没设时标 partialBudget）。 */
+export function groupSummaryOf(nodes) {
+  const rows = (Array.isArray(nodes) ? nodes : []).map(groupNodeSummary);
+  const budgetRows = rows.filter((row) => row.budget);
+  const sum = (pick) => budgetRows.reduce((total, row) => total + pick(row), 0);
+  const totalBudget = sum((row) => Math.max(0, Number(row.budget?.maxTokens) || 0));
+  const totalBudgetMinutes = sum((row) => Math.max(0, Number(row.budget?.maxMinutes) || 0));
+  const totalBudgetTools = sum((row) => Math.max(0, Number(row.budget?.maxToolCalls) || 0));
+  const totalSpent = sum((row) => row.spent.tokens);
+  const totalSpentMinutes = sum((row) => row.spent.minutes);
+  const totalSpentTools = sum((row) => row.spent.toolCalls);
+  // 与 checkBudget 同口径：任一项超即算超；条按最紧的一项画。
+  const ratios = [
+    [totalSpent, totalBudget],
+    [totalSpentMinutes, totalBudgetMinutes],
+    [totalSpentTools, totalBudgetTools],
+  ].map(([spent, max]) => (max > 0 ? spent / max : 0));
+  return {
+    count: rows.length,
+    rows,
+    totalBudget,
+    totalSpent,
+    percent: totalBudget > 0 ? Math.min(100, Math.round(Math.max(...ratios) * 100)) : 0,
+    over: ratios.some((ratio) => ratio > 1),
+    partialBudget: budgetRows.length > 0 && budgetRows.length < rows.length,
+    cancellable: rows.some((row) => row.canCancel),
+  };
+}
+
+/** 任务中心列表：按 orchGroupId 保序去重，得到这一屏要挂的组。 */
+export function groupIdsOfTickets(tickets) {
+  const ids = [];
+  for (const ticket of Array.isArray(tickets) ? tickets : []) {
+    const id = String(ticket?.orchGroupId || "").trim();
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
 

@@ -169,6 +169,22 @@
 .svc-form-head .set-card-title { margin-top: 3px; }
 .field-hint { font-size: 11.5px; line-height: 1.45; color: var(--text-3); }
 .field input.is-mono { font-family: var(--mono); font-size: 12.5px; }
+/* Base URL + 默认 API 格式（2026-12-13）：右列定宽，窄屏折行 */
+.svc-base-row { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.svc-base-field { flex: 1 1 220px; min-width: 0; }
+.svc-default-api { flex: 0 0 170px; }
+.svc-base-field, .svc-default-api { display: flex; flex-direction: column; gap: 5px; }
+.svc-default-api select, .svc-default-api .sel-btn {
+  width: 100%; padding: 8px 10px;
+  border: 1px solid var(--outline); border-radius: var(--r-md);
+  background: transparent; color: var(--text);
+  font: inherit; font-size: 13px; line-height: 1.45;
+}
+.svc-default-api .sel-btn { padding-right: 26px; }
+@media (max-width: 719px) {
+  .svc-default-api { flex-basis: 100%; }
+}
+.field-head #pv-pull-models { margin-left: auto; }
 /* 「获取 Key ↗」：模板给的申请入口，和字段名同一行，不额外占高度 */
 .field > span .field-link {
   margin-left: 8px;
@@ -239,9 +255,9 @@
   font-size: 11px; color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
-/* 显式 Responses 的模型：行尾多一个小标记（2026-11-27）；放开定宽免得被裁掉 */
-.svc-model-meta.is-with-protocol { width: auto; max-width: 160px; }
+/* 显式覆盖默认协议的模型：行尾徽标（2026-12-13 起每行都有「跟随默认 / 自定义」） */
 .svc-model-badge {
+  flex: none;
   display: inline-block; padding: 0 4px;
   border: 1px solid var(--outline); border-radius: 4px;
   font-size: 10px; line-height: 14px; color: var(--text-3);
@@ -264,8 +280,7 @@
 .svc-model-act:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .svc-model-act svg { width: 14px; height: 14px; }
 .svc-model-empty {
-  padding: 12px;
-  border: 1px dashed var(--outline); border-radius: var(--r-sm);
+  padding: 8px 2px;
   font-size: 12px; line-height: 1.5; color: var(--text-3);
 }
 
@@ -279,6 +294,30 @@
   font-size: 12.5px; color: var(--text-2); cursor: pointer;
 }
 .pm-level-opt input { accent-color: var(--accent); }
+
+/* 拉取模型弹窗（2026-12-13）：工具栏 + 可滚动的模型勾选清单 */
+.pvm-toolbar { display: flex; align-items: center; gap: 8px; }
+.pvm-toolbar[hidden], .pvm-list[hidden] { display: none; }
+.pvm-toolbar .modal-hint { margin-left: auto; }
+.pvm-list {
+  max-height: 300px; overflow-y: auto; margin-top: 8px;
+  border: 1px solid var(--divider); border-radius: var(--r-sm);
+}
+.pvm-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--divider);
+  cursor: pointer;
+}
+.pvm-row:last-child { border-bottom: 0; }
+.pvm-row.is-added { cursor: default; opacity: .6; }
+.pvm-row input { accent-color: var(--accent); }
+.pvm-row-id {
+  flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--mono); font-size: 12.5px; color: var(--text);
+}
+.pvm-row-added { flex: none; font-size: 11px; color: var(--text-3); }
 
 .svc-form-actions {
   display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px;

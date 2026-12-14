@@ -18,15 +18,10 @@ import "./route.js";
 import "./nav-history.js";
 import "./context-menu.js";
 import "./state.js";
-import "./tasks-model.js";
-import "./tasks-cards.js";
-import "./tasks-board.js";
-import "./tasks-redesign.js";
 import "./tasks-review.js";
-import "./tasks-kanban.js";
-import "./tasks-detail.js";
 import "./tasks-live.js";
 import { mountDraftExecutorChip } from "./tasks-executor-chip.js";
+import { mountDraftProfileChip } from "./tasks-profile-chip.js";
 import "./net.js";
 import "./chats-list.js";
 import "./partners-status.js";
@@ -41,6 +36,8 @@ import "./markdown.js";
 import { initHtmlCards } from "./html-cards.js";
 import { setHtmlCardsEnabled } from "./markdown.js";
 import "./chat-open.js";
+// 会话页执行入口 / 执行抽屉（2026-12-12 P3，2026-12-14 入口简化）：事件监听在模块顶层注册。
+import "./execution-ui.js";
 import "./composer-send.js";
 import "./approval-card.js";
 import "./ui-atoms.js";
@@ -118,10 +115,9 @@ import { wireSearchPage } from "./search-page.js";
 import { INJECT_TABS, SETTINGS_ALIASES, SETTINGS_SECTIONS } from "./settings-base.js";
 import { applySections, applySidebarA11y, syncGreeting, updateHomeMode } from "./shell.js";
 import { state } from "./state.js";
-import { refreshSurfaces } from "./surfaces.js";
-import { loadTickets } from "./tasks-kanban.js";
+import { ensureFlag, refreshSurfaces } from "./surfaces.js";
+import { loadTickets } from "./tickets-data.js";
 import { autoSyncTick } from "./tasks-live.js";
-import { ensureFlag } from "./tasks-redesign.js";
 import { applyFontSettings, applyTheme, currentThemeChoice, loadFontSettings } from "./theme.js";
 
 
@@ -225,6 +221,7 @@ void (async () => {
   });
   void loadCapabilities(); // 附件 / 编辑重发的开关投影（2026-11-08 4a）
   mountDraftExecutorChip(); // 新建任务选工人与模型 chip（2026-12-08；只在草稿态可见）
+  mountDraftProfileChip(); // 新建任务选工人模板 chip（2026-12-12；端点 404 时整枚隐藏）
   // 界面显隐注册表（2026-11-25）：首屏拉一次 flags，把注册表里的元素按开关铺上显隐。
   // 读不到按开（见 surfaces.js），不会因为一次抖动把侧栏藏空。
   void refreshSurfaces();
@@ -237,9 +234,9 @@ void (async () => {
   // 首屏落位不走动画（2026-11-19）：刷新后输入框应该已经在最终位置，
   // 而不是从底部升到中间 / 从中间落回底部。
   updateHomeMode({ animate: false });
-  // 侧栏「任务中心」的进行中徽标：静默拉一次，读不到就只当没有；
-  // 之后由 autoSyncTick 低频兜底（看板 20s / 对话页 60s），SSE 事件到达时直接增量更新。
-  void loadTickets({ silent: true, render: false });
+  // 总管条目右侧的活跃单计数（任务中心已拆，这是 /tickets 唯一的启动期消费点）：
+  // 静默拉一次，读不到就只当没有；之后由 autoSyncTick 低频兜底（回顾页 20s / 其它 60s）。
+  void loadTickets();
   wireSearchPage();
   applyRoute();
   startupRouted = true;

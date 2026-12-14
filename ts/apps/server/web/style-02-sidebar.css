@@ -195,6 +195,51 @@ html[data-sidebar="closed"] .sidebar.is-icon-flight .rail-btn { transition: none
   flex: 1; min-height: 0; overflow-y: auto;
   display: flex; flex-direction: column; gap: 2px;
   padding: 2px 0;
+  /* 选中滑行块的定位基准（2026-12-12）：块是 #chats::before，行 offsetTop 相对这里 */
+  position: relative;
+}
+
+/* 会话目录的选中滑行块（2026-12-12）：
+   照 roster-pill.js（项目 / 执事列表）与 .segmented-plate 的实现——列表自身上垫一块
+   absolute 胶囊，translateY / height 由 chat-plate.js 按选中行（.chat[aria-current]）
+   的 offsetTop / offsetHeight 写进 --chat-plate-y / --chat-plate-h。
+   用伪元素而不是插节点：renderGroupedChats 每次整表 replaceChildren，伪元素不会被
+   重建，切会话时的过渡才接得上；首帧 / 重绘 / resize 由 JS 加 .is-chat-plate-instant 直切。
+   默认弹簧（--ease-emphasized = cubic-bezier(.34,1.56,.64,1)，峰值约 9.8% 过冲）；
+   目标行贴着列表上下边时过冲会被 overflow 裁掉，JS 加 .is-chat-plate-clamped 换不过冲的。 */
+.chats::before {
+  content: "";
+  position: absolute; left: 0; right: 0; top: 0; z-index: 0;
+  height: var(--chat-plate-h, 36px);
+  border-radius: var(--r-full);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+  transform: translateY(var(--chat-plate-y, 0));
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform var(--dur-enter) var(--ease-emphasized),
+    height 200ms var(--ease-standard),
+    opacity 120ms var(--ease-standard);
+}
+.chats.is-chat-plate-clamped::before {
+  transition:
+    transform 300ms cubic-bezier(.22, 1, .36, 1),
+    height 200ms var(--ease-standard),
+    opacity 120ms var(--ease-standard);
+}
+.chats.is-chat-plate-visible::before { opacity: 1; }
+.chats.is-chat-plate-instant::before { transition: none; }
+/* 行压在胶囊上：行本身已有 position:relative（style-20 归档确认条），补 z-index 即可 */
+.chats .chat { z-index: 1; }
+/* 组头也压上去：弹簧过冲的那一下别让胶囊盖住组名 */
+.chats .chat-folder-head { position: relative; z-index: 1; }
+@media (prefers-reduced-motion: reduce) {
+  /* 三个选择器都要列：.is-chat-plate-clamped / .is-chat-plate-instant 的优先级比
+     .chats::before 高，只写基础那条压不住它们（同 style-13 的写法）。 */
+  .chats::before,
+  .chats.is-chat-plate-clamped::before,
+  .chats.is-chat-plate-instant::before { transition: none; }
 }
 
 .chats-empty { padding: 10px; font-size: 13px; color: var(--text-3); }
@@ -216,6 +261,21 @@ html[data-sidebar="closed"] .sidebar.is-icon-flight .rail-btn { transition: none
   /* 背景色瞬时切换：hover 出现操作钮时行高/列宽都不变，不加 transition */
 }
 .chat-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 智能体目录的任务行（2026-12-12 P1）：状态点 + 单行标题。
+   执行器 / 模型不上侧栏（2026-12-12 用户口径「这个只需要一行」）；普通行仍是一行标题，
+   这里只加任务行需要的状态点，不动行高与胶囊口径。
+   状态点复用 style-03 的 .task-lamp 四档语气（在跑呼吸 / 完成绿 / 失败红）。 */
+.chat-task { gap: 8px; }
+.chat-task .task-lamp { flex: none; }
+.chat-task-text {
+  flex: 1; min-width: 0;
+  display: flex; align-items: center;
+}
+.chat-sub {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 11.5px; line-height: 1.35; color: var(--text-3);
+}
 
 /* 操作钮常驻占位（display 恒为 flex），只切 visibility/opacity：
    三个 20px 按钮比 19px 文字高 1px，以前 display:none→flex 会把整行撑高、
@@ -349,11 +409,13 @@ html[data-sidebar="closed"] .sidebar.is-icon-flight .rail-btn { transition: none
 }
 .chat:hover { background: var(--card); color: var(--text); }
 .chat[aria-current="true"] {
-  background: var(--accent-soft);
+  /* 底色与内描边交给 .chats::before 的滑行块（2026-12-12）：行自己再铺一层会和块
+     叠色 / 让滑动看着是「两层一起动」。文字色与字重仍留在行上，块没落位的首帧
+     也看得出当前行。 */
+  background: transparent;
   color: var(--accent);
   font-weight: var(--fw-medium);
-  /* 选中用内描边，不用真 border：真 border 会把内容挤 1px */
-  box-shadow: inset 0 0 0 1px var(--accent-line);
+  box-shadow: none;
 }
 
 .side-item {

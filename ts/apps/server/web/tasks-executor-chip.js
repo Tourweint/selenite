@@ -10,15 +10,32 @@
  *（落 localStorage，刷新保留），不改全局设置；建单 body 由 tasks-create.js 带上，
  * 服务端 TASK_EXECUTOR_PICKER=false 时忽略。
  *
- * 复用 ui-atoms 的 openPopover/toast 与既有 .model-row/.model-item/.composer-pop 样式，
+ * 复用 ui-atoms 的 openPopover 与既有 .model-row/.model-item/.composer-pop 样式，
  * 不引入新依赖。
+ *
+ * 2026-12-12：点执行器 / 展开菜单只读「本地配置 + 缓存 + 上次成功清单」，不再自动 probe；
+ * 探测只发生在显式刷新 / 「重试读取清单」。ACP（qwen / kimi / minimax）与 Amp 本身
+ * 没有模型清单，直接显示 CLI 配置提示，不发请求。
  */
 
 import { setDraftTaskOverride } from "./chat-open.js";
 import { el } from "./dom.js";
+import {
+  EXECUTOR_MODEL_CACHE_KEY,
+  EXECUTOR_MODEL_CACHE_TTL_MS,
+  EXECUTOR_PROBE_TIMEOUT_MS,
+  cacheFresh,
+  dedupeModelRows,
+  flattenCatalog,
+  groupModels,
+  localModelEntry,
+  needsModelProbe,
+  nextListEntry,
+  normalizeModels,
+} from "./executor-model-cache.js";
 import { request } from "./net.js";
 import { state } from "./state.js";
-import { closePopover, openPopover, toast } from "./ui-atoms.js";
+import { closePopover, openPopover } from "./ui-atoms.js";
 
 const TRIGGER = "draft-executor-trigger";
 const MENU = "draft-executor-menu";
@@ -32,11 +49,11 @@ const GROUP_LABELS = {
   deployment: "部署形态",
 };
 
-/* 模型清单缓存（2026-12-08 第三轮，对齐设置页）：内存 + localStorage，TTL 30 分钟。
-   规格形如 `{ [kind]: { at, models, message } }`；models 是 `{id, providerId?, ...}`，
-   这样从缓存直接渲染时还能按供应商分组、写回正确的 providerId。 */
-const CACHE_KEY = "lifediary.executorModelsCache";
-const CACHE_TTL_MS = 30 * 60 * 1000;
+/* 模型清单缓存（2026-12-08 第三轮；2026-12-12 收敛调用时机）：
+   内存 + localStorage，TTL 30 分钟。规格形如 `{ [kind]: { at, models, message, failed? } }`。
+   打开弹层只读缓存 / 本地配置，不 probe；显式刷新才发请求，失败保留上次成功清单。 */
+const CACHE_KEY = EXECUTOR_MODEL_CACHE_KEY;
+const CACHE_TTL_MS = EXECUTOR_MODEL_CACHE_TTL_MS;
 
 let executorView = null;
 let executorViewPending = null;
@@ -47,6 +64,8 @@ let catalogLoading = false;
 /** pool/host 无缓存时拉失败的时间：别让 renderMenu → ensureCatalog 互相触发成重试环，
  *  30 分钟内不再自动重试（显式刷新按钮 force 不受限）。 */
 let catalogFailedAt = 0;
+/** 最近一次 catalog 失败的人话；无缓存时用它替代一直转的「正在读取…」。 */
+let catalogError = "";
 let cacheStore = null;
 
 /** 图标来自 magpie 的 `internal/gui/assets/icons/`（MIT）与 Paseo 的 `agent-icons/`（Apache-2.0），
@@ -61,9 +80,14 @@ const EXECUTOR_ICONS = {
   mercenary: "qoder.svg",
   doubao: "doubao-color.svg",
   // 2026-12-09 ACP 三档：Qwen / Kimi 用 icons 目录里的单色图标（MASK_ICONS 走 CSS mask）；
-  // MiniMax 没有品牌图标，留空回落首字。
+  // 2026-12-12 MiniMax 补上品牌图标（magpie 的 minimax-color.svg，彩色）。
   qwen: "qwen.svg",
   kimi: "kimi.svg",
+  minimax: "minimax-color.svg",
+  // 2026-12-12 一次性 CLI 三档：Copilot / PI / Amp（此前缺映射，回落空占位 / 首字）。
+  copilot: "copilot-color.svg",
+  pi: "pi.svg",
+  amp: "amp-color.svg",
 };
 const MASK_ICONS = new Set([
   "opencode.svg",
@@ -74,6 +98,7 @@ const MASK_ICONS = new Set([
   "qwen.svg",
   "glm.svg",
   "grok.svg",
+  "pi.svg",
 ]);
 
 function iconSlot(file) {
@@ -119,9 +144,17 @@ function inlineIcon(kind) {
     paint("path", { d: "M12 17h7" });
     paint("rect", { x: "3", y: "3", width: "18", height: "18", rx: "3" });
   } else if (kind === "default") {
-    // 「跟随默认」（2026-12-08）：循环箭头 = 不按单覆盖，沿用设置里的值。
-    paint("path", { d: "M21 12a9 9 0 1 1-2.64-6.36" });
-    paint("path", { d: "M21 3v6h-6" });
+    // 「跟随默认」（2026-12-12）：齿轮 = 沿用设置里的值。
+    // 原来用循环箭头，容易被误读成「刷新 / 重试」；齿轮与「设置」同义，且仍是 16px 线条风格。
+    paint("path", {
+      d: "M20.17 10.56 L20.17 13.44 L17.69 14.19 L17 15.5 L18.8 16.76 L16.76 18.8 " +
+        "L14.48 17.57 L13.06 18.01 L13.44 20.17 L10.56 20.17 L9.81 17.69 L8.5 17 " +
+        "L7.24 18.8 L5.2 16.76 L6.43 14.48 L5.99 13.06 L3.83 13.44 L3.83 10.56 " +
+        "L6.31 9.81 L7 8.5 L5.2 7.24 L7.24 5.2 L9.52 6.43 L10.94 5.99 L10.56 3.83 " +
+        "L13.44 3.83 L14.19 6.31 L15.5 7 L16.76 5.2 L18.8 7.24 L17.57 9.52 " +
+        "L18.01 10.94 Z",
+    });
+    paint("circle", { cx: "12", cy: "12", r: "3.1" });
   } else {
     paint("rect", { x: "7", y: "7", width: "10", height: "10", rx: "2" });
     paint("rect", { x: "10", y: "10", width: "4", height: "4", rx: "1" });
@@ -170,6 +203,12 @@ function iconForProvider(provider) {
     [/doubao|豆包/, "doubao-color.svg"],
     [/bytedance|字节/, "bytedance-color.svg"],
     [/tencent|hunyuan|腾讯|混元/, "tencent-color.svg"],
+    // 2026-12-12 补齐：MiniMax / Copilot / PI / Amp（供应商名或 id 里出现这些词就用对应品牌图标）。
+    // `pi` / `amp` 用词边界，避免误吃 api、amplify 一类子串。
+    [/minimax|mcode|海螺/, "minimax-color.svg"],
+    [/copilot/, "copilot-color.svg"],
+    [/\bpi\b|pi coding/, "pi.svg"],
+    [/\bamp\b|ampcode|sourcegraph amp/, "amp-color.svg"],
     // 2026-12-08：magpie 本地网关（用户本机 OpenAI 兼容网关）；放末尾，不抢上面的品牌规则。
     [/magpie|本地网关/, "magpie.svg"],
   ];
@@ -197,13 +236,10 @@ function cacheEntry(kind) {
   return entry;
 }
 
-function cacheFresh(entry) {
-  return Boolean(entry) && Number.isFinite(entry.at) && Date.now() - entry.at < CACHE_TTL_MS;
-}
-
-function setCache(kind, models, message = "") {
+/** 写一条缓存（成功 / 失败都走这里）；entry 来自 nextListEntry，含 at / models / message。 */
+function storeCacheEntry(kind, entry) {
   const cache = cacheState();
-  cache[kind] = { at: Date.now(), models, message };
+  cache[kind] = { ...entry, models: dedupeModelRows(entry.models) };
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
   } catch {
@@ -212,17 +248,20 @@ function setCache(kind, models, message = "") {
   return cache[kind];
 }
 
-function noteCacheFailure(kind) {
-  const entry = cacheEntry(kind);
-  if (!entry) return;
-  entry.message = "刷新失败，显示的是上次缓存";
-  // 失败也记一次尝试时间：缓存保持可见，但 30 分钟内不再自动重试（避免渲染-刷新环）。
-  entry.at = Date.now();
-  try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify(cacheState()));
-  } catch {
-    /* ignore */
-  }
+function setCache(kind, models, message = "", failed = false) {
+  return storeCacheEntry(kind, {
+    at: Date.now(),
+    models,
+    message,
+    ...(failed ? { failed: true } : {}),
+  });
+}
+
+/** 刷新失败但旧清单还在：保留 models，只更新尝试时间与提示（30 分钟内自动路径不再试）。 */
+function noteCacheFailure(kind, message = "刷新失败，显示的是上次缓存") {
+  const entry = cacheEntry(kind) || modelLists.get(kind);
+  if (!entry) return null;
+  return storeCacheEntry(kind, { ...entry, at: Date.now(), message, failed: true });
 }
 
 /** 把 localStorage 里的清单灌进内存表；幂等，打开弹层前调一次。 */
@@ -232,55 +271,28 @@ function hydrateLists() {
   }
 }
 
-function flattenCatalog(catalog) {
-  const rows = [];
-  for (const provider of catalog?.providers || []) {
-    for (const raw of Array.isArray(provider.models) ? provider.models : []) {
-      const id = typeof raw === "string" ? raw : raw?.id;
-      if (!id) continue;
-      rows.push({
-        id,
-        providerId: provider.id,
-        providerName: provider.name || provider.id,
-        hasKey: provider.hasKey !== false,
-        ...(Array.isArray(raw?.thinkingLevels) ? { thinkingLevels: raw.thinkingLevels } : {}),
-      });
-    }
-  }
-  return rows;
-}
-
-function groupsOf(models) {
-  const groups = new Map();
-  for (const model of models) {
-    const key = model.providerId || "";
-    if (!groups.has(key)) {
-      groups.set(key, {
-        providerId: model.providerId || "",
-        providerName: model.providerName || model.providerId || "模型",
-        hasKey: model.hasKey !== false,
-        models: [],
-      });
-    }
-    groups.get(key).models.push(model);
-  }
-  return [...groups.values()];
-}
-
 function overrideOf() {
   return state.draftTask?.override || {};
+}
+
+/** 执行器 profile（没配过就是空对象）；模型兜底与头像都读它。 */
+function profileOf(id) {
+  return (id && executorView?.profiles?.[id]) || {};
 }
 
 /** 默认执行器 + 其 profile 里的模型，作为菜单预选（不写回设置）。 */
 function defaults() {
   const employee = executorView?.employee || "";
-  const profile = executorView?.profiles?.[employee] || {};
+  const profile = profileOf(employee);
   return { employee, model: profile.model || "", providerId: profile.providerId || "" };
 }
 
+function kindInfo(id) {
+  return (executorView?.kinds || []).find((item) => item.id === id) || null;
+}
+
 function kindLabel(id) {
-  const kind = (executorView?.kinds || []).find((item) => item.id === id);
-  return kind?.label || id;
+  return kindInfo(id)?.label || id;
 }
 
 /** trigger 文案：「执行器 · 模型」；缺哪截只显示有的，两截都没有才是「跟随默认」。
@@ -292,7 +304,9 @@ function syncLabel() {
   const override = overrideOf();
   const def = defaults();
   const employee = override.executor || def.employee;
-  const model = override.model || def.model;
+  // 选了别的执行器时，模型兜底用它自己的 profile，不要拿默认执行器的模型顶上。
+  const profile = profileOf(employee);
+  const model = override.model || profile.model || "";
   // 触发按钮的图标槽（2026-12-09）：与菜单行同源——有头像用头像，否则 iconForKind。
   // 没有当前执行器（「跟随默认」且设置里也没默认）时给循环箭头，和菜单首项同义。
   const iconHost = document.getElementById(ICON);
@@ -475,8 +489,13 @@ function buildExecutors(override) {
   return col;
 }
 
-/** 右栏小标题右侧的刷新入口（2026-12-08 第三轮）：强制重拉当前执行器的模型清单。 */
-function refreshButton() {
+/** 右栏小标题右侧的刷新入口（2026-12-08 第三轮；2026-12-12 收窄）：
+ *  只有「真有清单可拉」的执行器才给按钮；pool/host 读本地目录，CLI 才 probe。
+ *  无清单（ACP / Amp / 自定义）不给按钮——点它只会白挨一次上游限流。 */
+function refreshButton(employee) {
+  const info = kindInfo(employee);
+  const isPool = !employee || employee === "pool" || employee === "host";
+  if (!isPool && !needsModelProbe(info || employee)) return null;
   const button = document.createElement("button");
   button.type = "button";
   button.className = "draft-executor-refresh";
@@ -487,12 +506,10 @@ function refreshButton() {
   button.addEventListener("click", (event) => {
     event.stopPropagation();
     button.classList.add("is-loading");
-    const employee = overrideOf().executor || defaults().employee;
-    const jobs = [ensureCatalog({ force: true })];
-    if (employee && employee !== "pool" && employee !== "host") {
-      jobs.push(ensureList(employee, { force: true }));
-    }
-    void Promise.allSettled(jobs).finally(() => {
+    const id = overrideOf().executor || defaults().employee;
+    const pool = !id || id === "pool" || id === "host";
+    const job = pool ? ensureCatalog({ force: true }) : ensureList(id, { force: true });
+    void job.finally(() => {
       button.classList.remove("is-loading");
       renderMenu();
       syncLabel();
@@ -501,71 +518,167 @@ function refreshButton() {
   return button;
 }
 
+/** 设置里的模型行：清单还没加载 / 刷新失败时的可用兜底，不阻断选择。 */
+function fallbackModelRow(employee, override) {
+  const profile = profileOf(employee);
+  const model = String(profile.model || "").trim();
+  if (!model) return null;
+  return row(model, {
+    current: override.model === model,
+    mark: "默认",
+    tip: `${kindLabel(employee)} · 设置里的模型（清单未加载也能直接选）`,
+    onPick: () => pickModel(model, profile.providerId || ""),
+  });
+}
+
+/** 显式重试：只在用户点它时才 probe，失败保留上次成功清单。 */
+function retryRow(employee, text = "重试读取清单") {
+  return row(text, {
+    icon: inlineIcon("default"),
+    tip: "手动读取一次模型清单；失败会保留上次成功清单",
+    onPick: () => {
+      void ensureList(employee, { force: true });
+    },
+  });
+}
+
+function retryCatalogRow() {
+  return row("重试读取清单", {
+    icon: inlineIcon("default"),
+    tip: "手动重读本机已连接供应商的模型清单",
+    onPick: () => {
+      void ensureCatalog({ force: true });
+    },
+  });
+}
+
+/** pool / host：本机已连接供应商目录；本地投影，过期可后台静默刷新。 */
+function buildPoolModels(body, override, employee) {
+  hydrateLists();
+  const entry =
+    modelLists.get(employee || "pool") ||
+    cacheEntry(employee || "pool") ||
+    cacheEntry("pool") ||
+    cacheEntry("host");
+  const fallback = fallbackModelRow(employee, override);
+  if (!entry) {
+    if (fallback) body.append(fallback);
+    const cooling =
+      catalogFailedAt && Date.now() - catalogFailedAt < CACHE_TTL_MS;
+    if (catalogLoading) {
+      body.append(empty("正在读取模型清单…"));
+    } else if (catalogError || cooling) {
+      body.append(empty(catalogError || "模型清单暂时取不到，先用默认"));
+      body.append(retryCatalogRow());
+    } else {
+      body.append(empty("正在读取模型清单…"));
+      void ensureCatalog();
+    }
+    return;
+  }
+  const models = dedupeModelRows(entry.models);
+  if (!models.length) {
+    if (fallback) body.append(fallback);
+    body.append(empty(entry.message || "没有可选模型：到设置 → 模型里添加供应商"));
+    body.append(retryCatalogRow());
+    return;
+  }
+  // 设置里的模型不在目录里时补一行，避免「默认模型选不了」。
+  const profileModel = String(profileOf(employee).model || "").trim();
+  if (fallback && profileModel && !models.some((model) => model.id === profileModel)) {
+    body.append(fallback);
+  }
+  for (const provider of groupModels(models)) {
+    body.append(group(provider.providerName, { icon: iconForProvider(provider) }));
+    for (const model of provider.models) {
+      const noKey = provider.hasKey === false;
+      body.append(
+        row(model.id, {
+          current: Boolean(override.model) && override.model === model.id &&
+            (!override.providerId || override.providerId === provider.providerId),
+          disabled: noKey,
+          tip: noKey
+            ? `${provider.providerName} · ${model.id}（缺 env，先到设置补 key）`
+            : model.id,
+          onPick: () => pickModel(model.id, provider.providerId),
+        }),
+      );
+    }
+  }
+  if (entry.message) body.append(cacheNote(entry.message));
+  // `/agent/model` 是本地投影（读 providers.json，不碰上游）；过期才静默补一次。
+  if (!cacheFresh(entry) && !(catalogFailedAt && Date.now() - catalogFailedAt < CACHE_TTL_MS)) {
+    void ensureCatalog();
+  }
+}
+
+/** 外部 CLI / 自定义：本地配置优先，其次缓存；无缓存不 probe，只给兜底 + 重试。 */
+function buildCliModels(body, override, employee) {
+  hydrateLists();
+  const info = kindInfo(employee) || employee;
+  const local = localModelEntry(info, profileOf(employee));
+  if (local) {
+    const models = normalizeModels(local.models);
+    for (const model of models) {
+      body.append(
+        row(model.id, {
+          current: override.model === model.id,
+          onPick: () => pickModel(model.id),
+        }),
+      );
+    }
+    if (local.message) body.append(cacheNote(local.message));
+    return;
+  }
+  const entry = modelLists.get(employee) || cacheEntry(employee);
+  const fallback = fallbackModelRow(employee, override);
+  if (!entry) {
+    // 2026-12-12：打开 / 点执行器不再自动 probe。先用设置里的模型，读取交给显式重试。
+    if (fallback) body.append(fallback);
+    body.append(empty("模型清单还没加载；先用设置里的模型，点「重试读取清单」或右上角刷新读取完整清单"));
+    body.append(retryRow(employee));
+    return;
+  }
+  const models = normalizeModels(entry.models);
+  if (!models.length) {
+    if (fallback) body.append(fallback);
+    body.append(empty(entry.message || "这个 CLI 没有可读的模型清单"));
+    body.append(retryRow(employee));
+    return;
+  }
+  // 设置里的模型不在 CLI 清单里（如 Claude 全名 / Codex config 里的旧名）时也保留一行，
+  // 否则换过模型后无法从菜单选回默认值。
+  const profileModel = String(profileOf(employee).model || "").trim();
+  if (fallback && profileModel && !models.some((model) => model.id === profileModel)) {
+    body.append(fallback);
+  }
+  for (const model of models) {
+    body.append(
+      row(model.id, {
+        current: override.model === model.id,
+        onPick: () => pickModel(model.id),
+      }),
+    );
+  }
+  if (entry.message) body.append(cacheNote(entry.message));
+  if (entry.failed) body.append(retryRow(employee, "再试一次读取清单"));
+}
+
 /** 右栏：当前执行器的模型（sticky 小标题「执行器名 · 模型」+ 跟随默认 + 供应商分组）。
- *  有缓存先画缓存，TTL 过期再后台静默刷新；刷新失败保留旧清单并在栏尾提示。 */
+ *  2026-12-12：打开只读缓存 / 本地配置；只有显式刷新（右上角或「重试」）才 probe。 */
 function buildModels(override) {
   const employee = override.executor || defaults().employee;
   const headName = employee ? kindLabel(employee) : "默认执行器";
   const col = column("draft-executor-col-models");
   col.append(
-    columnHead(`${headName || "默认执行器"} · 模型`, { action: refreshButton() }),
+    columnHead(`${headName || "默认执行器"} · 模型`, { action: refreshButton(employee) }),
   );
   const body = columnBody();
   body.append(defaultRow("model", { close: true }));
 
   const isPool = employee === "pool" || employee === "host" || !employee;
-  if (isPool) {
-    const entry = modelLists.get(employee || "pool") || cacheEntry(employee || "pool");
-    if (!entry) {
-      body.append(empty("正在读取模型清单…"));
-      void ensureCatalog();
-    } else if (!entry.models.length) {
-      body.append(empty(entry.message || "没有可选模型：到设置 → 模型里添加供应商"));
-    } else {
-      for (const provider of groupsOf(entry.models)) {
-        body.append(group(provider.providerName, { icon: iconForProvider(provider) }));
-        for (const model of provider.models) {
-          const noKey = provider.hasKey === false;
-          body.append(
-            row(model.id, {
-              current: Boolean(override.model) && override.model === model.id &&
-                (!override.providerId || override.providerId === provider.providerId),
-              disabled: noKey,
-              tip: noKey
-                ? `${provider.providerName} · ${model.id}（缺 env，先到设置补 key）`
-                : model.id,
-              onPick: () => pickModel(model.id, provider.providerId),
-            }),
-          );
-        }
-      }
-      if (entry.message) body.append(cacheNote(entry.message));
-      if (!cacheFresh(entry)) void ensureCatalog();
-    }
-  } else {
-    hydrateLists();
-    const entry = modelLists.get(employee) || cacheEntry(employee);
-    if (!entry) {
-      body.append(empty("正在读取该 CLI 的模型清单…"));
-      void ensureList(employee);
-    } else if (!entry.models.length) {
-      body.append(empty(entry.message || "这个 CLI 没有可读的模型清单"));
-      if (!cacheFresh(entry)) void ensureList(employee);
-    } else {
-      for (const model of entry.models) {
-        const id = typeof model === "string" ? model : model?.id;
-        if (!id) continue;
-        body.append(
-          row(id, {
-            current: override.model === id,
-            onPick: () => pickModel(id),
-          }),
-        );
-      }
-      if (entry.message) body.append(cacheNote(entry.message));
-      if (!cacheFresh(entry)) void ensureList(employee);
-    }
-  }
+  if (isPool) buildPoolModels(body, override, employee);
+  else buildCliModels(body, override, employee);
   col.append(body);
   return col;
 }
@@ -593,16 +706,23 @@ function renderMenu() {
 }
 
 /** 拉外部 CLI 的模型清单（服务端有 24h probe 缓存；前端缓存只做本地加速）。
- *  - 有缓存且新鲜：直接返回，不发请求；
- *  - 有缓存但过期：先渲染旧缓存，这里后台刷新；失败保留旧清单 + 栏尾提示；
- *  - 无缓存：显式打开才拉，文案位置显示「正在读取…」。
- *  `force=true` 来自右栏刷新按钮。 */
+ *  2026-12-12 收敛调用时机：
+ *  - 打开 / 点执行器不调它；只有显式刷新 / 重试才进来；
+ *  - 同一 kind 并发只发一次；无缓存时 `force=false` 直接返回（不自动探测）；
+ *  - 失败保留上次成功清单，只有 429 一类上游限流文案收敛成「先用默认」；
+ *  - 慢 CLI（Qoder 冷启动约 120 秒）用单独的超时，不再被全局 5 秒截断。
+ *  `force=true` 来自右栏刷新按钮 / 重试行（也绕过缓存与失败退避）。 */
 async function ensureList(kind, { force = false } = {}) {
   hydrateLists();
-  const cached = cacheEntry(kind);
-  if (!force && cached) {
-    modelLists.set(kind, cached);
+  const info = kindInfo(kind) || kind;
+  // ACP / Amp / 自定义：清单来自 CLI 配置或执行器定义，不发 probe。
+  if (!needsModelProbe(info) || localModelEntry(info, profileOf(kind))) return;
+  const cached = modelLists.get(kind) || cacheEntry(kind);
+  if (!force) {
+    if (!cached) return;
     if (cacheFresh(cached)) return;
+    // 上次失败后的 30 分钟自动退避（显式 force 不受限）。
+    if (cached.failed && Date.now() - cached.at < CACHE_TTL_MS) return;
   }
   if (pendingLists.has(kind)) return;
   pendingLists.add(kind);
@@ -610,33 +730,39 @@ async function ensureList(kind, { force = false } = {}) {
     const response = await request("/api/v1/agent/executor/probe", {
       method: "POST",
       body: JSON.stringify({ employee: kind, model: "" }),
+      timeoutMs: EXECUTOR_PROBE_TIMEOUT_MS,
     });
     const body = await response.json().catch(() => ({}));
-    const ok = response.ok && Array.isArray(body.models);
-    const models = ok
-      ? body.models.map((id) => ({ id: String(id) }))
-      : cached?.models || [];
-    const message = ok
-      ? body.message || ""
-      : cached
-        ? "刷新失败，显示的是上次缓存"
-        : body.message || `取清单失败：HTTP ${response.status}`;
-    modelLists.set(kind, setCache(kind, models, message));
+    const rawModels = Array.isArray(body.models) ? body.models : [];
+    const entry = nextListEntry({
+      // 空清单不算成功：ACP 以外也可能没解析到；按「没取到」保留旧清单 / 给重试。
+      ok: response.ok && rawModels.length > 0,
+      models: rawModels,
+      message: body.message,
+      status: response.status,
+      cached,
+    });
+    modelLists.set(kind, storeCacheEntry(kind, entry));
   } catch {
-    if (cached) {
-      noteCacheFailure(kind);
-      modelLists.set(kind, cacheEntry(kind));
-    } else {
-      modelLists.set(kind, { at: Date.now(), models: [], message: "取清单失败，稍后再试" });
-    }
+    // 网络 / 超时 / 403：不把 "request timeout" 这类内部字给用户。
+    const entry = nextListEntry({
+      ok: false,
+      models: [],
+      message: "",
+      status: 0,
+      cached,
+    });
+    modelLists.set(kind, storeCacheEntry(kind, entry));
   } finally {
     pendingLists.delete(kind);
     renderMenu();
+    syncLabel();
   }
 }
 
 /** pool / host 的模型清单（`/agent/model` 的供应商目录）。
- *  TTL 内直接用缓存；过期 / 强制刷新才发请求；失败保留旧清单。 */
+ *  TTL 内直接用缓存；过期 / 强制刷新才发请求；失败保留旧清单。
+ *  `/agent/model` 是本地投影（不碰上游），所以过期后台补一次是安全的。 */
 async function ensureCatalog({ force = false } = {}) {
   hydrateLists();
   const cached = cacheEntry("pool") || cacheEntry("host");
@@ -660,14 +786,16 @@ async function ensureCatalog({ force = false } = {}) {
     modelLists.set("pool", entry);
     modelLists.set("host", cacheEntry("host") || entry);
     catalogFailedAt = 0;
+    catalogError = "";
   } catch {
     catalogFailedAt = Date.now();
-    if (cached) {
-      noteCacheFailure("pool");
-      noteCacheFailure("host");
-    } else {
-      toast("模型清单读取失败，稍后再试");
-    }
+    const poolKept = noteCacheFailure("pool");
+    const hostKept = noteCacheFailure("host");
+    if (poolKept) modelLists.set("pool", poolKept);
+    if (hostKept) modelLists.set("host", hostKept);
+    catalogError = cached
+      ? "模型清单刷新失败，显示的是上次缓存"
+      : "模型清单暂时取不到，先用默认";
   } finally {
     catalogLoading = false;
     renderMenu();
@@ -707,7 +835,12 @@ async function loadData() {
   if (loading) return;
   loading = true;
   try {
-    await Promise.allSettled([ensureExecutorView(), ensureCatalog()]);
+    const view = await ensureExecutorView();
+    const employee = overrideOf().executor || view?.employee || "";
+    const isPool = !employee || employee === "pool" || employee === "host";
+    // 只有 pool / host 需要 /agent/model（本地投影）；外部 CLI 读缓存 / 本地配置，
+    // 打开弹层不发任何 probe。
+    await (isPool ? ensureCatalog() : Promise.resolve());
   } finally {
     loading = false;
     renderMenu();
@@ -757,12 +890,12 @@ export function mountDraftExecutorChip() {
       return;
     }
     if (!state.capabilities.taskExecutorPicker) return;
-    // 有缓存立即渲染并打开（不等网络）；没有缓存也先打开，显示「正在读取…」。
+    // 有缓存立即渲染并打开（不等网络）；没有缓存用本地配置 / 兜底行，绝不在这里 probe。
     hydrateLists();
     renderMenu();
     syncLabel();
     openPopover(menu, trigger);
-    // 后台补齐：TTL 内不重拉，过期才静默刷新。
+    // 后台只补执行器视图（以及 pool/host 的本地目录）；外部 CLI 清单等显式刷新。
     void loadData();
   });
   document.addEventListener("click", (event) => {

@@ -15,7 +15,7 @@
 import { fetchModelCatalog, normalizeModelRow, renderModelMenu } from "./hover-tip.js";
 import { attr, esc } from "./markdown.js";
 import { request } from "./net.js";
-import { parsePartnerExternalId, partnerCanonicalExternalId } from "./partner-sessions.js";
+import { parsePartnerExternalId } from "./partner-sessions.js";
 import { openSecMenu } from "./sec-menu.js";
 import { mountSegmented, syncSegmented } from "./settings-atoms.js";
 import { KEY_MODEL_PROVIDER } from "./shell.js";
@@ -337,11 +337,23 @@ const TASK_RUN_STATUS = {
   queued: { text: "排队", cls: "" },
 };
 
+/* 任务名（2026-12-13）：超过 40 字的长任务，取第一行第一个分句符号 / 括号之前的文字，
+ * 别再按 40 字硬切，把路径、单词切一半；40 字以内的短任务保持整行，不丢后半句。
+ * 冒号不切（任务里常有 9:00），英文句点也不切（常有 README.md）；
+ * 符号在行首时不切（如「【重要】…」），否则名字会空；纯数字行首（「1、…」）也不切，
+ * 免得名字只剩一个编号。没有符号的长任务仍取前 40 字。 */
+const TASK_TITLE_BREAK = /[，,。；;！!？?、（）()【】「」『』《》\[\]]/;
 function taskTitleOf(text, limit = 40) {
   const line = String(text || "")
     .split(/\r?\n/)
     .map((value) => value.trim())
     .find(Boolean) || "";
+  if (!line) return "未命名";
+  if (line.length > limit) {
+    const cut = line.search(TASK_TITLE_BREAK);
+    const before = cut > 0 ? line.slice(0, cut).trim() : "";
+    if (before && !/^\d+$/.test(before)) return before.slice(0, limit);
+  }
   return line.slice(0, limit) || "未命名";
 }
 
@@ -449,26 +461,26 @@ function taskTriggerText(run) {
   return String(run.trigger || "");
 }
 
-/* ── 回复落点（2026-12-07 定时任务回复落点可见性）────────────
+/* ── 回复落点（2026-12-07 定时任务回复落点可见性；2026-12-14 专用会话）────
  * 两种来源，分开用：
  *   - 历史逐条：只认服务端记录的实际落点（conversationId）。undefined（老服务端没字段）
  *     不渲染；null（旧记录没落点）明说"旧记录未记录"、不可点——不回填、不猜。
- *   - 任务行：手动 reminder 的执行落点固定（服务端 resolvePartnerId：显式执事 →
- *     建任务会话所属执事 → 兜底总管），所以按 canonical 规则推导一个"固定落点"入口，
- *     不依赖运行记录；旧记录也能点开。routine 的"每次新开"不是 canonical，不推导。 */
+ *   - 任务行：优先这一轮实际落点（lastRun.conversationId），没有就回退任务 owner 会话；
+ *     **不再按 partnerId 推导 canonical**。routine 是"每次新开"，不推导。 */
 function rmReplyLabel(conversationId, missingText) {
   if (conversationId === undefined) return null;
   if (typeof conversationId !== "string" || !conversationId) {
     return { text: missingText, clickable: false };
   }
+  // 2026-12-14 任务专用会话：sched-chief-<reminderId> 是总管任务会话。
+  if (conversationId.startsWith("sched-chief-")) {
+    return { text: "任务会话", clickable: true, conversationId };
+  }
   const parsed = parsePartnerExternalId(conversationId);
-  const who = parsed ? taskPersonLabel(parsed.partnerId) : "";
+  if (!parsed) return { text: "建任务的会话", clickable: true, conversationId };
+  const who = taskPersonLabel(parsed.partnerId);
   return {
-    text: parsed
-      ? parsed.role === "canonical"
-        ? `${who}的主会话`
-        : `${who}的会话`
-      : "一条会话",
+    text: parsed.role === "canonical" ? `${who}的主会话` : `${who}的会话`,
     clickable: true,
     conversationId,
   };
@@ -482,18 +494,17 @@ function rmReplyMarkup(prefix, reply) {
 }
 
 /**
- * 手动 reminder 的固定落点（canonical 外部 id）。
- * 规则与服务端 `resolvePartnerId`（scheduled-run-handler.ts:16-20）一致：
- * 显式 partnerId → 建任务会话若是执事主会话 → 兜底 chief。只给 reminder 用。
+ * 任务行落点（2026-12-14）：优先 `lastRun.conversationId`（这一轮实际落点），
+ * 没有执行记录就回退 live 任务行 `conversationId`（任务 owner 会话）。
+ * **不再从 partnerId 推导 canonical**：任务跑在自己的会话里，canonical 只是旧链路的落点。
+ * `#<n>` 是会话表缺映射时的内部 id 占位，不能当外部 id 打开。
  */
-function rmFixedLandingOf(item) {
+function rmLandingOf(item) {
   if (item?.kind !== "reminder") return "";
-  if (item.partnerId) return partnerCanonicalExternalId(item.partnerId);
-  const fromSession = parsePartnerExternalId(String(item.raw?.conversationId || ""));
-  if (fromSession && fromSession.role === "canonical") {
-    return partnerCanonicalExternalId(fromSession.partnerId);
-  }
-  return partnerCanonicalExternalId("chief");
+  const runConversationId = item.lastRun?.conversationId;
+  if (typeof runConversationId === "string" && runConversationId) return runConversationId;
+  const ownerConversationId = String(item.raw?.conversationId || "");
+  return ownerConversationId && !ownerConversationId.startsWith("#") ? ownerConversationId : "";
 }
 
 /** 落点按钮统一走 openConversation；动态 import 避免 chat-open ↔ 设置页的静态环。 */
@@ -762,6 +773,9 @@ function renderScheduledTaskList(box, items, options = {}) {
             const metaExtra = `${!item.enabled && item.kind !== "memory" ? " · 已暂停" : ""}${
               item.promptMissing ? " · 服务端待重启" : ""
             }`;
+            // 2026-12-14：任务行直接给落点入口（这一轮实际落点 / 任务 owner 会话）。
+            const landing = rmLandingOf(item);
+            const reply = landing ? rmReplyLabel(landing, "") : null;
             return `${index ? '<div class="divider"></div>' : ""}
         <div class="rm-item" data-task-key="${attr(item.key)}">
           <div class="rm-row${item.enabled ? "" : " is-off"}" role="button" tabindex="0"
@@ -772,7 +786,9 @@ function renderScheduledTaskList(box, items, options = {}) {
             </div>
             <div class="rm-row-main">
               <div class="rm-row-text"><span class="rm-title" title="${attr(item.title)}">${esc(item.title)}</span></div>
-              <div class="rm-row-meta">${esc(item.who)} · ${esc(item.scheduleText)}${esc(metaExtra)}</div>
+              <div class="rm-row-meta">${esc(item.who)} · ${esc(item.scheduleText)}${esc(metaExtra)}${
+                reply ? ` · ${rmReplyMarkup("回复在：", reply)}` : ""
+              }</div>
             </div>
             <div class="rm-row-actions">
               <button class="rm-dots" type="button" data-act="menu"
@@ -942,6 +958,7 @@ function openScheduledTaskModal(spec = null, onDone = null) {
   // 编辑态第一行元信息（2026-12-08）：谁 · 频率 + 时刻 · 回复落点。
   // 全部从现有 item / scheduleBase 与落点助手推导，拿不到就省掉对应片段；新建不显示。
   const metaParts = [];
+  let metaReply = null;
   if (editing) {
     const metaWho = item?.who || partnerName;
     if (metaWho) metaParts.push(metaWho);
@@ -951,11 +968,14 @@ function openScheduledTaskModal(spec = null, onDone = null) {
         ? rmTimeText(Number(scheduleBase.at))
         : "";
     if (metaSchedule) metaParts.push(metaAt ? `${metaSchedule} ${metaAt}` : metaSchedule);
-    const metaLanding = rmFixedLandingOf(item);
-    const metaReply = metaLanding ? rmReplyLabel(metaLanding, "") : null;
-    if (metaReply?.text) metaParts.push(`回复在：${metaReply.text}`);
+    const metaLanding = rmLandingOf(item);
+    metaReply = metaLanding ? rmReplyLabel(metaLanding, "") : null;
   }
   const metaText = metaParts.join(" · ");
+  // 落点做成可点按钮（2026-12-14）；其余元信息照旧转义。
+  const metaHtml = `${metaText ? esc(metaText) : ""}${
+    metaReply?.text ? `${metaText ? " · " : ""}${rmReplyMarkup("回复在：", metaReply)}` : ""
+  }`;
   const targetOptions = state.partners
     .filter((entry) => entry.id !== "chief" && entry.status === "active")
     .map(
@@ -982,7 +1002,7 @@ function openScheduledTaskModal(spec = null, onDone = null) {
     (body) => {
       body.innerHTML = `
       <div class="rm-form">
-        ${metaText ? `<div class="rm-meta">${esc(metaText)}</div>` : ""}
+        ${metaHtml ? `<div class="rm-meta">${metaHtml}</div>` : ""}
         ${
           memoryEditing
             ? `<div class="rm-subject"><span class="rm-field-label">做什么</span>
@@ -1074,6 +1094,7 @@ function openScheduledTaskModal(spec = null, onDone = null) {
           <button class="modal-primary" id="reminder-confirm" type="button">${editing ? "保存" : "添加"}</button>
         </div>
       </div>`;
+      bindTaskReplyLinks(body);
 
       const dateBox = body.querySelector("#reminder-date");
       const dateLabel = body.querySelector("#reminder-date-label");

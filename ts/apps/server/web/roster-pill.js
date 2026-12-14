@@ -8,12 +8,15 @@
  * 为什么单开一个模块：`partner-roster` / `project-switch` 都要用它，而
  * `rail-card` 已经反向 import 它们（renderRoster / project-modal）。把这块
  * 不依赖任何业务模块的小函数抽出来，避免再加两条环。
+ *
+ * 2026-12-12：会话目录的选中滑行块（chat-plate.js）复用同一份「目标行余量」判断
+ * 与弹簧常量——同样是 overflow-y:auto 的列表，贴边时过冲会被裁掉。
  */
 
 /* 弹簧的峰值过冲约是移动距离的 9.8%（旧曲线 cubic-bezier(.34,1.56,.64,1) 实测）；
    判断余量时按 10% + 1px 算，宁可少弹一次也不越界被裁。 */
-const SPRING_OVERSHOOT_RATIO = 0.1;
-const SPRING_OVERSHOOT_PAD = 1;
+export const SPRING_OVERSHOOT_RATIO = 0.1;
+export const SPRING_OVERSHOOT_PAD = 1;
 
 /** 选中块会被谁裁：列表自己滚就是列表，否则找最近一个非 visible 的祖先（收起轨道的卡是弹层）。 */
 function clipOf(list) {
@@ -30,7 +33,7 @@ function clipOf(list) {
  * 边界取容器的 padding box（padding 里的过冲是可见的）；列表前后还有兄弟
  * （悬停卡的底部入口等）时，边界收在列表自身，别让高亮块盖过去。
  */
-function roomFor(list, row, down) {
+export function roomFor(list, row, down) {
   const clip = clipOf(list);
   const listRect = list.getBoundingClientRect();
   const clipRect = clip.getBoundingClientRect();

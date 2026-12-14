@@ -7,7 +7,7 @@
  * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
  */
 
-import { normalizeAgentThreadHeads, renderAgentMessageRow } from "./agent-message.js";
+import { nestOutboundRows, normalizeAgentThreadHeads, renderAgentMessageRow } from "./agent-message.js";
 import { agentEventToTranscript } from "./agent-message-model.js";
 import { formatBranchOrigin } from "./branch.js";
 import { addError, attachUsage, collectFileChangesFromSteps, dismissCtxCard, mountFileSummary, scrollToEnd, showChatError, syncCtxMeter } from "./chat-notice.js";
@@ -26,10 +26,12 @@ import { resize } from "./plus-menu.js";
 import { currentRoute, go, syncRailCurrent, syncSideRowsCurrent } from "./route.js";
 import { beginHomeSettle, cancelHomeSettle, endHomeSettle } from "./shell.js";
 import { DRAFT_TASK_KEY, state } from "./state.js";
+import { closeExecutionDrawer, openExecutionDrawer, syncExecutionEntry } from "./execution-ui.js";
 import { adoptLiveTurn, decorateRunningFallback, stopLiveTurn } from "./live-turn.js";
 import { runningFallbackShape } from "./live-turn-events.js";
 import { flagOn, loadSurfaceFlags } from "./surfaces.js";
 import { toolFlowFromSteps } from "./tool-flow.js";
+import { mountGroupPanelsFromSteps } from "./orchestration-groups.js";
 import { pollTaskWork } from "./task-work-view.js";
 import { loadPendingApprovals } from "./turn-reconcile.js";
 import { toast } from "./ui-atoms.js";
@@ -220,6 +222,9 @@ function renderTranscriptMessage(message, options = {}) {
     // 工具灰块（2026-11-13 E1）：服务端从 durable 里把这一轮的 toolCall / tool-result
     // 配成 steps 下发；这里还原成与现场同一形状——话在正文，工具是灰块。
     toolFlowFromSteps(shown.root, message.steps);
+    // 父子会话组（2026-12-12 二期 E）：本轮 delegate_batch 建过组就挂一块共享面板；
+    // 组号从工具结果认，数据走编排观察端点，前端不造状态。
+    mountGroupPanelsFromSteps(shown.root, message.steps, { before: shown.foot });
     // 文件变更汇总（批 33）：从同一份 steps 收集，与现场同一张卡
     mountFileSummary(shown.root, collectFileChangesFromSteps(message.steps));
     // 历史里的用时（2026-11-06）：服务端已下发 workMs（提问到收尾的墙钟），
@@ -246,9 +251,10 @@ function renderTranscriptMessage(message, options = {}) {
  */
 export function renderAgentMessageEvent(message, direction, options = {}) {
   if (!message) return null;
-  return renderTranscriptMessage(agentEventToTranscript(message, direction), {
+  const { synthesized = false, ...rest } = options;
+  return renderTranscriptMessage(agentEventToTranscript(message, direction, synthesized), {
     fresh: true,
-    ...options,
+    ...rest,
   });
 }
 
@@ -268,6 +274,8 @@ function renderHistoryMessages(messages, container) {
   }
   // 分页 / 跨页拼接后收口线程头：同一条连续 threadId 只留最上面那一个。
   normalizeAgentThreadHeads(container);
+  // 2026-12-11：出站行属于上一条回复；首屏 / 一页渲染完统一归位（同页内即可完成）。
+  nestOutboundRows(container);
   return lastDay;
 }
 
@@ -333,6 +341,9 @@ function prependHistoryMessages(messages) {
   const anchorNode = top && top.parentNode === el.thread ? top.nextSibling : el.thread.firstChild;
   el.thread.insertBefore(fragment, anchorNode);
   normalizeAgentThreadHeads(el.thread);
+  // 页边界可能把「回复」和「发出去的消息」分到两页（新页开头只有行、上一页末尾才是
+  // 助手块）；插进整条线程后再归位一次，跨页的那一对才收得拢（2026-12-11）。
+  nestOutboundRows(el.thread);
   el.scroll.scrollTop = prevTop + (el.scroll.scrollHeight - prevHeight);
 }
 
@@ -695,20 +706,23 @@ function hideChatSkeleton(host = el.thread) {
  * 只看会话 id 与草稿标记，不看可能还没回读的 `state.chatKind`。
  */
 function syncChatSurfaceKind() {
-  const task =
-    String(state.conversationId || "").startsWith("task-") ||
-    el.viewChat.dataset.draftTask === "1";
+  const taskThread = String(state.conversationId || "").startsWith("task-");
+  const task = taskThread || el.viewChat.dataset.draftTask === "1";
   if (task) el.viewChat.dataset.chatKind = "task";
   else delete el.viewChat.dataset.chatKind;
 }
 
-async function openChat(conversationId, { anchor = null, deep = false, force = false } = {}) {
+async function openChat(conversationId, { anchor = null, deep = false, force = false, exec = false } = {}) {
   // 已经在看的这条会话再点一次 = 原地不动（2026-11-30 用户报「执行中点一下聊天像刷新」：
   // 重读会把跑动中的过程冲成半截历史，滚动位置与展开态也一起没了）。
   // 需要拿新数据的内部路径（跑完自动重读 / 编辑重答 / 换 token 重载）显式传 force。
   if (!force && !anchor && conversationId === state.renderedConv && currentRoute() === "chat") {
     // 同一屏再点一次不重读历史，但实时视图要确保还在看（可能刚被路由切走停过）。
     startChatLiveWatch(conversationId);
+    syncExecutionEntry();
+    if (exec === true && conversationId.startsWith("task-")) {
+      openExecutionDrawer(conversationId.slice("task-".length));
+    }
     return {
       token: state.navToken,
       conversationId,
@@ -727,8 +741,12 @@ async function openChat(conversationId, { anchor = null, deep = false, force = f
   stopLiveTurn();
   const token = ++state.navToken; // 作废还在飞的 open / 上一次 openChat
   const owner = () => token === state.navToken && state.conversationId === conversationId;
+  const previousConversationId = state.conversationId;
   state.conversationId = conversationId;
   syncChatSurfaceKind();
+  // 切到别的会话 = 上一条的执行抽屉不该留在屏上；同一会话 refresh（跑完重读）保持原样。
+  if (previousConversationId !== conversationId) closeExecutionDrawer();
+  syncExecutionEntry();
   // 打开已有会话 = 放弃新会话屏上还没发出去的临时选择（含空白任务页草稿）。
   state.pendingModel = null;
   // 点别的会话就是明确离开草稿页：清掉并给一句话，别让任务草稿无声消失。
@@ -822,6 +840,7 @@ async function openChat(conversationId, { anchor = null, deep = false, force = f
       // 回滚形态（开关关）或 deep 搜索兜底：一次全量/200 条，行为与改动前一致（无日期条）。
       for (const message of messages) renderTranscriptMessage(message);
       normalizeAgentThreadHeads(el.thread);
+      nestOutboundRows(el.thread);
     }
     // 任务专线（2026-12-10）：立刻建工作视图，不等下一个 1s 轮询——刷新后
     // 「工作 N 步 · 进行中」马上回来；还没有可锚定的消息时 pollTaskWork 会挂在末尾。
@@ -934,6 +953,11 @@ async function openChat(conversationId, { anchor = null, deep = false, force = f
     // 2026-12-10 会话实时视图：空闲会话从此每 2s 补新消息 + 状态行。
     // 正在跑的那一轮交给 adopt / watchRunningTurn，跑完它们会 openChat(force) 回来再挂。
     if (!data.running) startChatLiveWatch(conversationId);
+    syncExecutionEntry();
+    // 深链 `#/tasks?ticket=`：落到会话后自动展开执行抽屉（P3）。
+    if (exec && conversationId.startsWith("task-")) {
+      openExecutionDrawer(conversationId.slice("task-".length));
+    }
     return { token, conversationId, status: "ok", applied: true, chatKind: kind };
   } catch (error) {
     // 旧请求的失败不许挂到别人屏幕上
@@ -994,7 +1018,7 @@ function setDraftTaskOverride(override) {
   const draft = state.draftTask;
   if (!draft || el.viewChat.dataset.draftTask !== "1") return false;
   const clean = {};
-  for (const key of ["executor", "model", "providerId"]) {
+  for (const key of ["executor", "model", "providerId", "reasoning", "profile"]) {
     const value = override?.[key];
     if (typeof value === "string" && value.trim()) clean[key] = value.trim();
   }
@@ -1110,6 +1134,9 @@ function startNewChat(kind = "chief") {
   state.chatKind = kind === "chief" ? "chief" : "worker";
   state.conversationId = "";
   syncChatSurfaceKind();
+  // 新会话不是任务：执行入口 / 执行抽屉一并收起。
+  closeExecutionDrawer();
+  syncExecutionEntry();
   // 新会话屏的模型选择是本地 pending，回到新会话就清掉；pill 回到全局默认。
   state.pendingModel = null;
   void refreshModelPill("");

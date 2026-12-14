@@ -7,8 +7,11 @@
  * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
  */
 
-import { startChatLiveWatch, stopChatLiveWatch, stopLiveTurn } from "./chat-open.js";
+import { openConversation, startChatLiveWatch, stopChatLiveWatch, stopLiveTurn } from "./chat-open.js";
+import { syncChatPlate } from "./chat-plate.js";
 import { el } from "./dom.js";
+import { closeExecutionDrawer, maybeOpenExecutionDrawer } from "./execution-ui.js";
+import { execParamOn, legacyTicketOf } from "./execution-view.js";
 import { stopGroupPulse } from "./groups-base.js";
 import { openGroupsView } from "./groups-list.js";
 import { hideHoverTip } from "./hover-tip.js";
@@ -21,8 +24,8 @@ import { INJECT_TABS, SETTINGS_ALIASES, SETTINGS_SECTIONS } from "./settings-bas
 import { renderSettings } from "./settings-router.js";
 import { closeMenu } from "./shell.js";
 import { state } from "./state.js";
-import { openTasks } from "./tasks-kanban.js";
 import { openReview } from "./tasks-review.js";
+import { toast } from "./ui-atoms.js";
 
 /* ── 路由 ─────────────────────────────────────────────── */
 
@@ -49,6 +52,33 @@ function mapRouteId() {
   return match ? decodeURIComponent(match[1]) : "";
 }
 
+/* 主视图滚动位置记忆（2026-12-13 第二批）：切走前存、切回时 rAF 恢复。
+   只覆盖 chat / review / group / search；设置页不做（分区切换回顶是语义，走单入单出的淡出 → 切换 → 淡入）。 */
+const viewScrollTops = new Map();
+let appliedViewRoute = null;
+
+function scrollerOfView(route) {
+  if (route === "chat") return el.scroll;
+  if (route === "review") return el.reviewScroll;
+  if (route === "group") return document.getElementById("groups-scroll");
+  if (route === "search") return el.searchScroll;
+  return null;
+}
+
+function rememberViewScroll(route) {
+  const scroller = scrollerOfView(route);
+  if (scroller) viewScrollTops.set(route, scroller.scrollTop);
+}
+
+function restoreViewScroll(route) {
+  const scroller = scrollerOfView(route);
+  const saved = viewScrollTops.get(route);
+  if (!scroller || saved === undefined) return;
+  requestAnimationFrame(() => {
+    const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    scroller.scrollTop = Math.min(saved, max);
+  });
+}
 /** #/group/<id> 里的群 id；不在群会话路由时返回空 */
 function groupRouteId() {
   const hash = location.hash.replace(/^#/, "");
@@ -114,27 +144,32 @@ function syncSideRowsCurrent() {
   paintRailCurrentPills();
 }
 
-/** 任务页的查询参数（ticket），路由共用一份。筛选与排序 2026-11-21 随旧看板退役。 */
-function tasksParams() {
-  const hash = location.hash.replace(/^#/, "");
-  if (!hash.startsWith("/tasks")) return new URLSearchParams();
-  return new URLSearchParams(hash.split("?")[1] || "");
-}
-
-/** 任务详情：#/tasks?ticket=<id>；没有就是看板本身 */
+/** 旧深链 #/tasks?ticket=<id> 里的票号；不在任务路由时返回空 */
 function currentTicketId() {
-  return tasksParams().get("ticket") || "";
+  return legacyTicketOf(location.hash);
 }
 
 /**
- * 任务中心地址：详情多一个 ticket；列表时不带，避免把详情状态留在地址里。
- * （筛选与排序写 hash 的旧逻辑 2026-11-21 随旧看板退役。）
+ * 旧任务中心深链（2026-12-12 P2 拆除任务中心）：
+ * - `#/tasks?ticket=<票号>` 有对应会话 → 打开会话并展开执行抽屉（P3 承接）；
+ * - 找不到会话的老票 → 目录 + toast「这条任务没有会话」，不再退回任务详情页；
+ * - `#/tasks` 列表 → 目录。列表地址用 replace 离开，不留在返回栈里。
  */
-function tasksHash({ ticket = "" } = {}) {
-  const query = new URLSearchParams();
-  if (ticket) query.set("ticket", ticket);
-  const text = query.toString();
-  return text ? `#/tasks?${text}` : "#/tasks";
+function leaveLegacyTasks(ticketId = "") {
+  const conversationId = ticketId ? `task-${ticketId}` : "";
+  const known =
+    Boolean(conversationId) &&
+    (state.directoryChats.some((chat) => chat.conversationId === conversationId) ||
+      state.taskChats.some((task) => task.conversationId === conversationId));
+  if (known) {
+    void openConversation(conversationId, { exec: true });
+    return;
+  }
+  if (ticketId) toast("这条任务没有会话");
+  if (location.hash === "#/" || location.hash === "#" || location.hash === "") return;
+  // 目录不是会话页：顺手收掉可能还开着的执行抽屉，别让它挂在没有会话的地址上。
+  closeExecutionDrawer({ clearHash: false });
+  location.replace("#/");
 }
 
 /** 设置子路由的第一段：#/settings/partners/chief → "partners"；空/未知就是空串。 */
@@ -194,7 +229,6 @@ function go(route, page) {
   let next = "#/";
   if (route === "settings") next = page ? `#/settings/${page}` : "#/settings";
   else if (route === "search") next = "#/search";
-  else if (route === "tasks") next = tasksHash();
   else if (route === "review") next = "#/review";
   if (location.hash === next) return;
   state.selfNavHash = next;
@@ -212,6 +246,11 @@ function setRouteGuard(fn) {
   routeGuard = typeof fn === "function" ? fn : null;
 }
 
+/** 此刻有没有页面挂着未保存守卫（有 = 这次切页可能被拦下，别提前做选中态 / 过渡）。 */
+function hasRouteGuard() {
+  return routeGuard !== null;
+}
+
 function applyRoute() {
   if (routeGuard && !routeGuard()) return;
   routeGuard = null;
@@ -220,9 +259,17 @@ function applyRoute() {
   closeRailCardsForRoute();
   hideHoverTip();
   const route = currentRoute();
-  // 空白任务页草稿（2026-12-08）：**离开对话路由不再清**——去任务中心 / 设置再回来
+  // 旧任务中心地址（2026-12-12 P2 拆除）：不进视图切换——有会话直接开会话 + 抽屉，
+  // 没有就落目录；#/tasks 列表地址一律回目录。旧链接不 404。
+  if (route === "tasks") {
+    leaveLegacyTasks(currentTicketId());
+    return;
+  }
+  // 切走前保存当前视图的滚动位置；设置页 / 画板等不在这张表里的路由不存。
+  if (appliedViewRoute && appliedViewRoute !== route) rememberViewScroll(appliedViewRoute);
+  // 空白任务页草稿（2026-12-08）：**离开对话路由不再清**——去设置 / 回顾再回来
   // 仍是任务页。建单成功 / 切会话 / 明确取消时才清（chat-open.js 的 discardDraftTask）。
-  // 刷新续看的轮询只服务对话页：进设置 / 任务 / 群聊 / 搜索 / 画板就停（2026-12-07 P2）。
+  // 刷新续看的轮询只服务对话页：进设置 / 回顾 / 群聊 / 搜索 / 画板就停（2026-12-07 P2）。
   // 会话实时视图（2026-12-10）同一口径：离开对话页不再拉 /messages；回到已画好的
   // 同一条会话时重新挂上（路由切换不会重跑 openChat，线程 DOM 还在）。
   if (route !== "chat") {
@@ -231,12 +278,10 @@ function applyRoute() {
   } else if (state.renderedConv && state.renderedConv === state.conversationId) {
     startChatLiveWatch(state.conversationId);
   }
-  // 设置页是独立整页：侧栏不占位，侧栏开关只在设置页之外出现；
-  // 任务中心保留侧栏（入口就在侧栏底部，也能顺手回对话）。
+  // 设置页是独立整页：侧栏不占位，侧栏开关只在设置页之外出现。
   document.documentElement.dataset.route = route;
   el.viewChat.hidden = route !== "chat" && route !== "map";
   el.viewSettings.hidden = route !== "settings";
-  el.viewTasks.hidden = route !== "tasks";
   el.viewReview.hidden = route !== "review";
   el.viewGroups.hidden = route !== "group";
   el.viewSearch.hidden = route !== "search";
@@ -252,14 +297,18 @@ function applyRoute() {
   // 总管会话刻意不亮任何轨道钮（用户拍板），群会话亮「群组」。
   syncRailCurrent();
   syncSideRowsCurrent();
-  if (route === "settings") void renderSettings();
-  else if (route === "tasks") openTasks();
+  // 设置内切分区（左栏 / 注入 tab / 前进后退 / 页内链接）走单入单出：旧页淡出 → 不可见时渲染 → 淡入。
+  // 从别的界面进设置不在此列（appliedViewRoute 还不是 settings）：只放进场淡入。
+  if (route === "settings") void renderSettings({ swapped: appliedViewRoute === "settings" });
   else if (route === "review") openReview();
   else if (route === "group") void openGroupsView();
   else if (route === "map") {
     // 画板自己管焦点与数据加载（chat-map.js 听 hashchange）；
     // 这里只保证不把光标塞进被盖住的输入框。
   } else el.input.focus();
+  // 执行抽屉只属于会话页：离开就收起；会话页地址带 ?exec=1（刷新 / 深链）就展开。
+  if (route !== "chat") closeExecutionDrawer({ clearHash: false });
+  else if (execParamOn(location.hash)) maybeOpenExecutionDrawer();
   // 会话行的选中态跟着路由走（2026-11-07）：renderChats 里判了 currentRoute()，
   // 但进群组/任务/设置时不一定会重绘列表——离开对话页就在这里把高亮摘掉，
   // 回对话页再按当前会话补回来。不重排 DOM，只改属性。
@@ -276,6 +325,12 @@ function applyRoute() {
     const current = el.chats?.querySelector(`.chat[data-conv="${CSS.escape(convId)}"]`);
     if (current && !current.hasAttribute("aria-current")) current.setAttribute("aria-current", "true");
   }
+  // 选中行变了但没重绘列表（进群组 / 任务 / 设置、浏览器后退）：滑行块跟着摘掉 / 补上；
+  // 路由切换不播滑行动画（首帧直切）。
+  syncChatPlate({ animate: false });
+  // 切回主视图时恢复上次位置；内容在不可见时已换好，viewIn 淡入覆盖，不再额外播 FLIP。
+  if (appliedViewRoute !== route) restoreViewScroll(route);
+  appliedViewRoute = route;
 }
 
-export { applyRoute, currentInjectTab, currentPartnerLineId, currentPartnerProfileId, currentRailSection, currentRoute, currentSettingsPage, currentTicketId, go, groupRouteId, mapRouteId, noteRouteChange, setRouteGuard, syncRailCurrent, syncSideRowsCurrent, tasksHash, tasksParams };
+export { applyRoute, currentInjectTab, currentPartnerLineId, currentPartnerProfileId, currentRailSection, currentRoute, currentSettingsPage, go, groupRouteId, hasRouteGuard, mapRouteId, noteRouteChange, setRouteGuard, syncRailCurrent, syncSideRowsCurrent };

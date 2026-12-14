@@ -501,6 +501,11 @@
 .agent-view:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .agent-body[hidden] { display: none; }
 
+/* 2026-12-12：入站来信行与紧跟的 assistant 响应是一组。.thread 的 18px 间距在这里
+   抵掉 12px，行到「工作 N 步」/ 回复只隔 6px；行上方的间距不动（用户要的是贴下、不贴上）。
+   只认紧邻的 assistant 消息；出站汇报行后面是 .msg-foot，不受影响。 */
+.thread > .agent-msg[data-direction="in"] + .msg.assistant { margin-top: -12px; }
+
 /* ── 一行式 Agent 消息（2026-12-08 P1，用户拍板）────────────────
    [头像] 派活 · 总管 → 工人·修登录超时   正文首行…   ›   14:32
    整行可点，内联展开全文；线程头只在同一 threadId 的第一条上方出现一次。 */
@@ -534,6 +539,8 @@
 
 .agent-line {
   display: flex; align-items: center; gap: 7px;
+  /* 收起行宽度随内容（2026-12-11 用户口径）：hover 高亮也只覆盖这几段，不撑满整行。 */
+  width: fit-content; max-width: 100%; align-self: flex-start;
   min-width: 0; padding: 6px 8px;
   border-radius: var(--r-md);
   cursor: pointer;
@@ -548,15 +555,18 @@
 .agent-sender {
   flex: none; font-size: 12.5px; font-weight: var(--fw-emphasis-sm); color: var(--text);
 }
-/* 发出去的消息：行上补一个收件人（2026-12-10）。窄屏时先让位给"发出去一条消息"。 */
+/* 发出去的消息：行上补一个收件人（2026-12-10）。窄屏时先让位给"发出去一条消息"。
+   行是 fit-content，收件人用字符宽上限而不是百分比（百分比会按行自身宽度循环解析）；
+   超长目标名在这里 ellipsis，行整体再由 max-width: 100% 收口，不溢出。 */
 .agent-route {
   flex: 0 1 auto; min-width: 0;
   font-size: 12.5px; color: var(--text-2);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  max-width: 40%;
+  max-width: 28ch;
 }
 .agent-generic {
-  flex: 1 1 auto; min-width: 0;
+  /* 不吃满剩余宽度：行是 width: fit-content，这一段只占自己那点字（2026-12-11）。 */
+  flex: 0 1 auto; min-width: 0;
   font-size: 12.5px; color: var(--text-2);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
@@ -569,6 +579,16 @@
   font-size: 10.5px; line-height: 1.7;
 }
 .agent-status[data-state="failed"] { color: var(--c-error); }
+/* 外部运行时终态合成（2026-12-12）：行内浅色小注记，不改正文、不加大卡片 */
+.agent-synth-note {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--r-full);
+  background: var(--surface-low);
+  color: var(--text-3);
+  font-size: 10.5px; line-height: 1.7;
+  white-space: nowrap;
+}
 .agent-time {
   flex: none;
   font-size: 11px; color: var(--text-3);
@@ -588,15 +608,18 @@
 }
 .agent-msg[data-expanded="1"] .agent-chevron { transform: rotate(180deg); }
 
-/* 展开：Cindy 式左边框引文，无卡片底；grid 0fr→1fr + 淡入（用户要的动画）。 */
+/* 展开：Cindy 式左边框引文，无卡片底；grid 0fr→1fr + 淡入（用户要的动画）。
+   收起：先慢后快（accelerate），文字先快速淡出再收高度——2026-12-11 用户口径
+   「逐渐收一点，最后一起收上去」，刻意不跟其它折叠组件的近线性手感。
+   修因：原来写的 --dur / --ease 在 tokens 里不存在，整条 transition 失效（瞬开瞬合）。 */
 .agent-expand {
   display: grid; grid-template-rows: 0fr; opacity: 0;
   margin: 0 8px 0 27px;
   border-left: 2px solid var(--divider);
   background: transparent;
   transition:
-    grid-template-rows var(--dur) var(--ease),
-    opacity var(--dur) var(--ease);
+    grid-template-rows 200ms var(--ease-accelerate),
+    opacity 120ms var(--ease-standard);
 }
 .agent-expand > .agent-expand-inner {
   overflow: hidden; min-height: 0;
@@ -605,7 +628,13 @@
   padding: 1px 0 8px 11px;
   max-height: 60vh; overflow-y: auto;
 }
-.agent-msg[data-expanded="1"] .agent-expand { grid-template-rows: 1fr; opacity: 1; }
+/* 展开：高度先长（decelerate，先快后慢），文字稍后淡入。 */
+.agent-msg[data-expanded="1"] .agent-expand {
+  grid-template-rows: 1fr; opacity: 1;
+  transition:
+    grid-template-rows 240ms var(--ease-decelerate),
+    opacity 180ms var(--ease-standard) 40ms;
+}
 .agent-expand-meta {
   display: flex; align-items: center; gap: 6px;
   margin-bottom: 2px; font-size: 11px; color: var(--text-3);
@@ -614,6 +643,64 @@
 .agent-expand-body {
   font-size: 13px; line-height: 1.7; color: var(--text-2);
   white-space: pre-wrap; overflow-wrap: anywhere;
+}
+
+/* ── A 版：出站行并进回答正文末尾（2026-12-12 用户拍板）──────────
+   这一行是回答的最后一段，不是外挂控件：无灰底 / 无圆角，与正文同一左缘；
+   hover 只加深字色。展开的左边框对在行文字上（19px = 角标 15 + 间距 4），
+   不再用线程层那套 27px。选择器只认助手 `.body` 里的出站行，线程层的入站行不受影响。
+   气泡与贴纸面两种外观都适用：行随 `.body` 的内容宽走，不另设宽度。 */
+.msg.assistant .body > .agent-msg[data-direction="out"] {
+  margin-top: 2px;
+  /* 2026-12-13 用户口径：气泡底部留白跟别的气泡一样。
+     原来行自己垫了 13px（行 6px 下内边距 + 行距 2px + 展开体 3px 上边距 + 行根 2px 下内边距），
+     气泡自己的 10px padding 之外又多一截，气泡看着底重、行像吊在下面。
+     现在行不再垫：只留行 2px 下内边距，留白交给气泡的 padding——
+     与「最后一段是 <p>」的普通气泡同口径（.body > :last-child 已把末段的下外边距归零）。 */
+  padding-bottom: 0; /* 覆盖 .agent-msg 的 padding: 2px 0 */
+  gap: 0; /* 覆盖 .agent-msg 的 gap: 2px */
+}
+/* 行接在最后一段文字后面时，去掉那段文字的下外边距（`p:last-of-type` 的 12px）。 */
+.msg.assistant .body:has(> .agent-msg[data-direction="out"]) > p:last-of-type { margin-bottom: 0; }
+.msg.assistant .body > .agent-msg[data-direction="out"] .agent-line {
+  gap: 4px; padding: 6px 0 2px;
+  border-radius: 0; background: transparent;
+  color: var(--text-2); font-size: 13px; line-height: 1.4;
+}
+.msg.assistant .body > .agent-msg[data-direction="out"] .agent-line:hover {
+  background: transparent; color: var(--text);
+}
+.msg.assistant .body > .agent-msg[data-direction="out"] .agent-corner {
+  width: 15px; height: 15px;
+}
+.msg.assistant .body > .agent-msg[data-direction="out"] .agent-corner svg {
+  width: 11px; height: 11px;
+}
+.msg.assistant .body > .agent-msg[data-direction="out"] .agent-generic,
+.msg.assistant .body > .agent-msg[data-direction="out"] .agent-route {
+  font-size: inherit; color: inherit;
+}
+.msg.assistant .body > .agent-msg[data-direction="out"] .agent-route { max-width: 26ch; }
+.msg.assistant .body > .agent-msg[data-direction="out"] .agent-time { font-size: 10.5px; }
+.msg.assistant .body > .agent-msg[data-direction="out"] .agent-chevron {
+  width: 14px; height: 14px;
+}
+.msg.assistant .body > .agent-msg[data-direction="out"] .agent-chevron svg {
+  width: 11px; height: 11px;
+}
+/* 收起态展开体是 0 高：它的上边距留到展开时再给，
+   否则那 3px 就是气泡底部永远空着的一段（用户口径：底部留白跟别的气泡一样）。 */
+.msg.assistant .body > .agent-msg[data-direction="out"] .agent-expand {
+  margin: 0 0 0 19px;
+}
+.msg.assistant .body > .agent-msg[data-direction="out"][data-expanded="1"] .agent-expand {
+  margin-top: 3px;
+}
+.msg.assistant .body > .agent-msg[data-direction="out"] .agent-expand-content {
+  padding: 1px 0 2px 10px;
+}
+.msg.assistant .body > .agent-msg[data-direction="out"] .agent-expand-body {
+  font-size: 12.5px; line-height: 1.7;
 }
 .agent-full-page {
   margin-top: 6px; padding: 2px 8px;

@@ -7,14 +7,57 @@
  * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
  */
 
+import { openConversation } from "./chat-open.js";
 import { el } from "./dom.js";
 import { attr, esc } from "./markdown.js";
-import { currentRoute } from "./route.js";
+import { currentRoute, go } from "./route.js";
 import { state } from "./state.js";
 import { employeeName, ticketConversationId, ticketText } from "./tasks-cards.js";
-import { loadTickets } from "./tasks-kanban.js";
+import { loadTickets } from "./tickets-data.js";
 import { TASK_STATUS } from "./tasks-model.js";
-import { briefText, hitterBadge, hitterTone } from "./tasks-redesign.js";
+
+/* ── 回顾页自己的小工具（2026-12-12 P2 从 tasks-redesign.js 迁入）──
+   只服务这页：压空格截断 / 头像首字 / 执行器徽章。任务中心拆除后
+   不再有第二个调用方，留在本模块，避免为一个渲染小工具新开文件。 */
+function briefText(value, max) {
+  const text = String(value || "").replace(/\s+/g, " ").trim();
+  if (!text) return "";
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+/** 头像首字：按码点取，别把 emoji / 生僻字切成半个 */
+function firstChar(value, fallback = "对") {
+  const text = String(value || "").trim();
+  return text ? [...text][0] : fallback;
+}
+
+/* 打手徽章：跟 TASK_HITTERS 一样是固定表（不改成动态，那是另一个立项）。 */
+const HITTER_BADGE = {
+  codebuddy: ["CB", "cb"],
+  "qoder-intl": ["QI", "qi"],
+  "qoder-cn": ["QC", "qc"],
+  "claude-code": ["CC", "cb"],
+  codex: ["CX", "qi"],
+  opencode: ["OC", "qc"],
+  doubao: ["DB", "cb"],
+  // 2026-12-09 一次性三档：样式只是首字兜底，tone 复用已有的四套配色。
+  copilot: ["CP", "qi"],
+  pi: ["PI", "cb"],
+  amp: ["AM", "mg"],
+  // 2026-12-09 ACP 三档：样式只是首字兜底，tone 复用已有的四套配色。
+  qwen: ["QW", "qi"],
+  kimi: ["KM", "cb"],
+  minimax: ["MM", "mg"],
+  phone: ["手", "mg"],
+};
+
+function hitterBadge(employee) {
+  return (HITTER_BADGE[employee] || [firstChar(employeeName(employee), "手"), "cb"])[0];
+}
+
+function hitterTone(employee) {
+  return (HITTER_BADGE[employee] || ["", "cb"])[1];
+}
 
 /* ── 今日回顾（2026-11-13 批 1）──────────────────────────────
  * 独立视图 #/review：GET /tickets 全量按 updated_at 分日，默认今天。
@@ -247,8 +290,7 @@ function reviewEmptyHtml(key) {
       <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/></svg>
     </span>
     <h3>${today ? "今天还没有派过活" : "这天没有记录"}</h3>
-    <p>${today ? "派出去的单会按天记在这里。" : "换一天看看，或者去任务中心派一单。"}</p>
-    ${today ? `<a class="rv-empty-go" href="#/tasks">去任务中心</a>` : ""}
+    <p>${today ? "派出去的单会按天记在这里。" : "换一天看看。"}</p>
   </div>`;
 }
 
@@ -294,10 +336,49 @@ function openReview() {
   if (!state.reviewDay) state.reviewDay = todayKey();
   renderReview();
   // 进页补一次最新单（4s 内刚拉过会走缓存），回来再按新数据重画一次
-  const pending = loadTickets({ silent: true, force: true, render: false });
+  const pending = loadTickets({ force: true });
   void pending.then(() => {
     if (currentRoute() === "review") renderReview();
   });
 }
+
+/* 今日回顾（2026-11-13 批 1）：日期切换 + 时间线条目回原对话。
+   2026-12-12 P2：入口随任务中心页头删除，路由 #/review 与页面仍在；
+   返回键回目录（#/），不再指向已拆掉的任务中心。 */
+el.reviewBack?.addEventListener("click", () => go("chat"));
+el.reviewRefresh?.addEventListener("click", () => {
+  void loadTickets({ force: true }).then(() => {
+    if (currentRoute() === "review") renderReview();
+  });
+});
+el.reviewBody?.addEventListener("click", (event) => {
+  const shift = event.target.closest("[data-day-shift]");
+  if (shift) {
+    const delta = Number(shift.dataset.dayShift || 0);
+    if (!delta) return;
+    state.reviewDay = shiftDayKey(state.reviewDay || todayKey(), delta);
+    renderReview();
+    el.reviewScroll.scrollTop = 0; // 换了一天就从头看，别停在昨天的位置
+    return;
+  }
+  if (event.target.closest("[data-day-today]")) {
+    state.reviewDay = todayKey();
+    renderReview();
+    el.reviewScroll.scrollTop = 0;
+    return;
+  }
+  const conversation = event.target.closest("[data-open-conv]");
+  if (conversation) {
+    const conversationId = conversation.dataset.openConv || "";
+    if (conversationId) void openConversation(conversationId);
+  }
+});
+el.reviewBody?.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  const target = event.target.closest("[data-open-conv]");
+  if (!target || event.target !== target || target.tagName === "BUTTON") return;
+  event.preventDefault();
+  target.click();
+});
 
 export { REVIEW_GROUPS, dayKeyOf, dayLabel, dayRowsOf, daySubtitle, dayTitle, openReview, renderReview, reviewClockOf, reviewEntriesOf, reviewRowHtml, reviewStatsOf, shiftDayKey, ticketsOfDay, todayKey };

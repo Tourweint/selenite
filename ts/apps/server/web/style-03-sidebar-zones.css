@@ -200,6 +200,14 @@
 .task-lamp[data-lamp="fail"] { background: var(--c-error); }
 .task-lamp[data-lamp="ask"] { background: var(--warn); }
 .task-lamp[data-lamp="run"] { background: var(--c-primary); }
+/* 2026-12-12：只有「在跑」这一档呼吸（规划中 / 派发中 / 验收中 / 进行中，共用 data-lamp="run"；
+   灯本身无文字，靠 title/aria-label 说状态）。只动透明度，颜色仍按上面四条规则；
+   1.6s 一个来回，最低 .45，不要闪成故障灯。其它语气（完成 / 失败 / 待你 / 排队）不动。 */
+.task-lamp[data-lamp="run"] { animation: taskLampBreathe 1.6s ease-in-out infinite; }
+@keyframes taskLampBreathe { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) {
+  .task-lamp[data-lamp="run"] { animation: none; }
+}
 /* 2026-12-08：完成不再伪装成进行中。绿点 = 已完成，主色 = 在跑，灰 = 排队/作废。 */
 .task-lamp[data-lamp="done"] { background: var(--ok); }
 
@@ -277,6 +285,11 @@ body.is-drag-sorting { user-select: none; }
 .roster-idle {
   margin-left: auto; flex: none;
   font-size: 12px; color: var(--text-3);
+}
+/* 轨道浮卡的任务行（2026-12-12 P1）：副标题是「执行器 · 模型」，比「N 轮」长，
+   需要让位给标题并自己省略。 */
+.roster-idle.roster-sub {
+  max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 /* 忙因胶囊（2026-11-10 批 18 §二）：只在忙时占位，紧挨状态点；颜色同任务中心状态小片 */
 .roster-busy {

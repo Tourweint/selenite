@@ -11,6 +11,7 @@ import { loadDevices, refreshApprovalPopups } from "./approval-pop.js";
 import { loadArchivePage, renderArchiveChats } from "./archive-page.js";
 import { aboutMeMarkup, wireAboutMe } from "./settings-about-me.js";
 import { KEY_NOTIFY } from "./chat-notice.js";
+import { swapFade } from "./content-swap.js";
 import { el } from "./dom.js";
 import { openExportModal } from "./export-data.js";
 import { esc } from "./markdown.js";
@@ -23,7 +24,7 @@ import { personSelectMarkup } from "./person-select.js";
 import { resize } from "./plus-menu.js";
 import { openAddProjectModal } from "./project-modal.js";
 import { showProviderTemplates } from "./providers.js";
-import { currentInjectTab, currentPartnerProfileId, currentRoute, currentSettingsPage, go } from "./route.js";
+import { currentInjectTab, currentPartnerProfileId, currentRoute, currentSettingsPage, go, hasRouteGuard } from "./route.js";
 import { openAddSearchSourceModal } from "./search-sources.js";
 import { mountSegmented, replayPageEnter, rowMarkup, sectionMarkup, switchMarkup, syncSegmented } from "./settings-atoms.js";
 import { ACCENTS, INJECT_TABS, injectTabsMarkup, renderSettingsNav } from "./settings-base.js";
@@ -33,6 +34,7 @@ import { toolPoolMarkup, wireToolPool } from "./settings-tools.js";
 import { mcpMarkup, wireMcp } from "./settings-mcp.js";
 import { initRuntimeCard, loadRelayStatus, loadServiceInfo, openAddPhoneModal, openRelayLinkModal, paintConnStar, unlinkRelay } from "./settings-connection.js";
 import { executorSectionMarkup, wireExecutorSettings } from "./settings-executor.js";
+import { wireWorkerProfiles, workerProfilesMarkup } from "./settings-worker-profiles.js";
 import { loadProjectsSettings } from "./settings-projects.js";
 import { loadPolicy, loadReminders, openScheduledTaskModal, renderDefaultModelRow } from "./settings-reminders.js";
 import { loadAutoArchiveSettings, loadFlagsSettings, resetFlagBaseline, saveAutoArchiveDays, toggleFlag } from "./settings-switches.js";
@@ -40,14 +42,17 @@ import { loadModelsInfo, loadUsagePage } from "./settings-usage.js";
 import { openBulkSkillModal, openCreateSkillChoiceModal } from "./skills-actions.js";
 import { applySkillAdvice, loadSkills, runSkillAdvice } from "./skills-settings.js";
 import { state } from "./state.js";
-import { flagOn, loadSurfaceFlags, refreshSurfaces } from "./surfaces.js";
-import { ensureFlag } from "./tasks-redesign.js";
+import { ensureFlag, flagOn, loadSurfaceFlags, refreshSurfaces } from "./surfaces.js";
 import { KEY_ACCENT, KEY_ACCENT_CUSTOM, KEY_SEND, THEMES, currentThemeChoice, openFontModal, setAccent, setThemeChoice, storedAccent } from "./theme.js";
 import { closePopover, toast } from "./ui-atoms.js";
 import { chooseDetailMode, getDetailMode } from "./tool-chips.js";
 
 /** 连接页的中继状态轮询（2026-11-14）：10s 一次，离开这一页就不刷。 */
 let connPollTimer = 0;
+/** 归档页签连续点击的代际：只执行最新一次 swap。 */
+let archiveSwapGen = 0;
+/** 设置内切分区连续点击的代际：只执行最新一次渲染；晚到的旧渲染不盖新页。 */
+let pageSwapGen = 0;
 
 /**
  * 插件关闭时的深链空态（2026-11-25）：整页 / 整 tab 不可用时不留白屏，
@@ -69,14 +74,30 @@ async function pageFlagOn(key) {
 
 /**
  * 注入分区顶部 tab 的接线（2026-11-21）。
- * 六个 tab 各自保留原来的设置子路由（partners / tools / about-me / memory / skills / context），
- * 点击只改 hash，渲染由 applyRoute → renderSettings 接手。
+ * 七个 tab 各自保留原来的设置子路由（partners / tools / about-me / memory / skills / context / mcp）；
+ * 点击只改 hash，淡出 / 淡入由 renderSettings 的 swapped 分支统一负责（2026-12-14：
+ * 与左栏分区、浏览器前进后退、页内链接走同一条路，不再各接各的）。
  */
 function wireInjectTabs() {
   for (const button of el.settingsInner.querySelectorAll("[data-inject-tab]")) {
     const tab = INJECT_TABS.find((item) => item.id === button.dataset.injectTab);
     if (!tab) continue;
-    button.addEventListener("click", () => go("settings", tab.route));
+    button.addEventListener("click", () => {
+      if (tab.id === currentInjectTab()) return; // 同页不重渲染
+      preSelect(el.settingsInner, "[data-inject-tab]", "aria-selected", "injectTab", tab.id);
+      go("settings", tab.route);
+    });
+  }
+}
+
+/**
+ * 点击当下先把「你在这里」挪到点中的那一项——内容要到不可见时才换，选中态不能等那 110ms。
+ * 有未保存守卫时（人设二级页）不挪：守卫把这次切换拦下后这一页没变，挪了还得拨回来。
+ */
+function preSelect(scope, selector, attr, key, value) {
+  if (hasRouteGuard()) return;
+  for (const item of scope.querySelectorAll(selector)) {
+    item.setAttribute(attr, String(item.dataset[key] === value));
   }
 }
 
@@ -126,7 +147,42 @@ function wireSkillsPage() {
   void loadSkills();
 }
 
-async function renderSettings() {
+/** 渲染代际：等开关 / 二级页数据回来后发现用户已经切走，这一版就不落，免得盖掉新页。 */
+let settingsRenderGen = 0;
+
+/** 二级页（池工人 / 人设档案）骨架之后的数据最多等这么久：超时先淡入「读取中…」。 */
+const SECONDARY_PAGE_WAIT_MS = 600;
+
+function withinWait(promise) {
+  return Promise.race([
+    promise,
+    new Promise((resolve) => {
+      window.setTimeout(resolve, SECONDARY_PAGE_WAIT_MS);
+    }),
+  ]);
+}
+
+/**
+ * 设置页总入口。
+ * - `swapped`（设置内切分区：左栏 / 注入 tab / 浏览器前进后退 / 页内链接）走单入单出——
+ *   旧页淡出 → 不可见时渲染新页并回顶 → 淡入（2026-12-14；胶囊切换的统一口径见 content-swap.js）。
+ * - 从别的界面进设置、刷新：不淡出，照旧只放 150ms 进场淡入（replayPageEnter）。
+ */
+function renderSettings({ swapped = false } = {}) {
+  if (!swapped) {
+    pageSwapGen += 1; // 上一趟还在淡也作废：直接渲染，不留半透明的旧页
+    return renderSettingsNow();
+  }
+  const gen = ++pageSwapGen;
+  return swapFade({
+    content: el.settingsInner,
+    swap: () => (gen === pageSwapGen ? renderSettingsNow({ swapped: true }) : undefined),
+  });
+}
+
+async function renderSettingsNow({ swapped = false } = {}) {
+  const mine = ++settingsRenderGen;
+  const fresh = () => mine === settingsRenderGen;
   const page = currentSettingsPage();
   // 记忆页整理轮询：一离开设置页就停；回来由 wireMemorySettings 重新按服务端状态接上。
   stopMemoryPolling();
@@ -397,8 +453,8 @@ async function renderSettings() {
                   <option value="archived">按归档时间</option>
                   <option value="last">按最后活跃</option>
                 </select>
-                <select class="set-input archive-select" id="archive-project" aria-label="按项目筛选">
-                  <option value="">全部项目</option>
+                <select class="set-input archive-select" id="archive-owner" aria-label="按归属筛选">
+                  <option value="">全部归属</option>
                 </select>
               </div>
               <div class="archive-list" id="archive-chat-list">
@@ -418,22 +474,64 @@ async function renderSettings() {
       </div>`,
     );
 
-    // 归档页签：只切 hidden，不重建 pane，也不改 hash / 不重新请求；
-    // 选中态走系统 segmented（aria-checked + 滑行胶囊）。
+    // 归档页签（2026-12-13 用户口径，定稿）：单入单出，淡出 → 切 pane → 淡入。
+    // 纯 opacity，不滚 scrollTop、不做 transform、不设旧高度占位；位置变化发生在 opacity 0 时。
     const archiveSeg = el.settingsInner.querySelector(".chats-archive-seg");
     const archiveTabs = [...el.settingsInner.querySelectorAll("[data-chats-archive-tab]")];
     const archivePanes = [...el.settingsInner.querySelectorAll("[data-chats-archive-pane]")];
-    const selectArchiveTab = (id) => {
-      const valid = archivePanes.some((pane) => pane.dataset.chatsArchivePane === id) ? id : "projects";
+    const markArchiveTabs = (valid) => {
       for (const tab of archiveTabs) {
-        const on = tab.dataset.chatsArchiveTab === valid;
-        tab.setAttribute("aria-checked", String(on));
+        tab.setAttribute("aria-checked", String(tab.dataset.chatsArchiveTab === valid));
       }
-      for (const pane of archivePanes) pane.hidden = pane.dataset.chatsArchivePane !== valid;
+    };
+    const commitArchiveTab = (valid) => {
+      for (const pane of archivePanes) {
+        pane.hidden = pane.dataset.chatsArchivePane !== valid;
+      }
       syncSegmented(archiveSeg, { animate: true });
     };
+    const selectArchiveTab = (id, { animate = false } = {}) => {
+      const valid = archivePanes.some((pane) => pane.dataset.chatsArchivePane === id) ? id : "projects";
+      if (!animate) {
+        archiveSwapGen += 1;
+        markArchiveTabs(valid);
+        commitArchiveTab(valid);
+        return;
+      }
+      const oldPane = archivePanes.find((pane) => !pane.hidden);
+      const newPane = archivePanes.find((pane) => pane.dataset.chatsArchivePane === valid);
+      if (!oldPane || !newPane || oldPane === newPane) return; // 重复点当前页签
+      // 点击当下先给 tab 反馈；内容由 swapFade 在 opacity 0 时切。
+      markArchiveTabs(valid);
+      syncSegmented(archiveSeg, { animate: true });
+      const scroll = el.settingsScroll;
+      const card = el.settingsInner.querySelector(".chats-archive-card");
+      if (!scroll || !card) {
+        commitArchiveTab(valid);
+        return;
+      }
+      const oldTop = scroll.scrollTop;
+      const gen = ++archiveSwapGen;
+      swapFade({
+        content: card,
+        swap: () => {
+          if (gen !== archiveSwapGen) return;
+          // 预测量 newMax：此时 opacity 0，临时换 hidden 读高度再恢复，用户看不见。
+          oldPane.hidden = true;
+          newPane.hidden = false;
+          const newMax = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
+          oldPane.hidden = false;
+          newPane.hidden = true;
+          const target = Math.min(oldTop, newMax);
+          commitArchiveTab(valid);
+          scroll.scrollTop = target;
+        },
+      });
+    };
     for (const tab of archiveTabs) {
-      tab.addEventListener("click", () => selectArchiveTab(tab.dataset.chatsArchiveTab));
+      tab.addEventListener("click", () =>
+        selectArchiveTab(tab.dataset.chatsArchiveTab, { animate: true }),
+      );
     }
     // 正常进页默认项目归档（当前项目通常比归档会话多）；旧深链 #/settings/archive
     // 仍落在「已归档的会话」，并把归档区滚进首屏，别让旧入口失约。
@@ -482,7 +580,7 @@ async function renderSettings() {
       .getElementById("archive-sort")
       ?.addEventListener("change", () => renderArchiveChats());
     document
-      .getElementById("archive-project")
+      .getElementById("archive-owner")
       ?.addEventListener("change", () => renderArchiveChats());
     void loadArchivePage();
   } else if (page === "agent") {
@@ -493,17 +591,23 @@ async function renderSettings() {
     // 2026-12-05 四档开关：off 或存量 CHANCELLOR_ENABLED=false 都算关。
     const dispatchOn =
       (await pageFlagOn("WORKER_RUNTIME")) && (await pageFlagOn("CHANCELLOR_ENABLED"));
+    if (!fresh()) return;
     if (!dispatchOn) {
       el.settingsInner.innerHTML = surfaceEmptyMarkup(
         "派活未开启",
         "派不出去，只剩基础工具；已派出的任务照旧跑完。",
       );
-      replayPageEnter();
+      replayPageEnter({ skipFade: swapped });
       void refreshSurfaces();
       return;
     }
     el.settingsInner.innerHTML = executorSectionMarkup();
     void wireExecutorSettings();
+  } else if (page === "profiles") {
+    // 工人模板（2026-12-12）：命名 AgentProfile 的列表 / 编辑 / 删除。
+    // 它是文件模板，不是执行器；AGENT_PROFILE=false 时端点 404，本页显示未启用空态。
+    el.settingsInner.innerHTML = workerProfilesMarkup();
+    void wireWorkerProfiles();
   } else if (page === "inject") {
     // 注入分区（2026-11-21 用户口径）：先索引，再注入；人设 / 技能也收进来。
     // 七个 tab 的顺序按上下文位置：人设 → 工具 → MCP（2026-11-30 加）→ 偏好（原「关于我」）
@@ -522,27 +626,37 @@ async function renderSettings() {
             /* 地址改不动也照常渲染，页面本身不依赖 id */
           }
         }
+        // 设置内切过来：这一页等数据回来再淡入（最多等一会儿，超时先淡入骨架）；外层 swapFade 在等它。
+        if (swapped) {
+          replayPageEnter({ skipFade: swapped });
+          return withinWait(renderPoolWorkerPage(profileId === "host" ? "host" : "pool"));
+        }
         void renderPoolWorkerPage(profileId === "host" ? "host" : "pool");
-        replayPageEnter();
+        replayPageEnter({ skipFade: swapped });
         return;
       }
       // 2026-11-25：COMPANIONS_ENABLED 关着时没有执事列表与执事对话；
       // 池工人配置（profileId === "pool"）已在上面早退，不受这个开关影响。
       const companionsOn = await pageFlagOn("COMPANIONS_ENABLED");
+      if (!fresh()) return;
       if (!companionsOn) {
         el.settingsInner.innerHTML = injectTabsMarkup(tab) + surfaceEmptyMarkup(
           "执事未启用",
           "没有执事列表与执事对话；总管对话仍可用。",
         );
         wireInjectTabs();
-        replayPageEnter();
+        replayPageEnter({ skipFade: swapped });
         void refreshSurfaces();
         return;
       }
       // 二级页（#/settings/partners/<id>）是钻进某个人的档案：自带返回键，不挂 tab 条。
       if (profileId) {
+        if (swapped) {
+          replayPageEnter({ skipFade: swapped });
+          return withinWait(renderPartnerProfilePage(profileId));
+        }
         void renderPartnerProfilePage(profileId);
-        replayPageEnter();
+        replayPageEnter({ skipFade: swapped });
         return;
       }
       // 标题不再重复 tab 名的「人设」：导航卡已经说了这是哪一页，
@@ -583,16 +697,19 @@ async function renderSettings() {
       // 把 renderSettings 当回调交给 wireMemorySettings；不整页刷新。
       // 2026-11-25：MEMORY_ENABLED 关着时只读空态，不接轮询。
       const memoryOn = await pageFlagOn("MEMORY_ENABLED");
+      if (!fresh()) return;
       el.settingsInner.innerHTML = injectTabsMarkup(tab) + (memoryOn
         ? memorySettingsMarkup()
         : surfaceEmptyMarkup("记忆未启用", "关闭时不会自动记、也不会自动带；已有记忆保留，重新打开即恢复。"));
       if (memoryOn) {
-        void wireMemorySettings({ rerender: () => { void renderSettings(); } });
+        // 整页重渲染也走单入单出（同页内容替换，不是新进场）。
+        void wireMemorySettings({ rerender: () => { void renderSettings({ swapped: true }); } });
       }
     } else if (tab === "skills") {
       // 技能页（2026-11-08）：给 AI 的操作手册；2026-11-21 从一级分区收进注入。
       // 2026-11-25：SKILLS_ADMIN 关着时只是不能增删改，技能本身照常在用。
       const skillsOn = await pageFlagOn("SKILLS_ADMIN");
+      if (!fresh()) return;
       el.settingsInner.innerHTML = injectTabsMarkup(tab) + (skillsOn
         ? skillsSectionMarkup()
         : surfaceEmptyMarkup("技能管理未启用", "技能仍在用；这里只是不能增删改。"));
@@ -602,6 +719,7 @@ async function renderSettings() {
       // 以及默认开销里每一段能不能就地改。工具池与记忆在隔壁 tab。
       // 2026-11-25：CHAT_CONTEXT_INSPECT 关着时看不到这一轮实际装了什么。
       const contextOn = await pageFlagOn("CHAT_CONTEXT_INSPECT");
+      if (!fresh()) return;
       el.settingsInner.innerHTML = injectTabsMarkup(tab) + (contextOn
         ? contextSettingsMarkup()
         : surfaceEmptyMarkup("注入视图未启用", "看不了这一轮实际装了什么。"));
@@ -609,17 +727,17 @@ async function renderSettings() {
     }
     wireInjectTabs();
   } else if (page === "projects") {
-    // 2026-12-09 B 版：左目录（工作区根 + 活跃项目）+ 右详情（选中项）。
-    // 左右各是一张单层卡，不再「外层大卡套带边框小卡」；归档项目只在「会话」页管理，
-    // 这一页不再放「已归档 N」入口（2026-12-09 修订）。待确认请求挂在左目录顶部，
-    // 确认 / 拒绝动作不变。
+    // 2026-12-13 A 版：左目录（工作区根 + 活跃项目）+ 右详情（选中项）。
+    // 两张单层卡都跟内容走，不再拉到视口高；左行去掉「›」，副行直接给主文件夹路径。
+    // 右详情去掉小标题与说明句，只留标题 / 路径 / 动作 / 文件夹。归档项目仍在「会话」页
+    // 管理（2026-12-09 修订），待确认请求仍挂在左目录顶部，确认 / 拒绝动作不变。
     el.settingsInner.innerHTML = sectionMarkup(
       "项目",
       `<div class="proj-workbench">
         <aside class="proj-dir-panel" aria-label="项目目录">
           <div class="proj-dir-top">
-            <div class="proj-dir-kicker">项目目录</div>
-            <button class="ghost proj-dir-add" type="button" id="project-add">
+            <div class="proj-dir-kicker">项目目录<span class="proj-dir-count" id="project-count"></span></div>
+            <button class="proj-dir-add" type="button" id="project-add">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
               添加项目
             </button>
@@ -931,7 +1049,7 @@ async function renderSettings() {
   // 刻意没有兜底 else：currentSettingsPage() 只会返回上面这些 id（未知 hash 落「外观」）。
   // 旧的「未知页显示关于」在 2026-11-18 关于并入「本机」后不再成立，留着反而骗人。
 
-  replayPageEnter();
+  replayPageEnter({ skipFade: swapped });
   // 界面显隐注册表（2026-11-25）：每次渲染完、所有分支之后统一铺一遍。
   // 放在这里是因为各页的入口是现画的（技能「让 Agent 评估」、会话页「导出…」都只在对应页存在），
   // 注册表的选择器在新 DOM 上才找得到；缓存已有就不发请求。

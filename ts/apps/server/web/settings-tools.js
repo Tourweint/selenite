@@ -16,6 +16,8 @@
  * 选某个人给他三态（常驻 / 按需 / 关）；人设页不再管工具。
  */
 
+import { swapFade, swapRegionFade } from "./content-swap.js";
+import { el } from "./dom.js";
 import { chevSvg } from "./icons.js";
 import { attr, esc } from "./markdown.js";
 import { request } from "./net.js";
@@ -477,9 +479,15 @@ function ensureWorkbench(card) {
 			if (!DIM_VALUES.includes(next) || next === currentDim()) return;
 			state.dim = next;
 			writeStored(DIM_KEY, next);
+			// 单入单出（2026-12-14）：胶囊当场滑到位；左清单 + 右详情淡出 → 重画 → 淡入。
 			syncDimButtons(card);
-			paintToolList(card, { resetScroll: true });
-			paintToolDetail(card);
+			swapFade({
+				content: [card.querySelector("[data-tool-scroll]"), card.querySelector("[data-tool-detail-panel]")],
+				swap: () => {
+					paintToolList(card, { resetScroll: true });
+					paintToolDetail(card);
+				},
+			});
 		});
 	}
 	if (dimSeg) mountSegmented(dimSeg);
@@ -524,16 +532,40 @@ function renderAll(card) {
 
 function selectTool(card, name, { scroll = false } = {}) {
 	if (!name) return;
-	state.selected = name;
+	// 右栏不是独立滚动（滚的是 .set-scroll）：新详情画好后，页面滚动位置能保持就保持。
+	// 单入单出（2026-12-14）：默认只淡右详情；但新详情更矮、页面滚不动那么远时整页都会跟着挪，
+	// 这时升到整页淡出（swapRegionFade）——位置变化一律发生在不可见时。
+	const scroller = document.getElementById("settings-scroll");
+	const pane = card.querySelector("[data-tool-detail-panel]");
+	const before = scroller ? scroller.scrollTop : 0;
 	for (const row of card.querySelectorAll("[data-tool-row]")) {
 		const selected = row.dataset.toolRow === name;
 		row.classList.toggle("is-selected", selected);
 		row.setAttribute("aria-pressed", String(selected));
 	}
-	paintToolDetail(card);
-	if (!scroll) return;
-	const row = card.querySelector(`[data-tool-row="${name}"]`);
-	row?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+	const paint = () => {
+		state.selected = name;
+		paintToolDetail(card);
+		if (scroller) scroller.scrollTop = Math.min(before, Math.max(0, scroller.scrollHeight - scroller.clientHeight));
+	};
+	if (!scroller || !pane || scroll) {
+		paint();
+		if (scroll) card.querySelector(`[data-tool-row="${name}"]`)?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+		return;
+	}
+	const outsideMoves = () => {
+		if (before <= 0) return false;
+		// 同一个任务里「先画新详情量一次页面能滚多远、再画回旧的」：中间不经过绘制，用户看不到。
+		const previous = state.selected;
+		state.selected = name;
+		paintToolDetail(card);
+		const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+		state.selected = previous;
+		paintToolDetail(card);
+		scroller.scrollTop = before;
+		return max < before;
+	};
+	swapRegionFade({ region: pane, root: el.settingsInner, moves: outsideMoves, swap: paint });
 }
 
 /* ── 全局池：开关即时保存 ───────────────────────────────── */
@@ -847,7 +879,10 @@ function wireToolPool() {
 			return;
 		}
 		const row = target.closest("[data-tool-row]");
-		if (row && card.contains(row)) selectTool(card, row.getAttribute("data-tool-row") || "");
+		// 点已选中的行不算切换（不做过渡）。
+		if (row && card.contains(row) && row.dataset.toolRow !== state.selected) {
+			selectTool(card, row.getAttribute("data-tool-row") || "");
+		}
 	});
 
 	card.addEventListener("keydown", (event) => {
@@ -857,7 +892,7 @@ function wireToolPool() {
 		const row = target.closest("[data-tool-row]");
 		if (!row) return;
 		event.preventDefault();
-		selectTool(card, row.getAttribute("data-tool-row") || "");
+		if (row.dataset.toolRow !== state.selected) selectTool(card, row.getAttribute("data-tool-row") || "");
 	});
 
 	// 人员选择器（2026-11-26）：全局池 / 总管 / 各执事。切人只影响这一页的视图；

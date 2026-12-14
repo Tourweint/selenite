@@ -8,6 +8,7 @@
  * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
  */
 
+import { swapFade, swapFadeLoad } from "./content-swap.js";
 import { el } from "./dom.js";
 import { chevSvg } from "./icons.js";
 import { attr, esc } from "./markdown.js";
@@ -323,7 +324,20 @@ async function wireMemorySettings() {
       toast("正在逐个整理，等它跑完再切");
       return;
     }
-    switchMemoryScope(button.getAttribute("data-mem-scope") || "global", gen);
+    const scope = button.getAttribute("data-mem-scope") || "global";
+    if (scope === memoryPageState.scope) return;
+    // 选中态当场换（内容要到不可见时才换）。
+    for (const item of event.currentTarget.querySelectorAll("[data-mem-scope]")) {
+      item.classList.toggle("on", item === button);
+      item.setAttribute("aria-selected", String(item === button));
+    }
+    // 右栏 + 类型 chips 单入单出（2026-12-14）：淡出 → 取数 → 概览落地再淡入；超时先淡入「读取中…」。
+    // 连点时上一趟被 cancel，它的请求由各读取函数里的 scope / gen 判断丢弃。
+    swapFadeLoad({
+      content: [document.querySelector(".mem-a-main"), document.getElementById("mem-a-chips")],
+      load: () => switchMemoryScope(scope, gen),
+      loading: paintMemoryScopeLoading,
+    });
   });
 
   // 范围 tabs 溢出横滚（2026-11-15 项目记忆之后一排能到 20 个）：滚动条刻意隐藏（A 版口径），
@@ -382,8 +396,9 @@ async function wireMemorySettings() {
     const kind = button.getAttribute("data-mem-kind") || "all";
     memoryPageState.kind = kind === "all" || kind === memoryPageState.kind ? "" : kind;
     if (memoryPageState.kind) memoryGroupOf(memoryPageState.kind).open = true;
+    // chip 选中态当场换；分组列表单入单出（2026-12-14）：淡出 → 重画 → 淡入。
     renderMemoryChips();
-    renderMemoryGroups(gen);
+    swapFade({ content: document.getElementById("mem-a-groups"), swap: () => renderMemoryGroups(gen) });
   });
 
   const groups = document.getElementById("mem-a-groups");
@@ -1022,9 +1037,18 @@ async function loadMemoryPeopleFallback(gen) {
   renderMemoryPeople();
 }
 
-/** 切人：清筛选、清分组、重拉概览与整理状态；全部整理进行中时由调用方拦住。 */
+/** 等范围数据超过等待上限时先给的样子：总数与分组都写「读取中…」。 */
+function paintMemoryScopeLoading() {
+  const total = document.getElementById("mem-a-total");
+  if (total) total.textContent = "…";
+  const groups = document.getElementById("mem-a-groups");
+  if (groups) groups.innerHTML = `<div class="set-hint">读取中…</div>`;
+}
+
+/** 切人：清筛选、清分组、重拉概览与整理状态；全部整理进行中时由调用方拦住。
+ *  返回「概览」这一份的 Promise——它是右栏的主体，单入单出等它落地再淡入。 */
 function switchMemoryScope(scope, gen) {
-  if (!scope || scope === memoryPageState.scope) return;
+  if (!scope || scope === memoryPageState.scope) return Promise.resolve();
   memoryPageState.scope = scope;
   memoryPageState.kind = "";
   memoryPageState.groups.clear();
@@ -1034,10 +1058,11 @@ function switchMemoryScope(scope, gen) {
   clearMemoryProposalCard();
   renderMemoryPeople();
   renderMemoryChips();
-  void loadMemorySummary(gen);
+  const summary = loadMemorySummary(gen);
   void loadMemoryWork(gen);
   void loadMemoryDocuments(gen);
   void loadMemoryReviewState(gen);
+  return summary;
 }
 
 async function loadMemorySummary(gen) {

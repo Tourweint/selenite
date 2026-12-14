@@ -112,7 +112,7 @@ export async function openNewTask() {
 
 /**
  * 空白任务页的第一条消息 = 建单（composer-send 的 draftTask 分支调用）。
- * 成功：清草稿、清列表缓存、进任务专线（建不起来就退任务中心）。
+ * 成功：清草稿、清列表缓存、进任务专线（建不起来就回目录）。
  * 失败：保留草稿与输入框内容，用现有错误卡显示服务端文案。
  * 返回 true = 已建单；false = 没派出去（调用方负责把文字放回输入框）。
  */
@@ -140,7 +140,11 @@ export async function submitDraftTask(requirement) {
             ...(override.executor ? { executor: override.executor } : {}),
             ...(override.model ? { model: override.model } : {}),
             ...(override.providerId ? { providerId: override.providerId } : {}),
+            ...(override.reasoning ? { reasoning: override.reasoning } : {}),
           }),
+      // 工人模板与执行器分开选（2026-12-12）：AGENT_PROFILE 是它自己的回滚开关，
+      // 不受 TASK_EXECUTOR_PICKER 影响。
+      ...(override.profile ? { profile: override.profile } : {}),
     };
     const response = await request("/api/v1/agent/tasks", {
       method: "POST",
@@ -163,7 +167,7 @@ export async function submitDraftTask(requirement) {
       // 服务端已经建好 task-<单号> 专线：直接进入那条对话。
       void openConversation(data.conversationId, { force: true });
     } else {
-      go("tasks");
+      go("chat");
     }
     return true;
   } catch (error) {
@@ -259,7 +263,7 @@ async function openLegacyTaskModal() {
           go("chat");
           void openConversation(data.conversationId);
         } else {
-          go("tasks");
+          go("chat");
         }
       } catch (error) {
         setHint(`没派出去：${error.message === "forbidden" ? "鉴权失败" : error.message}`);

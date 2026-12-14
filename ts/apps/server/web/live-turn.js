@@ -25,6 +25,7 @@
  */
 
 import { renderApprovalCard } from "./approval-card.js";
+import { nestOutboundRows } from "./agent-message.js";
 import { renderAgentMessageEvent } from "./chat-open.js";
 import {
   addError,
@@ -46,6 +47,8 @@ import { state } from "./state.js";
 import { applyTicketEvent } from "./tasks-live.js";
 import { foldPhaseLabel } from "./tool-chips.js";
 import { createToolFlow } from "./tool-flow.js";
+import { groupIdFromToolOutput } from "./orchestration-view.js";
+import { mountGroupPanel } from "./orchestration-groups.js";
 
 /** 与 chat-open 的旧轮询同档（2026-11-25 口径：2s 问一次）。 */
 const LIVE_POLL_MS = 2000;
@@ -216,6 +219,9 @@ export async function adoptLiveTurn(options = {}) {
   const current = createLiveTurn({ conversationId, root, options });
   session = current;
   current.applyBatch(plan.turnEvents, { initial: true });
+  // 2026-12-11 用户拍板：续看重建了本轮助手块；已有的出站行重新归位
+  // （takePartialAssistant 会把它连同半截助手一起撤掉，重放到 done 时再画回来）。
+  nestOutboundRows(root);
 
   if (current.sawDone || data.running === false) {
     current.finish();
@@ -410,6 +416,21 @@ function createLiveTurn({ conversationId, root, options }) {
       } else if (op.type === "tool-end") {
         ensureWork().end(op.name, op.ok !== false, op.output, op.diff);
         if (op.diff) fileChanges.add(op.name, op.label, op.diff);
+        // 父子会话组（2026-12-12 二期 E）：现场 delegate_batch 结束就挂共享面板，
+        // 与历史回读同一份组件；组号只从工具结果认，不从前端猜。
+        const groupId = groupIdFromToolOutput(op.name, op.output);
+        if (groupId) {
+          const exists = [...turnRoot.querySelectorAll(":scope > .orch-group-host")].some(
+            (host) => host.dataset.orchGroupHost === groupId,
+          );
+          if (!exists) {
+            const host = document.createElement("div");
+            host.className = "orch-group-host";
+            host.dataset.orchGroupHost = groupId;
+            turnRoot.insertBefore(host, turn.foot);
+            void mountGroupPanel(host, { groupId });
+          }
+        }
       } else if (op.type === "notice") {
         addNotice(op.text || "");
       } else if (op.type === "delegate") {
@@ -440,7 +461,10 @@ function createLiveTurn({ conversationId, root, options }) {
         if (event?.message && event.direction === "out") {
           deferredAgentMessages.push(event.message);
         } else if (event?.message) {
-          renderAgentMessageEvent(event.message, event.direction, { fresh: true });
+          renderAgentMessageEvent(event.message, event.direction, {
+            fresh: true,
+            synthesized: event.synthesized === true,
+          });
         }
       } else if (op.type === "attention") {
         const event = op.event;
@@ -480,8 +504,9 @@ function createLiveTurn({ conversationId, root, options }) {
         attachUsage(turnRoot, op.usage || { input: 0, output: 0, cacheRead: 0 }, Date.now() - startedAt);
         stampMessageClock(turnRoot, Date.now());
         void syncCtxMeter();
-        // 本轮正文收尾：出站消息按「步骤 → 思考 → 正文 → 消息」的顺序落在最后。
-        flushDeferredAgentMessages();
+        // 出站消息不在这里画：A 版（2026-12-12）要并进正文 `.body`，而本轮正文要到
+        // finish() 的 closeSegment() 才最终封口（会重渲染 `.body`）；这里还有一道
+        // paint() 会重渲染。统一由 finish() 在封口之后 flush，行才不会被冲掉。
       }
     }
     paint();
@@ -510,8 +535,11 @@ function createLiveTurn({ conversationId, root, options }) {
       work.finish({ phase });
     }
     mountFileSummary(turnRoot, fileChanges.list());
-    // 没等到 done（断流 / 降级）也要把出站消息吐出来，顺序仍在正文之后。
+    // 没等到 done（断流 / 降级）、以及正常 done：压住的出站消息都在这里吐出来。
+    // 必须在上面 closeSegment() 之后——A 版把行并进正文，提前画会被正文重渲染冲掉。
     flushDeferredAgentMessages();
+    // 2026-12-12 A 版：重放收尾后，发出的消息重新嵌回这条回复的正文末尾。
+    nestOutboundRows(root);
   };
 
   const stopTimers = () => {

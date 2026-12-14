@@ -128,28 +128,18 @@ function renderRoster(partners, box = el.partnerRoster) {
         open();
       }
     });
-    // 右键（2026-11-16）：开对话 / 选择会话 / 档案页 / 看这个领域的任务单。
+    // 右键（2026-11-16）：选择会话 / 档案页。
+    // 2026-12-11 用户口径：「打开对话」与左键点行重复，删掉。
+    // 2026-12-12 P2：任务中心拆除，「看「domain」的任务」入口（旧 #/tasks?domain= 筛选）删除；
+    // 任务会话统一在智能体目录里，按状态灯看。
     row.addEventListener("contextmenu", (event) => {
       if (!inShell()) return;
       event.preventDefault();
-      const items = [
-        { label: "打开对话", run: open },
-      ];
+      const items = [];
       if (state.sideSessionsEnabled) {
         items.push({ label: "选择会话", run: () => void openPartnerSessions(id) });
       }
       items.push({ label: "人设档案", run: () => void openPartnerProfile(id, "records") });
-      if (domain) {
-        items.push(
-          { separator: true },
-          {
-            label: `看「${domain}」的任务`,
-            run: () => {
-              location.hash = `#/tasks?domain=${encodeURIComponent(domain)}`;
-            },
-          },
-        );
-      }
       openMenuAt(event.clientX, event.clientY, items, name);
     });
     box.append(row);

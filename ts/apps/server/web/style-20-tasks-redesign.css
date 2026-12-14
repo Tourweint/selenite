@@ -293,8 +293,22 @@ button.rv-row:focus-visible .rv-go { opacity: 1; color: var(--accent); transform
 }
 .archive-group-restore:hover { background: var(--card-high); color: var(--text); }
 .archive-group-restore svg { width: 13px; height: 13px; }
-/* 展开体：行列表是独立的一张卡（border + divide），组头在卡外 */
-.archive-group-body { padding: 6px 0 14px; }
+/* 展开体：行列表是独立的一张卡（border + divide），组头在卡外。
+   开合沿用 style-02 .chat-folder-fold 的既有做法：.archive-group-fold 只负责
+   grid-template-rows 0fr/1fr 过渡，.archive-group-body 是最小高度 0 + overflow:hidden
+   的裁切层；padding 放在再内一层，0fr 时不会残留一段空高。
+   展开 240ms 减速（内容落下来），收起 160ms 加速；状态载体 = .archive-group.is-closed。 */
+.archive-group-fold {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--dur-slow) var(--ease-decelerate);
+}
+.archive-group-body { min-height: 0; overflow: hidden; }
+.archive-group-inner { padding: 6px 0 14px; }
+.archive-group.is-closed .archive-group-fold {
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 160ms var(--ease-accelerate);
+}
 .archive-group-card {
   padding: 0 12px;
   border: 1px solid var(--divider); border-radius: var(--r-sm);
@@ -339,7 +353,11 @@ button.rv-row:focus-visible .rv-go { opacity: 1; color: var(--accent); transform
 
 @media (max-width: 640px) {
   .archive-select { max-width: none; flex: 1 1 140px; }
-  .archive-group-body { padding-left: 8px; padding-right: 8px; }
+  .archive-group-inner { padding-left: 8px; padding-right: 8px; }
+}
+/* 系统开了「减少动态效果」就直切（与 style-02 的兜底同款）。 */
+@media (prefers-reduced-motion: reduce) {
+  .archive-group-fold { transition: none; }
 }
 
 
@@ -353,7 +371,7 @@ button.rv-row:focus-visible .rv-go { opacity: 1; color: var(--accent); transform
    右侧「详情」才进执行详情（步骤 / 任务 / 取消 / 重试）。 */
 .tk2-sessions { display: flex; flex-direction: column; gap: 1px; }
 .tk2-session-row {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto;
   align-items: center; gap: 10px;
   padding: 9px 10px; border-radius: var(--r-sm);
   cursor: pointer; transition: background-color .15s ease;
@@ -378,6 +396,14 @@ button.rv-row:focus-visible .rv-go { opacity: 1; color: var(--accent); transform
   font-size: 11px; color: var(--text-3); text-decoration: none;
 }
 .tk2-session-detail:hover { color: var(--text); background: var(--card); }
+/* 2026-12-11 任务会话可删除：行尾删除入口，hover 才显警示色。 */
+.tk2-session-del {
+  flex: none; padding: 2px 6px; border: 0; border-radius: var(--r-sm);
+  background: transparent; font: inherit; font-size: 11px; color: var(--text-3);
+  cursor: pointer;
+}
+.tk2-session-del:hover { color: var(--c-error); background: var(--card); }
+.tk2-session-del:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
 @media (max-width: 720px) {
   .tk2-session-detail, .tk2-session-time { display: none; }
 }

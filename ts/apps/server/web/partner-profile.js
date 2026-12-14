@@ -20,6 +20,7 @@
  */
 
 import { paintAvatar } from "./avatar.js";
+import { swapFade, swapRegionFade } from "./content-swap.js";
 import { el } from "./dom.js";
 // 目标模式（2026-11-25）：当前目标弹层里的状态行与动作按钮；服务端 GOAL_MODE 关着时整段不出
 import { goalActionFor, goalStatusText, postGoalAction } from "./goal-status.js";
@@ -3785,6 +3786,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   root.addEventListener("pf-cards", () => syncLayout());
 
   // 左栏维度切换（2026-11-28）：只重排分组，不动右栏、不丢当前选中项。
+  // 单入单出（2026-12-14）：胶囊当场滑到位；左栏清单淡出 → 重排 → 淡入。
   dimsBox.addEventListener("click", (event) => {
     const button = event.target.closest("[data-pf-group-dim]");
     if (!button) return;
@@ -3797,7 +3799,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       // 存不了就只本次有效
     }
     renderDims();
-    syncNav();
+    swapFade({ content: navList, swap: () => syncNav() });
   });
 
   // 统一委托（2026-11-15 打磨：挂到整页容器上，三个区共用）：
@@ -3949,12 +3951,31 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     if (navRow && !event.target.closest("button")) {
       const key = navRow.dataset.pfSelect;
       if (key && key !== selectedKey) {
-        selectedKey = key;
-        // 纪律 / 在办 / 履历是现查现拼的：换一次选中就重读一次。
-        previewState = { data: null, loading: false, error: "" };
-        paint();
-        // 左栏比视口高：点下面的条目时把右栏标题拉回视野，否则改的是屏幕外的内容。
-        paneTitle?.scrollIntoView({ block: "nearest" });
+        // 左栏选中态当场换（内容要到不可见时才换）。
+        for (const line of navList?.querySelectorAll("[data-pf-select]") || []) {
+          line.classList.toggle("is-cur", line.dataset.pfSelect === key);
+        }
+        // 右栏单入单出（2026-12-14）：淡出 → 换内容（把标题拉回视野也在这时滚）→ 淡入。
+        // 页面会跟着滚时升到整页淡出：左栏不会在右栏不可见的那一下自己跳走。
+        swapRegionFade({
+          region: paneBody?.closest(".pf-pane"),
+          root: el.settingsInner,
+          moves: () => {
+            const scroller = el.settingsScroll;
+            if (!scroller || scroller.scrollTop <= 0 || !paneTitle) return false;
+            const title = paneTitle.getBoundingClientRect();
+            const view = scroller.getBoundingClientRect();
+            return title.top < view.top || title.bottom > view.bottom;
+          },
+          swap: () => {
+            selectedKey = key;
+            // 纪律 / 在办 / 履历是现查现拼的：换一次选中就重读一次。
+            previewState = { data: null, loading: false, error: "" };
+            paint();
+            // 左栏比视口高：点下面的条目时把右栏标题拉回视野，否则改的是屏幕外的内容。
+            paneTitle?.scrollIntoView({ block: "nearest" });
+          },
+        });
       }
       return;
     }

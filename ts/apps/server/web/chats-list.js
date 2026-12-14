@@ -8,20 +8,37 @@
  */
 
 import { openConversation, startNewChat } from "./chat-open.js";
+import { holdChatPlateDuringFold, syncChatPlate } from "./chat-plate.js";
 import { renderGroupedChats } from "./chats-groups.js";
+import {
+	DIRECTORY_LIMIT,
+	RUN_STATE_LABEL,
+	directoryChatsOrdered,
+	groupDirectoryChats,
+	isTaskChat,
+	lampOfChat,
+	rowMenuKind,
+	taskRowsOf,
+	unifyDirectoryChats,
+} from "./directory-chats.js";
 import { el } from "./dom.js";
 import { request } from "./net.js";
 import { chiefDisplayName } from "./partners-status.js";
 import { currentRoute } from "./route.js";
 import { openMenuAt, openSecMenu } from "./sec-menu.js";
 import { state } from "./state.js";
+import { flagOn } from "./surfaces.js";
+import { openTaskDeleteModal } from "./task-delete.js";
+import { taskRowMenuPlan } from "./task-row-menu.js";
 import { refreshTaskCards } from "./task-thread.js";
 import { renderSideListEmpty } from "./tasks-board.js";
-import { inShell, toast } from "./ui-atoms.js";
+import { TASK_STATUS } from "./tasks-model.js";
+import { closeModal, inShell, openConfirm, openModal, toast } from "./ui-atoms.js";
+import { mountGroupPanel } from "./orchestration-groups.js";
 
 /* ── 会话列表 ─────────────────────────────────────────── */
 
-// E4：侧栏「最近会话」折叠块只列前 5 条，其余去设置→会话搜索（#/settings/sessions）。
+// E4：收起轨道的会话浮卡只列前 5 条；展开侧栏是一个目录（上限 DIRECTORY_LIMIT）。
 const RECENTS_LIMIT = 5;
 
 async function loadChats() {
@@ -36,25 +53,24 @@ async function loadChats() {
   }
 }
 
-/** 侧栏要重画的字段签名（会话标题 / 置顶 + 任务行的状态 / 最近活动）。 */
-function chatsSignature(data) {
-  const chats = (Array.isArray(data?.chats) ? data.chats : [])
+/** 侧栏要重画的字段签名（标题 / 置顶 / 任务行状态 + 执行器 · 模型）。 */
+function chatsSignature(rows) {
+  return rows
     .map((chat) =>
-      [chat.conversationId, chat.title || chat.firstText || "", chat.pinned ? 1 : 0].join("|"),
-    )
-    .join("\n");
-  const tasks = (Array.isArray(data?.tasks) ? data.tasks : [])
-    .map((task) =>
       [
-        task.ticketId,
-        task.status,
-        task.lastAt,
-        task.title || "",
-        task.hostConversationId || "",
+        chat.conversationId,
+        chat.title || chat.firstText || "",
+        chat.pinned ? 1 : 0,
+        Number(chat.lastAt) || 0,
+        chat.execution?.runState || "",
+        chat.execution?.status || "",
+        chat.execution?.executor?.label || "",
+        chat.execution?.model || "",
+        chat.execution?.dispatchedBy || "",
+        chat.execution?.dispatchedByName || "",
       ].join("|"),
     )
     .join("\n");
-  return `${chats}##${tasks}`;
 }
 
 let chatsSignatureCache = "";
@@ -62,12 +78,17 @@ let chatsCheckedAt = 0;
 let chatsRefreshing = false;
 
 /** 把一次 `/agent/chats` 响应落到 state 并重画侧栏。 */
-function applyChatsData(data) {
-  state.chats = data.chats || [];
+function applyChatsData(data, directory = unifyDirectoryChats(data)) {
+  // 智能体目录（2026-12-12 P1）：普通会话与任务会话只有一个数组、一套行。
+  state.directoryChats = directory;
+  // 旧消费方（总管条目 / 搜索 / 路由标题 / 设置页）仍只看普通会话，语义不变。
+  state.chats = directory.filter((chat) => !isTaskChat(chat));
   state.archived = data.archived || 0;
-  // 2026-11-15 侧栏按创建者分组：任务专线会话清单（增量键；老服务端没有）
-  state.taskChats = Array.isArray(data.tasks) ? data.tasks : [];
-  chatsSignatureCache = chatsSignature(data);
+  // ticket → conversation 查找表（chat-open / task-thread / task-work-view 用）；
+  // 新服务端优先用过渡期 `tasks` 键的原始条目，缺失时从目录行兜底。
+  const legacyTasks = Array.isArray(data.tasks) ? data.tasks : [];
+  state.taskChats = legacyTasks.length > 0 ? legacyTasks : taskRowsOf(directory);
+  chatsSignatureCache = chatsSignature(directory);
   refreshTaskCards();
   renderChats();
   // 会话实时视图（2026-12-10）：状态行按最新的任务清单重算。
@@ -87,8 +108,9 @@ async function refreshChatsIfChanged({ force = false } = {}) {
     const response = await request("/api/v1/agent/chats?limit=50", { cache: "no-store" });
     if (!response.ok) return false;
     const data = await response.json();
-    if (chatsSignature(data) === chatsSignatureCache) return false;
-    applyChatsData(data);
+    const directory = unifyDirectoryChats(data);
+    if (chatsSignature(directory) === chatsSignatureCache) return false;
+    applyChatsData(data, directory);
     return true;
   } catch {
     return false;
@@ -102,20 +124,14 @@ function chatLabel(chat) {
   return chat.title || chat.firstText || "（无标题）";
 }
 
-/** 最近会话的过滤与排序（展开态「任务」分区〔2026-11-21 由「对话」改名〕与轨道浮卡共用这一份口径）。
-    置顶的排前面（2026-11-04 批次一），段内保持原有顺序（旧→新）；标记走标题前缀，
-    不另起分组栏。partner- 前缀（执事专线 / 群成员会话，2026-11-06 群组方案 §2.2）
-    不进最近会话：执事的对话从花名册进，群从群组节进——这里漏过滤会把执事会话当
-    主人会话摆出来（实测踩过）。总管会话（chatKind=chief）也不进这张列表（2026-11-07
-    用户拍板）：「主会话就不要了，总管跟主会话是一个效果，把它从界面上删掉」。
-    总管会话仍是真会话、仍能从顶部「总管」条目打开（openChiefChat 读的是 state.chats
-    全量，不受这条过滤影响），只是不再作为一条「管不了也删不掉」的行混在最近会话里。 */
+/** 智能体目录的过滤与排序（侧栏与轨道浮卡共用这一份口径，2026-12-12 P1）。
+    目录只留派出去的任务行，普通会话不进目录（2026-12-12 用户口径：总管 / 执事 / 群聊
+    各有入口）；任务行按 lastAt 倒序。
+    partner- 前缀（执事专线 / 群成员会话，2026-11-06 群组方案 §2.2）不进目录：
+    执事的对话从花名册进，群从群组节进——这里漏过滤会把执事会话当主人会话摆出来
+    （实测踩过）。 */
 function recentChatsOrdered() {
-  return [...state.chats]
-    .filter((chat) => !String(chat.conversationId || "").startsWith("partner-"))
-    .filter((chat) => (chat.chatKind || "chief") !== "chief")
-    .reverse()
-    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+  return directoryChatsOrdered(state.directoryChats, DIRECTORY_LIMIT);
 }
 
 /** 置顶 / 取消置顶：行内星标与右键菜单共用一份实现。 */
@@ -127,9 +143,64 @@ async function toggleChatPin(chat) {
   await loadChats();
 }
 
+/** 任务行状态文案（只进 title 与 aria-label，不占一行字）。 */
+function taskStatusLabel(chat) {
+  const status = String(chat?.execution?.status || "");
+  return TASK_STATUS[status]?.[0] || RUN_STATE_LABEL[String(chat?.execution?.runState || "")] || "任务";
+}
+
+/** 归档任务会话：复用会话归档的确认 + 请求；失败时 confirmChatArchive 会 toast 服务端文案。 */
+async function archiveTaskChat(chat) {
+  const title = chatLabel(chat);
+  const ok = await openConfirm({
+    title: "归档任务会话",
+    message: `归档任务会话「${title}」？`,
+    detail: "归档后可在归档页恢复；任务单与执行记录不受影响。",
+    confirmText: "归档",
+  });
+  if (!ok) return;
+  await confirmChatArchive(chat);
+}
+
+/** 任务行菜单项：归档 / 删除（CHAT_HARD_DELETE 关着时没有删除）。 */
+function taskMenuItems(chat) {
+  const execution = chat.execution || {};
+  return taskRowMenuPlan({ hardDelete: flagOn("CHAT_HARD_DELETE") }).map(({ action, label }) => {
+    if (action === "archive") return { label, run: () => void archiveTaskChat(chat) };
+    return {
+      label,
+      run: () =>
+        openTaskDeleteModal(
+          { id: execution.ticketId, title: chat.title, status: execution.status },
+          { stay: true },
+        ),
+    };
+  });
+}
+
+/** 任务行「组」入口（2026-12-12 二期 E）：弹层里复用父子会话组同一份组件。 */
+function openGroupModal(groupId) {
+  openModal(
+    "子会话组",
+    (body) => {
+      const host = document.createElement("div");
+      host.className = "orch-group-host";
+      body.append(host);
+      void mountGroupPanel(host, { groupId }).then((panel) => {
+        // 能力关闭 / 组读不到：不留空弹层。
+        if (!panel) closeModal();
+      });
+    },
+    { className: "modal-wide" },
+  );
+}
+
+/** 一行一个智能体会话（2026-12-12 P1）：任务行多一颗状态点，标题只留一行
+    （执行器 / 模型不上侧栏）；普通行保持原样（标题 + 悬停 ⋯）。两套数据同一套行模板。 */
 function buildChatRow(chat) {
+  const task = isTaskChat(chat);
   const row = document.createElement("div");
-  row.className = "chat";
+  row.className = task ? "chat chat-task" : "chat";
   row.tabIndex = 0;
   row.setAttribute("role", "button");
   row.dataset.conv = chat.conversationId;
@@ -140,39 +211,72 @@ function buildChatRow(chat) {
     row.setAttribute("aria-current", "true");
   }
 
-  const label = document.createElement("span");
-  label.className = "chat-title";
-  label.textContent = `${chat.pinned ? "★ " : ""}${chatLabel(chat)}`;
-  row.append(label);
+  if (task) {
+    const statusLabel = taskStatusLabel(chat);
+    const lamp = document.createElement("i");
+    lamp.className = "task-lamp";
+    lamp.dataset.lamp = lampOfChat(chat);
+    lamp.title = statusLabel;
+    lamp.setAttribute("aria-label", statusLabel);
 
-  // 行尾一颗 ⋯（2026-11-21，用户口径「三个小图标取消」）：悬停才出现的一颗点，
-  // 重命名 / 置顶 / 归档收进菜单，与分区头 ⋯ 同一套（openSecMenu，壳里走原生小窗）；
-  // 忙态在打开菜单时现算（建行快照会过时）。右键菜单不变（attachChatContextMenu）。
-  const actions = document.createElement("span");
-  actions.className = "chat-actions";
-  const more = document.createElement("button");
-  more.type = "button";
-  more.className = "chat-act chat-more";
-  more.setAttribute("aria-haspopup", "menu");
-  more.setAttribute("aria-expanded", "false");
-  more.setAttribute("aria-label", "会话动作");
-  more.innerHTML =
-    '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="19" cy="12" r="2" fill="currentColor"/></svg>';
-  more.addEventListener("click", (event) => {
-    // 不拦会把行点开：⋯ 的 click 会冒泡到「点行 = 进对话」
-    event.stopPropagation();
-    // 解释行退役（2026-11-21 用户口径「就重命名、置顶、归档三个就行」）：忙态用
-    // 灰置表达，不写提示行；确认条与 400 toast 还在，误触有兜底。
-    const archiveBusy = state.sending && chat.conversationId === state.conversationId;
-    openSecMenu(more, [
-      { label: "重命名", run: () => startRename(row, chat) },
-      { label: chat.pinned ? "取消置顶" : "置顶", run: () => void toggleChatPin(chat) },
-      { separator: true },
-      { label: "归档", disabled: archiveBusy, run: () => openChatArchiveConfirm(row, chat) },
-    ]);
-  });
-  actions.append(more);
-  row.append(actions);
+    const text = document.createElement("span");
+    text.className = "chat-task-text";
+    const label = document.createElement("span");
+    label.className = "chat-title";
+    label.textContent = chatLabel(chat);
+    text.append(label);
+    row.append(lamp, text);
+    const groupId = String(chat.execution?.groupId || "").trim();
+    if (groupId) {
+      const groupChip = document.createElement("button");
+      groupChip.type = "button";
+      groupChip.className = "chat-group-chip";
+      groupChip.textContent = "组";
+      groupChip.title = `子会话组 ${groupId}`;
+      groupChip.setAttribute("aria-label", "查看子会话组");
+      groupChip.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openGroupModal(groupId);
+      });
+      groupChip.addEventListener("keydown", (event) => event.stopPropagation());
+      row.append(groupChip);
+    }
+    row.title = `${chatLabel(chat)} · ${statusLabel}`;
+  } else {
+    const label = document.createElement("span");
+    label.className = "chat-title";
+    label.textContent = `${chat.pinned ? "★ " : ""}${chatLabel(chat)}`;
+    row.append(label);
+
+    // 行尾一颗 ⋯（2026-11-21，用户口径「三个小图标取消」）：悬停才出现的一颗点，
+    // 重命名 / 置顶 / 归档收进菜单，与分区头 ⋯ 同一套（openSecMenu，壳里走原生小窗）；
+    // 忙态在打开菜单时现算（建行快照会过时）。右键菜单不变（attachChatContextMenu）。
+    const actions = document.createElement("span");
+    actions.className = "chat-actions";
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "chat-act chat-more";
+    more.setAttribute("aria-haspopup", "menu");
+    more.setAttribute("aria-expanded", "false");
+    more.setAttribute("aria-label", "会话动作");
+    more.innerHTML =
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="19" cy="12" r="2" fill="currentColor"/></svg>';
+    more.addEventListener("click", (event) => {
+      // 不拦会把行点开：⋯ 的 click 会冒泡到「点行 = 进对话」
+      event.stopPropagation();
+      // 解释行退役（2026-11-21 用户口径「就重命名、置顶、归档三个就行」）：忙态用
+      // 灰置表达，不写提示行；确认条与 400 toast 还在，误触有兜底。
+      const archiveBusy = state.sending && chat.conversationId === state.conversationId;
+      openSecMenu(more, [
+        { label: "重命名", run: () => startRename(row, chat) },
+        { label: chat.pinned ? "取消置顶" : "置顶", run: () => void toggleChatPin(chat) },
+        { separator: true },
+        { label: "归档", disabled: archiveBusy, run: () => openChatArchiveConfirm(row, chat) },
+      ]);
+    });
+    actions.append(more);
+    row.append(actions);
+  }
 
   // 点会话行 = 进这条对话。2026-11-07 修：以前只 openChat、不切路由，
   // 从群聊 / 任务 / 设置页点过来时内容在背后换了、屏幕还停在原页（用户报的
@@ -197,19 +301,32 @@ function buildChatRow(chat) {
  * 但对象还是同一条会话——菜单内容与行为保持一致。
  * @param {HTMLElement} row
  * @param {any} chat
- * @param {{ onOpen?: (() => void) | null, compact?: boolean }} [options]
+ * @param {{ compact?: boolean }} [options]
  */
 function attachChatContextMenu(row, chat, options = {}) {
+  // 任务行例外（2026-12-11 用户口径「侧面栏这个任务，右键它应该出现一个小菜单，归档和删除」）：
+  // Web 与桌面壳都拦原生右键；普通会话行仍按 2026-11-16「Web 不拦」。
+  if (rowMenuKind(chat) === "task") {
+    row.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      // 键盘菜单键的 clientX/Y 是 0：贴行左中，和鼠标右键同一套浮层。
+      const rect = row.getBoundingClientRect();
+      const x = event.clientX || rect.left + 24;
+      const y = event.clientY || rect.top + rect.height / 2;
+      openMenuAt(x, y, taskMenuItems(chat), chatLabel(chat));
+    });
+    return;
+  }
   row.addEventListener("contextmenu", (event) => {
     // Web 端不拦原生右键（用户 2026-11-16 口径）；壳里才挂自绘菜单
     if (!inShell()) return;
     if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable]")) return;
     event.preventDefault();
-    const open = () => (options.onOpen ? options.onOpen() : void openConversation(chat.conversationId));
     const archiveBusy = state.sending && chat.conversationId === state.conversationId;
-    const items = [{ label: "打开", run: open }];
+    // 2026-12-11 用户口径：「打开」与左键点行重复，右键菜单不再给。
+    const items = [];
     // 收起轨道的浮卡是临时预览：点菜单时浮卡就开始退场，行内改名 / 行内归档确认
-    // 没法留在屏上。浮卡里只给不依赖行 DOM 的两项，展开侧栏里才是完整菜单。
+    // 没法留在屏上。浮卡里只给不依赖行 DOM 的置顶，展开侧栏里才是完整菜单。
     if (!options.compact) {
       items.push(
         { label: "重命名", run: () => startRename(row, chat) },
@@ -225,16 +342,50 @@ function attachChatContextMenu(row, chat, options = {}) {
   });
 }
 
-function renderChats() {
-  const ordered = recentChatsOrdered();
-  const rows = ordered.slice(0, RECENTS_LIMIT).map(buildChatRow);
+/** 执事组名解析（分组纯函数不读 state，花名册在这里注入）。 */
+function partnerNameOf(partnerId) {
+  const partner = state.partners.find((item) => String(item?.id || "") === String(partnerId || ""));
+  return String(partner?.name || "").trim();
+}
 
-  // 2026-11-21 二次翻案（用户口径「咱们这个在其他区域里，那这个也没有啊」）：
-  // 「其他」组**常驻**——一条任务都没有也套文件夹，普通对话永远待在「其他」里，不再平铺。
-  // 旧口径"没有任务可归时套一层文件夹只是噪音"当日作废。服务端没带 tasks 键的老服务
-  // 也走这条路：分组照画，只是暂时没有总管 / 执事组（要服务重启下发 tasks 键才有）。
-  renderGroupedChats(rows);
+function renderChats() {
+  // 智能体目录（2026-12-12 P4）：同一份目录行、同一套行模板，只在渲染时按派发人分组。
+  const rows = recentChatsOrdered();
+  const groups = groupDirectoryChats(rows, {
+    partnerNameOf,
+    partnerOrder: state.partners.map((partner) => String(partner?.id || "")),
+    taskChats: state.taskChats,
+  });
+  renderGroupedChats(groups, {
+    buildRow: buildChatRow,
+    isOpen: (key) => state.chatGroupsOpen[key] !== false,
+    isMore: (key) => Boolean(state.chatGroupsMore[key]),
+    onToggle: (key) => {
+      const open = state.chatGroupsOpen[key] !== false;
+      state.chatGroupsOpen[key] = !open;
+      // 收起不清「查看更多」：局部切换不重建 DOM，清了 state 会和界面不一致
+      // （再展开仍显示全部行）。保留展开状态，下一次整表刷新按 state 渲染。
+      // 只切当前组节点：整表重绘会让新 DOM 一出生就是目标状态，
+      // style-02 的 grid-template-rows 开合过渡就播不出来（2026-12-12 修）。
+      const node = el.chats?.querySelector(`[data-folder="${key}"]`);
+      if (!node) {
+        renderChats();
+        return;
+      }
+      node.classList.toggle("is-closed", open);
+      node.querySelector(".chat-folder-head")?.setAttribute("aria-expanded", open ? "false" : "true");
+      // 开合动画里行在连续位移：选中块先收、动画结束再按最终布局落位
+      holdChatPlateDuringFold(node);
+    },
+    onMore: (key) => {
+      state.chatGroupsMore[key] = true;
+      renderChats();
+    },
+  });
   renderSideListEmpty();
+  // 选中滑行块（2026-12-12）：整表重绘后按新行落位。自动模式只在「选中会话变了
+  // 且位置真挪了」时滑（切会话，renderChats 也由 openChat 走）；轮询重绘保持直切。
+  syncChatPlate();
 }
 
 /** 就地改名：回车存、Esc 取消、失焦也存 */
@@ -341,10 +492,15 @@ async function confirmChatArchive(chat) {
   }
 }
 
-// 任务会话在派单 / 结算时由任务事件触发侧栏重拉（2026-12-10）：`/agent/chats` 的
-// `tasks` 键带着任务专线行，但 SSE 的 delegate 事件不会自己刷新这份列表。
+// 任务会话在派单 / 结算时由任务事件触发侧栏重拉（2026-12-10）：`/agent/chats`
+// 的统一目录带着任务行，但 SSE 的 delegate 事件不会自己刷新这份列表。
 window.addEventListener("lifediary:refresh-chats", () => {
   void loadChats();
+});
+
+// 花名册晚到 / 改名后，执事组名与名册顺序跟着变（分组时读 state.partners）。
+window.addEventListener("lifediary:roster", () => {
+  if (state.directoryChats.length > 0) renderChats();
 });
 
 export { RECENTS_LIMIT, attachChatContextMenu, chatArchiveConfirm, chatLabel, closeChatArchiveConfirm, confirmChatArchive, loadChats, openChatArchiveConfirm, recentChatsOrdered, refreshChatsIfChanged, renderChats, startRename };

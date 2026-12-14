@@ -167,10 +167,9 @@
   <aside class="sidebar">
     <!-- 收起轨道（2026-11-05 F1 / E4 重排 / E5 对齐 / 2026-11-07 统一批 / 2026-11-13 对齐展开侧栏）：
          72px 轨 + 40×40 圆钮，顺序 = 展开态分区的镜像：
-         总管（首字圆钮）→ 执事 → 任务（原「对话」，2026-11-21 改名）→ 项目 → 群组 → 底部齿轮。
-         任务中心 / 今日回顾不进轨道（2026-11-13 用户拍板）：入口原在展开态分区底部的
-         「打开任务中心 →」（2026-11-18 底部文字链接退役），2026-11-21 起改收进分区头 ⋯ 菜单；
-         「今日回顾」入口 2026-12-10 起在任务中心页头（原右列回顾卡随旧看板删除）。
+         总管（首字圆钮）→ 执事 → 会话（2026-11-21 曾改名「任务」，2026-12-12 P2 改回）→ 项目 → 群组 → 底部齿轮。
+         2026-12-12 P2：任务中心拆除，轨道与 ⋯ 菜单都不再有它的入口；
+         「今日回顾」页面与 #/review 路由保留，但随任务中心页头删除暂时没有界面入口。
          2026-11-07：顶部「新建对话」退役（新建入口在展开态「对话」分区头的 ＋）；
          2026-11-08：状态点退役（收起态只留齿轮，服务状态看顶栏状态灯）。
          项目按钮仍用弹层（72px 放不下内联列表），展开态则是内联分区。 -->
@@ -185,10 +184,11 @@
               aria-label="执事" aria-haspopup="menu" aria-expanded="false">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
       </button>
-      <!-- 任务（2026-11-21 由「对话」改名 + 换清单图标）：镜像展开态「任务」分区；悬停浮最近会话卡，
-           卡底保留新建 / 搜索（卡里列的仍是普通对话行，名字跟分区走）。 -->
+      <!-- 任务（2026-11-21 由「对话」改名；2026-12-12 P2 拆除任务中心后统一改回「会话」，
+           一行 = 一个智能体会话）：镜像展开态「会话」分区；悬停浮最近会话卡，
+           卡底保留新建 / 搜索（卡里列的仍是会话行，名字跟分区走）。 -->
       <button class="rail-btn" id="rail-chats" type="button"
-              aria-label="任务" aria-haspopup="menu" aria-expanded="false">
+              aria-label="会话" aria-haspopup="menu" aria-expanded="false">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg>
       </button>
       <!-- 轨道态项目按钮：悬停/点开都是「工作区根 + 项目」总览弹层（与展开态同一份）。 -->
@@ -254,31 +254,27 @@
         </div>
       </section>
 
-      <!-- 会话 / 任务中心合并（2026-11-07 四改）：两块的实效一样——都是"有哪些对话"。
-           现在一个分区、一颗 ⋯（菜单里是新建 / 搜索 / 打开任务中心），列表里同时显示两类行：
-             会话行    = 普通对话，点进对话；
-             任务行    = 有派活的对话，带聚合灯，点进任务中心那张卡。
-           会话行在前（最近聊的），任务行殿后（有活的），中间不加分隔条。
-           2026-11-21 分区改名「任务」+ 换清单图标（用户口径：侧栏这一列实质就是活计）；
-           底部「打开任务中心 →」链接退役，入口收进分区头 ⋯ 菜单。 -->
+      <!-- 会话目录（2026-12-12 P1/P2）：一个分区、一颗 ⋯（新建 / 搜索），一行一个智能体会话，
+           目录只列派出去的任务会话（普通会话走总管 / 执事入口，不进这里）；任务行带状态灯，
+           点行进会话，执行详情在会话页执行抽屉。
+           2026-11-21 曾改名「任务」，2026-12-12 P2 任务中心拆除后统一改回「会话」。 -->
       <section class="side-sec is-open" id="sec-chats" data-sec="chats">
         <div class="side-sec-top">
           <button class="side-sec-head" id="sec-chats-toggle" type="button" aria-expanded="true"
                   aria-controls="sec-chats-body">
             <svg class="sec-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg>
-            <span class="sec-name">任务</span>
-            <span class="side-count sec-count" id="tasks-badge" hidden></span>
+            <span class="sec-name">会话</span>
           </button>
-          <!-- 分区动作一颗 ⋯（2026-11-14 由放大镜 + ＋ 合并；2026-11-21 加「打开任务中心」）。 -->
+          <!-- 分区动作一颗 ⋯（2026-11-14 由放大镜 + ＋ 合并）。 -->
           <button class="sec-more" id="sec-chats-more" type="button"
-                  aria-haspopup="menu" aria-expanded="false" aria-label="任务动作">
+                  aria-haspopup="menu" aria-expanded="false" aria-label="会话动作">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="19" cy="12" r="2" fill="currentColor"/></svg>
           </button>
         </div>
         <div class="side-sec-body" id="sec-chats-body">
           <div class="side-sec-clip">
             <div class="side-sec-inner">
-              <nav class="chats" id="chats" aria-label="任务"></nav>
+              <nav class="chats" id="chats" aria-label="会话"></nav>
               </div>
           </div>
         </div>
@@ -361,6 +357,13 @@
       <div class="top-id">
         <span class="pt-avatar chat-head-avatar" id="chat-head-avatar" aria-hidden="true" hidden></span>
         <h1 id="title">总管</h1>
+        <!-- 执行入口（2026-12-14 简化）：只在任务会话（task-*）出现，贴在标题右侧，
+             状态点 + 状态词；点开右侧执行抽屉。普通会话整块 hidden，不占高度。 -->
+        <button class="exec-entry" id="chat-exec-entry" type="button" hidden aria-expanded="false"
+                aria-label="查看执行详情" title="查看执行详情">
+          <i class="task-lamp" id="chat-exec-entry-lamp" data-lamp="idle" aria-hidden="true"></i>
+          <span class="exec-entry-label" id="chat-exec-entry-label"></span>
+        </button>
       </div>
       <!-- 对话现场快捷设置（2026-11-07 抽屉改造）：右上角图标按钮，点击从右侧滑入全高抽屉
            （首页四行 + 各二级页，见 app.js 渲染）。与 composer 模型 pill 共用同一套数据与渲染。 -->
@@ -478,6 +481,17 @@
             <div class="composer-pop draft-executor-menu" id="draft-executor-menu" role="menu" hidden></div>
           </div>
 
+          <!-- 新建任务选工人配置（2026-12-12）：只在空白任务草稿态出现；没有配置时
+               只列「跟随默认」。选中只作用于这一张单（写草稿 override），不改全局设置。 -->
+          <div class="composer-wrap" id="draft-profile-chip" hidden>
+            <button class="composer-pill" id="draft-profile-trigger" type="button"
+                    aria-haspopup="menu" aria-expanded="false" aria-label="本次任务的工人配置">
+              <span class="draft-executor-label" id="draft-profile-label">跟随默认</span>
+              <svg class="chev-ud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="composer-pop draft-profile-menu" id="draft-profile-menu" role="menu" hidden></div>
+          </div>
+
           <!-- 模型快捷切换（2026-11-04 批次五）：每次打开现拉，一次只看一家供应商。
                2026-11-04 界面 v2：思考强度并入每行（原来独立的思考档 pill 已删）。
                2026-11-13 用户口径：pill 只显示模型名，供应商与思考档都收进 title / 菜单。
@@ -578,40 +592,6 @@
     </div>
   </main>
 
-  <!-- 任务中心（2026-11-04）：独立整页，与设置同级；侧栏保留，入口在侧栏底部
-       与收起轨道里。只读：不做改派、不做手动停止。
-       详情走 hash 子路由 #/tasks?ticket=<id>，浏览器后退可用。 -->
-  <main class="main tasks" id="view-tasks" hidden>
-    <header class="tasks-top">
-      <div class="tasks-title">
-        <button class="set-back" id="tasks-back" type="button" aria-label="返回任务中心" hidden>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="m12 19-7-7 7-7"/>
-            <path d="M19 12H5"/>
-          </svg>
-        </button>
-        <h1>
-          <span id="tasks-title-text">任务中心</span>
-          <span class="tasks-title-sub" id="tasks-title-sub"></span>
-        </h1>
-      </div>
-      <div class="tasks-actions">
-        <button class="ghost" id="tasks-review-open" type="button">今日回顾</button>
-        <button class="ghost" id="tasks-refresh" type="button">刷新</button>
-      </div>
-    </header>
-    <div class="tasks-scroll" id="tasks-scroll">
-      <div class="tasks-state" id="tasks-state" hidden></div>
-      <div class="tasks-body" id="tasks-body">
-        <!-- 任务中心 = 会话列表（2026-12-10）：容器只留空，内容由 renderTasksRedesign() 现算。 -->
-        <div class="tk2" id="tasks-redesign" hidden></div>
-
-        <!-- 旧三列看板 2026-11-21 随 TASKS_REDESIGN_ENABLED 退役删除（渲染分支 / 回滚开关同批）。 -->
-        <div class="task-detail" id="task-detail" hidden></div>
-      </div>
-    </div>
-  </main>
-
   <!-- 今日回顾（2026-11-13 批 1 / 2026-11-18 重做）：#/review 独立视图。
        数据 = GET /api/v1/tickets 按 updated_at 分日，无新接口；默认今天。
        版式 = 日期头 + 当日概览 + 上午/下午/晚上分组的流水；空态也在 rv-tl 里。
@@ -619,7 +599,7 @@
   <main class="main tasks" id="view-review" hidden>
     <header class="tasks-top">
       <div class="tasks-title">
-        <button class="set-back" id="review-back" type="button" aria-label="返回任务中心">
+        <button class="set-back" id="review-back" type="button" aria-label="返回会话">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m12 19-7-7 7-7"/>
             <path d="M19 12H5"/>
@@ -790,6 +770,11 @@
      原先的居中弹窗（modal）在这个信息量下太挤：一屏塞满输入框与勾选胶囊，看不出层级。 -->
 <div id="group-settings-overlay" class="side-overlay" hidden></div>
 <aside id="group-settings-drawer" class="side-drawer" role="dialog" aria-modal="true" aria-label="群设置" hidden></aside>
+
+<!-- 执行抽屉（2026-12-12 智能体目录统一 P3）：与对话设置 / 群设置同一副抽屉骨架，
+     内容由 execution-ui.js 按票详情现画（状态 / 步骤 / 产物 / 失败 / 取消重试删除）。 -->
+<div id="chat-exec-overlay" class="side-overlay" hidden></div>
+<aside id="chat-exec-drawer" class="side-drawer" role="dialog" aria-modal="true" aria-label="执行详情" hidden></aside>
 
 <div class="gate" id="gate" hidden>
   <form class="gate-box" id="gate-form">

@@ -7,6 +7,7 @@
  * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
  */
 
+import { isSwapFading } from "./content-swap.js";
 import { el } from "./dom.js";
 import { attr } from "./markdown.js";
 
@@ -130,10 +131,15 @@ function sectionMarkup(title, body, attrs = "", action = "") {
   </section>`;
 }
 
-/** 切页进场重放：150ms 纯 opacity（.set-page.enter），瞬时回顶不做平滑 */
-function replayPageEnter() {
+/** 切页进场重放：瞬时回顶 + 150ms 纯 opacity（.set-page.enter）。
+ *  设置内切分区走 swapFade（旧页淡出 → 不可见时渲染新页 → 淡入）：那一趟只回顶，
+ *  进场淡入由它负责，这里不再叠一套（2026-12-13 定稿口径）。
+ *  `skipFade`：调用方自己在管这一趟的淡入淡出（含 reduced-motion 下的直切），这里只回顶。
+ *  没有这道参数时 reduce 会被绕开——swapFade 直切不留痕迹，这里反而补一段 150ms 淡入。 */
+function replayPageEnter({ skipFade = false } = {}) {
   el.settingsScroll.scrollTop = 0;
   el.settingsInner.classList.remove("enter");
+  if (skipFade || isSwapFading(el.settingsInner)) return;
   void el.settingsInner.offsetWidth; // 强制 reflow，让同页连点也能重放
   el.settingsInner.classList.add("enter");
 }

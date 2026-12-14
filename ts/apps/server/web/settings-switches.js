@@ -11,6 +11,7 @@
  */
 
 import { chevSvg } from "./icons.js";
+import { swapFade } from "./content-swap.js";
 import { attr, esc } from "./markdown.js";
 import {
   pluginSettingsButtonMarkup,
@@ -554,13 +555,25 @@ function syncFlagDimButtons(card) {
 
 function selectFlag(card, key, { scroll = false } = {}) {
   if (!flagByKey(key)) return;
+  // 右栏 .flag-detail-pane 自己滚：新详情画好、滚动位置按新上限落定，都放在不可见时做
+  //（单入单出，2026-12-14；胶囊切换的统一口径见 content-swap.js）。
+  const pane = card.querySelector("[data-flag-detail-panel]");
+  const before = pane ? pane.scrollTop : 0;
   selectedFlagKey = key;
   for (const row of card.querySelectorAll("[data-flag-row]")) {
     const selected = row.dataset.flagRow === key;
     row.classList.toggle("is-selected", selected);
     row.setAttribute("aria-pressed", String(selected));
   }
-  paintFlagDetail(card);
+  const paint = () => {
+    paintFlagDetail(card);
+    if (pane) pane.scrollTop = Math.min(before, Math.max(0, pane.scrollHeight - pane.clientHeight));
+  };
+  if (scroll || !pane) {
+    paint();
+  } else {
+    swapFade({ content: pane, swap: paint });
+  }
   if (!scroll) return;
   const row = card.querySelector(`[data-flag-row="${key}"]`);
   if (!row) return;
@@ -1119,6 +1132,7 @@ function renderFlagRows(card, flags, groups, sceneGroups = []) {
     </div>`,
   );
   // 维度切换：记住所选，左列重排，右栏跟随当前选中项。
+  // 单入单出（2026-12-14）：胶囊当场滑到位；左清单 + 右详情淡出 → 重画 → 淡入。
   const dimSeg = card.querySelector("[data-flag-dim]");
   for (const button of dimSeg?.querySelectorAll("button") || []) {
     button.addEventListener("click", () => {
@@ -1127,8 +1141,13 @@ function renderFlagRows(card, flags, groups, sceneGroups = []) {
       flagDim = next;
       saveFlagDim();
       syncFlagDimButtons(card);
-      paintFlagList(card, { resetScroll: true });
-      paintFlagDetail(card);
+      swapFade({
+        content: [card.querySelector(".flag-list-scroll"), card.querySelector("[data-flag-detail-panel]")],
+        swap: () => {
+          paintFlagList(card, { resetScroll: true });
+          paintFlagDetail(card);
+        },
+      });
     });
   }
   if (dimSeg) mountSegmented(dimSeg);
@@ -1151,7 +1170,8 @@ function renderFlagRows(card, flags, groups, sceneGroups = []) {
     }
     if (target.closest("[data-flag-switch], [data-flag-select], [data-flag-settings]")) return;
     const row = target.closest("[data-flag-row]");
-    if (row) selectFlag(card, row.dataset.flagRow || "");
+    // 点已选中的行不算切换（不做过渡）。
+    if (row && row.dataset.flagRow !== selectedFlagKey) selectFlag(card, row.dataset.flagRow || "");
   });
   scroll?.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" && event.key !== " ") return;
@@ -1160,7 +1180,7 @@ function renderFlagRows(card, flags, groups, sceneGroups = []) {
     const row = target.closest("[data-flag-row]");
     if (!row) return;
     event.preventDefault();
-    selectFlag(card, row.dataset.flagRow || "");
+    if (row.dataset.flagRow !== selectedFlagKey) selectFlag(card, row.dataset.flagRow || "");
   });
   // 搜索：输入即筛选；flags 重画后按模块里的查询串恢复（不持久化、不动加载 / 保存）。
   const flagsSearch = card.querySelector("#flags-search");

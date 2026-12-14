@@ -58,7 +58,7 @@ let installed = false;
 function pageLabel(hash) {
   if (!hash || hash === "#" || hash === "#/") return "对话";
   if (hash.startsWith("#/search")) return "搜索";
-  if (hash.startsWith("#/tasks")) return "任务中心";
+  if (hash.startsWith("#/tasks")) return "会话";
   if (hash.startsWith("#/review")) return "今日回顾";
   if (hash.startsWith("#/map/")) return "会话地图";
   if (hash.startsWith("#/group/")) return "群聊";

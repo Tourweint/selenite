@@ -8,6 +8,7 @@
  */
 
 import { renderApprovalCard } from "./approval-card.js";
+import { nestOutboundRows } from "./agent-message.js";
 import { freezeChatProjectLabel } from "./chat-project.js";
 import { addError, addNotice, attachUsage, fileChangeCollector, hideChatError, hideChatErrorAfterDone, maybeNotify, mountFileSummary, scrollToEnd, syncCtxMeter } from "./chat-notice.js";
 import { addMessage, stampMessageClock, syncEditEntry } from "./chat-thread.js";
@@ -400,6 +401,8 @@ async function send(text, images = [], files = []) {
     for (const message of deferredAgentMessages.splice(0)) {
       renderAgentMessageEvent(message, "out", { fresh: true });
     }
+    // 2026-12-11 用户拍板：发出的消息属于这一轮回复，落在助手块 `.msg-foot` 之前。
+    nestOutboundRows(el.thread);
   };
   const delegateRowOf = (event) => {
     let entry = delegateRows.get(event.ticketId);
@@ -741,7 +744,10 @@ async function send(text, images = [], files = []) {
             if (event.message && event.direction === "out") {
               deferredAgentMessages.push(event.message);
             } else if (event.message) {
-              renderAgentMessageEvent(event.message, event.direction, { fresh: true });
+              renderAgentMessageEvent(event.message, event.direction, {
+                fresh: true,
+                synthesized: event.synthesized === true,
+              });
             }
             if (state.stick) scrollToEnd();
           } else if (event.type === "attention") {
@@ -833,8 +839,9 @@ async function send(text, images = [], files = []) {
             // 用时仍按客户端墙钟算，与历史里服务端的 endedAt 口径一致（at + durationMs）。
             stampMessageClock(turn.root, Date.now());
             void syncCtxMeter();
-            // 本轮正文已经收尾：把压住的出站消息画在最后。
-            flushDeferredAgentMessages();
+            // 出站消息不在这里画：A 版（2026-12-12）要并进正文 `.body`，而本轮正文
+            // 要到 finally 的 closeSegment() 才最终封口（会重渲染 `.body`）；提前画会被
+            // 那次重渲染冲掉。统一由 finally 的 flushDeferredAgentMessages() 封口后落位。
             if (state.stick) scrollToEnd();
           } else if (event.type === "unanswered") {
             // 后端明确说「这次没能生成回复」：用它的文案与脱敏 detail（批 32），
@@ -932,7 +939,8 @@ async function send(text, images = [], files = []) {
     mountFileSummary(turn.root, fileChanges.list());
     // 忙时排队的那些话由服务端按序消费（扫尾批 8a），这里不再有轮末补发：
     // 它们要么已经作为插话落进这一轮，要么在 durable 的 inbox 里等下一轮。
-    // 断流 / 中止没等到 done：压住的出站消息也要吐出来（顺序仍在正文之后）。
+    // 断流 / 中止没等到 done、以及正常 done：压住的出站消息都在这里吐出来。
+    // 必须在上面 closeSegment() 之后——A 版把行并进正文，提前画会被正文重渲染冲掉。
     flushDeferredAgentMessages();
     // 本地流收尾：把会话实时视图交回来（assumeCaughtUp：屏幕已经把这一轮画完，
     // 第一拍只对齐服务端尾巴，不按时间重画，免得用户 / 回答气泡出现第二份）。

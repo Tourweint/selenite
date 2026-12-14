@@ -20,6 +20,7 @@
  * hashchange；currentSettingsPage 仍把 partners/* 认成「注入」分区。
  */
 
+import { swapFade, swapFadeLoad } from "./content-swap.js";
 import { el } from "./dom.js";
 import { chevDownSvg, chevSvg } from "./icons.js";
 import { esc } from "./markdown.js";
@@ -671,7 +672,18 @@ function pwMount(root, view) {
     }
   };
 
-  const switchRuntime = async (next) => {
+  /** 运行时切换的代际：连点只认最后一次，晚到的人设响应不盖掉用户后点的那一档。 */
+  let runtimeSwapGen = 0;
+
+  /** 胶囊当场指到某一档（内容随后在不可见时换）。 */
+  const markRuntimeSeg = (runtime) => {
+    for (const button of $$("[data-pw-runtime]")) {
+      button.setAttribute("aria-checked", String(button.dataset.pwRuntime === runtime));
+    }
+    syncSegmented($(".pw-runtime-seg"));
+  };
+
+  const switchRuntime = async (next, gen = runtimeSwapGen) => {
     if ((next !== "pool" && next !== "host") || next === view.active) return;
     const current = $("#pw-text");
     if (current) view.runtimes[view.active].draft = current.value;
@@ -692,6 +704,7 @@ function pwMount(root, view) {
       }
     }
     if (!alive()) return;
+    if (gen !== runtimeSwapGen) return; // 等人设的这会儿用户又点了别的档
     view.active = next;
     try {
       history.replaceState(null, "", `#/settings/partners/${next}`);
@@ -703,12 +716,42 @@ function pwMount(root, view) {
     syncSegmented($(".pw-runtime-seg"));
   };
 
+  /**
+   * 进程外 ↔ 进程内 = 整页换一份（hero / 左栏五项 / 右栏 / 保存条都变）：顶行以下整块单入单出
+   *（2026-12-14；胶囊切换的统一口径见 content-swap.js）。目标档的人设没读过时要等接口：
+   * 最多等一会儿，超时先把胶囊拨回当前档并淡入原样，数据回来照常切。
+   */
+  const fadeRuntime = (next) => {
+    if ((next !== "pool" && next !== "host") || next === view.active) return;
+    const gen = ++runtimeSwapGen;
+    markRuntimeSeg(next);
+    const stillHere = () => gen === runtimeSwapGen && alive();
+    return swapFadeLoad({
+      content: [$(".pw-hero"), $(".pw-grid"), $("#pw-savebar")],
+      load: async () => {
+        await switchRuntime(next, gen);
+        // 没切成（读不到目标档人设）：胶囊拨回当前档。
+        if (stillHere() && view.active !== next) markRuntimeSeg(view.active);
+      },
+      loading: () => {
+        if (stillHere() && view.active !== next) markRuntimeSeg(view.active);
+      },
+    });
+  };
+
   const switchPane = (next) => {
     if (!PW_PANES.includes(next) || next === view.pane) return;
-    const current = $("#pw-text");
-    if (current) view.runtimes[view.active].draft = current.value;
-    view.pane = next;
-    renderPane();
+    // 左栏选中态当场换；右栏 pane 单入单出（2026-12-14）：淡出 → 换 pane → 淡入。
+    for (const item of $$(".pw-nav-item")) item.classList.toggle("is-on", item.dataset.pwPane === next);
+    swapFade({
+      content: $("#pw-pane"),
+      swap: () => {
+        const current = $("#pw-text");
+        if (current) view.runtimes[view.active].draft = current.value;
+        view.pane = next;
+        renderPane();
+      },
+    });
   };
 
   const resetDraft = () => {
@@ -895,7 +938,7 @@ function pwMount(root, view) {
 
   $("#pw-back")?.addEventListener("click", () => void leaveTo("#/settings/partners"));
   for (const button of $$("[data-pw-runtime]")) {
-    button.addEventListener("click", () => void switchRuntime(button.dataset.pwRuntime));
+    button.addEventListener("click", () => void fadeRuntime(button.dataset.pwRuntime));
   }
   for (const item of $$(".pw-nav-item")) {
     item.addEventListener("click", () => switchPane(item.dataset.pwPane));

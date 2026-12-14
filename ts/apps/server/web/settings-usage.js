@@ -7,6 +7,8 @@
  * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
  */
 
+import { swapFadeLoad } from "./content-swap.js";
+import { el } from "./dom.js";
 import { fetchModelCatalog, refreshModelPill } from "./hover-tip.js";
 import { attr, esc } from "./markdown.js";
 import { request } from "./net.js";
@@ -58,6 +60,12 @@ function syncUsageRange(root, range) {
   syncSegmented(root);
 }
 
+/** 参与淡出淡入的部分：用量三节整体（标题、卡片、区间胶囊一起）——
+ *  只淡卡片会让「按模型 / 明细」的标题淡、「用量」的标题不淡，两种节奏并在一页里。 */
+function usageFadeTargets() {
+  return [...(el.settingsInner?.querySelectorAll(":scope > .set-sec") || [])];
+}
+
 /** 区间控件只在第一次挂监听；页面每次重建 DOM 都会得到一份新的 #use-range */
 function bindUsageRange() {
   const root = document.getElementById("use-range");
@@ -74,8 +82,10 @@ function bindUsageRange() {
     const next = button.dataset.range;
     if (!USE_RANGES.includes(next) || next === readUsageRange()) return;
     writeUsageRange(next);
+    // 单入单出（2026-12-14）：胶囊当场滑到位；三张卡淡出 → 取数 → 落地再淡入（超时先淡入「读取中…」）。
+    // 连点时上一趟被 cancel，它的请求由 loadUsagePage 里的 usageLoadSeq 丢弃。
     syncUsageRange(root, next);
-    void loadUsagePage();
+    void swapFadeLoad({ content: usageFadeTargets(), load: () => loadUsagePage() });
   });
 }
 

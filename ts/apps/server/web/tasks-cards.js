@@ -1,28 +1,13 @@
 /**
- * 一张卡=一条对话：聚合与派活行（旧看板的筛选/侧栏小卡 2026-11-21 随开关退役删除）
+ * 任务单字段读取（今日回顾 / 执行抽屉共用）
  *
  * 2026-11-13 从 web/app.js（25,467 行单文件）按职责拆出；正文是原文搬运，未改写行为。
- * 原文件只有一个作用域、函数互调没有固定方向，拆开后模块之间必然互相 import（环）。
- * ESM 允许循环引用，前提是模块顶层求值时不向别的模块取值；本层把启动代码全放在入口
- * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
+ * 2026-12-10「任务即会话」收口：旧看板的对话卡 / 派活行 / 聚合灯渲染删除。
+ * 2026-12-12 P2 拆任务中心：侧栏徽标、加载/空/失败页与分组聚合一并删除，
+ * 只留今日回顾仍在用的三个字段口。
  */
 
-import { el } from "./dom.js";
-import { attr, esc } from "./markdown.js";
-import { state } from "./state.js";
-import { EMPLOYEE_LABEL, STATE_ICON } from "./tasks-model.js";
-
-/* ── 一张卡 = 一条对话（L3，2026-11-05） ───────────────────
- * 三层粒度：对话卡 → 派活行（父单）→ 子单。
- * - 卡头是对话本身（标题 / 总管 / 区域 / 聚合灯 / 最近时间），点它回原对话；
- * - 卡身每个父单一行（摘要 / 状态 / 执行者 / 时间），子单只收进那一行的展开区；
- * - 没有 conversationId 的旧直派单不进三列，统一收进底部「更早的直派」折叠组。
- * 灯 / 时间 / 计数全是渲染时从列表现算的派生值，不写回任何单的状态。 */
-
-/** 子单按父单号就地分组：列表里已经有全量字段，不再逐张拉详情 */
-function childTicketsOf(parentId) {
-  return state.tickets.filter((ticket) => ticket.parentTicketId === parentId);
-}
+import { EMPLOYEE_LABEL } from "./tasks-model.js";
 
 /** 来源对话（L1 新字段）：缺失 / null / 非字符串一律当「无来源对话」 */
 function ticketConversationId(ticket) {
@@ -34,109 +19,6 @@ function ticketConversationId(ticket) {
 function ticketText(ticket, key) {
   const value = ticket ? ticket[key] : null;
   return typeof value === "string" ? value.trim() : "";
-}
-
-/* 聚合灯（照 CINDY resolveSessionRightStatus 的优先级）：
- * 红「有单出错」→ 蓝「等你处理」→ 灰「执行中」→ 灰「已完结」无灯。 */
-const LAMP_ORDER = ["fail", "ask", "run", "done"];
-
-/** 单灯：failed/aborted 红；needs_you 蓝；done 无灯；其余（排队/派发/验收/等文件）灰 */
-function ticketLamp(ticket) {
-  const status = ticket ? ticket.status : "";
-  if (status === "failed" || status === "aborted") return "fail";
-  if (status === "needs_you") return "ask";
-  // 作废单不再在跑：归到已完结折叠区，别一直挂在「进行中」列里（仍有「已作废」chip 与重试入口）。
-  if (status === "done" || status === "canceled") return "done";
-  return "run";
-}
-
-/** 卡灯：卡内任一单/子单取最高优先级 */
-function conversationLamp(tickets) {
-  let lamp = "done";
-  for (const ticket of tickets) {
-    const next = ticketLamp(ticket);
-    if (LAMP_ORDER.indexOf(next) < LAMP_ORDER.indexOf(lamp)) lamp = next;
-  }
-  return lamp;
-}
-
-
-/** 卡内全部单（父 + 子）：子单一般继承 conversationId，缺了也要算进聚合 */
-function conversationTickets(card) {
-  const seen = new Map();
-  for (const ticket of card.tickets) seen.set(ticket.id, ticket);
-  for (const ticket of card.tickets) {
-    for (const child of childTicketsOf(ticket.id)) seen.set(child.id, child);
-  }
-  return [...seen.values()];
-}
-
-/**
- * 派活行 = 卡内的父单。父单不在列表里（被 limit 截断）时，孤儿子单自己顶一行，
- * 别让一张已经派出去的单凭空消失。
- * 2026-12-10：任务中心改会话列表后前端不再按「派活行」渲染；口径说明留在
- * tasks-review.js（今日回顾仍按父单统计），这里不再导出这个函数。
- */
-
-/**
- * 分组：有 conversationId 的进对话卡（一对话一卡），没有的进直派组。
- * 卡头三个字段各自取卡内第一个非空值——L1 每张单都会带，取谁结果都一样。
- * 2026-12-10 起只服务侧栏徽标（syncTasksBadge）与归档过滤；任务中心改会话列表后
- * 不再按卡渲染。直派组仍按「父单在列表里就收子单」的口径过滤。
- */
-function groupByConversation(tickets) {
-  const cards = new Map();
-  const direct = [];
-  for (const ticket of tickets) {
-    const conversationId = ticketConversationId(ticket);
-    if (!conversationId) {
-      direct.push(ticket);
-      continue;
-    }
-    let card = cards.get(conversationId);
-    if (!card) {
-      card = {
-        conversationId,
-        tickets: [],
-        title: "",
-        chiefName: "",
-        project: "",
-        updated_at: "",
-        lamp: "done",
-      };
-      cards.set(conversationId, card);
-    }
-    card.tickets.push(ticket);
-  }
-
-  const list = [...cards.values()];
-  for (const card of list) {
-    // 卡内顺序 = 派活行顺序 = 最近更新在前
-    card.tickets.sort((a, b) =>
-      String(b.updated_at || "").localeCompare(String(a.updated_at || "")),
-    );
-    for (const ticket of card.tickets) {
-      if (!card.title) card.title = ticketText(ticket, "conversationTitle");
-      if (!card.chiefName) card.chiefName = ticketText(ticket, "chiefName");
-      if (!card.project) card.project = ticketText(ticket, "project");
-    }
-    card.updated_at = card.tickets.length ? card.tickets[0].updated_at || "" : "";
-    card.lamp = conversationLamp(conversationTickets(card));
-  }
-
-  // 直派组只留「派活行」：子单如果父单也在，就别单列一行（和对话卡同一个口径）
-  const known = new Set(state.tickets.map((ticket) => ticket.id));
-  const directRows = direct.filter(
-    (ticket) => !ticket.parentTicketId || !known.has(ticket.parentTicketId),
-  );
-  return { cards: list, direct: sortTickets(directRows) };
-}
-
-function sortTickets(list) {
-  // 排序下拉（recent / status）2026-11-21 随旧看板退役；直派行固定按最近更新排。
-  return [...list].sort((a, b) =>
-    String(b.updated_at || "").localeCompare(String(a.updated_at || "")),
-  );
 }
 
 /**
@@ -157,38 +39,4 @@ function employeeName(kind, worker = null) {
   return EMPLOYEE_LABEL[key] || key;
 }
 
-/** 三种状态共用一个容器：加载/空/失败都不许白屏 */
-function showTasksState(kind, title, text, action) {
-  el.tasksState.hidden = false;
-  el.tasksState.dataset.kind = kind;
-  el.tasksState.replaceChildren();
-  const icon = document.createElement("div");
-  icon.className = "tasks-state-icon";
-  icon.innerHTML = STATE_ICON[kind] || STATE_ICON.empty;
-  const heading = document.createElement("h2");
-  heading.textContent = title;
-  const body = document.createElement("p");
-  body.textContent = text;
-  el.tasksState.append(icon, heading, body);
-  if (action) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "ghost";
-    button.textContent = action.label;
-    button.addEventListener("click", action.run);
-    el.tasksState.append(button);
-  }
-  el.tasksBody.hidden = true;
-}
-
-function hideTasksState() {
-  el.tasksState.hidden = true;
-  el.tasksBody.hidden = false;
-}
-
-/**
- * 合并后的统一空态（2026-11-07 四改）：会话行与任务行都没内容时，才在列表顶上
- * 放一句「还没有对话」。两处各写一句会同时冒出两条互相矛盾的提示。
- */
-
-export { conversationTickets, employeeName, groupByConversation, hideTasksState, showTasksState, ticketConversationId, ticketText };
+export { employeeName, ticketConversationId, ticketText };

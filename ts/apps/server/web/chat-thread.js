@@ -306,9 +306,24 @@ function addMessage(role, text, at, images = [], options = {}) {
       try {
         // E1 灰块：一轮可能分成多段正文（话/块/话），复制要把所有正文段拼起来，
         // 不能只取第一段。灰块本身和脚注不属于回答原文。
-        const parts = [...wrap.querySelectorAll(":scope > .flow > .body, :scope > .body")]
-          .map((seg) => seg.innerText)
-          .filter(Boolean);
+        // 出站行并进正文后（2026-12-12 A 版）也属于界面控件，不是回答原文：
+        // 读 innerText 前把它临时隐藏。不用 detached clone —— 脱离文档的 innerText
+        // 会退化成 textContent，段落 / 换行全丢。隐藏后仍走真实渲染树，换行保真。
+        const rows = [...wrap.querySelectorAll(".agent-msg")];
+        const previousDisplay = rows.map((row) => row.style.display);
+        rows.forEach((row) => {
+          row.style.display = "none";
+        });
+        let parts;
+        try {
+          parts = [...wrap.querySelectorAll(":scope > .flow > .body, :scope > .body")]
+            .map((seg) => seg.innerText)
+            .filter(Boolean);
+        } finally {
+          rows.forEach((row, index) => {
+            row.style.display = previousDisplay[index];
+          });
+        }
         await navigator.clipboard.writeText(parts.join("\n\n"));
       } catch {
         ok = false;

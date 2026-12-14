@@ -1,10 +1,10 @@
 /**
- * 取消 / 重试 / 自动更新
+ * 取消 / 重试 / 任务事件
  *
  * 2026-11-13 从 web/app.js（25,467 行单文件）按职责拆出；正文是原文搬运，未改写行为。
- * 原文件只有一个作用域、函数互调没有固定方向，拆开后模块之间必然互相 import（环）。
- * ESM 允许循环引用，前提是模块顶层求值时不向别的模块取值；本层把启动代码全放在入口
- * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
+ * 2026-12-12 P2 拆任务中心：列表页轮询 / 列表重绘 / 任务页按钮代理删除；
+ * 这里只留 SSE 事件落到 state.tickets、取消 / 重试动作（会话页执行抽屉复用）
+ * 与目录刷新。`/tickets` 不再驱动任何列表。
  */
 
 import { el } from "./dom.js";
@@ -12,15 +12,13 @@ import { request } from "./net.js";
 import { syncChatLiveIndicator } from "./chat-open.js";
 import { refreshChatsIfChanged } from "./chats-list.js";
 import { openAddProjectModal, openCreateProjectModal, setModalHint } from "./project-modal.js";
-import { currentRoute, currentTicketId, go } from "./route.js";
+import { currentRoute } from "./route.js";
 import { openSecMenu } from "./sec-menu.js";
 import { state } from "./state.js";
-import { syncTasksBadge } from "./tasks-board.js";
-import { showTicketDetail } from "./tasks-detail.js";
-import { loadTickets } from "./tasks-kanban.js";
+import { syncChiefCount } from "./tasks-board.js";
+import { loadTickets } from "./tickets-data.js";
 import { refreshRunGlow, setBackgroundRunResolver } from "./tool-chips-glow.js";
 import { BADGE_POLL_MS, PHASE_STATUS, TASKS_POLL_MS } from "./tasks-model.js";
-import { refreshSchedulerStatus, renderTasksView } from "./tasks-redesign.js";
 import { renderReview } from "./tasks-review.js";
 import { closeModal, openModal, toast } from "./ui-atoms.js";
 
@@ -40,7 +38,7 @@ setBackgroundRunResolver((ticketId) => {
 
 /* ── 取消 / 重试（扫尾批 1 A1）─────────────────────────────
  * 作废 = harness 侧不再汇报、不写回对话；执行端可能继续跑完、产物照常落盘。
- * 取消不可逆所以走确认弹窗；重试直接调端点。操作后本地立即置态 + 刷新列表。 */
+ * 取消不可逆所以走确认弹窗；重试直接调端点。操作后本地立即置态 + 刷新列表缓存。 */
 async function performTicketAction(ticketId, action) {
   try {
     const response = await request(`/api/v1/tickets/${encodeURIComponent(ticketId)}/${action}`, {
@@ -57,11 +55,7 @@ async function performTicketAction(ticketId, action) {
       ticket.status = "canceled";
     }
     toast(action === "cancel" ? "已作废" : "已重派新单");
-    await loadTickets({ force: true, silent: true, render: false });
-    if (currentRoute() === "tasks") {
-      if (currentTicketId()) void showTicketDetail(currentTicketId());
-      else renderTasksView();
-    }
+    await loadTickets({ force: true });
     return true;
   } catch (error) {
     if (error.message !== "forbidden") toast(`没成功：${error.message}`);
@@ -94,34 +88,9 @@ function confirmCancelTicket(ticketId) {
   });
 }
 
-/* ── 任务中心自动更新（2026-11-04） ────────────────────────
- * 对话流里有 delegate / attention 时优先做增量（SSE）；
- * 看板单独开着、没有流时用低频轮询兜底（看板 20s / 对话页徽标 60s）。
- * 自动刷新详情页只更新内存与徽标，不重绘 DOM，滚动位置和展开状态不受影响。 */
-
-let tasksRenderFrame = 0;
-let ticketsSyncTimer = 0;
-
-function scheduleTasksRender() {
-  if (tasksRenderFrame) return;
-  tasksRenderFrame = requestAnimationFrame(() => {
-    tasksRenderFrame = 0;
-    if (currentRoute() === "tasks" && !currentTicketId()) renderTasksView();
-  });
-}
-
-/** SSE 只给了事件字段；稍后再静默拉一次列表，用落盘的真实数据补齐摘要/进度 */
-function scheduleTicketsSync(delay = 900) {
-  clearTimeout(ticketsSyncTimer);
-  ticketsSyncTimer = setTimeout(() => {
-    ticketsSyncTimer = 0;
-    void loadTickets({ silent: true, force: true, render: !currentTicketId() });
-  }, delay);
-}
-
 let chatsSyncTimer = 0;
 /**
- * 侧栏任务行（`/agent/chats` 的 `tasks` 键）不会随 delegate 事件自己刷新：
+ * 智能体目录（`/agent/chats` 的 chats[]，2026-12-12 P1）不会随 delegate 事件自己刷新：
  * 新单派出去后要等页面重载才看得见（2026-12-10 用户实测：「只能看到派发中」，
  * 左侧找不到这张任务的会话）。新单 / 终态时通知 chats-list 轻量重拉一次。
  */
@@ -142,9 +111,7 @@ function applyTicketEvent(event) {
   let ticket = state.tickets.find((item) => item.id === ticketId);
   const isNew = !ticket;
   if (!ticket) {
-    // 新单：先放一张临时单，紧接着的一次静默刷新会补上完整字段。
-    // 事件帧不带 conversationId（L3），所以它这一刻可能暂时落在「更早的直派」里，
-    // 刷新回来后按真实 conversationId 归到对应对话卡——不为此另开一条猜测逻辑。
+    // 新单：先放一张临时单，完整字段由目录 / 回顾页的后续拉取补齐。
     ticket = {
       id: ticketId,
       prompt: event.message || "刚派出去的任务单",
@@ -171,17 +138,9 @@ function applyTicketEvent(event) {
   if (event.waitingOn) ticket.waitingOn = event.waitingOn;
   if (event.conversationId) ticket.conversationId = event.conversationId;
   ticket.updated_at = event.lastHeartbeat || now;
-  // L3：子单/父单事件 → 它所属的那张对话卡。灯、计数、卡头时间都是渲染时从列表现算的，
-  // 所以整板重绘会连同那张卡一起更新（不写回任何单的状态）。
-  // 找不到父单（列表被 limit 截断 / 还没拉回来）时提前补一次列表，别让聚合值长期停在旧值。
-  const ownerMissing =
-    Boolean(ticket.parentTicketId) &&
-    !state.tickets.some((item) => item.id === ticket.parentTicketId);
-  syncTasksBadge();
+  syncChiefCount();
   // 派单跨轮的主对话动画跟着票状态走：running → 继续亮，done/失败 → 立刻落定。
   refreshRunGlow();
-  scheduleTasksRender();
-  scheduleTicketsSync(ownerMissing ? 400 : 900);
   // 新单刚建的任务会话要出现在左侧；终态要让侧栏的灯从"在跑"落到 done/failed。
   const terminalPhase =
     event.phase === "done" ||
@@ -201,17 +160,11 @@ function autoSyncTick() {
   void refreshChatsIfChanged();
   // 正在对话且 SSE 在流：delegate / attention 会增量更新，不叠加请求
   if (state.sending && route === "chat") return;
-  // 调度状态（2026-11-22 M2b）：任务中心可见时跟同一拍拉；函数内 10s 节流 + hidden 不拉，
-  // 不另开定时器。列表的 runState 由 /tickets 下发，这里只补「排队 N」的准入队列数。
-  if (route === "tasks") void refreshSchedulerStatus();
-  const gap = route === "tasks" || route === "review" ? TASKS_POLL_MS : BADGE_POLL_MS;
+  // 今日回顾按票分日，20s 一拍；其它页面只维护总管活跃单计数与会话内执行状态，
+  // 走 60s 低频兜底。任务中心列表已拆，这里不再有任何列表重绘。
+  const gap = route === "review" ? TASKS_POLL_MS : BADGE_POLL_MS;
   if (state.ticketsFetchedAt && Date.now() - state.ticketsFetchedAt < gap) return;
-  const pending = loadTickets({
-    silent: true,
-    force: true,
-    render: route === "tasks" && !currentTicketId(),
-  });
-  // 今日回顾（2026-11-13 批 1）：数据同一份 state.tickets，拉回来就重画时间线
+  const pending = loadTickets({ force: true });
   if (route === "review") {
     void pending.then(() => {
       if (currentRoute() === "review") renderReview();
@@ -224,14 +177,8 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) autoSyncTick();
 });
 
-/* 侧栏分区头的入口（2026-11-07 统一批 / 2026-11-14 ⋯ 菜单）：
-   任务中心 —— 原在「打开任务中心 →」链接（2026-11-21 链接退役，入口收进分区头 ⋯ 菜单，见 shell.js）。
-   项目 —— ⋯ 里的两个入口：新建项目 / 添加已有项目
-   （「管理项目 → 设置」行 2026-11-13 退役，管理走设置页侧栏）。
-   会话 —— ⋯ 已在上面的 applySections 段注册（新建 / 搜索）。
-   旧 `el.secTasksAll` 接线随底部链接一并摘除（2026-11-21）。 */
-// 项目 ⋯（2026-11-14 由 ＋ 改）：两个入口——新建项目 / 添加已有项目。
-// 菜单只留动作本身（2026-11-22 用户口径：不要解释行）；两个动作的差别在各自弹窗里看。
+/* 项目 ⋯（2026-11-14 由 ＋ 改）：两个入口——新建项目 / 添加已有项目。
+   菜单只留动作本身（2026-11-22 用户口径：不要解释行）；两个动作的差别在各自弹窗里看。 */
 el.secProjectsMore?.addEventListener("click", () => {
   openSecMenu(el.secProjectsMore, [
     { label: "新建项目", run: () => openCreateProjectModal() },
@@ -239,36 +186,4 @@ el.secProjectsMore?.addEventListener("click", () => {
   ]);
 });
 
-/* 任务中心的固定入口与交互（只读，不提供改派/停止）。
-   轨道钮 2026-11-13 退役：轨道只镜像展开态分区，任务中心从分区头 ⋯ 菜单进
-   （原「对话」分区底部链接，2026-11-18 退役、2026-11-21 收进 ⋯；`#/tasks` 路由不变）。 */
-el.tasksBack.addEventListener("click", () => go("tasks"));
-el.tasksRefresh.addEventListener("click", () => {
-  const ticketId = currentTicketId();
-  if (ticketId) {
-    void showTicketDetail(ticketId);
-    return;
-  }
-  void loadTickets({ force: true });
-  // 手动刷新顺手把排队数也对齐（自动轮询会等到 10s，这里不该等）。
-  if (currentRoute() === "tasks") void refreshSchedulerStatus({ force: true });
-});
-/**
- * 任务区的点击代理：详情页的取消/重试按钮在 tasksBody 里，一处接管。
- * 会话列表自己的行点击在 tasks-redesign.js 里（[data-session-open]），不在这里。
- * 旧看板的 .tk-conv-head / .tk-children-toggle / .tk-row 分支随 2026-12-10 改版删除。
- */
-el.tasksBody.addEventListener("click", (event) => {
-  // 取消/重试按钮（扫尾批 1 A1）：按钮先拦下，别让行点击顺带跳走。
-  // 真实 <button> 自带键盘语义，不用再补 keydown。
-  const actionButton = event.target.closest("[data-ticket-action]");
-  if (!actionButton) return;
-  event.stopPropagation();
-  const ticketId = actionButton.dataset.ticket || "";
-  const action = actionButton.dataset.ticketAction;
-  if (!ticketId) return;
-  if (action === "cancel") confirmCancelTicket(ticketId);
-  else if (action === "retry") void performTicketAction(ticketId, "retry");
-});
-
-export { applyTicketEvent, autoSyncTick, confirmCancelTicket, performTicketAction, scheduleTasksRender, scheduleTicketsSync, tasksRenderFrame, ticketsSyncTimer };
+export { applyTicketEvent, autoSyncTick, confirmCancelTicket, performTicketAction };

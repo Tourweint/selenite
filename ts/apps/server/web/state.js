@@ -69,9 +69,16 @@ const state = {
   selfNavHash: "",
   // 正在 open 的执事（防双击；同一个执事并发只发一次）
   partnerOpening: new Set(),
-  // 任务专线会话（2026-11-15 侧栏按创建者分组）：/agent/chats 的增量 tasks 键；
-  // 回滚开关关着 / 老服务端没有该键时为空数组 → 侧栏回旧版平铺
+  // 智能体目录（2026-12-12 P1）：/agent/chats 的统一行（普通会话 + 任务行按 lastAt 混排），
+  // 侧栏与轨道浮卡唯一列表源。老服务端只有 tasks 键时由 directory-chats.js 映射。
+  directoryChats: [],
+  // ticket → conversation 查找表（chat-open / task-thread / task-work-view 用）：
+  // 新服务端优先用过渡期 tasks 键的原始条目，缺失时从 directoryChats 兜底；侧栏不再读它。
   taskChats: [],
+  // 侧栏目录分组（2026-12-12 P4）：组折叠 / 组内「查看更多」都是内存态，切会话不重置、
+  // 刷新归零。chatGroupsOpen 缺省 = 展开（只有显式 false 是收起）。
+  chatGroupsOpen: {},
+  chatGroupsMore: {},
   // 派活执行器视图（2026-12-08）：GET /agent/executor 的缓存；tasks-executor-chip 刷新后写这里，
   // 任务空态（partners-status）读它取默认执行器头像，避免反向 import。null = 还没拉过。
   executorView: null,
@@ -89,15 +96,13 @@ const state = {
   // 已归档会话计数（GET /agent/chats 的 archived）；会话列表本身不返回它们
   archived: 0,
   query: "",
-  // 任务中心：一次拉列表（最多 200 张），看板/详情/徽标都从这里派生
+  // 任务单缓存（最多 200 张）：今日回顾、总管活跃单计数与会话内工作状态从这里派生；
+  // 任务中心列表已拆（2026-12-12 P2），没有任何列表页读它。
   tickets: [],
   ticketsFetchedAt: 0,
   ticketsLoading: false,
   // 取消/重试开关（扫尾批 1 A1）：来自 GET /tickets 的 cancelEnabled；关时不渲染按钮。
   ticketsCancelEnabled: false,
-  // 调度状态投影（2026-11-22 M2b）：GET /api/v1/scheduler 的原样数据；null = 还没拉过 / 端点不可用。
-  // 只用来显示「排队 N」；读不到就当 0，不挡任务中心。
-  scheduler: null,
   // 运行时开关投影：null = 还没拉过；Map(key → flag 行)。只拉一次 GET /api/v1/agent/flags。
   flagsCache: null,
   // 副会话入口（2026-11-17 批2）：花名册首次加载时读 PARTNER_SIDE_SESSIONS 写这里；
@@ -111,9 +116,6 @@ const state = {
   // 历史翻页状态（2026-11-13 按天分组·上滑加载）：只对当前会话有效，切会话即重置。
   // started=false 时滚动监听不触发；cursor=null 且 hasMore=false 表示已经到最早。
   history: { started: false, cursor: null, hasMore: false, loading: false, pages: 0, top: null },
-  // 侧栏「任务」各文件夹「查看更多」已多露的行数（2026-12-09 起每次 +3；2026-12-05 初版是整组展开）：
-  // Map(folder key → 条数)，key = other / chief / partner-<id>；只记会话内存，刷新回默认收起
-  chatFoldersMoreCount: new Map(),
   // 今日回顾当前看的那天（本地 YYYY-MM-DD）；空 = 还没进过页面
   reviewDay: "",
   // SSE 断点重放（2026-11-04 seq 方案）：当前会话已收到的最大事件序号。
@@ -142,8 +144,10 @@ const state = {
   providerPlanId: "",
   // 密钥填写形态：api=界面直填（PUT /secret）；env=后端没有该接口时退回变量名手输
   providerSecretMode: "api",
-  // 供应商表单里的模型草稿（2026-11-05）：{ id, contextWindow, maxTokens, thinkingLevels }
-  // 只在前端编辑，点「保存」才随供应商一起落盘。
+  // 供应商级默认协议（2026-12-13）：openai-completions | openai-responses，跟随表单里的下拉
+  providerDefaultApi: "openai-completions",
+  // 供应商表单里的模型草稿（2026-11-05）：{ id, api, contextWindow, maxTokens, thinkingLevels }
+  // api=null 表示跟随供应商默认；只在前端编辑，点「保存」才随供应商一起落盘。
   providerModels: [],
   // 侧栏项目面板（2026-11-06 起是总览，不再切「当前项目」）：
   // 项目列表每次打开现拉（同模型菜单口径），不在这里缓存。

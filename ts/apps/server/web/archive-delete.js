@@ -31,15 +31,19 @@ function archiveDeleteBlockedText(blocked) {
         ? "会话正在运行，请先停止再删除。"
         : reason === "has-branches"
           ? "这条会话下面还有分支，先删子分支再删它。"
-          : reason === "chief"
-            ? "总管会话不能永久删除。"
-            : reason === "task"
-              ? "任务会话不能永久删除。"
-              : reason === "partner"
-                ? "执事与群会话不能永久删除。"
-                : reason === "kind"
-                  ? "只允许删除普通会话或执事副会话。"
-                  : "现在不能删除这个会话。";
+          : reason === "task_active"
+            ? "这张任务还在执行或等你回复，先取消或等它结束再删除。"
+            : reason === "task_unavailable"
+              ? "暂时读不出任务单状态，稍后再试。"
+              : reason === "chief"
+                ? "总管会话不能永久删除。"
+                : reason === "task"
+                  ? "任务会话不能永久删除。"
+                  : reason === "partner"
+                    ? "执事与群会话不能永久删除。"
+                    : reason === "kind"
+                      ? "只允许删除普通会话或执事副会话。"
+                      : "现在不能删除这个会话。";
   return detail ? `${base}（${detail}）` : base;
 }
 
@@ -92,9 +96,15 @@ function openDeleteChatModal(id) {
       const estimate = preview.estimate || {};
       const entries = Number(estimate.entries);
       const conversations = Number(estimate.conversations);
+      // 2026-12-11：任务会话删除会级联清票据目录 / 派单回执，不再说「磁盘不受影响」。
+      const isTask = String(id).startsWith("task-");
       const estimateText = Number.isFinite(entries)
-        ? `预计删除 会话 ${Number.isFinite(conversations) ? conversations : subtree.length} 条 / 记录 ${entries} 条；文件、记忆、磁盘不受影响。`
-        : "文件、记忆、磁盘不受影响。";
+        ? isTask
+          ? `预计删除 会话 ${Number.isFinite(conversations) ? conversations : subtree.length} 条 / 记录 ${entries} 条，并同时删除任务单与执行记录（票据目录、派单回执）；文件与记忆不受影响。`
+          : `预计删除 会话 ${Number.isFinite(conversations) ? conversations : subtree.length} 条 / 记录 ${entries} 条；文件、记忆、磁盘不受影响。`
+        : isTask
+          ? "会同时删除任务单与执行记录（票据目录、派单回执）；文件与记忆不受影响。"
+          : "文件、记忆、磁盘不受影响。";
       body.innerHTML = `
         <p class="modal-desc">将永久删除「${esc(title)}」${
           subtree.length > 1 ? `，含 <b>${forks}</b> 条编辑分叉，将一并删除。名单：` : "。名单："

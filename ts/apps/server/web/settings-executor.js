@@ -32,8 +32,14 @@
  *   模型 / 命令路径停手 450ms 提交；下一次派活生效（续跑沿用原单快照）。
  */
 
+import { swapFade } from "./content-swap.js";
 import { chevDownSvg, chevSvg } from "./icons.js";
 import { esc, attr } from "./markdown.js";
+import {
+  EXECUTOR_PROBE_TIMEOUT_MS,
+  localModelEntry,
+  sanitizeProbeFailure,
+} from "./executor-model-cache.js";
 import { request } from "./net.js";
 import { mountSegmented, syncSegmented } from "./settings-atoms.js";
 import { closeModal, openConfirm, openModal, toast } from "./ui-atoms.js";
@@ -55,8 +61,6 @@ let current = null;
 let avatarEnabled = true;
 /** 每个 CLI 拉到的清单：kind → { models, message }；没拉过就不在 Map 里。 */
 const modelLists = new Map();
-/** 清单请求去重（同一 kind 并发只发一次）。 */
-const pendingLists = new Set();
 /**
  * 本机内核的干活模型清单（2026-11-19 模型分工）：来自服务端已连接供应商目录，
  * 不是 CLI 探测。`entries` = [{ providerId, providerName, modelId, hasKey }]。
@@ -101,7 +105,7 @@ export function executorSectionMarkup() {
                  箭头开合翻 180°（行为在 style-27），面板定位与关闭手势跟模型清单共用 -->
             <button class="set-input executor-select executor-kind-btn" id="executor-kind" type="button"
                     aria-haspopup="listbox" aria-expanded="false" aria-label="默认派给谁" disabled
-                    data-tip="任务中心的活默认交给哪个工人。换默认只影响新单；续跑沿用原单的工人。">
+                    data-tip="派出去的活默认交给哪个工人。换默认只影响新单；续跑沿用原单的工人。">
               <span class="executor-kind-ava" id="executor-kind-ava" aria-hidden="true"></span>
               <span id="executor-kind-label">读取中…</span>${chevDownSvg("chev-ud")}
             </button>
@@ -730,32 +734,56 @@ export async function wireExecutorSettings() {
   };
 
   /** 检测：填了模型 = 真跑一次极小请求验证；留空 = 只拉清单。
-   *  显式人工动作；填了模型可能消耗一次很小的模型调用；结果只回分类，不回原始 stderr。 */
+   *  显式人工动作；填了模型可能消耗一次很小的模型调用；结果只回分类，不回原始 stderr。
+   *  2026-12-12：ACP / Amp / 自定义本身没有清单命令，留空检测不再 probe（避免白挨 3 秒节流
+   *  和上游限流文案）；慢 CLI 用 probe 专用超时，失败保留上次清单。 */
   const runProbe = async (button) => {
     const kind = button.dataset.probe || "";
+    const kindInfo = kindOf(kind);
+    const profile = current?.profiles?.[kind] || {};
     const input = profiles.querySelector(`[data-model="${cssEscape(kind)}"]`);
     const status = profiles.querySelector(`[data-probe-status="${cssEscape(kind)}"]`);
+    const model = input instanceof HTMLInputElement ? input.value.trim() : "";
+    const local = model ? null : localModelEntry(kindInfo, profile);
+    if (local) {
+      modelLists.set(kind, { models: local.models, message: local.message });
+      if (openMenu?.kind === kind) renderModelMenu(kind);
+      if (status) {
+        status.hidden = false;
+        status.classList.remove("is-error");
+        status.textContent = local.message;
+      }
+      return;
+    }
+    const previous = modelLists.get(kind) || null;
     button.disabled = true;
     if (status) {
       status.hidden = false;
       status.classList.remove("is-error");
-      status.textContent = input?.value.trim()
-        ? "检测中…（会真实调用一次 CLI）"
-        : "取清单中…";
+      status.textContent = model ? "检测中…（会真实调用一次 CLI）" : "取清单中…";
     }
     try {
       const response = await request("/api/v1/agent/executor/probe", {
         method: "POST",
-        body: JSON.stringify({
-          employee: kind,
-          model: input instanceof HTMLInputElement ? input.value.trim() : "",
-        }),
+        body: JSON.stringify({ employee: kind, model }),
+        timeoutMs: EXECUTOR_PROBE_TIMEOUT_MS,
       });
       const body = await response.json().catch(() => ({}));
+      const hasPrevious = Array.isArray(previous?.models) && previous.models.length > 0;
       if (!response.ok) {
+        const message = sanitizeProbeFailure({
+          status: response.status,
+          message: body.message,
+          hasCache: hasPrevious,
+        });
+        modelLists.set(kind, {
+          models: hasPrevious ? previous.models : [],
+          message,
+        });
+        if (openMenu?.kind === kind) renderModelMenu(kind);
         if (status) {
-          status.textContent = body.message || `检测失败：HTTP ${response.status}`;
-          status.classList.add("is-error");
+          status.textContent = message;
+          status.classList.toggle("is-error", response.status !== 429);
         }
         return;
       }
@@ -769,10 +797,19 @@ export async function wireExecutorSettings() {
         status.classList.toggle("is-error", body.ok !== true);
       }
     } catch (error) {
-      if (error.message !== "forbidden" && status) {
-        status.hidden = false;
-        status.textContent = "检测失败，稍后再试";
-        status.classList.add("is-error");
+      if (error.message !== "forbidden") {
+        const hasPrevious = Array.isArray(previous?.models) && previous.models.length > 0;
+        const message = sanitizeProbeFailure({ hasCache: hasPrevious });
+        modelLists.set(kind, {
+          models: hasPrevious ? previous.models : [],
+          message,
+        });
+        if (openMenu?.kind === kind) renderModelMenu(kind);
+        if (status) {
+          status.hidden = false;
+          status.textContent = message;
+          status.classList.add("is-error");
+        }
       }
     } finally {
       button.disabled = false;
@@ -1035,8 +1072,32 @@ export async function wireExecutorSettings() {
      host 即使 WORKER_RUNTIME 没开也恒为 true，选中后服务端自动写 both；
      左目录 / 详情仍按 `loaded` 展示，两者不要混用。 */
   const canBeDefault = (kind) => kind.defaultable === true;
+  /* ── 右详情的单入单出（2026-12-14；胶囊切换的统一口径见 content-swap.js）──
+     左目录的选中态当场换；右详情淡出 → 重画并回顶 → 淡入。
+     右栏自己滚（scrollHost），回顶发生在不可见时。 */
+  const viewKey = () =>
+    `${activeEntry.type}:${activeEntry.id || ""}${activeEntry.type === "runtime" ? `:${runtimeTab}` : ""}`;
+
+  const repaintDetail = () => {
+    const scrollHost = profiles.parentElement;
+    if (!scrollHost) {
+      renderDetail();
+      return;
+    }
+    const key = viewKey();
+    swapFade({
+      content: scrollHost,
+      swap: () => {
+        renderDetail();
+        // 选中的那条已经不在清单里时，renderDetail 会兜底改选中项：左目录跟着改一次。
+        if (viewKey() !== key) renderList();
+      },
+    });
+  };
+
   const applyDefaultChoice = (kind) => {
-    setKindButton(kind.id);
+    const before = viewKey();
+    setKindButton(kind);
     if (current) current.employee = kind.id;
     if (kind.id === "pool" || kind.id === "host") {
       runtimeTab = kind.id;
@@ -1047,7 +1108,9 @@ export async function wireExecutorSettings() {
     // 先读旧详情里的输入再重画（切详情会换 DOM）；已失焦的改动由 input 监听补发。
     scheduleSave({ immediate: true });
     renderList();
-    renderDetail();
+    // 看的还是同一条（只是「当前默认」徽标变了）就地重画；换了条目才走单入单出。
+    if (viewKey() === before) renderDetail();
+    else repaintDetail();
     closeModelMenu();
   };
   const renderKindMenu = () => {
@@ -1110,12 +1173,27 @@ export async function wireExecutorSettings() {
 
   const switchRuntimeTab = (next) => {
     if (next !== "pool" && next !== "host") return;
-    // 两档的输入都在 DOM 里：先把即时输入回写内存，再整块重画，
-    // 让「当前档高亮 / 摘要 / 运行边界」跟着新档走，同时不丢另一档的草稿。
-    syncProfileDraft("pool");
-    syncProfileDraft("host");
-    runtimeTab = next;
-    renderDetail();
+    if (next === runtimeTab) return; // 重复点当前档
+    const scrollHost = profiles.parentElement;
+    if (!scrollHost) {
+      syncProfileDraft("pool");
+      syncProfileDraft("host");
+      runtimeTab = next;
+      renderDetail();
+      return;
+    }
+    // 胶囊就在被淡的右详情里：不必提前拨（看不见），重画时按 runtimeTab 自己落位。
+    swapFade({
+      content: scrollHost,
+      swap: () => {
+        // 两档的输入都在 DOM 里：先把即时输入回写内存，再整块重画，
+        // 让「当前档高亮 / 摘要 / 运行边界」跟着新档走，同时不丢另一档的草稿。
+        syncProfileDraft("pool");
+        syncProfileDraft("host");
+        runtimeTab = next;
+        renderDetail();
+      },
+    });
   };
 
   const setDefaultRuntime = (id) => {
@@ -1134,8 +1212,10 @@ export async function wireExecutorSettings() {
     if (!target) return;
     const row = target.closest("[data-executor-select]");
     if (row) {
+      // 执行器右栏语义是“切条目回顶”：回顶放在不可见时做（repaintDetail）。
       const type = row.getAttribute("data-executor-select") || "";
       if (type === "doctor" || type === "runtime") {
+        if (activeEntry.type === type) return; // 重复点当前条目
         activeEntry = { type };
       } else if (type === "cli" || type === "unloaded") {
         const id = row.getAttribute("data-executor-id") || "";
@@ -1143,7 +1223,7 @@ export async function wireExecutorSettings() {
         activeEntry = { type, id };
       }
       renderList();
-      renderDetail();
+      repaintDetail();
       return;
     }
     const runtimeTabButton = target.closest("[data-runtime-tab]");
@@ -1153,12 +1233,15 @@ export async function wireExecutorSettings() {
     }
     const filterButton = target.closest("[data-executor-filter]");
     if (filterButton) {
-      listFilter = filterButton.getAttribute("data-executor-filter") || "all";
+      const next = filterButton.getAttribute("data-executor-filter") || "all";
+      if (next === listFilter) return; // 重复点当前档
+      listFilter = next;
       for (const button of filterSeg?.querySelectorAll("[data-executor-filter]") || []) {
         button.setAttribute("aria-checked", String(button === filterButton));
       }
       if (filterSeg) syncSegmented(filterSeg);
-      renderList();
+      // 筛选只换左清单：胶囊当场滑到位，清单淡出 → 重画 → 淡入。
+      swapFade({ content: listScroll, swap: () => renderList() });
       return;
     }
     const groupToggle = target.closest("[data-executor-group-toggle]");
@@ -1493,41 +1576,6 @@ async function ensurePoolCatalog() {
   }
 }
 
-/** 拉清单（空 model = 只列清单，不真调模型）；同一 kind 并发去重。 */
-async function ensureList(kind) {
-  if (kind === "pool" || kind === "host") {
-    void ensurePoolCatalog();
-    return;
-  }
-  if (modelLists.has(kind) || pendingLists.has(kind)) return;
-  pendingLists.add(kind);
-  try {
-    const response = await request("/api/v1/agent/executor/probe", {
-      method: "POST",
-      body: JSON.stringify({ employee: kind, model: "" }),
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      modelLists.set(kind, {
-        models: [],
-        message: body.message || `取清单失败：HTTP ${response.status}`,
-      });
-    } else {
-      modelLists.set(kind, {
-        models: Array.isArray(body.models) ? body.models.map(String) : [],
-        message: body.message || "",
-      });
-    }
-  } catch (error) {
-    if (error.message !== "forbidden") {
-      modelLists.set(kind, { models: [], message: "取清单失败，稍后再试" });
-    }
-  } finally {
-    pendingLists.delete(kind);
-    if (openMenu?.kind === kind) renderModelMenu(kind);
-  }
-}
-
 /** 把挂 body 的 fixed 面板贴到锚点正下方（放不下且上方够放就朝上开）。
  *  2026-11-21 从 openModelMenu 抽出来：默认派给谁的自绘面板共用同一条路。 */
 function placeMenu(menu, rect, preferredWidth) {
@@ -1552,8 +1600,10 @@ function openModelMenu(kind) {
   // 2026-11-21（箭头统一批）：开合状态落在触发钮的 aria-expanded 上，箭头跟着翻
   trigger?.setAttribute("aria-expanded", "true");
   openMenu = { menu, kind, trigger, box };
+  // pool / host 的清单来自 GET /agent/model（本地目录，不碰上游）；CLI 清单只在显式
+  // 「检测」时才 probe（2026-12-12：展开不再自动探测）。
+  if (kind === "pool" || kind === "host") void ensurePoolCatalog();
   renderModelMenu(kind);
-  void ensureList(kind);
 }
 
 function closeModelMenu() {
@@ -1581,27 +1631,39 @@ function renderModelMenu(kind) {
 const MENU_CHUNK = 80;
 
 function renderCliModelMenu(menu, kind, input) {
-  const entry = modelLists.get(kind);
+  const kindInfo = (current?.kinds || []).find((item) => item.id === kind) || null;
+  // ACP / Amp 的清单来自 CLI 自己的配置，自定义的候选来自定义；都不 probe。
+  const local = kindInfo ? localModelEntry(kindInfo, current?.profiles?.[kind] || {}) : null;
+  const entry = local || modelLists.get(kind);
   if (!entry) {
-    paintMenuNote(menu, "取清单中…");
+    const hint = String(kindInfo?.modelHint || "").trim();
+    paintMenuNote(
+      menu,
+      hint
+        ? `点「检测」读取模型清单；${hint}`
+        : "点「检测」读取模型清单（清单命令不耗模型额度）",
+    );
     return;
   }
   const currentValue = (input?.value ?? "").trim();
-  const specs = entry.models.map((model) => ({
-    label: model,
-    checked: model === currentValue,
-    pick: () => {
-      if (input) {
-        input.value = model;
-        // 先走一遍 input 监听（清 providerId 等），点选是离散动作，直接落盘不等停手。
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        scheduleSave({ immediate: true });
-      }
-    },
-  }));
+  const specs = entry.models
+    .map((raw) => (typeof raw === "string" ? raw : String(raw?.id || "")))
+    .filter(Boolean)
+    .map((model) => ({
+      label: model,
+      checked: model === currentValue,
+      pick: () => {
+        if (input) {
+          input.value = model;
+          // 先走一遍 input 监听（清 providerId 等），点选是离散动作，直接落盘不等停手。
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          scheduleSave({ immediate: true });
+        }
+      },
+    }));
   paintMenuRows(
     menu,
-    entry.message || `共 ${entry.models.length} 个模型`,
+    entry.message || `共 ${specs.length} 个模型`,
     specs,
   );
 }

@@ -108,17 +108,40 @@ export function collapsedLabelOf(direction) {
 }
 
 /**
+ * 收起态一行里的文字段（按 DOM 顺序；图标由渲染层补）。
+ *
+ * 发出（2026-12-11 用户口径）：不写发送者（发送者就是当前会话自己），
+ * 只留「发出去一条消息」+「→ 收件人」；`to` 缺失时不画目标段，
+ * `to.name` 为空串由 partyLabel 兜底，文字不会空。
+ * 收到：发送者本身是信息，保持「<发送者> 发来了一条消息」。
+ */
+export function rowPartsOf(direction, from, to) {
+	if (direction === "out") {
+		const parts = [{ className: "agent-generic", text: collapsedLabelOf("out") }];
+		if (to) parts.push({ className: "agent-route", text: `→ ${partyLabel(to)}` });
+		return parts;
+	}
+	return [
+		{ className: "agent-sender", text: partyLabel(from) },
+		{ className: "agent-generic", text: collapsedLabelOf("in") },
+	];
+}
+
+/**
  * SSE `agent_message` 帧 → 回读层同形的 transcript 消息（chat-open 现场渲染用）。
  *
  * 方向相对当前会话：收到是 user（左），发出是 assistant（右）。
  * 时间取消息自己的 createdAt；解析不出来给 0（行上不显示时间，不编一个）。
  */
-export function agentEventToTranscript(message, direction) {
+export function agentEventToTranscript(message, direction, synthesized = false) {
 	const at = Date.parse(String(message?.createdAt || ""));
 	return {
 		role: direction === "in" ? "user" : "assistant",
 		text: String(message?.body ?? ""),
 		at: Number.isFinite(at) ? at : 0,
 		agent: message,
+		// 外部运行时终态合成（2026-12-12）：SSE 帧的 synthesized 与回读层同形，
+		// 任务专线渲染器据此显示轻量注记，不用等下一次轮询重建。
+		...(synthesized === true ? { synthesized: true } : {}),
 	};
 }

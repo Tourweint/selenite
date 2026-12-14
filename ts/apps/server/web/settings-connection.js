@@ -7,6 +7,7 @@
  * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
  */
 
+import { swapFade } from "./content-swap.js";
 import { ago, connDeviceRows, connPhoneCount } from "./approval-pop.js";
 import { chevSvg } from "./icons.js";
 import { attr, esc } from "./markdown.js";
@@ -830,15 +831,26 @@ function openAddPhoneModal(mode = "local") {
       void loadJoin();
     };
 
+    // 本地 / 远程单入单出（2026-12-14）：两张卡高度不同，整张浮层卡淡出 → 换卡 → 淡入。
+    // 只淡卡内的话，居中的浮层会在不可见的那张卡后面跳一下（标题、胶囊、底部说明都要跟着挪）。
+    const panel = body.closest(".modal-panel") || body;
+    let phoneMode = mode === "remote" ? "remote" : "local";
     const showMode = (next) => {
+      if (next === phoneMode) return;
+      phoneMode = next;
       for (const button of modeBox.querySelectorAll("[data-phone-mode]")) {
         button.setAttribute("aria-checked", String(button.dataset.phoneMode === next));
       }
       syncSegmented(modeBox);
-      for (const pane of panes) pane.hidden = pane.dataset.phonePane !== next;
-      if (next === "remote") ensureRemote();
-      // 切回来立刻换一张：停在远程面板时本地码不轮换，切回来可能已经过了 5 分钟有效期。
-      if (next === "local") void loadLocalPair(body);
+      swapFade({
+        content: panel,
+        swap: () => {
+          for (const pane of panes) pane.hidden = pane.dataset.phonePane !== next;
+          if (next === "remote") ensureRemote();
+          // 切回来立刻换一张：停在远程面板时本地码不轮换，切回来可能已经过了 5 分钟有效期。
+          if (next === "local") void loadLocalPair(body);
+        },
+      });
     };
 
     for (const button of modeBox.querySelectorAll("[data-phone-mode]")) {

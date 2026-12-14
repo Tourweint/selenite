@@ -10,6 +10,7 @@
 import { paintAvatar, partnerDotClass } from "./avatar.js";
 import { openConversation } from "./chat-open.js";
 import { RECENTS_LIMIT, attachChatContextMenu, chatLabel, loadChats, recentChatsOrdered } from "./chats-list.js";
+import { executionSubtitle, isTaskChat, lampOfChat } from "./directory-chats.js";
 import { el } from "./dom.js";
 import { groups, renderGroupRows } from "./groups-base.js";
 import { closeGroupSettingsDrawer } from "./groups-settings.js";
@@ -256,9 +257,9 @@ function renderRailChiefCard() {
   menu.append(list, railCardFoot([["打开对话", open]]));
 }
 
-/** 对话悬停卡（2026-11-13）：与展开态「对话」分区同一份最近会话（前 5 条，
-    过滤/排序口径见 recentChatsOrdered）。行点开即进那条对话；卡底保留分区的
-    两个入口（新建 / 搜索），与分区头行尾的两颗按钮一一对应。 */
+/** 对话悬停卡（2026-11-13）：与展开态目录同一份最近任务行（前 5 条，
+    过滤/排序口径见 recentChatsOrdered；2026-12-12 起目录只留任务行）。
+    行点开即进那条对话；卡底保留分区的两个入口（新建 / 搜索），与分区头行尾的两颗按钮一一对应。 */
 function renderRailChatsCard() {
   const menu = el.railChatsMenu;
   if (!menu) return;
@@ -274,6 +275,7 @@ function renderRailChatsCard() {
     list.append(empty);
   }
   for (const chat of recent) {
+    const task = isTaskChat(chat);
     const row = document.createElement("div");
     row.className = "side-item roster-row";
     row.tabIndex = 0;
@@ -284,8 +286,18 @@ function renderRailChatsCard() {
     label.textContent = `${chat.pinned ? "★ " : ""}${chatLabel(chat)}`;
 
     const meta = document.createElement("span");
-    meta.className = "roster-idle";
-    meta.textContent = `${chat.turns} 轮`;
+    meta.className = task ? "roster-idle roster-sub" : "roster-idle";
+    if (task) {
+      const lamp = document.createElement("i");
+      lamp.className = "task-lamp";
+      lamp.dataset.lamp = lampOfChat(chat);
+      lamp.setAttribute("aria-hidden", "true");
+      row.append(lamp);
+      meta.textContent = executionSubtitle(chat);
+      row.title = `${chatLabel(chat)}${meta.textContent ? ` · ${meta.textContent}` : ""}`;
+    } else {
+      meta.textContent = `${chat.turns} 轮`;
+    }
 
     row.append(label, meta);
     const open = () => {
@@ -298,9 +310,10 @@ function renderRailChatsCard() {
       event.preventDefault();
       open();
     });
-    // 右键菜单与展开侧栏同一份（2026-11-16）：对象还是同一条会话
+    // 右键菜单与展开侧栏同一份（2026-11-16）：对象还是同一条会话。
+    // 任务行的菜单是归档/删除，浮卡点开就开始退场，留不到菜单操作——浮卡里不给。
     row.dataset.conv = chat.conversationId;
-    attachChatContextMenu(row, chat, { onOpen: open, compact: true });
+    if (!task) attachChatContextMenu(row, chat, { compact: true });
     list.append(row);
   }
   menu.append(railCardFoot([

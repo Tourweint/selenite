@@ -1,12 +1,12 @@
 /**
- * 任务中心的状态表 / 徽标 / 陈旧提示
+ * 任务单状态表 / 轮询节奏 / 展示文案
  *
  * 2026-11-13 从 web/app.js（25,467 行单文件）按职责拆出；正文是原文搬运，未改写行为。
- * 原文件只有一个作用域、函数互调没有固定方向，拆开后模块之间必然互相 import（环）。
- * ESM 允许循环引用，前提是模块顶层求值时不向别的模块取值；本层把启动代码全放在入口
- * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
+ * 2026-12-12 P2 拆任务中心：列表页专用的加载/空/失败图标与状态错误对象删除；
+ * 票面状态表、阶段条、验收项、执行器展示名仍由执行抽屉与今日回顾复用。
  */
 
+import { chevSvg } from "./icons.js";
 import { esc } from "./markdown.js";
 
 /* ── 任务中心（2026-11-04） ────────────────────────────────
@@ -80,6 +80,28 @@ function ticketStagesHtml(status) {
   return `<div class="td-stages-wrap">
       <ol class="td-stages"${index >= 0 ? ` data-stage="${index}"` : ' data-stage="none"'}>${nodes}</ol>
     </div>`;
+}
+
+/**
+ * 验收项 / 核对项（2026-12-12）：`delegate.steps` 是父给的可核对动作与验收项，
+ * 不是执行步骤，也没有逐步状态。这里只逐条列出内容，进度由任务（tasks）的
+ * passed 数单独展示；老票没有 steps 时返回空串，整块不渲染。
+ */
+function checklistHtml(steps) {
+  const items = Array.isArray(steps)
+    ? steps.map((step) => String(step ?? "").trim()).filter(Boolean)
+    : [];
+  if (items.length === 0) return "";
+  return `<details class="td-steps">
+          <summary>
+            ${chevSvg("td-step-chev chev")}
+            <span class="td-step-label">验收项 / 核对项</span>
+            <span class="td-step-count">${items.length} 项</span>
+          </summary>
+          <ul class="td-step-list">
+            ${items.map((item) => `<li>${esc(item)}</li>`).join("")}
+          </ul>
+        </details>`;
 }
 
 /** 雇员对外只说「执行者」，类型作为后缀（L3 补齐 qoder 国际/国内、原生、总管） */
@@ -170,21 +192,6 @@ const STATUS_ORDER = [
 const TASKS_POLL_MS = 20000;
 const BADGE_POLL_MS = 60000;
 
-const STATE_ICON = {
-  loading:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>',
-  empty:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg>',
-  error:
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>',
-};
-
-function statusError(status) {
-  const error = new Error(`HTTP ${status}`);
-  error.status = status;
-  return error;
-}
-
 /**
  * 执行器展示名（2026-12-05 可插拔执行器）：优先票面快照的 `worker.label`
  * （自定义 CLI 的展示名只有票面知道），其次内置固定表，最后原样 id。
@@ -229,4 +236,4 @@ function stalenessHint(status, iso) {
   return Date.now() - stamp > STALE_TICKET_MS ? STALE_TICKET_HINT : "";
 }
 
-export { BADGE_POLL_MS, EMPLOYEE_LABEL, PHASE_STATUS, STALE_TICKET_HINT, STALE_TICKET_MS, STATE_ICON, STATUS_ORDER, SUBTASK_STATUS, TASKS_POLL_MS, TASK_BADGE_STATUSES, TASK_COLUMNS, TASK_HITTERS, TASK_STATUS, TICKET_STAGES, TICKET_STAGE_OF_STATUS, employeeText, relativeTime, stalenessHint, statusError, ticketStageIndex, ticketStagesHtml };
+export { BADGE_POLL_MS, EMPLOYEE_LABEL, PHASE_STATUS, STALE_TICKET_HINT, STALE_TICKET_MS, STATUS_ORDER, SUBTASK_STATUS, TASKS_POLL_MS, TASK_BADGE_STATUSES, TASK_COLUMNS, TASK_HITTERS, TASK_STATUS, TICKET_STAGES, TICKET_STAGE_OF_STATUS, checklistHtml, employeeText, relativeTime, stalenessHint, ticketStageIndex, ticketStagesHtml };

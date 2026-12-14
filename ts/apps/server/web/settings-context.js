@@ -14,6 +14,7 @@
  * 记忆与工具在「注入」分区的隔壁 tab：索引页管记忆，工具页管常驻/按需。
  */
 
+import { swapFadeLoad } from "./content-swap.js";
 import { chevSvg } from "./icons.js";
 import { attr, esc } from "./markdown.js";
 import { request } from "./net.js";
@@ -1748,6 +1749,27 @@ async function loadContext() {
 	}
 }
 
+/** 工具栏（模式胶囊 + 两个下拉 + 刷新）以下的内容：换查看对象时只有这些参与淡出淡入。 */
+function contextFadeTargets() {
+	const toolbar = document.querySelector(".ctx-toolbar");
+	const section = toolbar?.parentElement;
+	if (!section) return [];
+	return [...section.children].filter((child) => child !== toolbar);
+}
+
+/**
+ * 换一个查看对象（切模式 / 换会话 / 换角色）：工具栏以下单入单出（2026-12-14）——
+ * 淡出 → 取数 → 数据落地再淡入；最多等一会儿，超时先淡入「读取中…」。
+ * 连点时上一趟被 cancel，它的请求由 loadContext 自己的 contextSeq 丢弃。
+ */
+function reloadContextWithFade() {
+	return swapFadeLoad({
+		content: contextFadeTargets(),
+		load: () => loadContext(),
+		loading: () => setLoading(),
+	});
+}
+
 function setMode(mode) {
 	if (mode !== "session" && mode !== "default") return;
 	contextMode = mode;
@@ -1769,7 +1791,7 @@ function setMode(mode) {
 	requestsData = null;
 	requestsSeq += 1;
 	if (mode === "default") hideCachePanel();
-	void loadContext();
+	void reloadContextWithFade();
 }
 
 function toggleRow(button) {
@@ -1943,13 +1965,14 @@ function wireClicks() {
 		if (related?.closest("[data-ctx-chip]") || related?.closest(".ctx-cell")) return;
 		focusGroup("");
 	});
+	// 换会话 / 换角色与切模式同一条路：工具栏以下单入单出，数据落地再淡入。
 	const select = document.getElementById("ctx-chat");
 	if (select instanceof HTMLSelectElement) {
-		select.addEventListener("change", () => void loadContext());
+		select.addEventListener("change", () => void reloadContextWithFade());
 	}
 	const role = document.getElementById("ctx-role");
 	if (role instanceof HTMLSelectElement) {
-		role.addEventListener("change", () => void loadContext());
+		role.addEventListener("change", () => void reloadContextWithFade());
 	}
 	document.getElementById("ctx-refresh")?.addEventListener("click", () => void loadContext());
 	// 全局监听只挂一次：设置页会反复重渲染，重复挂会攒出一堆同样的回调。

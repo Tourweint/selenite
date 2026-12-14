@@ -1,0 +1,166 @@
+/*
+ * 父子会话组（2026-12-12 子智能体二期 E）。
+ * 一个组件三处落点：聊天页 / 任务详情 / 任务中心；只新增 .orch-group-*，
+ * 复用 .tk-chip 与既有 card / border / text 变量，不改观察面板的 .orch-* 既有样式。
+ */
+
+.orch-group-host { display: block; }
+.orch-group {
+  margin: 8px 0 4px;
+  border: 1px solid var(--card-border);
+  border-radius: var(--r-md);
+  background: var(--card);
+  overflow: hidden;
+}
+.orch-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--card-border);
+}
+.orch-group-toggle {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+}
+.orch-group-name { font-weight: var(--fw-emphasis); font-size: 12.5px; }
+.orch-group-id {
+  color: var(--text-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.orch-group-count {
+  color: var(--text-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.orch-group-cancel {
+  margin-left: auto;
+  padding: 2px 7px;
+  border: 1px solid var(--card-border);
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.orch-group-cancel:hover { color: var(--danger, #c44); border-color: currentColor; }
+.orch-group-cancel:disabled { opacity: .55; cursor: default; }
+
+.orch-group-budget {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 9px;
+  border-bottom: 1px solid var(--card-border);
+}
+.orch-group-bar {
+  flex: 1;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--card-border);
+  overflow: hidden;
+}
+.orch-group-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent, #6a8);
+}
+.orch-group-bar.is-over > i { background: var(--danger, #c44); }
+.orch-group-budget-text {
+  flex: none;
+  color: var(--text-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.orch-group-rows { display: flex; flex-direction: column; }
+.orch-group-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  border-top: 1px solid var(--card-border);
+  cursor: pointer;
+}
+.orch-group-row:first-child { border-top: 0; }
+.orch-group-row:hover { background: var(--accent-line, var(--card)); }
+.orch-group-row:focus-visible { outline: 2px solid var(--accent, #6a8); outline-offset: -2px; }
+.orch-group-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+.orch-group-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 12.5px;
+}
+.orch-group-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+  font-size: 11px;
+}
+.orch-group-actions { display: inline-flex; gap: 4px; flex: none; }
+.orch-group-act {
+  padding: 1px 6px;
+  border: 1px solid var(--card-border);
+  border-radius: var(--r-sm, var(--r-md));
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11px;
+  cursor: pointer;
+}
+.orch-group-act:hover { color: var(--text); border-color: var(--text-3); }
+.orch-group-act:disabled { opacity: .55; cursor: default; }
+.orch-group-empty {
+  margin: 0;
+  padding: 7px 9px;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.orch-group-error {
+  margin: 0;
+  padding: 5px 9px;
+  border-top: 1px solid var(--card-border);
+  color: var(--danger, #c44);
+  font-size: 11.5px;
+}
+/* 收起：只留组头 / 预算条；展开态默认。 */
+.orch-group.is-collapsed .orch-group-rows { display: none; }
+.orch-group.is-collapsed .orch-group-head { border-bottom: 0; }
+.orch-group-host[hidden] { display: none; }
+
+/* 任务中心顶部的组分区：主列表仍是“一任务一会话”，组只多一块汇总视图。 */
+.tk2-orch-groups { margin-bottom: 10px; }
+
+/* 侧栏 / 目录任务行的「组」入口：只一枚小胶囊，弹层里才是完整组面板。 */
+.chat-group-chip {
+  flex: none;
+  margin-left: 4px;
+  padding: 0 5px;
+  border: 1px solid var(--card-border);
+  border-radius: var(--r-sm, var(--r-md));
+  background: transparent;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.chat-group-chip:hover { color: var(--text); border-color: var(--text-3); }

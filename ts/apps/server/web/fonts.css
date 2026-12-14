@@ -6,6 +6,9 @@
  * 2026-12-08 补 600 face：界面 CSS 的 600/700 字重此前只能靠浏览器合成加粗，
  * 鸿蒙/思源/MiSans 等底子重的字体发黑。下面每款汉字都补一个真实字重映射为 600
  * （500 仍不声明，让它落回 400；700 自然落到 600 face）。各款选的档位见 fetch 脚本注释。
+ *
+ * 2026-12-12 补 Allo（仅拉丁字母与数字，无汉字）：可变字体，wght 100–900 覆盖界面
+ * 实际用到的 400–700；中文字形由 theme.js 里的字体栈后续项逐字回退。
  */
 
 @import url("./fonts/maple-mono-cn/result.css");
@@ -189,5 +192,16 @@
 	src: url("./fonts/monaspace-argon.woff2") format("woff2");
 	font-style: normal;
 	font-weight: 400;
+	font-display: swap;
+}
+
+/* 拉丁（2026-12-12）：Allo 只有拉丁字母与数字，无汉字；中文字形由字体栈后续项逐字回退。
+   可变字体，wght 100–900 覆盖界面实际用到的 400–700；默认轴 opsz=14 / wght=400 / ROND=50
+   （上游 fvar），不额外拉 ROND/opsz。 */
+@font-face {
+	font-family: "Lifediary Allo";
+	src: url("./fonts/allo-variable.woff2") format("woff2");
+	font-style: normal;
+	font-weight: 100 900;
 	font-display: swap;
 }

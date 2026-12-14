@@ -7,6 +7,8 @@
  * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
  */
 
+import { swapRegionFade } from "./content-swap.js";
+import { el } from "./dom.js";
 import { attr, esc } from "./markdown.js";
 import { request } from "./net.js";
 import { fillProviderForm, providerFormMarkup } from "./provider-form.js";
@@ -18,7 +20,7 @@ import { state } from "./state.js";
  * 密钥以界面直填为主：表单只收 API Key，keyEnv 由前端按 LIFEDIARY_KEY_<ID大写> 生成；
  * 直填接口不在的环境退回「只填变量名、值写 .env」的老形态，两种都只出现变量名，不存明文。 */
 
-/* 预置模板（G1）：只给 baseUrl / 常见模型 id，不含任何密钥值。
+/* 预置模板（G1）：只给 baseUrl 与常见套餐，不含任何密钥值与模型清单。
    keyEnv 不再写进模板：H1 起由前端按 LIFEDIARY_KEY_<ID大写> 自动生成，界面不出现。 */
 /* 模型元数据默认值（与服务端 provider.ts 保持一致；只用于显示"没填时的生效值"）
    2026-11-28：用户口径默认 200K / 10K（没检测就不知道模型真实大小） */
@@ -34,50 +36,6 @@ function formatTokenCount(value) {
   return String(number);
 }
 
-/* 套餐自带的模型清单（2026-11-13 核）：取自 magpie 的 bundled catalog
- * （`internal/catalog/bundled/api.json.gz`，magpie 自己用来认模型名 / 价格的那份）与 `provider/presets.go`。
- * 只留对话模型——图像 / 视频 / TTS / ASR 不进本仓库的模型菜单。
- * 为什么套餐写死、按量不写：套餐端点大多没有可用的 /models（火山 Agent 是 404，
- * Coding 的 /models 回的是全量目录而不是套餐清单），写死才「粘 Key 就能选模型」；
- * 按量计费的端点照旧保存后自动拉（见 saveProviderFlow ③），不写死。 */
-const PLAN_MODELS = {
-  bailianToken: [
-    "qwen3.8-max", "qwen3.8-max-preview", "qwen3.8-flash", "qwen3.7-max", "qwen3.7-plus", "qwen3.6-plus",
-    "qwen3.6-flash", "glm-5.3", "glm-5.2", "glm-5.1", "glm-5", "kimi-k2.7-code", "kimi-k2.6", "kimi-k2.5",
-    "deepseek-v4.1-flash", "deepseek-v4.1-flash-1017", "deepseek-v4-pro", "deepseek-v4-pro-0813",
-    "deepseek-v4-flash", "deepseek-v4-flash-0731", "deepseek-v3.2", "MiniMax-M2.5",
-  ],
-  bailianCoding: [
-    "qwen3-coder-next", "qwen3-coder-plus", "qwen3.7-plus", "qwen3.6-plus", "qwen3.5-plus",
-    "qwen3-max-2026-01-23", "glm-5", "glm-4.7", "kimi-k2.5", "MiniMax-M2.5",
-  ],
-  kimiCode: [
-    "k3.1-pro", "k3.1-pro-highspeed", "k3", "k3-256k", "kimi-for-coding", "kimi-for-coding-highspeed",
-  ],
-  glmCoding: ["glm-5.3", "glm-5.3-highspeed", "glm-5.3-flash", "glm-4.6v"],
-  arkCoding: [
-    "doubao-seed-2.1-turbo", "doubao-seed-2.0-lite", "doubao-seed-evolving", "glm-5.3", "glm-5.3-flash",
-    "kimi-k2.7-code", "kimi-k3", "deepseek-v4-pro", "deepseek-v4-flash", "minimax-m3",
-  ],
-  arkAgent: [
-    "doubao-seed-2.1-pro", "doubao-seed-2.1-lite", "doubao-seed-2.0-mini", "doubao-seed-evolving",
-    "glm-5.3-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.8-preview", "deepseek-v4.1-flash",
-    "deepseek-v4.1-flash-economy", "deepseek-v4-pro", "deepseek-v4-flash", "minimax-m3",
-  ],
-  tencentPlan: [
-    "tc-code-latest", "auto", "hy4-preview", "hy3", "glm-5.3", "glm-5.3-flash", "glm-5.2", "glm-5.1", "glm-5",
-    "kimi-k3", "kimi-k2.7-code", "kimi-k2.7-code-highspeed", "kimi-k2.6", "deepseek-v4.1-flash",
-    "deepseek-v4-pro", "deepseek-v4-pro-0813", "deepseek-v4-flash-0731", "minimax-m3", "minimax-m2.7",
-    "mimo-v2.6-pro", "mimo-v2.6-flash",
-  ],
-  qianfanPlan: [
-    "qianfan-code-latest", "deepseek-v4.1-flash", "deepseek-v4-pro", "deepseek-v4-pro-0813",
-    "deepseek-v4-flash", "deepseek-v4-flash-0731", "deepseek-v3.2", "glm-5.3", "glm-5.3-flash",
-    "glm-5.2", "glm-5.1", "glm-5",
-  ],
-  stepPlan: ["step-5-preview", "step-3.7-flash", "step-3.5-flash", "step-3.5-flash-2603", "step-router-v1"],
-};
-
 /* 模板图标（2026-11-13 抄 magpie）：品牌商标归各家，SVG 取自
  * 本机 magpie 参考仓的 lobe-icons 图标（internal/gui/assets/icons/*.svg）。
  * 单色图标改 currentColor 跟主题走；彩色保留原色。缺图标就退回卡片上的文字标记。 */
@@ -92,6 +50,7 @@ const PROVIDER_ICONS = {
   stepfun: `<svg fill="currentColor" fill-rule="evenodd" height="1em" viewBox="0 0 24 24" width="1em" xmlns="http://www.w3.org/2000/svg"><path d="M12 0C5.372 0 0 5.372 0 12s5.372 12 12 12 12-5.372 12-12S18.628 0 12 0zM8.762 19.614H4.376v-4.386h4.386v4.386zm5.423 0H9.798v-4.386h4.387v4.386zm0-5.42H9.798V9.81h4.387v4.386zm0-5.418H9.798V4.39h4.387v4.386zm5.422-.004h-4.386V4.386h4.386v4.386z"></path></svg>`,
   minimax: `<svg height="1em" viewBox="0 0 24 24" width="1em" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="lobe-icons-minimax-_R_0_" x1="0%" x2="100.182%" y1="50.057%" y2="50.057%"><stop offset="0%" stop-color="#E2167E"></stop><stop offset="100%" stop-color="#FE603C"></stop></linearGradient></defs><path d="M16.278 2c1.156 0 2.093.927 2.093 2.07v12.501a.74.74 0 00.744.709.74.74 0 00.743-.709V9.099a2.06 2.06 0 012.071-2.049A2.06 2.06 0 0124 9.1v6.561a.649.649 0 01-.652.645.649.649 0 01-.653-.645V9.1a.762.762 0 00-.766-.758.762.762 0 00-.766.758v7.472a2.037 2.037 0 01-2.048 2.026 2.037 2.037 0 01-2.048-2.026v-12.5a.785.785 0 00-.788-.753.785.785 0 00-.789.752l-.001 15.904A2.037 2.037 0 0113.441 22a2.037 2.037 0 01-2.048-2.026V18.04c0-.356.292-.645.652-.645.36 0 .652.289.652.645v1.934c0 .263.142.506.372.638.23.131.514.131.744 0a.734.734 0 00.372-.638V4.07c0-1.143.937-2.07 2.093-2.07zm-5.674 0c1.156 0 2.093.927 2.093 2.07v11.523a.648.648 0 01-.652.645.648.648 0 01-.652-.645V4.07a.785.785 0 00-.789-.78.785.785 0 00-.789.78v14.013a2.06 2.06 0 01-2.07 2.048 2.06 2.06 0 01-2.071-2.048V9.1a.762.762 0 00-.766-.758.762.762 0 00-.766.758v3.8a2.06 2.06 0 01-2.071 2.049A2.06 2.06 0 010 12.9v-1.378c0-.357.292-.646.652-.646.36 0 .653.29.653.646V12.9c0 .418.343.757.766.757s.766-.339.766-.757V9.099a2.06 2.06 0 012.07-2.048 2.06 2.06 0 012.071 2.048v8.984c0 .419.343.758.767.758.423 0 .766-.339.766-.758V4.07c0-1.143.937-2.07 2.093-2.07z" fill="url(#lobe-icons-minimax-_R_0_)" fill-rule="nonzero"></path></svg>`,
   openai: `<svg fill="currentColor" fill-rule="evenodd" height="1em" viewBox="0 0 24 24" width="1em" xmlns="http://www.w3.org/2000/svg"><path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"></path></svg>`,
+  opencode: `<svg fill="currentColor" fill-rule="evenodd" height="1em" viewBox="0 0 24 24" width="1em" xmlns="http://www.w3.org/2000/svg"><path d="M16 10H8v8h8V10z" opacity="0.3"></path><path d="M16 6H8v12h8V6zm4 16H4V2h16v20z"></path></svg>`,
   gemini: `<svg height="1em" viewBox="0 0 24 24" width="1em" xmlns="http://www.w3.org/2000/svg"><path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" fill="#3186FF"></path><path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" fill="url(#lobe-icons-gemini-0-_R_0_)"></path><path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" fill="url(#lobe-icons-gemini-1-_R_0_)"></path><path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" fill="url(#lobe-icons-gemini-2-_R_0_)"></path><defs><linearGradient gradientUnits="userSpaceOnUse" id="lobe-icons-gemini-0-_R_0_" x1="7" x2="11" y1="15.5" y2="12"><stop stop-color="#08B962"></stop><stop offset="1" stop-color="#08B962" stop-opacity="0"></stop></linearGradient><linearGradient gradientUnits="userSpaceOnUse" id="lobe-icons-gemini-1-_R_0_" x1="8" x2="11.5" y1="5.5" y2="11"><stop stop-color="#F94543"></stop><stop offset="1" stop-color="#F94543" stop-opacity="0"></stop></linearGradient><linearGradient gradientUnits="userSpaceOnUse" id="lobe-icons-gemini-2-_R_0_" x1="3.5" x2="17.5" y1="13.5" y2="12"><stop stop-color="#FABC12"></stop><stop offset=".46" stop-color="#FABC12" stop-opacity="0"></stop></linearGradient></defs></svg>`,
   xai: `<svg fill="currentColor" fill-rule="evenodd" height="1em" viewBox="0 0 24 24" width="1em" xmlns="http://www.w3.org/2000/svg"><path d="M6.469 8.776L16.512 23h-4.464L2.005 8.776H6.47zm-.004 7.9l2.233 3.164L6.467 23H2l4.465-6.324zM22 2.582V23h-3.659V7.764L22 2.582zM22 1l-9.952 14.095-2.233-3.163L17.533 1H22z"></path></svg>`,
   magpie: `<svg fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44"><path fill-rule="evenodd" d="M1.5 5.5C1.3 5.7 1.2 6.5 1.2 6.9C1.2 6.9 1.2 7 1.2 7.1C1.1 7.4 1.3 8 1.4 8.3C1.4 8.4 1.5 8.5 1.5 8.7C1.5 8.9 1.7 9 1.8 9.3C2.2 9.9 2.2 10 2.3 10.1C2.4 10.2 2.5 10.3 2.6 10.5C2.8 10.8 3 11.1 3.2 11.3C3.3 11.3 3.4 11.6 3.6 11.8C3.8 12 4.1 12.4 4.2 12.5C4.7 13 5.2 13.7 5.4 13.9C6 14.5 6.5 15.1 6.7 15.3C6.7 15.4 6.9 15.5 6.9 15.7C7.3 15.9 7.7 16.5 7.9 16.8C7.9 16.8 8 16.9 8 16.9C8.1 16.9 8.2 17.2 8.2 17.3C8.2 17.3 8.1 17.2 8.1 17.1C7.9 16.9 7.9 16.9 7.6 16.6C7.5 16.5 7.4 16.5 7.4 16.3C7.2 16.2 6.7 15.7 6.3 15.2C6.1 15.1 6 14.9 6 14.9C5.9 14.8 5.7 14.7 5.7 14.6C5.6 14.5 5.4 14.3 5.3 14.2C5.1 14.1 4.9 13.8 4.7 13.5C4.5 13.3 4.2 13.1 4.1 12.9C4.1 12.9 3.8 12.7 3.8 12.5C3.5 12.3 3 11.8 2.8 11.4C1.8 10.5 0.9 9.6 0.7 9.6C0.6 9.7 0.6 9.8 0.5 10C0.5 10.1 0.6 10.2 0.5 10.3C0.5 10.4 0.6 10.5 0.6 10.6C0.5 10.7 0.5 10.9 0.6 11C0.5 11.1 0.6 11.4 0.6 11.5C0.9 12.9 1.3 13.8 2.8 14.9C2.9 15.1 3.3 15.3 3.4 15.4C3.4 15.5 3.6 15.6 3.7 15.7C4.2 16 6.4 17.8 7 18.4C7.4 18.8 7.4 18.8 7.5 18.9C7.6 19 7.7 19 7.7 19.1C7.7 19.2 7.8 19.2 7.9 19.2C7.9 19.3 8.1 19.4 8.1 19.5C8.2 19.6 8.2 19.7 8.3 19.7C8.3 19.7 8.3 19.7 8.2 19.7C8.2 19.6 8.1 19.6 8 19.6C7.9 19.5 7.9 19.4 7.8 19.4C7.7 19.3 7.6 19.2 7.6 19.2C7.6 19.1 7.5 19 7.3 18.9C7.2 18.9 6.9 18.6 6.7 18.4C6.1 17.8 4.5 16.6 3.5 16C3.4 15.8 3 15.6 2.9 15.5C2.6 15.3 1.5 14.6 0.9 14.3C0.7 14.1 0.6 14.1 0.6 14.2C0.5 14.5 0.8 15.9 0.9 16.1C0.9 16.2 1 16.2 0.9 16.3C1.2 16.8 1.9 17.6 2.7 18.3C2.8 18.5 4 19.2 4.7 19.5C6.2 20.5 6.6 20.7 7.4 21.5C8.2 22.2 8.7 22.7 9.3 23.6C9.5 24.1 9.9 24.4 10.3 25.3C10.4 25.5 10.5 25.8 10.5 25.8C10.7 25.8 10.8 25.7 11 25.4C11.6 25 11.9 24.6 12.3 24.3C12.8 24 13 23.8 13 23.7C13.1 23.7 13.1 23.8 13 24C12 24.8 11 26 10.2 26.9C10.1 27.1 9.9 27.5 9.7 27.7C9.5 27.8 9.4 28 9.4 28C9.4 28 9.3 28.3 9.1 28.5C8.6 29.2 7.7 30.8 7.7 30.9C7.7 31 7.8 31 8.3 30.8C9 30.4 9.5 30.2 10.4 30C11.7 29.6 12.5 29.6 11.6 30C10.5 30.2 9.7 30.6 9.2 31.2C8.8 31.7 8.8 31.7 9.3 31.7C10.1 31.8 10.9 31.9 11.6 32.2C12.8 32.7 13.5 33.1 15.5 34.8C16.4 35.5 17.3 36.2 17.8 36.4C17.9 36.5 18.1 36.7 18.2 36.8C19.1 37.3 21.2 38.1 22.3 38.3C22.4 38.3 22.7 38.3 22.8 38.3C22.8 38.5 23 38.5 23 38.5C23.1 38.5 23.2 38.5 23.3 38.5C23.6 38.6 25.9 38.6 26.1 38.5C26.2 38.5 26.3 38.5 26.4 38.5C26.5 38.5 26.6 38.5 26.7 38.3C26.7 38.3 27 38.3 27.1 38.3C28.3 38.1 30.2 37.3 31.4 36.7C31.5 36.7 31.7 36.4 31.8 36.4C32.2 36.2 33.2 35.4 33.4 35.2C34.2 34.5 35.5 33 35.8 32.6C35.8 32.5 36 32.2 36.1 32C36.4 31.8 36.6 31.4 36.6 31.2C36.7 31.1 36.8 30.9 36.9 30.8C37.2 30.4 37.5 29.6 37.7 29.2C37.7 29.1 37.8 28.7 37.9 28.7C38.1 28.5 38.4 27.1 38.5 26.8C39 25.2 39.1 23.7 39 22.4C39 22.2 38.9 21.9 38.9 21.8C38.9 21.7 38.9 21.6 38.9 21.4C38.6 20.5 38.5 19.9 38.2 19C37.9 18.5 37.5 17.5 37.3 17.2C37 16.8 36.8 15.8 36.8 15.2C36.8 13.8 37.7 12.7 39.6 12.2C40.1 12.1 41.3 11.8 42.1 11.7C43.5 11.5 43.5 11.5 43.4 11.3C42.9 10.7 40.9 9.9 39.2 9.7C37.9 9.5 38.1 9.5 37.6 9C37 8.6 36.4 8 36 7.9C36 7.8 35.8 7.8 35.7 7.7C35.1 7.3 34.2 7 33.1 6.9C32.6 6.7 31.6 6.9 31 7C29.6 7.3 28.3 8 27.3 9.2C26.7 9.8 26.2 10.8 25.7 11.7C25.5 12.1 24.8 13.4 24.7 13.7C24.6 13.9 24.5 14.1 24.1 14.7C23.5 15.7 22.1 16.9 20.6 17.8C20.5 18 20.3 18.2 20.1 18.3C19.7 18.5 19.4 18.8 19.1 19C18.9 19.1 18.7 19.3 18.5 19.4C18 19.8 17.2 20.3 17 20.5C16.9 20.5 16.8 20.6 16.7 20.7C16.3 20.8 16.1 20.9 16 20.9C15.5 20.8 14.9 20.5 14.2 20.2C13.7 19.8 12.7 18.9 12.4 18.6C12.3 18.5 12.2 18.4 12.1 18.2C11.9 18 11.2 17.1 11 16.6C10.9 16.5 10.8 16.4 10.7 16.3C10.7 16.2 10.6 16.1 10.6 15.9C10.5 15.9 10.4 15.7 10.4 15.6C10.3 15.5 10.2 15.2 10.1 15C10 14.8 9.8 14.4 9.7 14.2C9.6 14 9.5 13.7 9.4 13.6C9.4 13.4 9.3 13.2 9.2 13C9.2 12.8 9 12.6 9 12.5C8.9 12.3 8.7 12.1 8.7 12C8.7 12 8.5 11.7 8.5 11.7C8.3 11.2 8.2 10.9 7.5 10C6.4 8.3 4.2 6.4 2.7 5.8C2 5.5 1.6 5.4 1.5 5.5ZM28.4 16.7C29.2 16.9 29.7 17.2 29.9 17.7C30.1 18.2 30 18.9 29.6 19.4C29.2 19.9 28.2 20.9 27.6 21.2C26.8 21.7 25.3 22.4 24.2 22.7C23.9 22.8 23.6 22.9 23.5 22.9C22.8 23.2 20.7 23.7 19.6 24C19 24.2 18.4 24.3 18.1 24.4C17.9 24.4 16.1 24.9 15.3 25.1C14.6 25.2 14.7 25.1 15.7 23.6C16.4 22.7 18.5 20.6 19.4 19.9C20.8 18.8 21.4 18.4 23.2 17.6C23.8 17.4 25.6 16.8 25.9 16.8C25.9 16.8 26.3 16.8 26.6 16.7C26.8 16.7 28.2 16.7 28.4 16.7ZM30.4 20.2C30.5 20.3 30.6 20.6 30.6 20.7C31.7 23.1 33.4 24.6 35.6 25.3C36.1 25.5 36.7 25.7 37.2 25.8C37.7 25.8 37.8 25.9 37.8 26.1C37.7 26.2 37.7 26.3 37.7 26.5C37.7 26.6 37.7 26.8 37.6 27C37.4 28.5 36.8 29.9 36.1 31C36.1 31.2 35.9 31.4 35.9 31.6C35.7 31.9 35.2 32.6 34.7 33.3C32.6 35.6 29.7 37.3 26.6 37.8C26.5 37.8 26.3 37.9 26.2 37.9C25.8 37.9 23.7 37.9 23.3 37.9C23.2 37.9 23 37.8 22.9 37.8C21.1 37.6 19.3 36.8 18 35.7C17.7 35.4 17 34.7 16.8 34.5C16.3 33.8 16.1 33 16.3 32.5C16.5 31.8 16.8 31.6 17.9 31.1C19.1 30.5 19.4 30.4 20.2 30C21.4 29.4 23.2 28.4 23.9 27.9C23.9 27.8 24.2 27.7 24.5 27.6C26.3 26.3 28 24.6 28.9 22.9C29.5 22.2 29.7 21.6 29.9 20.7C30.1 20 30.2 19.9 30.4 20.2Z"/></svg>`,
@@ -103,7 +62,11 @@ const PROVIDER_ICONS = {
  * 不收的：协议不通（Anthropic 原生 Messages、MiniMax Token Plan 是 Anthropic 端点）、
  * 要云账号签名（Bedrock / Vertex）、地址随账号变（Azure）、模型清单几百条会撑爆菜单（聚合站）。
  * 地址与套餐取自 magpie 的 `provider/presets.go` 与 bundled catalog（2026-11-13 核）。
- * 按量一律不写死模型：保存后按 `/models` 拉（见 saveProviderFlow ③）。 */
+ * 模板不再预填模型：设置页「拉取模型」显式拉，保存不再自动拉（2026-12-13）。
+ * 可选字段 `keyEnv` / `defaultApi` / `ignoreRecommendedApi`（模板或 plan 上均可，plan 优先）：
+ * 新建表单据此预填共享密钥变量名与默认协议；`ignoreRecommendedApi` 为 true 时拉取模型
+ * 不使用上游 recommended_api，全部按跟随默认。不设则退回 LIFEDIARY_KEY_<ID> 与
+ * Chat Completions（2026-12-13）。 */
 const PROVIDER_TEMPLATES = [
   {
     id: "bailian",
@@ -121,13 +84,11 @@ const PROVIDER_TEMPLATES = [
         id: "token",
         name: "Token Plan",
         baseUrl: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
-        models: PLAN_MODELS.bailianToken,
       },
       {
         id: "coding",
         name: "Coding Plan",
         baseUrl: "https://coding.dashscope.aliyuncs.com/v1",
-        models: PLAN_MODELS.bailianCoding,
       },
     ],
   },
@@ -151,7 +112,6 @@ const PROVIDER_TEMPLATES = [
         id: "code",
         name: "Kimi Code",
         baseUrl: "https://api.kimi.com/coding/v1",
-        models: PLAN_MODELS.kimiCode,
         keyUrl: "https://www.kimi.com/code/console",
       },
     ],
@@ -168,7 +128,6 @@ const PROVIDER_TEMPLATES = [
         id: "coding",
         name: "Coding Plan",
         baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4",
-        models: PLAN_MODELS.glmCoding,
       },
     ],
   },
@@ -184,13 +143,11 @@ const PROVIDER_TEMPLATES = [
         id: "coding",
         name: "Coding Plan",
         baseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3",
-        models: PLAN_MODELS.arkCoding,
       },
       {
         id: "agent",
         name: "Agent Plan",
         baseUrl: "https://ark.cn-beijing.volces.com/api/plan/v3",
-        models: PLAN_MODELS.arkAgent,
       },
     ],
   },
@@ -206,7 +163,6 @@ const PROVIDER_TEMPLATES = [
         id: "plan",
         name: "Token Plan",
         baseUrl: "https://tokenhub.tencentmaas.com/plan/v3",
-        models: PLAN_MODELS.tencentPlan,
         keyUrl: "https://console.cloud.tencent.com/tokenhub/tokenplan",
       },
     ],
@@ -223,7 +179,6 @@ const PROVIDER_TEMPLATES = [
         id: "plan",
         name: "Token Plan",
         baseUrl: "https://qianfan.baidubce.com/v2/tokenplan/personal",
-        models: PLAN_MODELS.qianfanPlan,
         keyUrl: "https://console.bce.baidu.com/qianfan/resource/token-plan",
       },
     ],
@@ -240,7 +195,6 @@ const PROVIDER_TEMPLATES = [
         id: "plan",
         name: "Step Plan",
         baseUrl: "https://api.stepfun.com/step_plan/v1",
-        models: PLAN_MODELS.stepPlan,
       },
     ],
   },
@@ -283,32 +237,57 @@ const PROVIDER_TEMPLATES = [
     plans: [{ id: "api", name: "按量计费", baseUrl: "https://api.x.ai/v1" }],
   },
   {
+    id: "opencode",
+    name: "OpenCode",
+    desc: "Go 订阅 / 按量计费 · 混协议自动识别",
+    mark: "OC",
+    keyUrl: "https://opencode.ai/auth",
+    plans: [
+      {
+        id: "go",
+        name: "Go 订阅",
+        baseUrl: "https://opencode.ai/inference/go/openai/v1",
+        keyEnv: "OPENCODE_API_KEY",
+        defaultApi: "openai-responses",
+        // Go 的 /models 当前把两条都标成 chat-completions，与 Go 走 Responses 的口径冲突；
+        // 拉取时忽略上游推荐，全部跟随模板默认（2026-12-13 用户拍板）。
+        ignoreRecommendedApi: true,
+      },
+      {
+        id: "api",
+        name: "按量计费",
+        baseUrl: "https://opencode.ai/inference/openai/v1",
+        keyEnv: "OPENCODE_API_KEY",
+      },
+    ],
+  },
+  {
     id: "magpie",
     name: "magpie 本地网关",
     desc: "本机 127.0.0.1:3425",
     mark: "M",
-    plans: [{ id: "local", name: "", baseUrl: "http://127.0.0.1:3425/v1", models: ["glm-5.3-flash"] }],
+    plans: [{ id: "local", name: "", baseUrl: "http://127.0.0.1:3425/v1" }],
   },
   {
     id: "custom",
     name: "自定义供应商",
     desc: "自己填地址与模型清单",
     mark: "+",
-    plans: [{ id: "custom", name: "", baseUrl: "", models: [] }],
+    plans: [{ id: "custom", name: "", baseUrl: "" }],
   },
 ];
 
-/** 模板的套餐列表：老写法（顶层 baseUrl / models）也认，避免半改状态炸掉表单 */
+/** 模板的套餐列表：老写法（顶层 baseUrl）也认，避免半改状态炸掉表单 */
 function templatePlans(template) {
   if (!template) return [];
   if (Array.isArray(template.plans) && template.plans.length) return template.plans;
-  return [{ id: "default", name: "", baseUrl: template.baseUrl || "", models: template.models || [] }];
+  return [{ id: "default", name: "", baseUrl: template.baseUrl || "" }];
 }
 
 /** 按 id 取套餐；id 不认识 / 没选就取第一档（按量） */
 function templatePlan(template, planId) {
   const plans = templatePlans(template);
-  return plans.find((plan) => plan.id === planId) || plans[0] || { baseUrl: "", models: [] };
+  return plans.find((plan) => plan.id === planId) || plans[0] || { baseUrl: "" };
 }
 
 /** 模板 + 套餐的展示名：「智谱 GLM · Coding Plan」；没有套餐名就只写模板名 */
@@ -447,10 +426,32 @@ function renderProviderNav() {
   }
 }
 
+/** 左栏选中态当场换（右栏要到不可见时才换）。 */
+function markProviderNav(providerId) {
+  for (const row of document.querySelectorAll("#provider-list [data-provider]")) {
+    row.setAttribute("aria-selected", String(row.dataset.provider === providerId));
+  }
+}
+
+/**
+ * 右栏换一个视图（点左栏一家 / 新建 → 模板 / 返回 / 选模板）的单入单出（2026-12-14）：
+ * 淡出 → 换视图 → 淡入。表单 ↔ 表单结构不变、下方「搜索」区不会被顶走，只淡右栏；
+ * 换成模板页 / 从模板页回到表单或空态时右栏高度会变，升到整页淡出（swapRegionFade）。
+ */
+function swapProviderDetail({ structureChanges, swap }) {
+  return swapRegionFade({
+    region: document.getElementById("provider-detail"),
+    root: el.settingsInner,
+    moves: () => structureChanges === true,
+    swap,
+  });
+}
+
 /** 右栏：模板选择 / 新建表单 / 编辑表单 / 空态。
  *  2026-11-05 H1：表单区常驻 DOM，切供应商只更新字段值（value/checked/文本），
- *  不再整块 innerHTML（那会让右栏闪一下重新弹）；首次进表单仍走 200ms 下拉展开。 */
-function renderProviderDetail({ animate = true } = {}) {
+ *  不再整块 innerHTML（那会让右栏闪一下重新弹）。
+ *  `quiet`：调用方自己做了淡出淡入（swapProviderDetail），不再叠 160ms 的 .55→1 微淡入。 */
+function renderProviderDetail({ animate = true, quiet = false } = {}) {
   const host = document.getElementById("provider-detail");
   if (!host) return;
   const view = state.providerView || { mode: "empty" };
@@ -474,10 +475,11 @@ function renderProviderDetail({ animate = true } = {}) {
 
   const existingForm = host.querySelector(".svc-form");
   if (existingForm && host.dataset.view === "form") {
-    // 同一种结构：只填值。换了一家才重放 160ms 的 .55→1 微淡入（不位移、不弹跳）
+    // 同一种结构：只填值。换了一家重放 160ms 的 .55→1 微淡入（不位移、不弹跳）；
+    // 走 swapProviderDetail 进来的那一趟已经是整块淡出淡入，不再叠这一层。
     const sameTarget =
       host.dataset.formFor === (provider ? `form:${provider.id}` : `new:${template ? template.id : "custom"}`);
-    if (!sameTarget) {
+    if (!sameTarget && !quiet) {
       existingForm.classList.remove("is-swapping");
       void existingForm.offsetWidth;
       existingForm.classList.add("is-swapping");
@@ -528,10 +530,17 @@ function currentProviderFormTarget() {
 }
 
 function showProviderTemplates() {
-  const previous = (state.providerView && state.providerView.providerId) || "";
-  state.providerView = { mode: "templates", providerId: previous, templateId: "" };
-  renderProviderNav();
-  renderProviderDetail();
+  const view = state.providerView || {};
+  if (view.mode === "templates") return;
+  const previous = view.providerId || "";
+  swapProviderDetail({
+    structureChanges: true,
+    swap: () => {
+      state.providerView = { mode: "templates", providerId: previous, templateId: "" };
+      renderProviderNav();
+      renderProviderDetail();
+    },
+  });
 }
 
 function providerTemplatesMarkup() {
@@ -564,23 +573,34 @@ function providerTemplatesMarkup() {
 
 function wireProviderTemplates(host) {
   host.querySelector("#provider-tpl-back")?.addEventListener("click", () => {
-    const previous = state.providerView.providerId;
-    if (previous && providerById(previous)) {
-      state.providerView = { mode: "form", providerId: previous, templateId: "" };
-    } else {
-      state.providerView = { mode: "empty", providerId: "", templateId: "" };
-      ensureProviderView();
-    }
-    renderProviderNav();
-    renderProviderDetail();
+    swapProviderDetail({
+      structureChanges: true,
+      swap: () => {
+        const previous = state.providerView.providerId;
+        if (previous && providerById(previous)) {
+          state.providerView = { mode: "form", providerId: previous, templateId: "" };
+        } else {
+          state.providerView = { mode: "empty", providerId: "", templateId: "" };
+          ensureProviderView();
+        }
+        renderProviderNav();
+        // 表单直接落成展开态：展开动画是看得见的位移，不放在淡入之后播。
+        renderProviderDetail({ animate: false, quiet: true });
+      },
+    });
   });
   for (const button of host.querySelectorAll("[data-template]")) {
     button.addEventListener("click", () => {
-      state.providerView = { mode: "new", providerId: "", templateId: button.dataset.template };
-      renderProviderNav();
-      renderProviderDetail();
+      swapProviderDetail({
+        structureChanges: true,
+        swap: () => {
+          state.providerView = { mode: "new", providerId: "", templateId: button.dataset.template };
+          renderProviderNav();
+          renderProviderDetail({ animate: false, quiet: true });
+        },
+      });
     });
   }
 }
 
-export { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, PLAN_MODELS, PROVIDER_ERROR_TEXT, PROVIDER_ICONS, PROVIDER_SECRET_ERROR_TEXT, PROVIDER_TEMPLATES, currentProviderFormTarget, ensureProviderView, formatTokenCount, loadProviders, providerBrandIcon, providerById, providerErrorText, providerSecretErrorText, providerTemplatesMarkup, renderProviderDetail, renderProviderEmpty, renderProviderNav, showProviderTemplates, templateLabel, templatePlan, templatePlanByBaseUrl, templatePlans, wireProviderTemplates };
+export { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, PROVIDER_ERROR_TEXT, PROVIDER_ICONS, PROVIDER_SECRET_ERROR_TEXT, PROVIDER_TEMPLATES, currentProviderFormTarget, ensureProviderView, formatTokenCount, loadProviders, markProviderNav, providerBrandIcon, providerById, providerErrorText, providerSecretErrorText, providerTemplatesMarkup, renderProviderDetail, renderProviderEmpty, renderProviderNav, showProviderTemplates, swapProviderDetail, templateLabel, templatePlan, templatePlanByBaseUrl, templatePlans, wireProviderTemplates };

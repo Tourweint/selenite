@@ -7,6 +7,7 @@
  * app.js 文末，各模块顶层只做声明、常量与事件监听注册。
  */
 
+import { syncChatPlate } from "./chat-plate.js";
 import { el } from "./dom.js";
 import { hideHoverTip } from "./hover-tip.js";
 import { request } from "./net.js";
@@ -43,6 +44,8 @@ function toggleSidebar() {
   // 窄屏收起态 .sidebar-inner 是 display:none，选中块量不到行位置；展开后补画一次
   paintCurrentPill(el.partnerRoster);
   paintCurrentPill(el.projList);
+  // 会话目录的选中滑行块同一口径（2026-12-12）：收起时块量不到，展开后按布局补落位
+  syncChatPlate({ animate: false });
 }
 
 /* 隐藏的那一层不能是 Tab 焦点（2026-11-06 C 批）：
@@ -418,7 +421,7 @@ async function setThinkingLevel(level) {
 
 const KEY_RECENTS = "lifediary.chief.recents"; // 旧键：只读迁移，不再写
 
-/* 侧栏分区折叠（2026-11-07 统一批）：会话 / 任务中心 / 项目 / 执事 / 群组共用一套。
+/* 侧栏分区折叠（2026-11-07 统一批）：会话 / 项目 / 执事 / 群组共用一套。
    键 `lifediary.side.<sec>`，值 open|closed，默认展开。
    旧的 lifediary.chief.recents 只作为「会话」分区的初始值读一次，之后各存各的。 */
 const SIDE_SECTIONS = ["partners", "chats", "projects", "groups"];
@@ -445,6 +448,9 @@ function toggleSection(sec) {
   if (!SIDE_SECTIONS.includes(sec)) return;
   localStorage.setItem(`lifediary.side.${sec}`, sectionClosed(sec) ? "open" : "closed");
   applySections();
+  // 会话分区收起时列表被裁掉（行 clientHeight 归零，块收起）；再展开要补落位，
+  // 否则轮询重绘正好落在收起期间，块会一直保持收起态（2026-12-12 滑行块）。
+  if (sec === "chats") syncChatPlate({ animate: false });
 }
 
 /* 分区头的折叠（2026-11-07 四改，用户口径「箭头别要了，点击这个框相当于收起或展开」）：
@@ -453,10 +459,11 @@ for (const sec of SIDE_SECTIONS) {
   document.getElementById(`sec-${sec}-toggle`)?.addEventListener("click", () => toggleSection(sec));
 }
 
-/* 「任务」分区（原「对话」，2026-11-21 改名）的 ⋯（2026-11-14）：原来这里固定一颗 ＋（新建），
-   旁边还有一颗放大镜（搜索）。现在合成一张菜单——新建与搜索都是"对任务列表做的事"，
-   没有理由各占一格。
-   2026-11-21：「打开任务中心」从分区底部的文字链接收进这张菜单（底部链接退役）。
+/* 「会话」分区（原「任务」，2026-12-12 P2 统一改回「会话」）的 ⋯（2026-11-14）：
+   原来这里固定一颗 ＋（新建），旁边还有一颗放大镜（搜索）。现在合成一张菜单——
+   新建与搜索都是"对会话列表做的事"，没有理由各占一格。
+   2026-11-21：「打开任务中心」曾从分区底部的文字链接收进这张菜单；
+   2026-12-12 P2 任务中心拆除后该菜单项删除，新建与搜索仍在。
    2026-11-22：菜单不再写解释行（用户口径「解释性文字不需要」）。
    2026-11-23：普通助手（worker 会话）退役——「新建助手对话」撤掉，新建只剩「新建任务」（派给池）。 */
 el.secChatsMore?.addEventListener("click", () => {
@@ -470,12 +477,12 @@ el.secChatsMore?.addEventListener("click", () => {
       },
     },
     { label: "搜索旧对话", run: () => go("search") },
-    { label: "打开任务中心", run: () => go("tasks") },
+    { label: "今日回顾", run: () => go("review") },
   ]);
 });
 
 /* ── 收起轨道（2026-11-05 F1 / E4 重排 / 2026-11-07 统一批）──────────
-   收起不再是整栏消失：72px 图标轨上「总管 / 任务中心 / 项目 / 设置」是真功能；
+   收起不再是整栏消失：72px 图标轨上「总管 / 会话 / 项目 / 设置」是真功能；
    执事占位与群组占位都保留（群组仍 disabled），执事不在轨道展开，悬停提示去展开侧栏。
    领域负责人占位与领域独立页 2026-12-05 删除（领域概览并入执事花名册）。
 

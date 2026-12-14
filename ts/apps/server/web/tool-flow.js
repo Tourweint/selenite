@@ -231,7 +231,7 @@ function createToolFlow(root, options = {}) {
         },
         handoff() {
           chip.__setState?.("back");
-          chip.__setDetail?.({ output: "派单已受理，还在后台继续跑；进度看任务中心。" });
+          chip.__setDetail?.({ output: "派单已受理，还在后台继续跑；进度看任务会话。" });
         },
       };
     },

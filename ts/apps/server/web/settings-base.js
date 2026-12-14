@@ -9,7 +9,7 @@
 
 import { el } from "./dom.js";
 import { esc } from "./markdown.js";
-import { go } from "./route.js";
+import { go, hasRouteGuard } from "./route.js";
 
 /* ── 设置页 ───────────────────────────────────────────── */
 
@@ -63,6 +63,17 @@ const SETTINGS_SECTIONS = [
     label: "派活",
     desc: "派出打手：默认派给谁、各 CLI 的模型与权限",
     icon: '<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>',
+  },
+  {
+    /**
+     * 工人模板（2026-12-12）：命名 AgentProfile 的设置面。不是执行器——
+     * 它规定“这次派活用哪套人设 / 工具子集 / 权限档”，执行器另选。
+     * Lucide users：一群可复用的工人配置。
+     */
+    id: "profiles",
+    label: "工人配置",
+    desc: "命名配置：人设、工具子集与权限档",
+    icon: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   },
   {
     /**
@@ -250,8 +261,8 @@ function injectTabsMarkup(activeTab) {
 const SETTINGS_GROUPS = [
   { label: "日常", ids: ["appearance", "chats", "projects", "reminders"] },
   // 2026-11-21 用户口径：注入排第二栏（Agent 组）第一个，后面是模型、派活；
-  // 技能按同日建议收进注入的 tab，不再占一级。
-  { label: "Agent", ids: ["inject", "models", "agent"] },
+  // 技能按同日建议收进注入的 tab，不再占一级。工人模板（2026-12-12）跟在派活后面。
+  { label: "Agent", ids: ["inject", "models", "agent", "profiles"] },
   { label: "系统", ids: ["usage", "plugins", "connect"] },
 ];
 
@@ -291,8 +302,17 @@ function renderSettingsNav(page) {
       button.setAttribute("aria-controls", "settings-inner");
       button.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${section.icon}</svg><span>${section.label}</span>`;
       button.addEventListener("click", () => {
-        // 同页再点不重渲染（cindy 同款早退）；跨页改 hash，applyRoute 接手渲染
-        if (section.id !== page) go("settings", section.id);
+        // 同页再点不重渲染（cindy 同款早退）；跨页改 hash，applyRoute 接手渲染。
+        if (section.id !== page) {
+          // 点击当下先把「你在这里」挪过去：内容要到不可见时才换（单入单出），选中态不等那 110ms。
+          // 有未保存守卫时（人设二级页）不挪：守卫把这次切换拦下后这一页没变，挪了还得拨回来。
+          if (!hasRouteGuard()) {
+            for (const other of el.settingsNav.querySelectorAll("[data-section]")) {
+              other.setAttribute("aria-selected", String(other === button));
+            }
+          }
+          go("settings", section.id);
+        }
       });
       el.settingsNav.append(button);
     }

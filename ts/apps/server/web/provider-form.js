@@ -10,8 +10,7 @@
 import { attr } from "./markdown.js";
 import { request } from "./net.js";
 import { setModalHint } from "./project-modal.js";
-import { parseModelText } from "./provider-save.js";
-import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, currentProviderFormTarget, formatTokenCount, providerErrorText, templateLabel, templatePlan, templatePlanByBaseUrl, templatePlans } from "./providers.js";
+import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, PROVIDER_TEMPLATES, currentProviderFormTarget, formatTokenCount, providerErrorText, templatePlan, templatePlanByBaseUrl, templatePlans } from "./providers.js";
 import { mountSegmented, syncSegmented } from "./settings-atoms.js";
 import { THINKING_LABELS, THINKING_LEVELS } from "./shell.js";
 import { state } from "./state.js";
@@ -81,7 +80,6 @@ function providerFormMarkup() {
       </button>
       <div class="row-main">
         <div class="set-card-title" data-tip="供应商的地址与密钥：API Key 只落本机环境变量，不写进档案。"><span id="pv-title">供应商</span></div>
-        <div class="set-hint" id="pv-new-hint" hidden></div>
       </div>
     </div>
     <label class="field"><span>名称</span>
@@ -90,9 +88,21 @@ function providerFormMarkup() {
     <div class="field" id="pv-plan-field" hidden><span>套餐</span>
       <div class="segmented slide" id="pv-plan" role="radiogroup" aria-label="套餐"></div>
     </div>
-    <label class="field"><span>Base URL</span>
-      <input id="pv-base" type="text" spellcheck="false" placeholder="https://api.example.com/v1" />
-    </label>
+    <div class="field">
+      <div class="svc-base-row">
+        <label class="svc-base-field">
+          <span>Base URL</span>
+          <input id="pv-base" type="text" spellcheck="false" placeholder="https://api.example.com/v1" />
+        </label>
+        <label class="svc-default-api">
+          <span>默认 API 格式</span>
+          <select id="pv-default-api">
+            <option value="openai-completions">Chat Completions</option>
+            <option value="openai-responses">Responses</option>
+          </select>
+        </label>
+      </div>
+    </div>
     <div class="field" id="pv-key-api">
       <span>API Key<a class="field-link" id="pv-keylink" href="#" target="_blank" rel="noreferrer" hidden>获取 Key ↗</a></span>
       <div class="secret-wrap">
@@ -119,6 +129,7 @@ function providerFormMarkup() {
     <div class="field">
       <div class="field-head">
         <span>模型</span>
+        <button class="ghost svc-model-add" type="button" id="pv-pull-models">拉取模型</button>
         <button class="ghost svc-model-add" type="button" id="pv-add-model">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
           添加模型
@@ -147,6 +158,9 @@ function fillProviderForm(host, provider, template) {
     state.providerPlanId = plans[0] ? plans[0].id : "";
   }
   const plan = templatePlan(template, state.providerPlanId);
+  // 模板/套餐可带共享密钥变量名与默认协议（plan 优先，2026-12-13）；只有新建时生效
+  const planKeyEnv = isTemplate ? plan.keyEnv || template.keyEnv || "" : "";
+  const planDefaultApi = isTemplate ? plan.defaultApi || template.defaultApi || "" : "";
   const name = provider ? provider.name : isTemplate ? nextProviderName(template.name) : "";
   const baseUrl = provider ? provider.baseUrl : isTemplate ? plan.baseUrl : "";
   const id = provider
@@ -162,17 +176,6 @@ function fillProviderForm(host, provider, template) {
   if (back) back.hidden = isEdit;
   const title = q("#pv-title");
   if (title) title.textContent = isEdit ? "编辑供应商" : "新建供应商";
-  const newHint = q("#pv-new-hint");
-  if (newHint) {
-    // 自建供应商没有可说的：Key 落哪是本机常识，不占一行
-    newHint.hidden = isEdit || !isTemplate;
-    if (isTemplate) {
-      // 套餐自带清单的不拉；按量没清单的靠保存后拉 /models——先说清楚，别让人以为漏填
-      newHint.textContent = (plan.models || []).length
-        ? `基于「${templateLabel(template, plan)}」，保存前都能改`
-        : `基于「${template.name}」模板：粘上 Key 保存，模型清单自动从上游拉`;
-    }
-  }
 
   // 套餐选择器：只有一档（或地址型的自定义模板）就整行藏掉
   const planField = q("#pv-plan-field");
@@ -219,10 +222,14 @@ function fillProviderForm(host, provider, template) {
 
   setValue("#pv-name", name);
   setValue("#pv-base", baseUrl);
-  setValue("#pv-keyenv", provider ? provider.keyEnv || providerKeyEnv(id) : providerKeyEnv(id));
+  setValue("#pv-keyenv", provider ? provider.keyEnv || providerKeyEnv(id) : planKeyEnv || providerKeyEnv(id));
   // 换了一家 / 换模板才重建模型草稿；同一家刷新只重绘，不丢正在编辑的列表
   const nextFormFor = isEdit ? `form:${id}` : `new:${isTemplate ? template.id : "custom"}`;
-  if (host.dataset.formFor !== nextFormFor) hydrateProviderModels(provider, template, plan);
+  if (host.dataset.formFor !== nextFormFor) {
+    hydrateProviderModels(provider);
+    // 模板/套餐的默认协议只在切到这张表单时应用一次；之后用户手动改下拉不被覆盖
+    if (!isEdit && planDefaultApi) state.providerDefaultApi = normalizeModelApi(planDefaultApi);
+  }
   host.dataset.formFor = nextFormFor;
   renderProviderModelList(host);
 
@@ -257,27 +264,94 @@ function fillProviderForm(host, provider, template) {
   }
 
   applyProviderSecretMode(host);
-  setProviderHint(host, "", false);
+  setProviderKeyEnvHint(host, isEdit ? "" : planKeyEnv);
 }
 
-/** 从服务端投影 / 模板重建模型草稿（上下文、档位与协议缺省 = 服务端缺省） */
-function hydrateProviderModels(provider, template, plan) {
-  const ids = provider
-    ? [...(provider.models || [])]
-    : plan
-      ? parseModelText(plan.models)
-      : template && template.models
-        ? parseModelText(template.models)
-        : [];
+/** 共享 keyEnv 的表单提示：新建填表与套餐切换共用（2026-12-13）。
+ *  只在「留空 Key」时保留；服务端密钥直填会把 keyEnv 改写为供应商专用变量，
+ *  所以把两条路都说清，不承诺「填了 Key 也复用」。 */
+function setProviderKeyEnvHint(host, keyEnv) {
+  if (!keyEnv) {
+    setProviderHint(host, "", false);
+    return;
+  }
+  setProviderHint(
+    host,
+    state.providerSecretMode === "env"
+      ? `密钥使用环境变量 ${keyEnv}：值写进 .env。`
+      : `密钥留空时复用环境变量 ${keyEnv}（值可写进 .env）；填了 Key 则另存为本供应商专用变量。`,
+    false,
+  );
+}
+
+/** 协议枚举归一：只认 openai-responses，其余都按缺省 Chat Completions */
+function normalizeModelApi(value) {
+  return value === "openai-responses" ? "openai-responses" : "openai-completions";
+}
+
+/** 下拉 / 徽标 / 提示里给人看的协议名 */
+function apiLabel(value) {
+  return normalizeModelApi(value) === "openai-responses" ? "Responses" : "Chat Completions";
+}
+
+/** 预览响应 → 拉取弹窗草稿：优先 `items`（id + 推荐协议），旧后端没有 `items` 时回退
+ *  `models`（全部按跟随默认）。推荐协议与供应商默认相同 → `api:null`（跟随默认）；
+ *  `ignoreRecommendedApi` 为 true 时完全忽略上游推荐，全部 `api:null`。
+ *  已添加判定仍只看 id（2026-12-13）。 */
+function previewModelsFromPayload(data, defaultApi = "openai-completions", ignoreRecommendedApi = false) {
+  const fallback = normalizeModelApi(defaultApi);
+  const items = Array.isArray(data?.items) ? data.items : null;
+  const seen = new Set();
+  const result = [];
+  const push = (id, rawApi) => {
+    const text = String(id || "").trim();
+    if (!text || seen.has(text)) return;
+    seen.add(text);
+    const api =
+      ignoreRecommendedApi || rawApi == null ? null : normalizeModelApi(rawApi);
+    result.push({ id: text, api: api && api !== fallback ? api : null });
+  };
+  if (items && items.length) {
+    for (const item of items) {
+      if (item && typeof item === "object") push(item.id, item.api);
+    }
+  } else {
+    for (const id of Array.isArray(data?.models) ? data.models : []) push(id, null);
+  }
+  return result;
+}
+
+/** 拉取时是否忽略上游 recommended_api：新建看当前 plan，编辑按供应商 id 回查模板。
+ *  id 被改过（同模板第二家变成 `opencode-2`）时回查不到，回退 false；
+ *  编辑态按 baseUrl 对套餐，地址改过也对不上（2026-12-13）。 */
+function providerIgnoreRecommendedApi(provider, template) {
+  const flagged = (item) => Boolean(item && item.ignoreRecommendedApi);
+  if (template) {
+    const plan = templatePlan(template, state.providerPlanId);
+    return flagged(plan) || flagged(template);
+  }
+  if (!provider || !provider.id) return false;
+  const matched = PROVIDER_TEMPLATES.find((item) => item.id === provider.id);
+  if (!matched) return false;
+  if (flagged(matched)) return true;
+  const plan = templatePlans(matched).find(
+    (item) => item.baseUrl && item.baseUrl === provider.baseUrl,
+  );
+  return flagged(plan);
+}
+
+/** 从服务端投影重建模型草稿（上下文、档位与协议缺省 = 服务端缺省）。
+ *  新建供应商不再从模板预填；`api=null` 表示跟随供应商默认（2026-12-13）。 */
+function hydrateProviderModels(provider) {
+  state.providerDefaultApi = normalizeModelApi(provider && provider.defaultApi);
+  const ids = provider ? [...(provider.models || [])] : [];
   state.providerModels = ids.map((id) => {
     const meta = (provider && provider.modelMeta && provider.modelMeta[id]) || {};
     const levels =
       provider && provider.modelThinkingLevels ? provider.modelThinkingLevels[id] : null;
-    // 稀疏 modelApis：只有显式配成 Responses 的模型才不是缺省 Chat Completions
-    const api =
-      provider && provider.modelApis && provider.modelApis[id] === "openai-responses"
-        ? "openai-responses"
-        : "openai-completions";
+    // 稀疏 modelApis：与默认相同的显式值在 UI 上就是「跟随默认」
+    const rawApi = provider && provider.modelApis ? provider.modelApis[id] : null;
+    const api = rawApi && normalizeModelApi(rawApi) !== state.providerDefaultApi ? rawApi : null;
     return {
       id,
       api,
@@ -286,6 +360,13 @@ function hydrateProviderModels(provider, template, plan) {
       thinkingLevels: Array.isArray(levels) && levels.length ? [...levels] : null,
     };
   });
+}
+
+/** 默认格式下拉跟随模型列表一起重绘 */
+function renderProviderApiOverrides(host) {
+  if (!host) return;
+  const select = host.querySelector("#pv-default-api");
+  if (select && select.value !== state.providerDefaultApi) select.value = state.providerDefaultApi;
 }
 
 /** 没声明过档位 = 服务端缺省域（off/low/high，刻意不含 medium） */
@@ -303,12 +384,9 @@ function renderProviderModelList(host) {
   if (!list.length) {
     const empty = document.createElement("div");
     empty.className = "svc-model-empty";
-    // 新建且清单空：保存时服务端会代拉 /models，先把这个预期说清楚
-    const creating = (state.providerView || {}).mode === "new";
-    empty.textContent = creating
-      ? "还没有模型。填了 Key 保存时会自动从上游拉；也可以现在点「添加模型」手填。"
-      : "还没有模型。点右上「添加模型」，填 ID 后可自动检测。";
+    empty.textContent = "还没有模型。点「拉取模型」从上游获取，或点「添加模型」手填。";
     box.append(empty);
+    renderProviderApiOverrides(host);
     return;
   }
   const icon = (path) =>
@@ -330,27 +408,24 @@ function renderProviderModelList(host) {
     const contextText = formatTokenCount(model.contextWindow ?? DEFAULT_CONTEXT_WINDOW);
     const outputText = formatTokenCount(model.maxTokens ?? DEFAULT_MAX_TOKENS);
     metaLine.textContent = `${contextText} · ${outputText}`;
-    const isResponses = model.api === "openai-responses";
-    if (isResponses) metaLine.classList.add("is-with-protocol");
+    // 跟随默认 / 自定义：只加小标记，完整说明放 title（2026-12-13）
+    const followingDefault = !model.api;
+    const protocolText = followingDefault
+      ? `接口协议：跟随供应商默认（${apiLabel(state.providerDefaultApi)}）`
+      : `接口协议：${apiLabel(model.api)}（已覆盖供应商默认）`;
     metaLine.title = [
       `上下文 ${contextText}`,
       `输出 ${outputText}`,
       `思考 ${effectiveThinkingLevels(model)
         .map((level) => THINKING_LABELS[level] || level)
         .join("/")}`,
-      ...(isResponses
-        ? ["协议 Responses：原生延迟加载工具；上游不支持 /responses 时对话会直接报错"]
-        : []),
+      protocolText,
     ].join(" · ");
-    if (isResponses) {
-      // 只加小标记；完整说明在 title，不写解释文字
-      const badge = document.createElement("span");
-      badge.className = "svc-model-badge";
-      badge.textContent = "Responses";
-      badge.title = "接口协议：Responses（原生延迟加载工具；上游不支持 /responses 时对话会直接报错）";
-      metaLine.append(" · ", badge);
-    }
-    main.append(idLine, metaLine);
+    const badge = document.createElement("span");
+    badge.className = "svc-model-badge";
+    badge.textContent = followingDefault ? "跟随默认" : "自定义";
+    badge.title = protocolText;
+    main.append(idLine, metaLine, badge);
 
     const edit = document.createElement("button");
     edit.type = "button";
@@ -375,6 +450,7 @@ function renderProviderModelList(host) {
     row.append(main, edit, remove);
     box.append(row);
   });
+  renderProviderApiOverrides(host);
 }
 
 /** 空 / 非正整数 → null；有值但不是正整数 → NaN（保存时拦下） */
@@ -396,12 +472,19 @@ function openProviderModelDialog(host, index) {
     ? { ...state.providerModels[index] }
     : {
         id: "",
-        api: "openai-completions",
+        api: null,
         contextWindow: null,
         maxTokens: null,
         thinkingLevels: null,
       };
-  const apiOf = (item) => (item.api === "openai-responses" ? "openai-responses" : "openai-completions");
+  // 选中值：null / 与默认相同 = 跟随默认；显式协议才写覆盖
+  const defaultApi = normalizeModelApi(state.providerDefaultApi);
+  const modelApi = model.api ? normalizeModelApi(model.api) : null;
+  const selectedApi = modelApi && modelApi !== defaultApi ? modelApi : "follow";
+  const defaultLabel = apiLabel(state.providerDefaultApi);
+  // 只列「跟随默认」和一个与默认不同的协议：与默认等价的那项既多余、保存时又会被归一成跟随
+  const overrideApi = defaultApi === "openai-responses" ? "openai-completions" : "openai-responses";
+  const overrideLabel = apiLabel(overrideApi);
   const { provider } = currentProviderFormTarget();
   const levelsFor = effectiveThinkingLevels(model);
 
@@ -441,12 +524,12 @@ function openProviderModelDialog(host, index) {
         <span>接口协议</span>
         <div class="pm-levels">
           <label class="pm-level-opt">
-            <input class="pm-api" type="radio" name="pm-api" value="openai-completions"${apiOf(model) === "openai-completions" ? " checked" : ""} />
-            <span>Chat Completions</span>
+            <input class="pm-api" type="radio" name="pm-api" value="follow"${selectedApi === "follow" ? " checked" : ""} />
+            <span>跟随默认（${defaultLabel}）</span>
           </label>
-          <label class="pm-level-opt" title="原生延迟加载工具；上游不支持 /responses 时对话会直接报错">
-            <input class="pm-api" type="radio" name="pm-api" value="openai-responses"${apiOf(model) === "openai-responses" ? " checked" : ""} />
-            <span>Responses</span>
+          <label class="pm-level-opt"${overrideApi === "openai-responses" ? ` title="原生延迟加载工具；上游不支持 /responses 时对话会直接报错"` : ""}>
+            <input class="pm-api" type="radio" name="pm-api" value="${overrideApi}"${selectedApi === overrideApi ? " checked" : ""} />
+            <span>${overrideLabel}</span>
           </label>
         </div>
       </div>
@@ -467,17 +550,32 @@ function openProviderModelDialog(host, index) {
     const detect = body.querySelector("#pm-detect");
     const save = body.querySelector("#pm-save");
     const apiHint = body.querySelector("#pm-api-hint");
+    const selectedApiOf = () =>
+      (apiBoxes.find((box) => box.checked) || {}).value || "follow";
     const renderApiHint = () => {
       const api = apiBoxes.some((box) => box.checked && box.value === "openai-responses")
         ? "openai-responses"
         : "openai-completions";
       if (apiHint) {
         apiHint.textContent =
-          api === "openai-responses" ? "支持原生工具延迟加载" : "不支持原生工具延迟加载";
+          api === "openai-responses"
+            ? "原生工具延迟加载：加载的工具以对话内事件追加，顶层工具不变，前缀可复用（是否命中仍取决于上游）。上游不支持 /responses 时对话会直接报错。"
+            : "无原生工具延迟加载：按需加载靠每轮追加工具，工具定义始终随请求发送，加载一次就会让此前的前缀缓存失效（功能正常，只是不再命中缓存）。";
       }
     };
-    renderApiHint();
-    for (const box of apiBoxes) box.addEventListener("change", renderApiHint);
+    // 跟随默认 / 显式协议各自的说明
+    const renderApiSelection = () => {
+      const selected = selectedApiOf();
+      if (selected === "follow") {
+        if (apiHint) {
+          apiHint.textContent = `使用供应商默认格式；当前默认是 ${apiLabel(state.providerDefaultApi)}。改默认只影响跟随的模型。`;
+        }
+      } else {
+        renderApiHint();
+      }
+    };
+    renderApiSelection();
+    for (const box of apiBoxes) box.addEventListener("change", renderApiSelection);
 
     body.querySelector("[data-modal-cancel]")?.addEventListener("click", closeModal);
 
@@ -561,11 +659,11 @@ function openProviderModelDialog(host, index) {
         setModalHint(hint, "至少选一个思考档（不想思考就只留「关」）");
         return;
       }
+      const selected = selectedApiOf();
       const next = {
         id: modelId,
-        api: apiBoxes.some((box) => box.checked && box.value === "openai-responses")
-          ? "openai-responses"
-          : "openai-completions",
+        // 跟随默认不写覆盖；显式选项只可能是与默认不同的协议
+        api: selected === "follow" ? null : normalizeModelApi(selected),
         contextWindow,
         maxTokens,
         thinkingLevels,
@@ -576,6 +674,163 @@ function openProviderModelDialog(host, index) {
       setProviderHint(host, "模型列表已修改，点「保存」写回", false);
       closeModal();
     });
+  });
+}
+
+/** 「拉取模型」（§2.4.6）：用当前表单值调预览端点，勾选后只追加进草稿，不落盘 */
+function openPullModelsDialog(host) {
+  const { provider, template } = currentProviderFormTarget();
+  const baseUrl = (host.querySelector("#pv-base")?.value || "").trim();
+  const keyInput = host.querySelector("#pv-apikey");
+  const apiKey = state.providerSecretMode === "env" ? "" : (keyInput?.value || "").trim();
+  if (!baseUrl) {
+    setProviderHint(host, "先填 Base URL");
+    return;
+  }
+  // 退化的 env 模式 + 新建：前端拿不到 Key，先保存成编辑态再拉
+  if (!provider && state.providerSecretMode === "env") {
+    setProviderHint(host, "先在 .env 配好密钥并保存供应商，再拉取模型");
+    return;
+  }
+  const payload = { baseUrl };
+  if (provider) {
+    // 编辑：Key 填了新值优先；留空则让服务端用已保存的 env key
+    if (apiKey) payload.apiKey = apiKey;
+    else payload.providerId = provider.id;
+  } else {
+    payload.apiKey = apiKey;
+  }
+
+  const pullButton = host.querySelector("#pv-pull-models");
+  if (pullButton) pullButton.disabled = true;
+  const existing = new Set((state.providerModels || []).map((model) => model.id));
+  const selected = new Set();
+  /** 草稿项：`{ id, api }`；`api:null` = 跟随供应商默认 */
+  let fetched = [];
+
+  openModal("从上游拉取模型", (body) => {
+    body.innerHTML = `
+      <p class="modal-desc" id="pvm-desc">正在拉取模型清单…</p>
+      <div class="pvm-toolbar" id="pvm-toolbar" hidden>
+        <button class="ghost" type="button" id="pvm-select-all">全选</button>
+        <button class="ghost" type="button" id="pvm-clear-all">全不选</button>
+        <span class="modal-hint" id="pvm-count"></span>
+      </div>
+      <div class="pvm-list" id="pvm-list" hidden></div>
+      <p class="modal-hint" id="pvm-hint"></p>
+      <div class="modal-actions">
+        <button class="ghost" type="button" data-modal-cancel>取消</button>
+        <button class="modal-primary" type="button" id="pvm-add" disabled>添加选中（0）</button>
+      </div>`;
+
+    const desc = body.querySelector("#pvm-desc");
+    const toolbar = body.querySelector("#pvm-toolbar");
+    const countLabel = body.querySelector("#pvm-count");
+    const listBox = body.querySelector("#pvm-list");
+    const hint = body.querySelector("#pvm-hint");
+    const addButton = body.querySelector("#pvm-add");
+
+    const updateCounts = () => {
+      if (countLabel) countLabel.textContent = `已选 ${selected.size} / 共 ${fetched.length}`;
+      if (addButton) {
+        addButton.textContent = `添加选中（${selected.size}）`;
+        addButton.disabled = selected.size === 0;
+      }
+    };
+
+    const renderRows = () => {
+      listBox.replaceChildren();
+      for (const item of fetched) {
+        const id = item.id;
+        const added = existing.has(id);
+        const row = document.createElement("label");
+        row.className = added ? "pvm-row is-added" : "pvm-row";
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.value = id;
+        box.checked = added || selected.has(id);
+        box.disabled = added;
+        box.addEventListener("change", () => {
+          if (box.checked) selected.add(id);
+          else selected.delete(id);
+          updateCounts();
+        });
+        const name = document.createElement("span");
+        name.className = "pvm-row-id";
+        name.textContent = id;
+        row.append(box, name);
+        if (added) {
+          const tag = document.createElement("span");
+          tag.className = "pvm-row-added";
+          tag.textContent = "已添加";
+          row.append(tag);
+        }
+        listBox.append(row);
+      }
+      updateCounts();
+    };
+
+    body.querySelector("[data-modal-cancel]")?.addEventListener("click", closeModal);
+    body.querySelector("#pvm-select-all")?.addEventListener("click", () => {
+      for (const item of fetched) if (!existing.has(item.id)) selected.add(item.id);
+      renderRows();
+    });
+    body.querySelector("#pvm-clear-all")?.addEventListener("click", () => {
+      selected.clear();
+      renderRows();
+    });
+    addButton?.addEventListener("click", () => {
+      const added = fetched
+        .filter((item) => selected.has(item.id) && !existing.has(item.id))
+        .map((item) => ({
+          id: item.id,
+          api: item.api ?? null,
+          contextWindow: null,
+          maxTokens: null,
+          thinkingLevels: null,
+        }));
+      if (!added.length) return;
+      state.providerModels.push(...added);
+      renderProviderModelList(host);
+      setProviderHint(host, `已添加 ${added.length} 个模型，点「保存」写回`, false);
+      closeModal();
+    });
+
+    void (async () => {
+      try {
+        const response = await request("/api/v1/agent/providers/models/preview", {
+          method: "POST",
+          body: JSON.stringify(payload),
+          timeoutMs: 15000,
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          if (desc) desc.textContent = "没拉到模型清单。";
+          setModalHint(hint, providerErrorText(data, response.status));
+          return;
+        }
+        // 新后端带 items（推荐协议）；旧后端只有 models → 全部按跟随默认。
+        // 模板声明 ignoreRecommendedApi 时（如 OpenCode Go）不用上游推荐（2026-12-13）
+        fetched = previewModelsFromPayload(
+          data,
+          state.providerDefaultApi,
+          providerIgnoreRecommendedApi(provider, template),
+        );
+        if (desc) desc.textContent = "只拉 id，不拉上下文 / 输出 / 思考档；需要元数据时仍走单模型「检测」或手填。";
+        if (toolbar) toolbar.hidden = false;
+        if (listBox) listBox.hidden = false;
+        renderRows();
+      } catch (error) {
+        if (error.message === "forbidden") {
+          closeModal();
+          return;
+        }
+        if (desc) desc.textContent = "没拉到模型清单。";
+        setModalHint(hint, `拉取失败：${error.message}`);
+      } finally {
+        if (pullButton) pullButton.disabled = false;
+      }
+    })();
   });
 }
 
@@ -595,4 +850,4 @@ function applyProviderSecretMode(host) {
   if (envField) envField.hidden = !envMode;
 }
 
-export { PROVIDER_RESERVED_IDS, applyProviderSecretMode, effectiveThinkingLevels, fillProviderForm, hydrateProviderModels, nextProviderId, nextProviderName, openProviderModelDialog, parseTokenField, providerFormMarkup, providerKeyEnv, providerSlug, renderProviderModelList, setProviderHint };
+export { PROVIDER_RESERVED_IDS, applyProviderSecretMode, effectiveThinkingLevels, fillProviderForm, hydrateProviderModels, nextProviderId, nextProviderName, openProviderModelDialog, openPullModelsDialog, parseTokenField, previewModelsFromPayload, providerFormMarkup, providerIgnoreRecommendedApi, providerKeyEnv, providerSlug, renderProviderModelList, setProviderHint, setProviderKeyEnvHint };

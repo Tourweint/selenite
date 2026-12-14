@@ -157,6 +157,8 @@ function renderTaskMessage(message, options = {}) {
 			fresh: options.fresh,
 			at: message.at,
 			body: message.agent.body,
+			// 外部 CLI / ACP 终态合成（2026-12-12）：只在这条消息上显示轻量注记。
+			synthesized: message.synthesized === true,
 		});
 		// 同一 messageId 已在屏上（SSE / 轮询叠帧）：行没新建，工作视图也不能再起一轮。
 		if (shown.created !== false) {
