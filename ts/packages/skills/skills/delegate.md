@@ -58,6 +58,23 @@ question 会走上报等待你的答复，report 是中途汇报；终态汇报�
 可选：`dependsOn`（整数 seq 数组，只能依赖更小的 seq；写同一个文件的任务必须串成依赖）。
 一句话的小活可以不给 `tasks`，系统会把它当成一个整单任务；`steps` 字段保留，但只用于任务详情展示，不再驱动拆单。
 
+## 批量建子会话（delegate_batch）
+
+**什么时候用**：要把活分给**多个独立子代理**（各有一个会话、一张票、一份汇报），并行或按依赖串行时，用 `delegate_batch`。
+**不要用它拆步骤**：一张票内部的动作序列仍用上面的 `delegate.tasks`（票内 1 起 `seq`）。两件事别混：`delegate.tasks` = 一个工人做多步；`delegate_batch` = 多个工人各做一件。
+
+参数是 `{project, batchRequestId?, group?, profile?, tools?, model?, reasoning?, budget?, children:[...]}`：
+
+- `children` 1–5 个；每个只写 `title` / `body` / `done_when` / `writes` / `dependsOn`，可带 `profile` / `tools` / `model` / `reasoning` / `isolation` / `budget`。
+  **不要写 `tasks` / `steps` 子字段**——子会话自己用 `write_plan` 维护执行清单。
+- `dependsOn` 是**本次 children 的 0 起索引**，只能依赖更小索引（B 依赖 A 写 `[0]`）。写同一个文件的任务要串依赖。
+- 父 = 当前会话：不建父票，所有子票共用一个 `groupId`；子会话的汇报都回到本会话。
+- **多张子会话并行改同一项目时给 `isolation:"worktree"`**；只读查证可用 `direct`。
+- `profile` / `tools` / `model` / `reasoning` 是批级默认，child 可覆盖；`tools` 与 profile 同时给时取交集（只减不加）。
+- **部分失败**：已建的单不会回滚；依赖失败索引的子票不会建（响应里标 `blocked`）。看到失败索引就照实告诉用户，不要重派已经建成的单。
+- **重试**：必须带同一个 `batchRequestId`（可再带原 `group`）。工具按 `batchRequestId + 索引` 返回原 ticketId，不重复建单。
+  不传 `batchRequestId` = 每次新批号，重试会重复建；重试时 children 顺序不要变。
+
 ## 工人回报「需要你」怎么办
 
 工人回报「需要你」（need_input / need_decision / need_action）时，答得了就答；一时答不了，明确告诉它「这一项先跳过，继续其余部分，这项回头再补」，别让整单停在一件小事上。

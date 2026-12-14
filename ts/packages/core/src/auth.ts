@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -90,6 +91,45 @@ export function isLoopback(c: Context): boolean {
 		// 拿不到连接信息时按"非本机"处理 —— 宁可拒绝
 		return false;
 	}
+}
+
+/**
+ * 中继反代内部标记（2026-12-13）。
+ *
+ * 手机经中继投来的请求由 `relay-lifecycle.ts` 在进程内直接调 `app.request()`，
+ * 没有真实 socket：`getConnInfo()` 拿不到地址 → `isLoopback()` 为 false，于是带着
+ * 本进程 `AGENT_TOKEN` 的内部调用被误判成"共享主令牌从外部直连"，在设置页长出一台
+ * "未配对的设备 + 远程连接 + 现在在线"。中继本身已经验过手机凭据，这不是外部设备。
+ *
+ * 用 AsyncLocalStorage 而不是 HTTP header 标记：header 外部可伪造，等于给伪造审计
+ * 豁免开了口子；ALS 只存在于 `relayAppRequest()` 的调用栈里，外部 HTTP 请求永远不经过。
+ */
+const relayInternalContext = new AsyncLocalStorage<true>();
+
+/** 在"中继内部请求"上下文里执行 `fn`（Promise 链继承上下文，异步鉴权判定也看得到）。 */
+export function runRelayInternal<T>(fn: () => T): T {
+	return relayInternalContext.run(true, fn);
+}
+
+/** 当前调用栈是不是中继反代内部请求。 */
+export function isRelayInternalRequest(): boolean {
+	return relayInternalContext.getStore() === true;
+}
+
+/**
+ * 回滚开关：`RELAY_INTERNAL_PEER_AUDIT=off` / `false` / `0` → 回到旧行为
+ * （中继内部请求仍记一次 `onForeignPeer`）。默认开 = 内部请求不计外部活口。
+ * 读法同 core 里其它只读 env 的回滚开关（`chatKindTaskEnabled` / `flagCascadeEnabled`）：
+ * 每次请求现读，改完即生效。
+ */
+function relayInternalPeerAuditEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.RELAY_INTERNAL_PEER_AUDIT ?? "").trim().toLowerCase();
+	return !(raw === "off" || raw === "false" || raw === "0");
+}
+
+/** 中继内部请求是否要对"外部活口"隐身：是内部请求且回滚开关没关。 */
+function internalPeerInvisible(): boolean {
+	return relayInternalPeerAuditEnabled() && isRelayInternalRequest();
 }
 
 /** 连接方式（2026-11-14 连接页两分）：只由对端地址推出来，不接受客户端自报。 */
@@ -198,8 +238,10 @@ export function createAuthMiddleware(expectedToken: string | null, options: Auth
 		const provided = bearerOf(c);
 		if (provided) {
 			if (safeEqual(provided, expectedToken)) {
-				// 主令牌从外面进来 = 没配对的外部设备（2026-11-14）。本机请求不算。
-				if (!isLoopback(c)) {
+				// 主令牌从外面进来 = 没配对的外部设备（2026-11-14）。本机请求不算；
+				// 中继反代内部请求（2026-12-13）也不算——它没有真实 socket，但凭据是
+				// 我们自己注入的，不是外部设备（回滚：RELAY_INTERNAL_PEER_AUDIT=off）。
+				if (!isLoopback(c) && !internalPeerInvisible()) {
 					options.onForeignPeer?.({ transport: peerTransportOf(c), path: c.req.path, address: peerAddress(c) });
 				}
 				return next();

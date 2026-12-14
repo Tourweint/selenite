@@ -143,6 +143,12 @@ export interface ProviderEntry {
 	 * 所以协议按模型配、不按供应商配（2026-11-27 Responses 路线方案 §2.1）。
 	 */
 	modelApis?: Record<string, ModelApi>;
+	/**
+	 * 供应商级默认线协议；缺省 `openai-completions`（2026-12-13）。
+	 * 稀疏存储：只有需要 Responses 的供应商才写；解析顺序
+	 * `modelApis[modelId] ?? defaultApi ?? openai-completions`。
+	 */
+	defaultApi?: ModelApi;
 	createdAt: string;
 }
 
@@ -168,6 +174,8 @@ export interface ProviderDetail extends ProviderSummary {
 	modelThinkingLevels: Record<string, ThinkingLevel[]>;
 	/** 稀疏：只含用户显式配置过的协议（缺省 openai-completions 不展开） */
 	modelApis: Record<string, ModelApi>;
+	/** 供应商级**生效**默认协议（2026-12-13；存储仍是可选的稀疏字段） */
+	defaultApi: ModelApi;
 }
 
 /** composer 投影的模型行（2026-11-04 思考档位方案 D9；2026-11-05 补上下文 / 输出） */
@@ -221,6 +229,9 @@ const ProviderEntrySchema = z
 		// 只校验"是字符串映射"，具体协议名在 parseProvidersFile 里过滤：
 		// 一个拼错的协议名回退缺省，不该让整份配置读不了（2026-11-27 方案 §2.1）
 		modelApis: z.record(z.string(), z.string()).optional(),
+		// 只校验"是字符串"，具体协议名在 parseProvidersFile 里归一（2026-12-13）：
+		// 一个拼错的值只回退该字段，不让整份配置读不了（与 modelApis 同口径）
+		defaultApi: z.string().optional(),
 		createdAt: z.string().min(1),
 	})
 	.strict();
@@ -256,20 +267,24 @@ function parseProvidersFile(text: string): ProvidersDocument {
 	}
 	const document: ProvidersDocument = {
 		schemaVersion: 1,
-		providers: parsed.data.providers.map(({ modelMeta, modelThinkingLevels, modelApis, ...entry }) => {
-			const models = dedupe(entry.models);
-			assertNoSearchKey(entry);
-			const levels = modelThinkingLevels ? normalizeThinkingLevels(modelThinkingLevels, models) : {};
-			const meta = modelMeta ? normalizeModelMeta(modelMeta, models) : {};
-			const apis = modelApis ? normalizeModelApis(modelApis, models) : {};
-			return {
-				...entry,
-				models,
-				...(Object.keys(meta).length > 0 ? { modelMeta: meta } : {}),
-				...(Object.keys(levels).length > 0 ? { modelThinkingLevels: levels } : {}),
-				...(Object.keys(apis).length > 0 ? { modelApis: apis } : {}),
-			};
-		}),
+		providers: parsed.data.providers.map(
+			({ modelMeta, modelThinkingLevels, modelApis, defaultApi: rawDefaultApi, ...entry }) => {
+				const models = dedupe(entry.models);
+				assertNoSearchKey(entry);
+				const levels = modelThinkingLevels ? normalizeThinkingLevels(modelThinkingLevels, models) : {};
+				const meta = modelMeta ? normalizeModelMeta(modelMeta, models) : {};
+				const apis = modelApis ? normalizeModelApis(modelApis, models) : {};
+				const defaultApi = normalizeDefaultApi(rawDefaultApi);
+				return {
+					...entry,
+					models,
+					...(Object.keys(meta).length > 0 ? { modelMeta: meta } : {}),
+					...(Object.keys(levels).length > 0 ? { modelThinkingLevels: levels } : {}),
+					...(Object.keys(apis).length > 0 ? { modelApis: apis } : {}),
+					...(defaultApi ? { defaultApi } : {}),
+				};
+			},
+		),
 	};
 	if (document.providers.some((entry) => RESERVED_PROVIDER_IDS.has(entry.id))) {
 		throw new Error("供应商 id 不能用保留字 faux / mock");
@@ -321,7 +336,7 @@ function dedupe(values: string[]): string[] {
 }
 
 /**
- * 过滤非法协议名（拼错的回退缺省，而不是整份拒绝）；只留仍在清单里的模型。
+ * 过滤非法协议名（拼错的丢弃、回退供应商默认，而不是整份拒绝）；只留仍在清单里的模型。
  * 空对象不写进文件（缺省不落盘，与 modelMeta 同口径）。
  */
 function normalizeModelApis(
@@ -337,13 +352,26 @@ function normalizeModelApis(
 		const api = value.trim().toLowerCase();
 		if (!MODEL_API_SET.has(api)) {
 			console.warn(
-				`[provider] modelApis.${modelId}=${JSON.stringify(value)} 不是已知协议（${MODEL_API_VALUES.join(" / ")}），按 ${DEFAULT_MODEL_API} 处理`,
+				`[provider] modelApis.${modelId}=${JSON.stringify(value)} 不是已知协议（${MODEL_API_VALUES.join(" / ")}），按供应商默认处理`,
 			);
 			continue;
 		}
 		normalized[modelId] = api as ModelApi;
 	}
 	return normalized;
+}
+
+/** 过滤非法供应商默认协议（拼错的回退缺省，而不是整份拒绝）；显式合法值原样保留 */
+function normalizeDefaultApi(value: string | undefined): ModelApi | undefined {
+	if (value === undefined) return undefined;
+	const api = value.trim().toLowerCase();
+	if (!MODEL_API_SET.has(api)) {
+		console.warn(
+			`[provider] defaultApi=${JSON.stringify(value)} 不是已知协议（${MODEL_API_VALUES.join(" / ")}），按 ${DEFAULT_MODEL_API} 处理`,
+		);
+		return undefined;
+	}
+	return api as ModelApi;
 }
 
 /** 过滤非法档位值（拼错的名字丢掉而不是整份拒绝），按档位序排好 */
@@ -527,6 +555,29 @@ interface VariantSpec {
 /** 派生模型按 `${providerId}|${id}` 存：同名模型跨供应商不能共用一个键（审查 S1） */
 const variantSpecs = new Map<string, VariantSpec>();
 
+/**
+ * 执行会话专用 provider id 前缀（2026-12-12 切片 B 模型隔离）。
+ *
+ * `task-` 会话的模型引用落在 `task-<hash>` 上，与主聊天 / 其他票的
+ * `providerId` 绝不重合；hash 由 baseUrl + keyEnv + modelId 派生，同一组合复用。
+ */
+export const TASK_SESSION_PROVIDER_PREFIX = "task-";
+
+/**
+ * 执行会话专用 provider（不进 providers.json，只活在本进程）。
+ *
+ * 为什么不能像 host 那样反复覆盖同一个 provider id：主 Harness 是长活进程，
+ * 同一时刻可能有两个不同模型的 `task-` 会话；覆盖会让先开的那票在下一轮换模型。
+ * 每个（路由 + 模型）一份 provider，会话各自持有自己的 model ref。
+ *
+ * 目录重建（providers.json 变化）时 `rebuild()` 会把这张表重新并进 desired，
+ * 否则下一次 `currentModels()` 会把任务 provider 当成"已删除的供应商"清掉。
+ */
+const taskProviders = new Map<string, Provider>();
+
+/** `createModels()` 的具体实例类型（`setProvider` 只在该类型上）。 */
+type ModelsInstance = ReturnType<typeof createModels>;
+
 function variantKey(providerId: string, id: string): string {
 	return `${providerId}|${id}`;
 }
@@ -629,6 +680,11 @@ function rebuild(): void {
 
 	const desired = new Map<string, Provider>();
 	for (const entry of doc.providers) desired.set(entry.id, buildProvider(entry));
+	// 执行会话专用 provider 不来自 providers.json，但必须一起并进 desired：
+	// 否则目录一重建就被上面的"删除未知供应商"逻辑清掉，正在跑的 task- 会话下一轮 no_model。
+	for (const provider of taskProviders.values()) {
+		if (!desired.has(provider.id)) desired.set(provider.id, provider);
+	}
 
 	for (const provider of models.getProviders()) {
 		if (!desired.has(provider.id)) models.deleteProvider(provider.id);
@@ -640,9 +696,9 @@ function rebuild(): void {
 /** 聊天模型：本仓只挂这两条线协议（2026-11-27 Responses 路线方案 §2.2） */
 type ChatModel = Model<"openai-completions"> | Model<"openai-responses">;
 
-/** 某模型该走哪条线协议：`providers.json` 显式配置优先，缺省 completions */
+/** 某模型该走哪条线协议：逐模型覆盖 > 供应商默认 > completions（2026-12-13） */
 function modelApiOf(entry: ProviderEntry, modelId: string): ModelApi {
-	return entry.modelApis?.[modelId] ?? DEFAULT_MODEL_API;
+	return entry.modelApis?.[modelId] ?? entry.defaultApi ?? DEFAULT_MODEL_API;
 }
 
 function buildModel(entry: ProviderEntry, modelId: string): ChatModel {
@@ -836,6 +892,150 @@ function buildProvider(entry: ProviderEntry): Provider {
 		models,
 		api: apis,
 	});
+}
+
+/**
+ * 执行会话模型引用（2026-12-12 切片 B 模型隔离）。
+ *
+ * 输入是**一张票的模型快照**：modelId + 可选供应商 / 路由（`run.modelRoute` 的
+ * `{baseUrl,keyEnv}`）。每次调用都为这个组合准备一份独立 provider（id `task-<hash>`），
+ * 返回 `{provider, modelId}` 写进该会话的 `pi.agent.model`；其他会话仍引用原 provider。
+ *
+ * 为什么必须独立 provider 而不是复用 providers.json 的 provider：
+ *   - 主目录的模型是 `reasoning:false`，会话级 `thinkingLevel` 会被上游适配层静默丢掉；
+ *     任务 provider 显式打开 `reasoning:true` 并映射 xhigh/max，七档才逐档透传；
+ *   - 同一票可能带 `modelRoute`（跨供应商 baseUrl / keyEnv），覆盖目录里的地址；
+ *   - 两票不同模型并发时，各自的 model ref 指向不同 provider，不会互相覆盖。
+ *
+ * `models` 缺省是主 Harness 用的单例目录；测试可传自己的实例。密钥仍只认 env 变量名，
+ * 不接收也不落任何密钥值。
+ */
+export interface TaskSessionModelOptions {
+	modelId: string;
+	/** 期望的供应商（providers.json 的 id）；给了就必须包含该模型 */
+	providerId?: string | null;
+	/** 票面路由；给了就以它为准（跨供应商） */
+	route?: { baseUrl: string; keyEnv: string } | null;
+	contextWindow?: number;
+	maxTokens?: number;
+}
+
+export interface TaskSessionModelTarget {
+	provider: string;
+	modelId: string;
+}
+
+/** providers.json 里某供应商是否包含这个模型；不传 providerId 时按模型找第一家。 */
+function taskModelSourceOf(
+	providerId: string | null | undefined,
+	modelId: string,
+): ProviderEntry | null {
+	if (!document) return null;
+	const wanted = providerId?.trim();
+	if (wanted) return document.providers.find((entry) => entry.id === wanted) ?? null;
+	const byModel = document.providers.find((entry) => entry.models.includes(modelId));
+	if (byModel) return byModel;
+	const selected = readLlmConfig()?.model.provider;
+	return selected ? (document.providers.find((entry) => entry.id === selected) ?? null) : null;
+}
+
+/** 任务 provider 的模型：`reasoning:true` + xhigh/max 映射（与池侧 modelSpec 同口径）。 */
+function buildTaskModel(
+	providerId: string,
+	modelId: string,
+	baseUrl: string,
+	api: ModelApi,
+	contextWindow: number,
+	maxTokens: number,
+): ChatModel {
+	const shared = {
+		id: modelId,
+		name: modelId,
+		provider: providerId,
+		baseUrl,
+		reasoning: true,
+		// 不声明 xhigh / max 时，pi-ai 会把它们 clamp 成 high（假装降级成功）。
+		thinkingLevelMap: { xhigh: "xhigh", max: "max" },
+		input: ["text" as const],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow,
+		maxTokens,
+	};
+	if (api === "openai-responses") {
+		return {
+			...shared,
+			api: "openai-responses",
+			compat: { supportsToolSearch: true, supportsMidConvoSystemMessages: true },
+		};
+	}
+	return { ...shared, api: "openai-completions" };
+}
+
+function buildTaskProvider(
+	providerId: string,
+	baseUrl: string,
+	authEnvNames: string[],
+	model: ChatModel,
+): Provider {
+	const apis: Partial<Record<ModelApi, ProviderStreams>> = { "openai-completions": buildApi() };
+	if (model.api === "openai-responses") apis["openai-responses"] = buildResponsesApi();
+	return createProvider({
+		id: providerId,
+		name: "执行会话（OpenAI 兼容）",
+		baseUrl,
+		auth: { apiKey: envApiKeyAuth("执行会话 API key", authEnvNames) },
+		models: [model],
+		api: apis,
+	});
+}
+
+export function taskSessionModelRef(
+	options: TaskSessionModelOptions,
+	env: NodeJS.ProcessEnv = process.env,
+	models?: ModelsInstance,
+): TaskSessionModelTarget {
+	const modelId = options.modelId?.trim();
+	if (!modelId) throw new Error("执行会话模型隔离：modelId 不能为空");
+
+	ensureDocument();
+	const source = taskModelSourceOf(options.providerId, modelId);
+	if (options.providerId?.trim() && source && !source.models.includes(modelId)) {
+		throw new Error(
+			`执行会话模型隔离：${source.id}/${modelId} 不在供应商清单里（model_provider_mismatch）`,
+		);
+	}
+	const baseUrl = (options.route?.baseUrl ?? source?.baseUrl ?? "").trim().replace(/\/+$/, "");
+	const keyEnv = (options.route?.keyEnv ?? source?.keyEnv ?? "").trim();
+	if (!baseUrl || !keyEnv) {
+		throw new Error(
+			`执行会话模型隔离：模型 ${modelId} 没有可用的供应商路由（providers.json 或 modelRoute）`,
+		);
+	}
+	// 与池侧同一套回退：票面 keyEnv 缺失时退回宿主通用 key；值只在请求时从 env 读。
+	const authEnvNames = [...new Set([keyEnv, "CHANCELLOR_LLM_API_KEY", "LLM_API_KEY"])];
+	if (!authEnvNames.some((name) => (env[name] ?? "").trim())) {
+		throw new Error(
+			`执行会话模型隔离：模型 ${modelId} 的供应商 key 未配置（${keyEnv} / CHANCELLOR_LLM_API_KEY / LLM_API_KEY）`,
+		);
+	}
+
+	const api = source?.models.includes(modelId) ? modelApiOf(source, modelId) : DEFAULT_MODEL_API;
+	const contextWindow =
+		options.contextWindow ?? source?.modelMeta?.[modelId]?.contextWindow ?? CUSTOM_CONTEXT_WINDOW;
+	const maxTokens =
+		options.maxTokens ?? source?.modelMeta?.[modelId]?.maxTokens ?? CUSTOM_MAX_TOKENS;
+	const digest = createHash("sha256")
+		.update([baseUrl, keyEnv, modelId].join("\n"))
+		.digest("hex")
+		.slice(0, 12);
+	const providerId = `${TASK_SESSION_PROVIDER_PREFIX}${digest}`;
+	const model = buildTaskModel(providerId, modelId, baseUrl, api, contextWindow, maxTokens);
+	const provider = buildTaskProvider(providerId, baseUrl, authEnvNames, model);
+	taskProviders.set(providerId, provider);
+	// 主 Harness 的访问器是 `currentModels()` 单例；直接热挂，下一轮 getModel 就能查到。
+	const target = models ?? (currentModels() as ModelsInstance);
+	target.setProvider(provider);
+	return { provider: providerId, modelId };
 }
 
 /** 文件变没变：变了才重载；运行期坏文件保留上一份可用配置（不静默换端点） */
@@ -1934,13 +2134,24 @@ export function modelCatalog(): ModelCatalog {
  */
 export function contextWindowsByRef(): Map<string, number> {
 	const out = new Map<string, number>();
+	const addTaskWindows = (): void => {
+		for (const provider of taskProviders.values()) {
+			for (const model of provider.getModels()) {
+				out.set(`${provider.id}/${model.id}`, model.contextWindow);
+			}
+		}
+	};
 	try {
 		ensureDocument();
 	} catch {
+		addTaskWindows();
 		return out;
 	}
 	const doc = document;
-	if (!doc) return out;
+	if (!doc) {
+		addTaskWindows();
+		return out;
+	}
 	const windowOf = (providerId: string, modelId: string): number => {
 		const entry = doc.providers.find((item) => item.id === providerId);
 		return entry?.modelMeta?.[modelId]?.contextWindow ?? CUSTOM_CONTEXT_WINDOW;
@@ -1960,6 +2171,8 @@ export function contextWindowsByRef(): Map<string, number> {
 		const key = `${spec.providerId}/${spec.id}`;
 		if (!out.has(key)) out.set(key, windowOf(spec.providerId, spec.baseModelId));
 	}
+	// 执行会话专用 provider（2026-12-12 切片 B）：压缩的百分比按各自窗口换算。
+	addTaskWindows();
 	return out;
 }
 
@@ -2088,6 +2301,11 @@ export interface ProviderInput {
 	modelThinkingLevels?: unknown;
 	/** 每模型线协议（不传 = 保留旧值） */
 	modelApis?: unknown;
+	/**
+	 * 供应商级默认协议（2026-12-13）：`undefined` = 保留旧值；`null` = 删除；
+	 * 合法字符串 = 写入；其他值 → `400 bad_default_api`。
+	 */
+	defaultApi?: unknown;
 	/** 允许空模型清单（新 UI 先建供应商、再逐个加模型；旧客户端不传 = 维持原校验） */
 	allowEmptyModels?: boolean;
 }
@@ -2107,6 +2325,8 @@ function detailOf(entry: ProviderEntry): ProviderDetail {
 		),
 		// 稀疏回显：让用户不翻 providers.json 也能看到哪个模型走哪种协议
 		modelApis: { ...(entry.modelApis ?? {}) },
+		// 生效值：UI 必须始终能渲染下拉（与 modelThinkingLevels 同口径）
+		defaultApi: entry.defaultApi ?? DEFAULT_MODEL_API,
 	};
 }
 
@@ -2217,6 +2437,94 @@ function validBaseUrl(value: string): boolean {
 }
 
 /**
+ * 上游 `recommended_api` → 本仓线协议（2026-12-13 OpenCode 直连模板）。
+ *
+ * 样例（OpenCode `/openai/v1/models`）里值是 `chat-completions` / `responses` /
+ * `embeddings` / `images` / `systemone` …；只认两条对话协议，其余一律算非对话。
+ * 返回 `undefined` = 上游没给这个字段，**保守保留**（跟随供应商默认），不凭 id 猜。
+ */
+const RECOMMENDED_API_MAP: Record<string, ModelApi> = {
+	"chat-completions": "openai-completions",
+	responses: "openai-responses",
+};
+
+type RecommendedModelApi = ModelApi | "other" | undefined;
+
+function recommendedModelApi(value: string | undefined): RecommendedModelApi {
+	if (value === undefined) return undefined;
+	const api = value.trim().toLowerCase();
+	return RECOMMENDED_API_MAP[api] ?? "other";
+}
+
+/** 非对话模型的 id 兜底正则：上游没给 `recommended_api` 时仍然滤掉明显的语音 / 嵌入 / 重排 */
+const NON_CHAT_MODEL = /audio|realtime|embedding|rerank|tts|asr|moderation|transcription/i;
+
+interface UpstreamModel {
+	id: string;
+	/** 上游 `recommended_api` 原文；字段缺失 = undefined */
+	recommendedApi?: string;
+}
+
+/** 三种响应形状兼容：裸数组 / `{data:[…]}` / `{models:[…]}`，元素可为字符串或对象 */
+function upstreamModelsFrom(payload: unknown): UpstreamModel[] {
+	const bucket = payload as { data?: unknown; models?: unknown } | null;
+	const arrays: unknown[] = [
+		payload,
+		bucket?.data,
+		bucket?.models,
+	];
+	const models: UpstreamModel[] = [];
+	for (const candidate of arrays) {
+		if (!Array.isArray(candidate)) continue;
+		for (const item of candidate) {
+			if (typeof item === "string" && item.trim()) {
+				models.push({ id: item.trim() });
+				continue;
+			}
+			if (item && typeof item === "object") {
+				const record = item as {
+					id?: unknown;
+					name?: unknown;
+					model?: unknown;
+					recommended_api?: unknown;
+				};
+				const value = record.id ?? record.model ?? record.name;
+				if (typeof value !== "string" || !value.trim()) continue;
+				models.push({
+					id: value.trim(),
+					...(typeof record.recommended_api === "string" && record.recommended_api.trim()
+						? { recommendedApi: record.recommended_api.trim() }
+						: {}),
+				});
+			}
+		}
+	}
+	return models;
+}
+
+/**
+ * 过滤后的模型行（`models` 与 `items` 的唯一来源，保证一一对应）：
+ * 1. `recommended_api` 明确不是对话协议 → 丢弃（比 id 正则可靠）；
+ * 2. 没声明 → 保留、`api=null`；
+ * 3. id 命中 NON_CHAT → 丢弃（兜底）；命中不了的全部保留（宁可多给也不能悄悄丢掉能用的对话模型）。
+ * 去重按过滤后的首个命中；上限 500 条。
+ */
+function modelItemsFrom(payload: unknown): ModelListItem[] {
+	const items: ModelListItem[] = [];
+	const seen = new Set<string>();
+	for (const model of upstreamModelsFrom(payload)) {
+		if (NON_CHAT_MODEL.test(model.id)) continue;
+		const api = recommendedModelApi(model.recommendedApi);
+		if (api === "other") continue;
+		if (seen.has(model.id)) continue;
+		seen.add(model.id);
+		items.push({ id: model.id, api: api ?? null });
+		if (items.length >= 500) break;
+	}
+	return items;
+}
+
+/**
  * 拉模型清单：三种响应形状兼容；超时 5s、响应 ≤1MB；错误里绝不带 key。
  * `allowEmpty` 只给「空清单 + modelsUrl 建档」用：上游返回空列表不是拉取失败，
  * 要由调用方区分为 `bad_models`（提示上游清单为空），而不是 models_fetch_failed。
@@ -2226,7 +2534,20 @@ async function fetchModelList(
 	keyEnv: string,
 	options: { allowEmpty?: boolean } = {},
 ): Promise<{ ok: true; models: string[] } | { ok: false; error: string; message: string }> {
-	const key = process.env[keyEnv]?.trim();
+	const fetched = await fetchModelListWithKey(baseUrl, process.env[keyEnv]?.trim(), options);
+	// 既有调用点（test:true / modelsUrl）只认扁平 id；推荐协议只在预览端点下发（2026-12-13）
+	return fetched.ok ? { ok: true, models: fetched.models } : fetched;
+}
+
+/** `fetchModelList` 的直接 Key 版本（2026-12-13 临时预览端点；不落盘、不读 env） */
+async function fetchModelListWithKey(
+	baseUrl: string,
+	key: string | undefined,
+	options: { allowEmpty?: boolean } = {},
+): Promise<
+	| { ok: true; models: string[]; items: ModelListItem[] }
+	| { ok: false; error: string; message: string }
+> {
 	let response: Response;
 	try {
 		response = await fetch(`${baseUrl.replace(/\/+$/, "")}/models`, {
@@ -2253,39 +2574,112 @@ async function fetchModelList(
 	} catch {
 		return { ok: false, error: "models_fetch_failed", message: "模型清单不是合法 JSON" };
 	}
-	const models = modelIdsFrom(payload);
+	const items = modelItemsFrom(payload);
+	const models = items.map((item) => item.id);
 	if (models.length === 0 && !options.allowEmpty) {
 		return { ok: false, error: "models_fetch_failed", message: "模型清单为空或形状不认识" };
 	}
-	return { ok: true, models };
+	return { ok: true, models, items };
 }
 
-function modelIdsFrom(payload: unknown): string[] {
-	const bucket = payload as { data?: unknown; models?: unknown } | null;
-	const arrays: unknown[] = [
-		payload,
-		bucket?.data,
-		bucket?.models,
-	];
-	const ids: string[] = [];
-	for (const candidate of arrays) {
-		if (!Array.isArray(candidate)) continue;
-		for (const item of candidate) {
-			if (typeof item === "string" && item.trim()) {
-				ids.push(item.trim());
-				continue;
-			}
-			if (item && typeof item === "object") {
-				const record = item as { id?: unknown; name?: unknown; model?: unknown };
-				const value = record.id ?? record.model ?? record.name;
-				if (typeof value === "string" && value.trim()) ids.push(value.trim());
-			}
-		}
+/** 上游模型清单的一条：`api=null` = 上游没声明推荐协议（保守保留，跟随供应商默认） */
+export interface ModelListItem {
+	id: string;
+	api: ModelApi | null;
+}
+
+export interface PreviewProviderModelsInput {
+	baseUrl?: unknown;
+	apiKey?: unknown;
+	providerId?: unknown;
+}
+
+export type PreviewProviderModelsResult =
+	| { ok: true; models: string[]; items: ModelListItem[] }
+	| { ok: false; status: 400 | 404; error: string; message: string };
+
+/**
+ * 临时预览上游模型清单（2026-12-13，接口文档 §2.10）：
+ * 不写 providers.json / provider-keys.json / process.env，也不落任何 Key；
+ * 日志只记 `provider=<id|adhoc>` 与条数，不记 baseUrl / Key / 上游响应。
+ */
+export async function previewProviderModels(
+	input: PreviewProviderModelsInput,
+): Promise<PreviewProviderModelsResult> {
+	if (!providersConfigEnabled()) {
+		return {
+			ok: false,
+			status: 400,
+			error: "providers_disabled",
+			message: "PROVIDERS_CONFIG=false：供应商配置文件已停用",
+		};
 	}
-	// 上游清单混着语音/嵌入/重排等非对话模型，塞进切换菜单是噪音；明显非对话的直接滤掉。
-	// 命中不了的全部保留（宁可多给也不能悄悄丢掉能用的对话模型）。
-	const NON_CHAT = /audio|realtime|embedding|rerank|tts|asr|moderation|transcription/i;
-	return dedupe(ids.filter((id) => !NON_CHAT.test(id))).slice(0, 500);
+	const baseUrl =
+		typeof input.baseUrl === "string" ? input.baseUrl.trim().replace(/\/+$/, "") : "";
+	if (!baseUrl || baseUrl.length > 500 || !validBaseUrl(baseUrl)) {
+		return {
+			ok: false,
+			status: 400,
+			error: "bad_base_url",
+			message: "baseUrl 需要 http/https 绝对地址（1–500 字符）",
+		};
+	}
+	const rawKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
+	if (rawKey.length > 512) {
+		return {
+			ok: false,
+			status: 400,
+			error: "bad_request",
+			message: "apiKey 不能超过 512 个字符",
+		};
+	}
+	let key: string | undefined = rawKey || undefined;
+	const providerId = typeof input.providerId === "string" ? input.providerId.trim() : "";
+	// 只有没显式给 Key 时才查已保存供应商；查不到是 404，不是静默不带鉴权
+	if (!key && providerId) {
+		ensureDocument();
+		const entry = document?.providers.find((provider) => provider.id === providerId);
+		if (!entry) {
+			return {
+				ok: false,
+				status: 404,
+				error: "unknown_provider",
+				message: `没有这个供应商：${providerId}`,
+			};
+		}
+		key = process.env[entry.keyEnv]?.trim() || undefined;
+	}
+	const fetched = await fetchModelListWithKey(baseUrl, key, { allowEmpty: true });
+	if (!fetched.ok) return { ok: false, status: 400, error: fetched.error, message: fetched.message };
+	if (fetched.models.length === 0) {
+		return {
+			ok: false,
+			status: 400,
+			error: "bad_models",
+			message: "上游清单为空：确认 Key 与 baseUrl 后再拉",
+		};
+	}
+	console.log(`[models-preview] provider=${providerId || "adhoc"} count=${fetched.models.length}`);
+	// models 是旧字段（扁平 id，向后兼容）；items 是同一批模型的 id + 推荐协议
+	return { ok: true, models: fetched.models, items: fetched.items };
+}
+
+/**
+ * 请求里的供应商默认协议（2026-12-13）：
+ * `undefined` = 保留旧值；`null` = 删除；合法字符串 = 写入；其他 = 400。
+ * 显式保存不静默吞错（与读盘的宽容口径不同）。
+ */
+function defaultApiInput(
+	raw: unknown,
+	existing: ProviderEntry | undefined,
+): { ok: true; value: ModelApi | undefined } | { ok: false } {
+	if (raw === undefined) return { ok: true, value: existing?.defaultApi };
+	if (raw === null) return { ok: true, value: undefined };
+	if (typeof raw === "string") {
+		const api = raw.trim().toLowerCase();
+		if (MODEL_API_SET.has(api)) return { ok: true, value: api as ModelApi };
+	}
+	return { ok: false };
 }
 
 /** 新增 / 更新供应商（带 id 且存在 = 更新） */
@@ -2331,6 +2725,13 @@ export async function saveProvider(input: ProviderInput): Promise<ProviderResult
 	}
 
 	const existing = doc.providers.find((entry) => entry.id === id);
+	const defaultApi = defaultApiInput(input.defaultApi, existing);
+	if (!defaultApi.ok) {
+		return bad(
+			"bad_default_api",
+			'defaultApi 只能是 "openai-completions" | "openai-responses"，或 null 清除',
+		);
+	}
 	let models = normalizeModels(input.models);
 	if (input.test) {
 		// 测试只证明"key 有值 + 端点可访问"，不写文件，也不要求先填模型清单
@@ -2354,6 +2755,7 @@ export async function saveProvider(input: ProviderInput): Promise<ProviderResult
 					testModels.map((modelId) => [modelId, [...DEFAULT_THINKING_LEVELS]]),
 				),
 				modelApis: {},
+				defaultApi: defaultApi.value ?? DEFAULT_MODEL_API,
 			},
 			message: "钥匙已就位（变量有值且模型清单可访问；不代表模型一定可用）",
 		};
@@ -2418,6 +2820,7 @@ export async function saveProvider(input: ProviderInput): Promise<ProviderResult
 		...(Object.keys(keptMeta).length > 0 ? { modelMeta: keptMeta } : {}),
 		...(Object.keys(keptLevels).length > 0 ? { modelThinkingLevels: keptLevels } : {}),
 		...(Object.keys(keptApis).length > 0 ? { modelApis: keptApis } : {}),
+		...(defaultApi.value ? { defaultApi: defaultApi.value } : {}),
 		createdAt: existing?.createdAt ?? new Date().toISOString(),
 	};
 	const providers = existing

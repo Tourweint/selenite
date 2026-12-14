@@ -194,7 +194,6 @@ const AGENT_MESSAGE_SHAPE = {
 			values: ["request", "reply", "progress", "question", "answer", "report", "notice"],
 		},
 		body: { kind: "string" },
-		replyTo: { kind: "optional", of: { kind: "string" } },
 		status: { kind: "enum", values: ["queued", "delivered", "failed"] },
 		createdAt: { kind: "string" },
 		legacy: { kind: "optional", of: { kind: "boolean" } },

@@ -22,6 +22,7 @@ const {
 	clampThinkingLevel,
 	detectProviderModel,
 	modelCatalog,
+	previewProviderModels,
 	probeAndPersist,
 	providerCatalog,
 	removeProvider,
@@ -867,6 +868,401 @@ test("providers.json 的 keyEnv 写成搜索专用 key → 加载报错且不采
 			else process.env[key] = value;
 		}
 		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+/**
+ * 2026-12-13 供应商默认协议：写入口三态 + ProviderDetail 返回生效值。
+ * 缺省 completions 不落盘；undefined 保留旧值；null 删除；非法值 400。
+ */
+test("defaultApi：写入口三态、详情返回生效值（2026-12-13）", async () => {
+	const base = {
+		id: "defprov",
+		name: "Def",
+		baseUrl: "http://127.0.0.1:9/v1",
+		keyEnv: "DEF_KEY",
+		models: ["m1"],
+	};
+	const rawOf = () => {
+		const raw = JSON.parse(readFileSync(providersPath, "utf8")) as {
+			providers: { id: string; defaultApi?: string }[];
+		};
+		return raw.providers.find((item) => item.id === "defprov")?.defaultApi;
+	};
+
+	const initial = await saveProvider(base);
+	assert.equal(initial.ok, true);
+	if (!initial.ok) return;
+	assert.equal(initial.provider.defaultApi, "openai-completions");
+	assert.equal(rawOf(), undefined, "缺省不落盘");
+
+	const written = await saveProvider({ ...base, previousId: "defprov", defaultApi: "openai-responses" });
+	assert.equal(written.ok, true);
+	if (!written.ok) return;
+	assert.equal(written.provider.defaultApi, "openai-responses");
+	assert.equal(rawOf(), "openai-responses");
+
+	// undefined（不传字段）= 保留旧值，旧客户端不丢配置
+	const kept = await saveProvider({ ...base, previousId: "defprov" });
+	assert.equal(kept.ok, true);
+	if (!kept.ok) return;
+	assert.equal(kept.provider.defaultApi, "openai-responses");
+	assert.equal(rawOf(), "openai-responses");
+
+	// 显式写 completions 也合法（UI 下次保存会归一成 null）
+	const explicit = await saveProvider({
+		...base,
+		previousId: "defprov",
+		defaultApi: "openai-completions",
+	});
+	assert.equal(explicit.ok, true);
+	if (!explicit.ok) return;
+	assert.equal(explicit.provider.defaultApi, "openai-completions");
+	assert.equal(rawOf(), "openai-completions");
+
+	// null = 删除字段
+	const cleared = await saveProvider({ ...base, previousId: "defprov", defaultApi: null });
+	assert.equal(cleared.ok, true);
+	if (!cleared.ok) return;
+	assert.equal(cleared.provider.defaultApi, "openai-completions");
+	assert.equal(rawOf(), undefined);
+
+	// 非法值 / 非字符串：显式保存不静默吞错
+	for (const badValue of ["responses-native", 1, ["openai-responses"]]) {
+		const rejected = await saveProvider({ ...base, previousId: "defprov", defaultApi: badValue });
+		assert.equal(rejected.ok, false);
+		if (!rejected.ok) assert.equal(rejected.error, "bad_default_api");
+	}
+	const stillCleared = providerCatalog().providers.find((item) => item.id === "defprov");
+	assert.equal(stillCleared?.defaultApi, "openai-completions", "拒绝的写入不改存盘");
+
+	removeProvider("defprov");
+});
+
+/**
+ * 2026-12-13 读盘归一与装配：模型覆盖 > 默认 > completions；
+ * 拼错的 defaultApi 只回退该字段并 warn，整份文件仍可读；变体继承基座协议。
+ */
+test("defaultApi 解析顺序与装配：覆盖 > 默认 > completions（2026-12-13）", async () => {
+	const defDir = mkdtempSync(join(tmpdir(), "lifediary-default-api-"));
+	const defProviders = join(defDir, "providers.json");
+	writeFileSync(
+		defProviders,
+		`${JSON.stringify({
+			schemaVersion: 1,
+			providers: [
+				{
+					id: "resp-default",
+					name: "RespDefault",
+					baseUrl: "http://127.0.0.1:9/v1",
+					keyEnv: "RD_KEY",
+					models: ["a", "b"],
+					defaultApi: "openai-responses",
+					modelApis: { b: "openai-completions" },
+					createdAt: "2026-12-13T00:00:00.000Z",
+				},
+				{
+					id: "override-only",
+					name: "OverrideOnly",
+					baseUrl: "http://127.0.0.1:9/v1",
+					keyEnv: "OO_KEY",
+					models: ["x", "y"],
+					modelApis: { x: "openai-responses" },
+					createdAt: "2026-12-13T00:00:00.000Z",
+				},
+				{
+					id: "typo-default",
+					name: "TypoDefault",
+					baseUrl: "http://127.0.0.1:9/v1",
+					keyEnv: "TY_KEY",
+					models: ["z"],
+					defaultApi: "responses-native",
+					createdAt: "2026-12-13T00:00:00.000Z",
+				},
+			],
+		})}\n`,
+	);
+
+	const envKeys = [
+		"LLM_PROVIDER",
+		"LLM_API_KEY",
+		"PROVIDERS_CONFIG",
+		"PROVIDERS_PATH",
+		"MODEL_RUNTIME_PATH",
+		"MODEL_VARIANT_PRESEEDED",
+	] as const;
+	const saved = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+	const warnings: string[] = [];
+	const originalWarn = console.warn;
+	console.warn = (...args: unknown[]) => {
+		warnings.push(args.map((item) => String(item)).join(" "));
+	};
+	try {
+		process.env.LLM_PROVIDER = "";
+		process.env.LLM_API_KEY = "";
+		process.env.PROVIDERS_CONFIG = "true";
+		process.env.PROVIDERS_PATH = defProviders;
+		process.env.MODEL_RUNTIME_PATH = join(defDir, "runtime.json");
+		process.env.MODEL_VARIANT_PRESEEDED = "true";
+
+		const fresh = await import(`./provider.ts?defaultapi=${Date.now()}`);
+		const catalog = fresh.providerCatalog();
+		const detailOf = (id: string) => catalog.providers.find((item: { id: string }) => item.id === id);
+		assert.equal(detailOf("resp-default")?.defaultApi, "openai-responses");
+		assert.equal(detailOf("override-only")?.defaultApi, "openai-completions");
+		assert.equal(detailOf("typo-default")?.defaultApi, "openai-completions");
+		// modelApis 保持稀疏，不被 defaultApi 展开
+		assert.deepEqual(detailOf("resp-default")?.modelApis, { b: "openai-completions" });
+		assert.deepEqual(detailOf("override-only")?.modelApis, { x: "openai-responses" });
+		assert.deepEqual(detailOf("typo-default")?.modelApis, {});
+
+		const joinedWarnings = warnings.join("\n");
+		assert.match(joinedWarnings, /defaultApi=.*responses-native/, "拼错值要告警");
+		assert.match(joinedWarnings, /openai-completions/, "告警要说明回退到缺省协议");
+
+		const models = fresh.currentModels();
+		const apiOf = (provider: string, modelId: string) =>
+			(models.getModel(provider, modelId) as { api?: string } | undefined)?.api;
+		assert.equal(apiOf("resp-default", "a"), "openai-responses", "默认覆盖全部未单独配置的模型");
+		assert.equal(apiOf("resp-default", "b"), "openai-completions", "逐模型覆盖优先于供应商默认");
+		assert.equal(apiOf("override-only", "x"), "openai-responses", "只有覆盖时按覆盖");
+		assert.equal(apiOf("override-only", "y"), "openai-completions", "无默认无覆盖 = completions");
+		assert.equal(apiOf("typo-default", "z"), "openai-completions", "拼错默认回退 completions");
+
+		const variant = models.getModel("resp-default", "a#think-off") as { api?: string } | undefined;
+		assert.equal(variant?.api, "openai-responses", "思考变体继承基座的默认协议");
+	} finally {
+		console.warn = originalWarn;
+		for (const key of envKeys) {
+			const value = saved[key];
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+		rmSync(defDir, { recursive: true, force: true });
+	}
+});
+
+/**
+ * 2026-12-13 临时预览端点（库层）：正常返回、错误码、Key 解析顺序与纪律。
+ * 全部用 fetch 桩，不依赖 live 数据。
+ */
+test("previewProviderModels：形状、错误码与 Key 纪律（2026-12-13）", async () => {
+	const realFetch = globalThis.fetch;
+	const realLog = console.log;
+	const calls: { url: string; auth: string | undefined }[] = [];
+	const logs: string[] = [];
+	let responder: () => Response = () =>
+		new Response(
+			JSON.stringify({ data: [{ id: "model-a" }, { id: "model-b" }, { id: "whisper-audio" }] }),
+			{ status: 200 },
+		);
+	globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+		const headers = init?.headers as Record<string, string> | undefined;
+		calls.push({ url: String(input), auth: headers?.authorization });
+		return responder();
+	}) as typeof fetch;
+	console.log = (...args: unknown[]) => {
+		logs.push(args.map((item) => String(item)).join(" "));
+	};
+	try {
+		const ok = await previewProviderModels({
+			baseUrl: " https://api.example.com/v1/ ",
+			apiKey: " sk-test ",
+		});
+		assert.equal(ok.ok, true);
+		if (!ok.ok) return;
+		assert.deepEqual(ok.models, ["model-a", "model-b"], "过滤非对话模型");
+		// 没给 recommended_api = 保守保留，api 为 null（跟随供应商默认）
+		assert.deepEqual(ok.items, [
+			{ id: "model-a", api: null },
+			{ id: "model-b", api: null },
+		]);
+		assert.equal(calls.at(-1)?.url, "https://api.example.com/v1/models");
+		assert.equal(calls.at(-1)?.auth, "Bearer sk-test", "显式 Key 走 Authorization");
+		assert.ok(!JSON.stringify(ok).includes("sk-test"), "响应不回显 Key");
+
+		// providerId：用已保存供应商的 env key
+		const savedProvider = await saveProvider({
+			id: "pv",
+			name: "Preview",
+			baseUrl: "https://api.example.com/v1",
+			keyEnv: "PV_KEY",
+			models: ["m1"],
+		});
+		assert.equal(savedProvider.ok, true);
+		process.env.PV_KEY = "env-secret";
+		const byId = await previewProviderModels({
+			baseUrl: "https://api.example.com/v1",
+			providerId: "pv",
+		});
+		assert.equal(byId.ok, true);
+		assert.equal(calls.at(-1)?.auth, "Bearer env-secret", "providerId 读已保存的 env key");
+
+		// 显式 apiKey 优先于 providerId
+		const explicit = await previewProviderModels({
+			baseUrl: "https://api.example.com/v1",
+			apiKey: "explicit-key",
+			providerId: "pv",
+		});
+		assert.equal(explicit.ok, true);
+		assert.equal(calls.at(-1)?.auth, "Bearer explicit-key");
+
+		// 不带 Key 且没有 providerId：不带 Authorization（本机免鉴权网关）
+		const anonymous = await previewProviderModels({ baseUrl: "https://api.example.com/v1" });
+		assert.equal(anonymous.ok, true);
+		assert.equal(calls.at(-1)?.auth, undefined);
+
+		// 未知供应商：404，不发请求
+		const beforeUnknown = calls.length;
+		const unknown = await previewProviderModels({
+			baseUrl: "https://api.example.com/v1",
+			providerId: "nope",
+		});
+		assert.equal(unknown.ok, false);
+		if (!unknown.ok) {
+			assert.equal(unknown.status, 404);
+			assert.equal(unknown.error, "unknown_provider");
+		}
+		assert.equal(calls.length, beforeUnknown, "unknown_provider 不发上游请求");
+
+		// baseUrl 缺失 / 非 http / 超长
+		for (const baseUrl of ["", "ftp://api.example.com/v1", `https://a.example/${"x".repeat(600)}`]) {
+			const rejected = await previewProviderModels({ baseUrl });
+			assert.equal(rejected.ok, false);
+			if (!rejected.ok) {
+				assert.equal(rejected.status, 400);
+				assert.equal(rejected.error, "bad_base_url");
+			}
+		}
+
+		// apiKey 超长
+		const longKey = await previewProviderModels({
+			baseUrl: "https://api.example.com/v1",
+			apiKey: "k".repeat(513),
+		});
+		assert.equal(longKey.ok, false);
+		if (!longKey.ok) assert.equal(longKey.error, "bad_request");
+
+		// 上游非 2xx
+		responder = () => new Response("boom", { status: 500 });
+		const upstreamError = await previewProviderModels({ baseUrl: "https://api.example.com/v1" });
+		assert.equal(upstreamError.ok, false);
+		if (!upstreamError.ok) {
+			assert.equal(upstreamError.status, 400);
+			assert.equal(upstreamError.error, "models_fetch_failed");
+			assert.match(upstreamError.message, /500/);
+		}
+
+		// 非法 JSON
+		responder = () => new Response("not json", { status: 200 });
+		const badJson = await previewProviderModels({ baseUrl: "https://api.example.com/v1" });
+		assert.equal(badJson.ok, false);
+		if (!badJson.ok) assert.equal(badJson.error, "models_fetch_failed");
+
+		// 空清单 = bad_models（与拉取失败区分）
+		responder = () => new Response(JSON.stringify({ data: [] }), { status: 200 });
+		const empty = await previewProviderModels({ baseUrl: "https://api.example.com/v1" });
+		assert.equal(empty.ok, false);
+		if (!empty.ok) {
+			assert.equal(empty.status, 400);
+			assert.equal(empty.error, "bad_models");
+		}
+
+		// PROVIDERS_CONFIG=false 统一关闭
+		responder = () =>
+			new Response(JSON.stringify({ data: [{ id: "model-a" }] }), { status: 200 });
+		process.env.PROVIDERS_CONFIG = "false";
+		const disabled = await previewProviderModels({ baseUrl: "https://api.example.com/v1" });
+		assert.equal(disabled.ok, false);
+		if (!disabled.ok) {
+			assert.equal(disabled.status, 400);
+			assert.equal(disabled.error, "providers_disabled");
+		}
+
+		// 日志只记 provider 与条数，不含 Key / baseUrl
+		assert.ok(
+			logs.some((line) => line.includes("[models-preview] provider=pv count=2")),
+			`应记 provider 与条数：${logs.join(" | ")}`,
+		);
+		for (const line of logs) {
+			assert.ok(!line.includes("sk-test"), "日志不含显式 Key");
+			assert.ok(!line.includes("env-secret"), "日志不含 env Key");
+			assert.ok(!line.includes("explicit-key"), "日志不含显式 Key（providerId 分支）");
+			assert.ok(!line.includes("api.example.com"), "日志不含 baseUrl");
+		}
+	} finally {
+		process.env.PROVIDERS_CONFIG = "true";
+		delete process.env.PV_KEY;
+		console.log = realLog;
+		globalThis.fetch = realFetch;
+		removeProvider("pv");
+	}
+});
+
+/**
+ * 2026-12-13 OpenCode 直连模板：上游 `/models` 的 `recommended_api` 决定线协议。
+ * 形状取自 `.tmp/opencode-direct-probe-1213/models-raw.json`（必要片段内联，测试不依赖 .tmp）。
+ */
+const opencodeMixedPayload = {
+	object: "list",
+	data: [
+		{ id: "chat-a", object: "model", recommended_api: "chat-completions" },
+		{ id: "resp-a", object: "model", recommended_api: "responses" },
+		{ id: "no-api-a", object: "model" },
+		{ id: "embed-a", object: "model", recommended_api: "embeddings" },
+		{ id: "image-a", object: "model", recommended_api: "images" },
+		{ id: "decision-a", object: "model", recommended_api: "systemone" },
+		// 兜底：声明是对话协议、但 id 命中非对话正则 → 仍丢弃
+		{ id: "whisper-audio", object: "model", recommended_api: "chat-completions" },
+		// 重复 id：只保留第一次出现的行
+		{ id: "chat-a", object: "model", recommended_api: "chat-completions" },
+	],
+};
+
+test("previewProviderModels：recommended_api 映射与过滤，items 与 models 一一对应（2026-12-13）", async () => {
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = (async () =>
+		new Response(JSON.stringify(opencodeMixedPayload), { status: 200 })) as typeof fetch;
+	try {
+		const result = await previewProviderModels({ baseUrl: "https://opencode.example/v1" });
+		assert.equal(result.ok, true);
+		if (!result.ok) return;
+		assert.deepEqual(result.models, ["chat-a", "resp-a", "no-api-a"], "混协议只留对话模型");
+		assert.deepEqual(result.items, [
+			{ id: "chat-a", api: "openai-completions" },
+			{ id: "resp-a", api: "openai-responses" },
+			{ id: "no-api-a", api: null },
+		]);
+		assert.equal(result.items.length, result.models.length, "items 与 models 条数一致");
+		result.items.forEach((item, index) => {
+			assert.equal(item.id, result.models[index], "items 顺序与 models 对应");
+		});
+	} finally {
+		globalThis.fetch = realFetch;
+	}
+});
+
+test("modelsUrl 代拉与预览同一套过滤，写进清单的仍是扁平 id（2026-12-13）", async () => {
+	const realFetch = globalThis.fetch;
+	process.env.MIXED_MODELS_KEY = "mixed-secret";
+	globalThis.fetch = (async () =>
+		new Response(JSON.stringify(opencodeMixedPayload), { status: 200 })) as typeof fetch;
+	try {
+		const result = await saveProvider({
+			id: "mixed-models",
+			name: "MixedModels",
+			baseUrl: "https://opencode.example/v1",
+			keyEnv: "MIXED_MODELS_KEY",
+			models: [],
+			modelsUrl: "https://opencode.example/v1/models",
+		});
+		assert.equal(result.ok, true);
+		if (!result.ok) return;
+		assert.deepEqual(result.provider.models, ["chat-a", "resp-a", "no-api-a"]);
+	} finally {
+		delete process.env.MIXED_MODELS_KEY;
+		globalThis.fetch = realFetch;
+		removeProvider("mixed-models");
 	}
 });
 

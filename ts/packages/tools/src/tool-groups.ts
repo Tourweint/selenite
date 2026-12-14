@@ -50,6 +50,8 @@ const TOOL_GROUP_OF: Record<string, string> = {
 	memory_merge: "记忆",
 	// 派活与任务（把活分出去、项目归属、例行规则）
 	delegate: "派活与任务",
+	// 2026-12-12 二期 D：批量建子会话（与 delegate 同组，工具页不落「其他」）
+	delegate_batch: "派活与任务",
 	propose_project: "派活与任务",
 	project_list: "派活与任务",
 	project_update: "派活与任务",

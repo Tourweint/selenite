@@ -364,7 +364,6 @@ export const AgentMessageSchema = z.object({
 	to: AgentPartySchema,
 	messageKind: AgentMessageKindSchema,
 	body: z.string(),
-	replyTo: z.string().optional(),
 	status: AgentMessageStatusSchema,
 	createdAt: z.string(),
 	legacy: z.boolean().optional(),
@@ -2151,7 +2150,10 @@ export type FileContentResponse = z.infer<typeof FileContentResponseSchema>;
  * 契约只有一份：路由用本 schema parse，桌面端建单 body 与之一致。
  * - executor：本次指定的执行器 kind；不传 = 服务端按全局设置解析（旧行为）。
  * - model / providerId：本次指定的模型与其供应商（pool/host 消歧）；留空 = 跟随设置 / CLI 配置。
- * 三个字段都是可选纯增量；TASK_EXECUTOR_PICKER=false 时服务端忽略它们。
+ * - reasoning：本次指定的思考档（2026-12-12）；留空 = 跟随设置 / 模板；只对 pool/host 生效。
+ * - profile：命名工人模板名（2026-12-12）；不传 = 跟随默认人设。
+ * 都是可选纯增量；TASK_EXECUTOR_PICKER=false 时服务端忽略执行器 / 模型 / 思考档字段，
+ * AGENT_PROFILE=false 时忽略 profile。
  */
 export const CreateDirectTaskSchema = z.object({
 	requirement: z.string(),
@@ -2159,5 +2161,9 @@ export const CreateDirectTaskSchema = z.object({
 	executor: z.string().optional(),
 	model: z.string().optional(),
 	providerId: z.string().optional(),
+	/** 思考档（2026-12-12）：七档之一；只在 pool/host 生效，外部 CLI 明确拒绝。 */
+	reasoning: ThinkingLevelSchema.optional(),
+	/** 命名工人模板名（2026-12-12 设置页模板管理）；不传 = 跟随默认人设。 */
+	profile: z.string().optional(),
 });
 export type CreateDirectTask = z.infer<typeof CreateDirectTaskSchema>;

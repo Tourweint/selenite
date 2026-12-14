@@ -148,6 +148,16 @@ export const TOOL_CAPABILITIES: Record<string, ToolCapability> = {
 		concurrentSafe: true,
 		notes: "起 worker 去写文件；本身不动手，但会让别人动手。",
 	},
+	delegate_batch: {
+		name: "delegate_batch",
+		readOnly: false,
+		destructive: true,
+		sideEffectScope: "process",
+		riskLevel: "high",
+		needsApproval: "critical",
+		concurrentSafe: true,
+		notes: "一次起 1–5 个 worker 子会话；与 delegate 同档（会起执行、烧 token）。",
+	},
 	propose_project: {
 		name: "propose_project",
 		readOnly: false,
