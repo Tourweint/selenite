@@ -22,20 +22,35 @@ export function isAgentMessageEntryKind(kind: string): boolean {
 	return kind === AGENT_MESSAGE_ENTRY_KIND;
 }
 
-/** 条目 data 的形状：消息本体 + 相对本 transcript 的方向投影。 */
-export type AgentMessageEntryData = AgentMessage & { direction: "in" | "out" };
+/**
+ * 条目 data 的形状：消息本体 + 相对本 transcript 的方向投影。
+ *
+ * `synthesized`（2026-12-12 F 第 3 档）是纯增量标记：外部 CLI / ACP 没有真实
+ * 执行 transcript 时，终态 report 由入口层合成。它只存在于条目 data，不进
+ * `AgentMessageSchema`（消息契约不新增必填字段）。
+ */
+export type AgentMessageEntryData = AgentMessage & {
+	direction: "in" | "out";
+	synthesized?: true;
+};
 
 /**
  * 生成 `agent.message` 条目的 `{kind,data}` 草稿。
  *
  * 只生成形状，不提交 durable——写入落点（发送方 / 接收方 / 任务专线）由 P1 决定。
  * `direction` 相对所在 transcript：发送方是 `out`，接收方是 `in`。
+ * `options.synthesized` 只给外部运行时终态合成用。
  */
 export function agentMessageEntryOf(
 	message: AgentMessage,
 	direction: "in" | "out",
+	options: { synthesized?: boolean } = {},
 ): { kind: string; data: Record<string, unknown> } {
-	const data: AgentMessageEntryData = { ...message, direction };
+	const data: AgentMessageEntryData = {
+		...message,
+		direction,
+		...(options.synthesized === true ? { synthesized: true as const } : {}),
+	};
 	return { kind: AGENT_MESSAGE_ENTRY_KIND, data: { ...data } };
 }
 
@@ -48,7 +63,7 @@ export function agentMessageEntryOf(
 export function agentMessageOfEntry(entry: {
 	kind?: string;
 	data?: unknown;
-}): { agent: AgentMessage; direction: "in" | "out" } | null {
+}): { agent: AgentMessage; direction: "in" | "out"; synthesized?: true } | null {
 	if (!entry.kind || !isAgentMessageEntryKind(entry.kind)) return null;
 	const data = entry.data;
 	if (!data || typeof data !== "object" || Array.isArray(data)) return null;
@@ -57,7 +72,11 @@ export function agentMessageOfEntry(entry: {
 	if (direction !== "in" && direction !== "out") return null;
 	const parsed = AgentMessageSchema.safeParse(record);
 	if (!parsed.success) return null;
-	return { agent: parsed.data, direction };
+	return {
+		agent: parsed.data,
+		direction,
+		...(record.synthesized === true ? { synthesized: true as const } : {}),
+	};
 }
 
 /** 确定性哈希截成 uuid 形状（8-4-4-4-12）；同一段旧文本每次回读同一个 id。 */

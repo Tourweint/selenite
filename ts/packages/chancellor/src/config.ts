@@ -453,6 +453,15 @@ export function cliStreamEventsEnabled(env: NodeJS.ProcessEnv = process.env): bo
 }
 
 /**
+ * 外部 CLI / ACP 终态合成（2026-12-12 F 第 3 档）。缺省开；
+ * `EXTERNAL_REPORT_SYNTH=false/0/off` 回到旧行为：不造合成 `agent.message`，
+ * 终态只由 settle 的汇报承载。每次调用都读 env，测试可在同一进程里翻开关。
+ */
+export function externalReportSynthEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return readBool(env.EXTERNAL_REPORT_SYNTH, true);
+}
+
+/**
  * ACP 协议驱动总开关（2026-12-07 协议型工人 P1）：默认 **false**。
  * 关闭时 createEmployee / capabilitiesOf 完全走 2026-12-07 之前的一次性实现；
  * 打开后只有 `EXECUTOR_ACP_KINDS` 里列出的档位换成 ACP。

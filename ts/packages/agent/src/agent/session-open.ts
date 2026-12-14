@@ -11,11 +11,19 @@ import { partnersStore } from "../partner-rows.ts";
 import { projectsStore } from "../projects.ts";
 import type { ChatDirPick } from "../projects.ts";
 import { chatModelRef, chatModelRefFor, chatSessionModelEnabled, clampThinkingLevel, currentThinkingLevels, isFaux, levelFromModelId, modelAvailable, readLlmConfig, runtimeThinking, thinkingLevelsFor } from "@lifediary/llm";
-import { markTaskSession } from "../unattended.ts";
+import { markTaskSession, isTaskSession } from "../unattended.ts";
 import { getHarness, lifediaryExt, rememberLevel, stickyThinkingLevel } from "./lifecycle.ts";
+import {
+	configureTaskSessionModel,
+	isTaskSessionModelRef,
+	planTaskSessionModel,
+	taskSessionModelIsolationEnabled,
+	type TaskSessionModelSpec,
+} from "./task-session-model.ts";
 import { CTX, ChatKinds, ChatProjects, Chats, ResolvedChat, TASK_CONVERSATION_PREFIX } from "./shared.ts";
-import type { Conversation, ToolRegistration, Tx } from "@earendil-works/pi-durable";
+import type { Conversation, Harness, ToolRegistration, Tx } from "@earendil-works/pi-durable";
 import { configure } from "@earendil-works/pi-durable";
+import type { WorkerExtensionSelection } from "./worker-extension.ts";
 import { ChatKind, NewChatKind, ThinkingLevel } from "@lifediary/shared";
 import { randomUUID } from "node:crypto";
 import { conversationIsBusy } from "./session-stream.ts";
@@ -139,13 +147,20 @@ export async function configureTaskChat(
 	chat: ResolvedChat,
 	prompt: string,
 	model?: { provider: string; modelId: string },
+	taskModel?: TaskSessionModelSpec,
 ): Promise<void> {
+	// 显式传 taskModel = 执行会话按票面模型隔离；不传 = 旧行为，逐字节不变。
+	const planned = taskModel ? planTaskSessionModel(taskModel) : null;
+	const target = planned?.model ?? model;
 	await chat.conversation.configure(
 		{
 			instructions: prompt,
 			tools: [],
 			...(lifediaryExt ? { extensions: { remove: [lifediaryExt] } } : {}),
-			...(model ? { model } : {}),
+			...(target ? { model: target } : {}),
+			// 传了票面快照就由它独占档位：回滚路径（plan 无档位）要清回 null，
+			// 不能把上一形态的 max / high 留在会话里。
+			...(planned ? { thinkingLevel: planned.thinkingLevel ?? null } : {}),
 		},
 		CTX,
 	);
@@ -248,6 +263,17 @@ async function ensureConversationModel(
 		runtimeThinking() ??
 		"off";
 
+	// 执行会话模型隔离（2026-12-12 切片 B）：`task-` 会话的 model / thinkingLevel
+	// 由建会话时按票面快照钉死；这里只修复"坏引用"，不能按主聊天的档位域重算它，
+	// 否则 `max` 会被主目录的缺省域 clamp 成 `high`、甚至被换成 think 变体。
+	if (
+		taskSessionModelIsolationEnabled() &&
+		isTaskSession(internalId) &&
+		isTaskSessionModelRef(current)
+	) {
+		return;
+	}
+
 	if (!chatSessionModelEnabled()) {
 		await alignConversationToGlobal(conversation, internalId, config, current, previous);
 		return;
@@ -317,7 +343,22 @@ export async function openChat(
 	kind?: NewChatKind,
 	dir?: ChatDirPick,
 ): Promise<ResolvedChat | null> {
-	const harness = await getHarness();
+	return openChatOn(await getHarness(), externalId, modelRef, kind, dir);
+}
+
+/**
+ * `openChat` 的显式 Harness 版本（2026-12-12 切片 B 第一步）。
+ *
+ * host-worker 要把主 Harness 传进来：`getHarness()` 是懒开单例，测试夹具 / 探针
+ * 也有自己的实例；把"用哪个库"变成参数，才不用在跑票路径里再猜一次。
+ */
+export async function openChatOn(
+	harness: Harness,
+	externalId: string | undefined,
+	modelRef?: { provider: string; modelId: string },
+	kind?: NewChatKind,
+	dir?: ChatDirPick,
+): Promise<ResolvedChat | null> {
 	const config = readLlmConfig();
 	if (!config) return null;
 
@@ -390,22 +431,91 @@ export async function openChat(
 	return { conversation, externalId, internalId };
 }
 
+/**
+ * 确保「外部 id → 内部会话 id」与 `ChatKinds=task` 已经落库（2026-12-12 切片 B 第一步）。
+ *
+ * 主 Harness 续跑时按 `session.json` 的 `conversationId` 直接打开会话，绕过了创建
+ * 时的 `init`；若映射 / 种类缺失（历史展示会话、手工修库），在这里补齐。
+ * 映射已存在且指向别的会话 = 调用方应先拒绝，本函数不负责判冲突。
+ */
+export async function ensureChatIdentityOn(
+	harness: Harness,
+	externalId: string,
+	internalId: number,
+	kind: "task",
+): Promise<void> {
+	const chats = await harness.snapshot(Chats, CTX);
+	const kinds = kind === "task" && chatKindTaskEnabled() ? await harness.snapshot(ChatKinds, CTX) : null;
+	const mapped = chats?.byExternal?.[externalId];
+	const storedKind = kinds?.byInternal?.[String(internalId)];
+	if (mapped === internalId && (kind !== "task" || !chatKindTaskEnabled() || storedKind === "task")) {
+		return;
+	}
+	await harness.commit(async (tx) => {
+		const nextChats = await tx.doc(Chats);
+		nextChats.byExternal[externalId] = internalId;
+		if (kind === "task" && chatKindTaskEnabled()) {
+			const nextKinds = await tx.doc(ChatKinds);
+			nextKinds.byInternal[String(internalId)] = "task";
+		}
+	}, CTX);
+}
+
+export interface OpenOrCreateChatOptions {
+	/**
+	 * 新建会话时的 `agent.extensions` 编辑值（切片 B：`task-` 执行会话加工人扩展、
+	 * 摘 lifediaryExt）。已存在的会话由调用方再 `configure`，这里不覆盖。
+	 */
+	extensions?: WorkerExtensionSelection;
+}
+
 export async function openOrCreateChat(
 	externalId: string,
 	modelRef?: { provider: string; modelId: string },
 	kind?: "task",
+	taskModel?: TaskSessionModelSpec,
+	options?: OpenOrCreateChatOptions,
 ): Promise<ResolvedChat> {
-	const existing = await openChat(externalId);
-	if (existing) return existing;
+	return openOrCreateChatOn(await getHarness(), externalId, modelRef, kind, taskModel, options);
+}
 
-	const harness = await getHarness();
+/** `openOrCreateChat` 的显式 Harness 版本（host-worker 主 Harness 路径用）。 */
+export async function openOrCreateChatOn(
+	harness: Harness,
+	externalId: string,
+	modelRef?: { provider: string; modelId: string },
+	kind?: "task",
+	taskModel?: TaskSessionModelSpec,
+	options?: OpenOrCreateChatOptions,
+): Promise<ResolvedChat> {
+	const existing = await openChatOn(harness, externalId);
+	if (existing) {
+		// 续跑 / 已存在的 task- 会话：票面模型是新快照时才改，不覆盖普通会话。
+		if (taskModel && externalId.startsWith(TASK_CONVERSATION_PREFIX)) {
+			await configureTaskSessionModel(existing.conversation, taskModel);
+		}
+		// 切片 B：执行会话可能是先由展示路径建出来的，身份表要补齐。
+		if (kind === "task") {
+			await ensureChatIdentityOn(harness, externalId, existing.internalId, "task");
+		}
+		return existing;
+	}
+
 	const config = readLlmConfig();
 	if (!config) throw new Error("LLM 未配置");
 
+	// 2026-12-12 切片 B：执行会话按票面模型注册自己的 provider，模型 / 推理档一起
+	// 写进创建提交；不传 taskModel 的旧调用（任务展示回声等）完全走原逻辑。
+	const planned = taskModel ? planTaskSessionModel(taskModel) : null;
+	const effectiveModel = planned?.model ?? modelRef ?? chatModelRef("off");
 	const conversation = await harness.createConversation(
 		{
 			ownership: { kind: "ownerless" },
-			agent: { model: modelRef ?? chatModelRef("off") },
+			agent: {
+				model: effectiveModel,
+				...(planned?.thinkingLevel ? { thinkingLevel: planned.thinkingLevel } : {}),
+				...(options?.extensions ? { extensions: options.extensions } : {}),
+			},
 			init: async (tx, conversationId) => {
 				const chats = await tx.doc(Chats);
 				chats.byExternal[externalId] = Number(conversationId);

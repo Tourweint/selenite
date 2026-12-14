@@ -84,6 +84,7 @@ import { resolveToolPolicy, shellTimeoutDecision, shellTimeoutInjectionSeconds }
 import { markRecoverResume } from "./recover-note.ts";
 import { replayThinkingEnabled, stripReplayedThinking } from "./reasoning-replay.ts";
 import { recallSessionsEnabled, searchSessions } from "./session-search.ts";
+import { guardTaskSessionResume, taskSessionResumeGuardEnabled } from "./task-resume-guard.ts";
 import { CTX, ChatKinds, ChatProjects, Chats, DB_PATH, emitPhase, emitTool, noteSessionCwd, sessionCwd, sessionFilesOf, toolArgs, toolDiff, toolLabel, toolOutput } from "./shared.ts";
 import { APPROVAL_WAITING_MESSAGE, HARD_STOP_GRACE, LOOP_GUARD_BLOCK_MESSAGE, MAX_TURNS, aborting, limitHits, runTurns, toolsBlocked, waitForApproval } from "./turn-gate.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -95,7 +96,12 @@ import { setProjectionDeps, wrapShellTool } from "@lifediary/tools";
 import type { AgentState, EntryRecord, Extension, PromptSection, ToolExecutionResult, ToolHookCall } from "@earendil-works/pi-durable";
 import type { CompactionArchiveStore } from "../compaction-archive.ts";
 import { flagEnabled } from "@lifediary/core";
-import { AgentDoc, GenerationTask, Harness, LiveDoc, ProviderDoc, ToolTask, createRegistry, defineExtension, hook } from "@earendil-works/pi-durable";
+import { AgentDoc, GenerationTask, Harness, LiveDoc, ProviderDoc, ToolTask, createRegistry, defineExtension, hook, type Registry } from "@earendil-works/pi-durable";
+import {
+	installWorkerExtension,
+	type InstalledWorkerExtension,
+	type WorkerToolDeps,
+} from "./worker-extension.ts";
 import { mkdirSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { applyReadFileState } from "../read-file-state.ts";
@@ -171,6 +177,22 @@ let opening: Promise<Harness> | null = null;
 let opened: Harness | null = null;
 
 let closing: Promise<void> | null = null;
+
+/**
+ * 主 Harness 的工人扩展（2026-12-12 切片 B 第一步）。
+ *
+ * 不在 `openHarness` 里无条件安装：只有 host-worker 第一次真要跑主 Harness 票时才
+ * `ensureMainWorkerExtension()` 装进来。装完 `settings` 访问器立刻用
+ * `defaultSettings()` 把它从**默认选择**里排除——普通会话的工具面与安装前一致；
+ * 只有显式 `extensionSelection("task-…")` 的执行会话才拿得到三件协议工具。
+ */
+let mainWorkerHandle: InstalledWorkerExtension | null = null;
+
+/** 每个由本模块打开的 Harness 对应的 registry：主工人扩展按它安装 / 反查。 */
+const harnessRegistries = new WeakMap<Harness, Registry>();
+
+/** 每个 Harness 只装一次工人扩展；并发首票共用同一个 Promise。 */
+const mainWorkerByHarness = new WeakMap<Harness, Promise<InstalledWorkerExtension>>();
 
 export let lifediaryExt: Extension | null = null;
 
@@ -1763,7 +1785,12 @@ async function openHarness(): Promise<Harness> {
 			},
 			// 每次使用现算（不是启动时快照）：压缩旋钮走 flags → env，改完下一轮即生效。
 			// 全默认时返回 undefined，等价于"不传 settings"（构造上不改变行为）。
-			settings: () => buildHarnessSettings(process.env, contextWindowsByRef()),
+			// 装了主工人扩展后，默认选择要把它排除：否则升级前就存在、从没写过
+			// `agent.extensions` 的普通会话会看见三件协议工具（切片 B 第一步）。
+			settings: () => {
+				const base = buildHarnessSettings(process.env, contextWindowsByRef());
+				return mainWorkerHandle ? mainWorkerHandle.defaultSettings(base) : base;
+			},
 			// pi 1.8（1.7 起）：onReport 从 `(error, info)` 变成 `(report)`；report = ReportInfo & { error }，
 			// kind 语义同旧 info.type（session_failed 更名 storage_failed 等）。
 			// 2026-12-08：调用方可能传空 info（补丁前 safeReport 会在这里崩），适配层不再假设 report 一定有值；
@@ -1778,6 +1805,7 @@ async function openHarness(): Promise<Harness> {
 		},
 		CTX,
 	);
+	harnessRegistries.set(harness, registry);
 
 	// 压缩摘要归档（2026-12-04 P0）：每次 open 成功后重新订阅；store 没注入 = 整块不启用。
 	const compactionStore = getCompactionArchiveStore();
@@ -1792,9 +1820,53 @@ async function openHarness(): Promise<Harness> {
 	// 2026-11-24 旧形态退役：env 路径的目录刷新已删，恒走当前槽位。
 	startBankCatalogRefresh();
 
+	// 2026-12-12 切片 B 安全前提：主库里的 `task-` 执行会话不参与重启自动恢复——
+	// 那张单的续跑由 chancellor 按票据 inflight 恢复，两边都恢复就是双重执行。
+	// 必须在 resume() 之前：open 之后调度仍是暂停的，abort 标记先落库，resume 后
+	// 内核先跑 abort 处理器、不会再发模型请求。`TASK_SESSION_RESUME_GUARD=false` 回滚。
+	if (taskSessionResumeGuardEnabled()) {
+		const guarded = await guardTaskSessionResume(harness, CTX);
+		if (guarded.aborted > 0 || guarded.failed > 0) {
+			console.warn(
+				`[agent] 重启恢复排除 task- 会话：会话=${guarded.taskConversations} ` +
+					`live_run=${guarded.liveRuns} 已中止=${guarded.aborted} 失败=${guarded.failed}`,
+			);
+		}
+	}
+
 	// 上次进程没跑完的活（包括睡着的提醒）接着跑
 	harness.resume();
 	return harness;
+}
+
+/** 某个 Harness 的 registry；不是本模块打开的（测试夹具 / 探针）返回 undefined。 */
+export function registryOfHarness(harness: Harness): Registry | undefined {
+	return harnessRegistries.get(harness);
+}
+
+/**
+ * 把工人扩展装进主 Harness 的 registry（2026-12-12 切片 B 第一步）。
+ *
+ * 由 host-worker 在第一次决定用主 Harness 跑票时调用；每个 Harness 只装一次。
+ * 安装后 `settings` 访问器自动把扩展从默认选择里排除，普通会话工具面不变。
+ * 拿不到 registry（不是 `getHarness()` 打开的）时抛错——调用方按票失败处理，
+ * 不静默退回旧库（那会变成两张单各跑一份）。
+ */
+export function ensureMainWorkerExtension(
+	harness: Harness,
+	deps: WorkerToolDeps,
+): Promise<InstalledWorkerExtension> {
+	const existing = mainWorkerByHarness.get(harness);
+	if (existing) return existing;
+	const registry = harnessRegistries.get(harness);
+	if (!registry) {
+		return Promise.reject(new Error("主 Harness registry 未就绪（不是 lifecycle 打开的实例）"));
+	}
+	const worker = installWorkerExtension(registry, deps);
+	mainWorkerHandle = worker;
+	const ready = Promise.resolve(worker);
+	mainWorkerByHarness.set(harness, ready);
+	return ready;
 }
 
 export { abortRun, chatKindOfSection, closing, deliverPartnerRelay, discardHarness, groupOfSession, maintenanceChain, maintenanceCount, maintenanceDrain, maintenanceDrained, openHarness, openOrReuseHarness, opened, opening, partnerOfSession, relayToolBlockReason };

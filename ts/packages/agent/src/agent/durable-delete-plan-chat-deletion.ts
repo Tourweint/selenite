@@ -14,6 +14,50 @@ import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlit
 import { Harness, LiveDoc } from "@earendil-works/pi-durable";
 import { KIND_LABEL, buildForkChildrenIndex, chatHardDeleteEnabled, deleteSubtreeRows, estimateSubtree, forkSubtreeOf } from "./durable-delete-delete-subtree-rows.ts";
 import type { ConversationRow, DeletionBlocked, DeletionEstimate, DeletionFailure, DeletionPlan, DeletionPreview, DeletionPreviewNode, PlanResult } from "./durable-delete-delete-subtree-rows.ts";
+import { getTaskChatDeletePort } from "./task-chat-delete-port.ts";
+import type { TaskTicketDeleteState, TaskTicketRemoval } from "./task-chat-delete-port.ts";
+
+/**
+ * 任务会话删除的回滚开关（2026-12-11 方案 B）：默认开，只有显式 false / 0 / off 才关。
+ * 关掉后任务会话回到原 kind 拒绝——与 2026-11-18 的行为逐字节一致。
+ * 函数内懒读 env，单测可在同一进程里切换。
+ */
+function taskChatDeleteEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = String(env.TASK_CHAT_DELETE ?? "").trim().toLowerCase();
+	return raw !== "false" && raw !== "0" && raw !== "off";
+}
+
+/**
+ * 任务票据的删除闸门：只有 done / failed / aborted / 作废 / 票据不存在可删。
+ * 不直接用 TERMINAL_TICKET_STATUS——那里含 needs_you / idle（留快照续跑的口径），
+ * 这两种状态的任务仍可能继续跑，删掉会留下还会写消息的孤儿会话。
+ */
+function taskDeletionBlockOf(ticketId: string): DeletionBlocked | null {
+	const id = ticketId.trim();
+	if (!id) return { reason: "task_unavailable", detail: "任务会话 id 不完整，暂时不能删除" };
+	const port = getTaskChatDeletePort();
+	if (!port) return { reason: "task_unavailable", detail: "服务端未装配任务单清理能力，暂时不能删除" };
+	let state: TaskTicketDeleteState;
+	try {
+		state = port.ticketState(id);
+	} catch {
+		state = "unknown";
+	}
+	if (state === "terminal" || state === "missing") return null;
+	if (state === "active") {
+		return { reason: "task_active", detail: "任务还在执行或等你回复，先取消或等它结束再删除" };
+	}
+	return { reason: "task_unavailable", detail: "读不出任务单状态，暂时不能删除" };
+}
+
+/** 会话删除前先隐藏票据；非任务 / 开关关返回 null。失败由调用方转成 503。 */
+function beginTaskTicketRemoval(externalId: string): TaskTicketRemoval | null {
+	if (!taskChatDeleteEnabled() || !externalId.startsWith(TASK_CONVERSATION_PREFIX)) return null;
+	const ticketId = externalId.slice(TASK_CONVERSATION_PREFIX.length).trim();
+	const port = getTaskChatDeletePort();
+	if (!port || !ticketId) return null;
+	return port.beginTicketRemoval(ticketId);
+}
 
 async function planChatDeletion(harness: Harness, externalId: string): Promise<PlanResult> {
 	const chats = await harness.snapshot(Chats, CTX);
@@ -88,41 +132,88 @@ async function planChatDeletion(harness: Harness, externalId: string): Promise<P
 		};
 	}
 
-	// kind：普通 worker 会话；2026-11-18 起额外放行执事 side 副会话（canonical / 群 / 任务仍拒绝）。
+	// kind：普通 worker 会话；2026-11-18 起额外放行执事 side 副会话（canonical / 群仍拒绝）。
+	// 2026-12-11 任务会话可删除（方案 B）：task- 目标先过票据闸门（已结束 / 无票才放行）；
+	// TASK_CHAT_DELETE=false 时 task 前缀仍走原 kind 拒绝——回滚逐字节一致。
+	// 子树里的非目标节点仍只许 worker；任务专线的编辑分叉子会话也是 worker。
 	const kinds = (await harness.snapshot(ChatKinds, CTX))?.byInternal ?? {};
 	const targetLink = partnersStore().linkOfSession(target);
 	const allowPartnerSide = targetLink?.role === "side";
-	let kindHit: { kind: "chief" | "partner" | "task"; isTarget: boolean } | null = null;
-	for (const id of subtreeIds) {
-		const external = externalByInternal.get(id);
-		if (external?.startsWith(TASK_CONVERSATION_PREFIX)) {
-			kindHit = { kind: "task", isTarget: id === target };
-			break;
-		}
-		const kind = chatKindOfInternal(id, kinds);
-		const allowed = kind === "worker" || (allowPartnerSide && id === target && kind === "partner");
-		if (!allowed) {
-			kindHit = { kind, isTarget: id === target };
-			break;
-		}
-	}
-	if (kindHit) {
-		const scope = kindHit.isTarget ? "目标是" : "子树里有";
-		return {
-			ok: true,
-			plan: {
-				targetExternalId: externalId,
-				targetInternal: target,
-				subtreeIds,
-				nodes: [],
-				targetStats,
-				estimate,
-				blocked: {
-					reason: "kind",
-					detail: `只能永久删除普通会话或执事副会话；${scope}${KIND_LABEL[kindHit.kind] ?? "非普通会话"}，不能删`,
+	const targetIsTask = externalId.startsWith(TASK_CONVERSATION_PREFIX);
+	const taskDeleteOn = targetIsTask && taskChatDeleteEnabled();
+	if (taskDeleteOn) {
+		const taskBlocked = taskDeletionBlockOf(externalId.slice(TASK_CONVERSATION_PREFIX.length));
+		if (taskBlocked) {
+			return {
+				ok: true,
+				plan: {
+					targetExternalId: externalId,
+					targetInternal: target,
+					subtreeIds,
+					nodes: [],
+					targetStats,
+					estimate,
+					blocked: taskBlocked,
 				},
-			},
-		};
+			};
+		}
+		for (const id of subtreeIds) {
+			if (id === target) continue;
+			const external = externalByInternal.get(id);
+			const kind = external?.startsWith(TASK_CONVERSATION_PREFIX)
+				? "task"
+				: chatKindOfInternal(id, kinds);
+			if (kind !== "worker") {
+				return {
+					ok: true,
+					plan: {
+						targetExternalId: externalId,
+						targetInternal: target,
+						subtreeIds,
+						nodes: [],
+						targetStats,
+						estimate,
+						blocked: {
+							reason: "kind",
+							detail: `只能永久删除普通会话或执事副会话；子树里有${KIND_LABEL[kind] ?? "非普通会话"}，不能删`,
+						},
+					},
+				};
+			}
+		}
+	} else {
+		let kindHit: { kind: "chief" | "partner" | "task"; isTarget: boolean } | null = null;
+		for (const id of subtreeIds) {
+			const external = externalByInternal.get(id);
+			if (external?.startsWith(TASK_CONVERSATION_PREFIX)) {
+				kindHit = { kind: "task", isTarget: id === target };
+				break;
+			}
+			const kind = chatKindOfInternal(id, kinds);
+			const allowed = kind === "worker" || (allowPartnerSide && id === target && kind === "partner");
+			if (!allowed) {
+				kindHit = { kind, isTarget: id === target };
+				break;
+			}
+		}
+		if (kindHit) {
+			const scope = kindHit.isTarget ? "目标是" : "子树里有";
+			return {
+				ok: true,
+				plan: {
+					targetExternalId: externalId,
+					targetInternal: target,
+					subtreeIds,
+					nodes: [],
+					targetStats,
+					estimate,
+					blocked: {
+						reason: "kind",
+						detail: `只能永久删除普通会话或执事副会话；${scope}${KIND_LABEL[kindHit.kind] ?? "非普通会话"}，不能删`,
+					},
+				},
+			};
+		}
 	}
 
 	// busy：子树任一会话在跑（读 pi.live.run，与 conversationIsBusy 同口径）
@@ -249,16 +340,42 @@ export async function deleteChatForever(
 		const plan = recheck.plan;
 		const externalIds = [...new Set(plan.nodes.map((node) => node.conversationId))];
 
-		// 关门：SQLite 句柄交出，手术期间进程内无 Harness（闸挡住重开）
-		await closeHarnessForMaintenance();
+		// 任务会话（2026-12-11 方案 B）：先把票 rename 成墓碑，让任务中心 / findTicket 立即看不到；
+		// 会话没删成再回滚。这一步失败就整单不删——票还在、会话没了是最坏的中间态。
+		let taskRemoval: TaskTicketRemoval | null = null;
+		try {
+			taskRemoval = beginTaskTicketRemoval(externalId);
+		} catch (error) {
+			console.warn(
+				`[chat-delete] 任务单隐藏失败，会话未删除: ${
+					error instanceof Error ? error.message.slice(0, 120) : "unknown"
+				}`,
+			);
+			return {
+				ok: false,
+				status: 503,
+				error: "task_ticket_delete_failed",
+				message: "任务单记录清理失败，会话没有删除",
+			};
+		}
 
-		const db = await openNodeSqliteDatabase(DB_PATH);
+		// 关门：SQLite 句柄交出，手术期间进程内无 Harness（闸挡住重开）。
+		// 从关闸到会话行删完的任何一步失败，都把票据恢复原样——下一次重试还能看见它。
 		let deleted: DeletionEstimate;
 		try {
-			deleted = await deleteSubtreeRows(db, plan.subtreeIds);
-		} finally {
-			await db.close();
+			await closeHarnessForMaintenance();
+			const db = await openNodeSqliteDatabase(DB_PATH);
+			try {
+				deleted = await deleteSubtreeRows(db, plan.subtreeIds);
+			} finally {
+				await db.close();
+			}
+		} catch (error) {
+			taskRemoval?.rollback();
+			throw error;
 		}
+		// 会话已删：票据行 / 目录 / 回执 / 进程内缓存进入 best-effort 收尾（实现方内部兜错）。
+		taskRemoval?.commit();
 		// 压缩摘要归档（2026-12-04 P0）：独立库，不能和 durable 删除同事务；
 		// best-effort，漏了允许留孤儿（P1 再加维护入口按 conversations 清理）。
 		deleteCompactionArchives(plan.subtreeIds);

@@ -45,11 +45,11 @@ CREATE TABLE IF NOT EXISTS tickets (
   prompt TEXT NOT NULL,
   status TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
   employee TEXT,
-  error TEXT,
   idempotency_key TEXT,
-  parent_ticket_id TEXT
+  parent_ticket_id TEXT,
+  group_id TEXT,
+  blocked_reason TEXT
 );
 CREATE TABLE IF NOT EXISTS tasks (
   ticket_id TEXT NOT NULL,
@@ -99,20 +99,15 @@ export class Store {
     writeJson(path.join(this.ticketDir(ticket.id), "ticket.json"), ticket);
     this.conn()
       .prepare(
-        `INSERT INTO tickets (id, prompt, status, created_at, updated_at, employee, error, idempotency_key, parent_ticket_id, group_id, depends_on, budget_json, spent_json, blocked_reason)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO tickets (id, prompt, status, created_at, employee, idempotency_key, parent_ticket_id, group_id, blocked_reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            prompt = excluded.prompt,
            status = excluded.status,
-           updated_at = excluded.updated_at,
            employee = excluded.employee,
-           error = excluded.error,
            idempotency_key = excluded.idempotency_key,
            parent_ticket_id = excluded.parent_ticket_id,
            group_id = excluded.group_id,
-           depends_on = excluded.depends_on,
-           budget_json = excluded.budget_json,
-           spent_json = excluded.spent_json,
            blocked_reason = excluded.blocked_reason`,
       )
       .run(
@@ -120,17 +115,27 @@ export class Store {
         ticket.prompt,
         ticket.status,
         ticket.created_at,
-        ticket.updated_at,
         ticket.employee ?? null,
-        ticket.error ?? null,
         ticket.idempotencyKey ?? null,
         ticket.parentTicketId ?? null,
         ticket.groupId ?? null,
-        jsonOrNull(ticket.dependsOn),
-        jsonOrNull(ticket.budgetJson),
-        jsonOrNull(ticket.spentJson),
         ticket.blockedReason ?? null,
       );
+  }
+
+  /**
+   * 删除一张单的索引与目录（2026-12-11 任务会话删除级联）。
+   *
+   * `dir` 可传调用方先 rename 好的墓碑路径：任务会话删除要求「票先从列表消失，
+   * 再删会话」，所以目录可能已不在 `ticketDir(ticketId)`。sqlite 只是索引，
+   * 两行删除先 tasks 后 tickets，不包事务（调用方按 best-effort 收尾）。
+   */
+  deleteTicket(ticketId: string, dir: string = this.ticketDir(ticketId)): void {
+    const db = this.conn();
+    db.prepare("DELETE FROM tasks WHERE ticket_id = ?").run(ticketId);
+    db.prepare("DELETE FROM tickets WHERE id = ?").run(ticketId);
+    this.progressWrites.delete(ticketId);
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 
   setTicketStatus(ticket: Ticket, status: TicketStatus, error?: string | null): void {
@@ -345,12 +350,12 @@ export class Store {
     this.addColumnIfMissing(db, "tickets", "employee");
     this.addColumnIfMissing(db, "tickets", "idempotency_key");
     this.addColumnIfMissing(db, "tickets", "parent_ticket_id");
-    // E 批 O1：编排字段，5 列全 TEXT，老行保持 NULL。
+    // E 批 O1：编排字段里仍在用的两列，老行保持 NULL。
+    // depends_on / budget_json / spent_json 只活在 ticket.json，不再落 sqlite。
     this.addColumnIfMissing(db, "tickets", "group_id");
-    this.addColumnIfMissing(db, "tickets", "depends_on");
-    this.addColumnIfMissing(db, "tickets", "budget_json");
-    this.addColumnIfMissing(db, "tickets", "spent_json");
     this.addColumnIfMissing(db, "tickets", "blocked_reason");
+    // 2026-12-13：tickets 只留查询用的列；旧库在事务里重建掉只写不读的 5 列。
+    this.dropLegacyTicketColumns(db);
     // 同一个 key 只能落一张单；老行都是 NULL，不受唯一约束影响。
     db.exec(
       `CREATE UNIQUE INDEX IF NOT EXISTS idx_tickets_idempotency
@@ -359,6 +364,80 @@ export class Store {
     // E 批 O1：按组 / 按父查全树走索引。
     db.exec("CREATE INDEX IF NOT EXISTS idx_tickets_group ON tickets(group_id)");
     db.exec("CREATE INDEX IF NOT EXISTS idx_tickets_parent ON tickets(parent_ticket_id)");
+  }
+
+  /**
+   * 2026-12-13：删 tickets 上只写不读的 5 列（updated_at / error / depends_on /
+   * budget_json / spent_json）。建表与补列只能加不能删，旧库走
+   * "建新表 → INSERT SELECT → 删旧表 → 改名"，保留全部在用列与所有行；
+   * 事务内完成，任一步失败回滚，不留半新半旧的表。
+   *
+   * 表上若还有未知列，按无类型列原样带过去，避免静默丢数据。
+   */
+  private dropLegacyTicketColumns(db: DatabaseSync): void {
+    const legacy = ["updated_at", "error", "depends_on", "budget_json", "spent_json"];
+    const kept = [
+      "id",
+      "prompt",
+      "status",
+      "created_at",
+      "employee",
+      "idempotency_key",
+      "parent_ticket_id",
+      "group_id",
+      "blocked_reason",
+    ];
+    const columns = db.prepare("PRAGMA table_info(tickets)").all() as Array<{ name?: unknown }>;
+    const present = new Set(
+      columns.map((column) => column.name).filter((name): name is string => typeof name === "string"),
+    );
+    if (!legacy.some((column) => present.has(column))) return;
+
+    const missing = kept.filter((column) => !present.has(column));
+    if (missing.length > 0) {
+      throw new Error(`tickets 缺在用列：${missing.join(", ")}（拒绝在缺列的表上重建）`);
+    }
+    const extras = [...present].filter(
+      (column) => !kept.includes(column) && !legacy.includes(column),
+    );
+
+    const countRows = (): number =>
+      (db.prepare("SELECT COUNT(*) AS n FROM tickets").get() as { n: number }).n;
+    const before = countRows();
+    const copyColumns = [...kept, ...extras].join(", ");
+    const rebuiltColumns = [
+      ...kept.map((column) => {
+        if (column === "id") return "id TEXT PRIMARY KEY";
+        if (column === "prompt" || column === "status" || column === "created_at") {
+          return `${column} TEXT NOT NULL`;
+        }
+        return `${column} TEXT`;
+      }),
+      ...extras,
+    ].join(",\n      ");
+
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec("DROP TABLE IF EXISTS tickets_rebuilt");
+      db.exec(`CREATE TABLE tickets_rebuilt (\n      ${rebuiltColumns}\n    )`);
+      db.exec(`INSERT INTO tickets_rebuilt (${copyColumns}) SELECT ${copyColumns} FROM tickets`);
+      const after = (
+        db.prepare("SELECT COUNT(*) AS n FROM tickets_rebuilt").get() as { n: number }
+      ).n;
+      if (after !== before) {
+        throw new Error(`tickets 重建行数不一致（迁移前 ${before}，新表 ${after}）`);
+      }
+      db.exec("DROP TABLE tickets");
+      db.exec("ALTER TABLE tickets_rebuilt RENAME TO tickets");
+      db.exec("COMMIT");
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        /* 事务可能没开起来 */
+      }
+      throw error;
+    }
   }
 
   private addColumnIfMissing(db: DatabaseSync, table: string, column: string): void {
@@ -378,20 +457,15 @@ export class Store {
       return;
     }
     const insertTicket = db.prepare(
-      `INSERT INTO tickets (id, prompt, status, created_at, updated_at, employee, error, idempotency_key, parent_ticket_id, group_id, depends_on, budget_json, spent_json, blocked_reason)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO tickets (id, prompt, status, created_at, employee, idempotency_key, parent_ticket_id, group_id, blocked_reason)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          prompt = excluded.prompt,
          status = excluded.status,
-         updated_at = excluded.updated_at,
          employee = excluded.employee,
-         error = excluded.error,
          idempotency_key = excluded.idempotency_key,
          parent_ticket_id = excluded.parent_ticket_id,
          group_id = excluded.group_id,
-         depends_on = excluded.depends_on,
-         budget_json = excluded.budget_json,
-         spent_json = excluded.spent_json,
          blocked_reason = excluded.blocked_reason`,
     );
     const insertTask = db.prepare(
@@ -417,15 +491,10 @@ export class Store {
         ticket.prompt,
         ticket.status,
         ticket.created_at,
-        ticket.updated_at,
         ticket.employee ?? null,
-        ticket.error ?? null,
         ticket.idempotencyKey ?? null,
         ticket.parentTicketId ?? null,
         ticket.groupId ?? null,
-        jsonOrNull(ticket.dependsOn),
-        jsonOrNull(ticket.budgetJson),
-        jsonOrNull(ticket.spentJson),
         ticket.blockedReason ?? null,
       );
 
@@ -465,16 +534,6 @@ export function ensureDir(dir: string): void {
 }
 
 /** 清掉这张单所有 task 目录里的执行前快照；目录读不到就当没事。 */
-
-/** JSON 字段落库：坏数据按 null 存，不让一张坏票把整个索引写挂。 */
-function jsonOrNull(value: unknown): string | null {
-  if (value === undefined || value === null) return null;
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return null;
-  }
-}
 
 export function writeJson(file: string, value: unknown): void {
   ensureDir(path.dirname(file));

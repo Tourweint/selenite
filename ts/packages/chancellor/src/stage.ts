@@ -15,6 +15,32 @@ export type RunStage =
   | "dropped"
   | "ready";
 
+/**
+ * dispatch.parseWorkerReport 对「整篇纯文本」给的那条 error（文案与那里保持一致）。
+ * 只有这一种解析失败算「worker 交的是纯文本最终回答」，其它（json 块坏 / 字段不合规）
+ * 都是 worker 试图按契约交报告但交错了，不享受纯文本豁免。
+ */
+const PLAIN_TEXT_REPORT_ERROR = "REPORT.md 里没有 ```json 代码块";
+
+/** 按契约必须写 JSON 的雇员；其余（内置外部 CLI / ACP / 自定义 id）只交纯文本最终回答。 */
+const CONTRACT_EMPLOYEE_KINDS: ReadonlySet<string> = new Set([
+  // 历史 ticket.json 里的 native 在派发前已映射到 pool，这里多认一次防御旧数据。
+  "native",
+  "pool",
+  "host",
+  // phone / mcp 适配层自己写 JSON 契约，不是纯文本运行时。
+  "phone",
+  "mcp",
+]);
+
+function isPlainTextReportError(reportError: string | null): boolean {
+  return (reportError ?? "").trim() === PLAIN_TEXT_REPORT_ERROR;
+}
+
+function isPlainTextEmployee(employee: string): boolean {
+  return !CONTRACT_EMPLOYEE_KINDS.has(employee);
+}
+
 export function classifyRun(run: TaskRun): RunStage {
   if (run.aborted) return "aborted";
   if (run.timedOut) return "person/blocked";
@@ -23,8 +49,17 @@ export function classifyRun(run: TaskRun): RunStage {
   if (!run.reportExists) return "failed";
 
   const report = run.report;
-  // 契约解析失败不是 worker 的最终结论，交给验收读原文判断。
-  if (!report) return "ready";
+  // 2026-12-12 P0：REPORT.md 存在但契约解析失败，不能一律判 ready。
+  // 例外只有一种：外部运行时（自定义 CLI / ACP / 内置外部 CLI）本来就可能只交
+  // 纯文本最终回答，且报告里根本没有 json 代码块——这是既有行为，信任它。
+  // 其余（pool / host 这类按契约写 JSON 的雇员，或有 json 块但解析失败 / 字段不合规）
+  // 一律 person/blocked：验收层已删，没人读原文，宁可让人/总管看一眼。
+  if (!report) {
+    if (isPlainTextReportError(run.reportError) && isPlainTextEmployee(run.employee)) {
+      return "ready";
+    }
+    return "person/blocked";
+  }
 
   switch (report.status) {
     case "blocked":

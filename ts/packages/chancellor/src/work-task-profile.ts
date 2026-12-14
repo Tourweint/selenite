@@ -23,6 +23,37 @@ import { WORKER_TOOL_NAMES } from "./worker-tools-source.ts";
  */
 export const POOL_TOOL_NAMES = [...WORKER_TOOL_NAMES, "write_plan", "escalate", "reply"] as const;
 
+/**
+ * 协议三件（2026-12-11 AgentProfile 一期）：目标卡 / 上报 / 回话是工人跑完一轮的
+ * 必需通道，profile 工具子集只能收窄能力面，不能把它们摘掉。
+ */
+export const PROTOCOL_TOOL_NAMES = ["write_plan", "escalate", "reply"] as const;
+
+const PROTOCOL_TOOL_SET: ReadonlySet<string> = new Set(PROTOCOL_TOOL_NAMES);
+const WORKER_TOOL_SET: ReadonlySet<string> = new Set(WORKER_TOOL_NAMES);
+
+/**
+ * 一票里某件工具是否可用（2026-12-11 AgentProfile 一期 B）。
+ *
+ * 只减不加，三层取交集：
+ * - `globalAllowed`：全局「普通助手」页勾选的 canonical 四件（null = 未配置 / 全开）；
+ * - `profileTools`：本单模板明确的 7 件子集（undefined = 没给 = 旧行为全开）；
+ * - 硬白名单：`POOL_TOOL_NAMES`；协议三件恒开，不受前两层影响。
+ *
+ * 纯函数：池（`run-ticket`）与测试共用，不读文件、不碰 env。
+ */
+export function workerToolAllowed(
+  name: string,
+  globalAllowed: readonly string[] | null,
+  profileTools?: readonly string[],
+): boolean {
+  if (PROTOCOL_TOOL_SET.has(name)) return true;
+  if (!WORKER_TOOL_SET.has(name)) return false;
+  if (globalAllowed !== null && !globalAllowed.includes(name)) return false;
+  if (profileTools !== undefined && !profileTools.includes(name)) return false;
+  return true;
+}
+
 /** 项目文件夹的显示名：没配 label 时按角色给默认值。 */
 export function rootLabel(root: { label?: string; role: string }): string {
   return root.label || (root.role === "primary" ? "主文件夹" : "文件夹");

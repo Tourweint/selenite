@@ -518,8 +518,21 @@ export async function chatIndexEntriesOf(ids: readonly string[]): Promise<ChatIn
  *
  * 读失败（异常）不判死：宁可少回收，等下一次同步再试。LLM 未配置时返回 `[]`
  * 而不是「全部都不在」——列表接口此时也是空的，按空列表回收会把手机清单清空。
+ *
+ * 2026-12-12 智能体目录统一 P0：`task-` 前缀不再一律判死。调用方通过
+ * `existingTaskIds` 注入「票还在盘上」的票号（agent 包不 import 票据存储）；
+ * 任务会话只按第一段判定，不再走「用户轮次 == 0 判空壳」——任务专线的进度 / 汇报
+ * 多是系统写的 assistant，按 user 轮次会被误删。
  */
-export async function missingChats(ids: readonly string[]): Promise<string[]> {
+export interface MissingChatsOptions {
+	/** 存在的任务票号（`task-` 之后那段）；缺省 = 不额外判票 */
+	existingTaskIds?: ReadonlySet<string>;
+}
+
+export async function missingChats(
+	ids: readonly string[],
+	options: MissingChatsOptions = {},
+): Promise<string[]> {
 	if (!readLlmConfig()) return [];
 	if (ids.length === 0) return [];
 	const harness = await getHarness();
@@ -529,10 +542,13 @@ export async function missingChats(ids: readonly string[]): Promise<string[]> {
 		byExternal,
 		archived: new Set(readChatMeta().archived),
 		taskPrefix: TASK_CONVERSATION_PREFIX,
+		...(options.existingTaskIds ? { existingTaskIds: options.existingTaskIds } : {}),
 	});
 	const gone = new Set(missing);
 	for (const id of ids) {
 		if (gone.has(id)) continue;
+		// 任务会话的存活按票判定（第一段）；普通空壳才按用户轮次回收。
+		if (id.startsWith(TASK_CONVERSATION_PREFIX)) continue;
 		const internalId = byExternal[id];
 		let stats: ChatStats | null;
 		try {

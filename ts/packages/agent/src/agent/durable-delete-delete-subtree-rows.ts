@@ -14,7 +14,14 @@ export function chatHardDeleteEnabled(env: NodeJS.ProcessEnv = process.env): boo
 	return flagEnabled("CHAT_HARD_DELETE", env);
 }
 
-export type DeletionBlockedReason = "not-archived" | "kind" | "busy" | "has-branches";
+export type DeletionBlockedReason =
+	| "not-archived"
+	| "kind"
+	| "busy"
+	| "has-branches"
+	// 2026-12-11 任务会话可删除：任务单还在办 / 状态读不出来，先取消或等结束。
+	| "task_active"
+	| "task_unavailable";
 
 export interface DeletionBlocked {
 	reason: DeletionBlockedReason;

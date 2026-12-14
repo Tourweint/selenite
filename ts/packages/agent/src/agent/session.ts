@@ -4,6 +4,9 @@
 
 export { applyChatMode, chatKindOf, chatKindOfInternal, configureJudgeChat, configureTaskChat, conversationThinkingLevel, externalChatIds, truncateForEdit, openChat, openOrCreateChat, sessionModelInfo, startChatCompaction, waitChatCompaction } from "./session-open.ts";
 export type { CompactTaskId } from "./session-open.ts";
+// 执行会话模型隔离（2026-12-12 切片 B）：给 `task-` 会话按票面模型 / 推理档建 provider 与配置。
+export { configureTaskSessionModel, isTaskSessionModelRef, planTaskSessionModel, taskSessionModelIsolationEnabled } from "./task-session-model.ts";
+export type { TaskSessionModelPlan, TaskSessionModelSpec } from "./task-session-model.ts";
 export { chatStream, conversationIsBusy, stopChat } from "./session-stream.ts";
 export type { ChatStreamEvent, ChatStreamInput } from "./session-stream.ts";
 // 会话最后一次错误（2026-12-08 方案《会话错误持久化》）：GET /messages 下发 + 关闭错误卡时清除。

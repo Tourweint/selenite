@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import type { EmployeeCapabilities, WorkerEscalation } from "../types.ts";
+import type { EmployeeCapabilities, WorkerEscalation, WorkerThinkingLevel } from "../types.ts";
 import { effectiveWorkerTools, workerAllowedTools } from "../worker-tools-source.ts";
 import type { CliStepEvent } from "./steps.ts";
 import type { Employee, EmployeeOutcome, EmployeeTask } from "./index.ts";
+import { sessionStoreOwnedBy } from "./session-store.ts";
 
 /**
  * 池执行器（2026-11-22 执行器池方案 §5.4）。
@@ -37,6 +38,8 @@ export interface PoolClient {
       model?: string;
       /** 供应商端点（baseUrl + keyEnv 变量名）；密钥值不经这条通道。 */
       modelRoute?: { baseUrl: string; keyEnv: string };
+      /** 思考档（2026-12-12）：只对 pool / host 生效；缺省 = 关。 */
+      reasoning?: WorkerThinkingLevel;
       /**
        * 这一票可用的工具（2026-11-22 工具面统一）：canonical 四件的补集 + escalate。
        * 不传 = 池默认全开（含 write_plan / escalate / reply；旧行为）。
@@ -45,10 +48,18 @@ export interface PoolClient {
       /** 本任务声明的可写路径（项目内相对路径）；不传 = 池按只读渲染边界。 */
       writes?: string[];
       /**
+       * 命名工人模板（2026-12-11 一期）：人设正文追加在全局人设之后；
+       * `profileTools` 是 7 件精确子集，池再按全局工具面收窄（只减不加）。
+       */
+      profilePersona?: string;
+      profileTools?: string[];
+      /**
        * 项目其他文件夹（2026-11-24）：主文件夹之外的根，共享读写真实目录。
        * 隔离形态下不含 primary（primary 以 workDir 副本呈现）。
+       * 键名跟运行时实际消费的 `QueuedRun.roots` 一致（`EmployeeTask.projectRoots`
+       * 是任务层名字，进 run 载荷时映射成 `roots`；2026-12-12 修断链）。
        */
-      projectRoots?: { label: string; path: string; role: "primary" | "extra" }[];
+      roots?: { label: string; path: string; role: "primary" | "extra" }[];
       /** 续跑同一个池会话（2026-12-02）：上一轮落盘的 conversation id。 */
       resumeConversationId?: number;
       /** 续跑时第一条输入（主人的返工说明）；缺省 = "开始"。 */
@@ -77,6 +88,8 @@ export interface PoolClient {
 export const POOL_CAPABILITIES: EmployeeCapabilities = {
   artifacts: "taskDir",
   canWriteFiles: true,
+  // 2026-12-12 一期 C：本机池走 pi-ai 模型变体，能表达七档（上游支持域由宿主校验）。
+  reasoning: true,
 };
 
 let client: PoolClient | null = null;
@@ -127,7 +140,13 @@ function readPoolSession(dir: string): PoolWorkerSession | null {
     const raw = JSON.parse(fs.readFileSync(path.join(dir, "session.json"), "utf8")) as {
       conversationId?: unknown;
       poolIndex?: unknown;
+      store?: unknown;
+      runtime?: unknown;
     };
+    // 会话必须属于池库（2026-12-12 切片 B 铺路）：显式 store 优先，旧票按 runtime
+    // 推断；老池票两者都没有，按池旧路径认领。写了 host / 未知 store 的一律不
+    // 续跑——数字 id 在别的库里可能撞上无关会话。
+    if (!sessionStoreOwnedBy(raw, "pool", { legacy: true })) return null;
     const conversationId =
       typeof raw.conversationId === "number" && Number.isInteger(raw.conversationId) && raw.conversationId > 0
         ? raw.conversationId
@@ -177,11 +196,14 @@ export function createPoolEmployee(): Employee {
             ...(task.upstream ? { upstream: task.upstream } : {}),
             ...(model ? { model } : {}),
             ...(route ? { modelRoute: route } : {}),
+            ...(task.settings?.reasoning ? { reasoning: task.settings.reasoning } : {}),
             ...(tools ? { tools } : {}),
             ...(task.writes ? { writes: [...task.writes] } : {}),
+            ...(task.profilePersona ? { profilePersona: task.profilePersona } : {}),
+            ...(task.profileTools ? { profileTools: [...task.profileTools] } : {}),
             ...(task.projectRoots?.length
               ? {
-                  projectRoots: task.projectRoots.map((root) => ({
+                  roots: task.projectRoots.map((root) => ({
                     label: root.label,
                     path: root.path,
                     role: root.role,

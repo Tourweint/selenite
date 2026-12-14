@@ -236,6 +236,8 @@ export async function dispatchTask(
     deps,
     workDir ? { workDir, taskDir: dir } : undefined,
     options.projectRoots,
+    // 命名工人配置的人设（2026-12-12）：只读票面快照；外部 CLI / ACP 共用 TASK.md。
+    ticket.options.workerProfile?.persona,
   );
   writeText(path.join(dir, "TASK.md"), prompt);
 
@@ -256,6 +258,17 @@ export async function dispatchTask(
     resumeAnswer === undefined
       ? null
       : decideResume(kind, storedSessionId, customEmployee);
+  /**
+   * 只读 profile 的结算兜底（2026-12-12）：没有 write 工具的模板写不了 REPORT.md，
+   * 但 `reply(report)` 仍能发终态；这里在跑的过程中留一份「最后一条工人 report 正文」。
+   * 只在**票面带 workerProfile** 且磁盘没有 REPORT.md 时使用，旧单行为不变。
+   */
+  let replyReportBody: string | undefined;
+  const captureAgentMessage = (message: unknown): void => {
+    const body = workerReportBodyOf(message);
+    if (body !== undefined) replyReportBody = body;
+    options.onAgentMessage?.(message);
+  };
   const employeeTask = {
     instruction: task.instruction,
     doneWhen: task.done_when,
@@ -266,6 +279,14 @@ export async function dispatchTask(
     ticketId: ticket.id,
     ...(workDir ? { workDir } : {}),
     ...(options.projectRoots?.length ? { projectRoots: [...options.projectRoots] } : {}),
+    // 命名工人模板（2026-12-11）：续跑 / 崩溃恢复只读票面快照，不重读 profile 文件。
+    ...(typeof ticket.options.workerProfile?.persona === "string" &&
+    ticket.options.workerProfile.persona.trim() !== ""
+      ? { profilePersona: ticket.options.workerProfile.persona }
+      : {}),
+    ...(Array.isArray(ticket.options.workerProfile?.tools)
+      ? { profileTools: [...ticket.options.workerProfile!.tools] }
+      : {}),
     // 只有分档判成真续接才把会话号交给雇员；重派时故意不传，避免假续接。
     ...(resumeDecision?.mode === "session" && storedSessionId
       ? { sessionId: storedSessionId }
@@ -275,8 +296,9 @@ export async function dispatchTask(
     // 决策上报（2026-11-19 批2）：池 worker 跑动中的上报经 SSE 事件回到这里，
     // 再沿 onEscalation 上送；续跑（resume）同样带上。
     ...(options.onEscalation ? { onEscalation: options.onEscalation } : {}),
-    // 工人回话（2026-12-08 P2-A）：只有池 / host 运行时会调用；不传 = 旧行为。
-    ...(options.onAgentMessage ? { onAgentMessage: options.onAgentMessage } : {}),
+    // 工人回话（2026-12-08 P2-A）：只有池 / host 运行时会调用；包装一层只为
+    // 顺手截留终端 report（2026-12-12），原回调照常调用。
+    onAgentMessage: captureAgentMessage,
     // 流式步骤（2026-11-23）：只有四档外部 CLI 会调用；不传 = 旧行为。
     ...(stepSink ? { onStep: stepSink } : {}),
   };
@@ -297,11 +319,25 @@ export async function dispatchTask(
   }
 
   const reportPath = path.join(dir, "REPORT.md");
-  const reportExists = fs.existsSync(reportPath) || response.reportRaw !== null;
+  // 优先级（2026-12-12）：磁盘 REPORT.md 仍第一；只有**票面带 profile** 且磁盘完全没有报告时，
+  // 才用最后一条 `reply(report)` 正文兜底。两者都没有 → 仍按 REPORT.md 缺失失败。
+  const fileExists = fs.existsSync(reportPath) || response.reportRaw !== null;
   const reportRaw = response.reportRaw ?? "";
-  const parsed: ParsedReport = reportExists
+  let reportExists = fileExists;
+  let parsed: ParsedReport = fileExists
     ? parseWorkerReport(reportRaw)
     : { report: null, error: "REPORT.md 缺失" };
+  if (
+    !fileExists &&
+    ticket.options.workerProfile !== undefined &&
+    replyReportBody !== undefined
+  ) {
+    const fromMessage = parseWorkerReportMessage(replyReportBody);
+    if (fromMessage.report) {
+      parsed = fromMessage;
+      reportExists = true;
+    }
+  }
   const toolStats = summarizeSteps(steps);
 
   return {
@@ -326,6 +362,50 @@ export async function dispatchTask(
     ...(workDir ? { workDir } : {}),
     ...(toolStats.total > 0 || toolStats.failed > 0 ? { toolStats } : {}),
   };
+}
+
+/**
+ * 是不是一条工人主动发回的 `report`（2026-12-12 外部终态合成去重）。
+ *
+ * chancellor 不依赖 `@lifediary/shared`（消息契约只有一份），所以这里只做最小 duck-typing：
+ * `from.kind === "worker"` + `messageKind === "report"`。形状不对 = 不是，不抛错。
+ */
+export function isWorkerReportMessage(message: unknown): boolean {
+  if (!message || typeof message !== "object") return false;
+  const row = message as {
+    from?: { kind?: unknown };
+    messageKind?: unknown;
+  };
+  return row.from?.kind === "worker" && row.messageKind === "report";
+}
+
+/**
+ * 从 `reply(report)` 的 AgentMessage 里取正文（2026-12-12）。
+ *
+ * 只认 `isWorkerReportMessage` 且 body 非空；形状不对 = 没有报告消息，不抛错。
+ */
+function workerReportBodyOf(message: unknown): string | undefined {
+  if (!isWorkerReportMessage(message)) return undefined;
+  const body = (message as { body?: unknown }).body;
+  return typeof body === "string" && body.trim() !== "" ? body : undefined;
+}
+
+/**
+ * 报告消息正文 → 与 REPORT.md 同一套 status / summary / artifacts 判定（2026-12-12）。
+ *
+ * 接受两种写法：正文里带 ```json 代码块（与 REPORT.md 同口径），或正文**整段就是**
+ * 一个 JSON 对象（只读工人没法写文件时最省事的写法）。其它形状按原解析错误返回，
+ * 不猜 status、不默认 ready。
+ */
+export function parseWorkerReportMessage(body: string): ParsedReport {
+  const direct = parseWorkerReport(body);
+  if (direct.report) return direct;
+  const trimmed = body.trim();
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    const fenced = parseWorkerReport(`\`\`\`json\n${trimmed}\n\`\`\``);
+    if (fenced.report) return fenced;
+  }
+  return direct;
 }
 
 export function parseWorkerReport(raw: string): ParsedReport {

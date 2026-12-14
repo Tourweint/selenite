@@ -1,8 +1,27 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { assertMcpConfigured, DELEGATION_RESUME_POLICY, EMPLOYEE, MAX_TASKS_DEFAULT, orchestrationEnabled, resolveProfile } from "./config.ts";
-import { decideResume, parseWorkerReport, readSessionId, taskDirName } from "./dispatch.ts";
+import {
+  assertMcpConfigured,
+  DELEGATION_RESUME_POLICY,
+  EMPLOYEE,
+  externalReportSynthEnabled,
+  MAX_TASKS_DEFAULT,
+  orchestrationEnabled,
+  resolveProfile,
+} from "./config.ts";
+import {
+  decideResume,
+  isExternalCli,
+  isWorkerReportMessage,
+  parseWorkerReport,
+  readSessionId,
+  taskDirName,
+} from "./dispatch.ts";
+import {
+  synthesizedReportMessageOf,
+  synthesizedTerminalReportBodyOf,
+} from "./terminal-report.ts";
 import { assertPhoneConfigured } from "./employee/index.ts";
 import { formatStatsLine, mergeToolStats, stepLineOf } from "./employee/steps.ts";
 import type { CliStepEvent, ToolStats } from "./employee/steps.ts";
@@ -26,6 +45,7 @@ import {
 import { classifyRun, decideOutcome, runReason } from "./stage.ts";
 import { runScheduledTasks, runSingleTask } from "./scheduler.ts";
 import { readJson, readText, Store, writeJson, type TicketProgress } from "./store.ts";
+import { POOL_TOOL_NAMES } from "./work-task-profile.ts";
 import { BUILTIN_EMPLOYEE_KINDS } from "./types.ts";
 import type {
   ChancellorEvent,
@@ -50,6 +70,7 @@ import type {
   TicketStatus,
   WorkerAttention,
   WorkerKind,
+  WorkerProfileSnapshot,
 } from "./types.ts";
 
 export type {
@@ -144,6 +165,10 @@ export async function runChancellor(
   );
 
   const store = new Store(workRoot);
+  // 主路径从建库到返回的每个出口都要关 sqlite 句柄（2026-12-14）：
+  // 幂等命中 / 拒单 / 依赖阻塞 / 正常 / 抛错都走这个 finally。
+  // 不关 = Windows 上每派一单泄漏一个句柄，临时目录删不掉（EPERM）。
+  try {
   const notify: EventSink = opts.onEvent ?? (() => {});
   const signal = opts.signal;
   const idempotencyKey =
@@ -169,6 +194,8 @@ export async function runChancellor(
   const domain = typeof req.domain === "string" ? req.domain.trim() : "";
   // 项目由总管校验并下发；这里只做形状收敛，不猜路径。
   const project = normalizeProject(req.project);
+  // 命名工人模板（2026-12-11）：宿主已解析；这里只按 7 件白名单收敛工具名。
+  const workerProfile = normalizeWorkerProfileSnapshot(req.workerProfile);
 
   const ticket = intake(
     store,
@@ -208,6 +235,7 @@ export async function runChancellor(
       ...(ticketIsolationOf(req.isolation)
         ? { isolation: ticketIsolationOf(req.isolation) }
         : {}),
+      ...(workerProfile ? { workerProfile } : {}),
     },
     employee,
     idempotencyKey || undefined,
@@ -385,6 +413,13 @@ export async function runChancellor(
     }
 
     store.setTicketStatus(ticket, "dispatching");
+    // 工人回话 / 外部终态合成共用同一个事件口（2026-12-12 F 第 3 档）：
+    // `workerReported` 只用于票级去重——已有 reply(report) 就不再合成第二条。
+    let workerReported = false;
+    const forwardAgentMessage = (agentMessage: unknown): void => {
+      if (isWorkerReportMessage(agentMessage)) workerReported = true;
+      emit({ type: "agent_message", ticketId: ticket.id, agentMessage });
+    };
     const scheduled = await runScheduledTasks({
       ticket,
       store,
@@ -406,8 +441,7 @@ export async function runChancellor(
           escalation,
         }),
       // 工人回话（2026-12-08 P2-A）：池 / host 的 reply 消息原样上送，宿主决定落点。
-      onAgentMessage: (agentMessage) =>
-        emit({ type: "agent_message", ticketId: ticket.id, agentMessage }),
+      onAgentMessage: forwardAgentMessage,
       // 流式步骤（2026-11-23）：只进任务事件 / 任务中心，不拼进任何模型上下文。
       onStep: (seq, slug, step: CliStepEvent) =>
         emit({
@@ -427,6 +461,8 @@ export async function runChancellor(
       runs: scheduled.runs,
       emitFor,
       signal,
+      onAgentMessage: forwardAgentMessage,
+      hasWorkerReport: () => workerReported,
     });
   };
 
@@ -448,6 +484,11 @@ export async function runChancellor(
     // 所有 return（含 runRound 的 catch）都经过这里，名额不会漏还。
     admission?.release();
   }
+  } finally {
+    // admission 的内层 finally 先执行；这里再关库。Store.close 幂等（内部 db 置空），
+    // 与 recovery / wake 路径的 finally 一致，重复调用不会抛。
+    store.close();
+  }
 }
 
 
@@ -461,6 +502,57 @@ interface FinishRunsContext {
     extra?: { seq?: number; slug?: string; message?: string; total?: number },
   ) => void;
   signal?: AbortSignal;
+  /**
+   * 工人回话事件口（与 scheduler 用的是同一个回调）：外部运行时终态合成也走这里，
+   * 主链路不需要为 external 另写一条镜像（2026-12-12 F 第 3 档）。
+   * 不传（崩溃恢复等没有宿主连接的路径）= 不合成。
+   */
+  onAgentMessage?: (message: unknown) => void;
+  /**
+   * 本轮是否已经有工人 `reply(report)`：有就不再合成终态，避免会话里两条 report
+   * （2026-12-11 的 reusedReport 口径在票级提前判断一次，省一次事件）。
+   */
+  hasWorkerReport?: () => boolean;
+}
+
+/**
+ * 外部运行时（外部 CLI / ACP / 自定义一次性 CLI）才做终态合成。
+ * pool / host / mcp / phone 的展示路径不在这一档里改。
+ */
+function isExternalRuntime(ticket: Ticket, kind: string): boolean {
+  if (isExternalCli(kind as WorkerKind)) return true;
+  const custom = ticket.options.customEmployee;
+  return custom !== undefined && custom.id === kind;
+}
+
+/**
+ * 票级终态合成一条 report（2026-12-12 F 第 3 档）。
+ *
+ * 只在**整张票**的终态调用一次：retry 的中间 attempt、多 task 的中间结果都不会
+ * 各自造一条；正文取最终 runs 的 `REPORT.md` / 最终输出（多 task 按 seq 分段）。
+ * 事件走 `onAgentMessage` → `agent_message` → owner + task，与工人 `reply` 同一条
+ * 投影链；`synthesized: true` 由写入端放进 `agent.message.data`。
+ */
+function maybeSynthesizeExternalReport(
+  ctx: FinishRunsContext,
+  ticket: Ticket,
+  runs: readonly TaskRun[],
+): void {
+  if (!ctx.onAgentMessage) return;
+  if (!externalReportSynthEnabled()) return;
+  if (ctx.hasWorkerReport?.() === true) return;
+  if (runs.length === 0) return;
+  if (!runs.every((run) => isExternalRuntime(ticket, run.employee))) return;
+  const body = synthesizedTerminalReportBodyOf(runs);
+  if (body === null) return;
+  try {
+    ctx.onAgentMessage(synthesizedReportMessageOf({ ticketId: ticket.id, body }));
+  } catch {
+    // 消息是旁路：合成 / 派发失败不改变票的结算结论；不打正文。
+    console.warn(
+      `[delegate] 外部终态合成消息发送失败（不影响结算） ticket=${ticket.id.slice(0, 12)}`,
+    );
+  }
 }
 
 /**
@@ -484,11 +576,7 @@ async function finishRuns(ctx: FinishRunsContext): Promise<TicketResult> {
   const resultTasks: ChancellorTaskResult[] = taskRows.map((row) => {
     const run = runs.find((item) => item.seq === row.seq);
     return {
-      seq: row.seq,
-      slug: row.slug,
-      title: row.title,
       status: taskResultStatusOf(run),
-      reason: run ? runReason(run) : "未执行",
       dir: path.join(store.ticketDir(ticket.id), row.dir),
       ...(run?.report?.attention ? { attention: run.report.attention } : {}),
     };
@@ -617,6 +705,9 @@ async function finishRuns(ctx: FinishRunsContext): Promise<TicketResult> {
     }
   }
   store.setTicketStatus(ticket, status, error);
+  // 外部运行时终态合成（2026-12-12 F 第 3 档）：一条票级 report，先于 settled 事件
+  // 到达宿主；settle 会按同一 messageId 复用，不再另造一条。取消 / 中止的单不做。
+  if (!aborted) maybeSynthesizeExternalReport(ctx, ticket, runs);
   emitFor("finished", { message: line });
   return {
     ticketId: ticket.id,
@@ -701,14 +792,7 @@ function resultFromExistingTicket(store: Store, ticket: Ticket): TicketResult {
   const tasks: ChancellorTaskResult[] = planned.map((task, index) => {
     const seq = index + 1;
     return {
-      seq,
-      slug: task.slug,
-      title: task.title,
       status: status === "done" ? "passed" : status === "idle" ? "waiting" : "blocked",
-      reason:
-        status === "idle"
-          ? "未完成：等下一个触发"
-          : (ticket.error ?? (status === "done" ? "完成" : "未完成")),
       dir: path.join(dir, taskDirName(seq, task.slug)),
     };
   });
@@ -1081,6 +1165,8 @@ async function wakeTicket(
       : path.join(process.cwd(), "runs"),
   );
   const store = new Store(workRoot);
+  // 建库后的所有出口（含下面两张 throw）都要关 sqlite 句柄（2026-12-14 续修）。
+  try {
   const ticketDir = store.ticketDir(wakeTicketId);
   const ticket = readJson<Ticket>(path.join(ticketDir, "ticket.json"));
   if (!ticket) throw new Error(`找不到要唤醒的单：${wakeTicketId}`);
@@ -1154,6 +1240,12 @@ async function wakeTicket(
     for (const row of taskRows) store.saveTask(row);
     emitFor("planned", { total: resolved.tasks.length, message: `唤醒后拆出 ${resolved.tasks.length} 个任务` });
     store.setTicketStatus(ticket, "dispatching");
+    // 与主路径同一份回话 / 终态合成事件口（2026-12-12 F 第 3 档）。
+    let workerReported = false;
+    const forwardAgentMessage = (agentMessage: unknown): void => {
+      if (isWorkerReportMessage(agentMessage)) workerReported = true;
+      emit({ type: "agent_message", ticketId: ticket.id, agentMessage });
+    };
     const scheduled = await runScheduledTasks({
       ticket,
       store,
@@ -1167,8 +1259,7 @@ async function wakeTicket(
       emit: (event) => emit({ ...event, ticketId: ticket.id }),
       onEscalation: (escalation) => emit({ type: "escalation", ticketId: ticket.id, escalation }),
       // 工人回话（2026-12-08 P2-A）：与主路径同一份透传。
-      onAgentMessage: (agentMessage) =>
-        emit({ type: "agent_message", ticketId: ticket.id, agentMessage }),
+      onAgentMessage: forwardAgentMessage,
       onStep: (seq, slug, step: CliStepEvent) =>
         emit({ type: "step", ticketId: ticket.id, seq, slug, message: stepLineOf(step), step }),
     });
@@ -1179,6 +1270,8 @@ async function wakeTicket(
       runs: scheduled.runs,
       emitFor,
       signal,
+      onAgentMessage: forwardAgentMessage,
+      hasWorkerReport: () => workerReported,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -1191,7 +1284,9 @@ async function wakeTicket(
     const line = renderErrorLine(ticket.id, message);
     emitFor("finished", { message: line });
     return { ticketId: ticket.id, status: "failed", line, tasks: [] };
+  }
   } finally {
+    // 唤醒路径的所有出口（提前 throw / 正常 / 异常兜底）都关库。
     store.close();
   }
 }
@@ -1210,6 +1305,9 @@ async function resumeTicket(
       : path.join(process.cwd(), "runs"),
   );
   const store = new Store(workRoot);
+  // 建库后的所有出口（含找不到单 / 没有计划 / 没有可续跑任务三个 throw）都要关 sqlite
+  // 句柄（2026-12-14 续修）。Store.close 幂等，admission 的内层 finally 先执行。
+  try {
   const ticketDir = store.ticketDir(resumeTicketId);
   const ticket = readJson<Ticket>(path.join(ticketDir, "ticket.json"));
   if (!ticket) throw new Error(`找不到要续跑的单：${resumeTicketId}`);
@@ -1337,6 +1435,13 @@ async function resumeTicket(
     message: `续跑 ${row.dir}`,
   });
 
+  // 续跑也共用回话 / 终态合成事件口（2026-12-12 F 第 3 档）。
+  let workerReported = false;
+  const forwardAgentMessage = (agentMessage: unknown): void => {
+    if (isWorkerReportMessage(agentMessage)) workerReported = true;
+    emit({ type: "agent_message", ticketId: ticket.id, agentMessage });
+  };
+
   try {
     const resumedResult = await runSingleTask({
       ticket,
@@ -1359,8 +1464,7 @@ async function resumeTicket(
           escalation,
         }),
       // 续跑的单也能发回消息（2026-12-08 P2-A）。
-      onAgentMessage: (agentMessage) =>
-        emit({ type: "agent_message", ticketId: ticket.id, agentMessage }),
+      onAgentMessage: forwardAgentMessage,
       // 续跑也要能看到过程（2026-11-23 流式事件）。
       onStep: (seq, slug, step: CliStepEvent) =>
         emit({
@@ -1420,6 +1524,8 @@ async function resumeTicket(
         runs,
         emitFor,
         signal,
+        onAgentMessage: forwardAgentMessage,
+        hasWorkerReport: () => workerReported,
       }),
       resumeDecision.notice,
     );
@@ -1441,6 +1547,10 @@ async function resumeTicket(
   } finally {
     // 续跑的所有出口（idle / 成功 / 失败 / 抛错）都要还名额。
     admission.release();
+  }
+  } finally {
+    // admission 先还（内层 finally），再关库；所有 return / throw 都经过这里。
+    store.close();
   }
 }
 
@@ -1528,6 +1638,30 @@ function ticketIsolationOf(raw: unknown): TaskIsolation | undefined {
 /** 派单目标里的权限档只收三档；其它值当没给（不把拼错的值写进票据）。 */
 function ticketPermissionOf(raw: unknown): EmployeePermission | undefined {
   return raw === "read" || raw === "edit" || raw === "full" ? raw : undefined;
+}
+
+/**
+ * 工人模板快照收敛（2026-12-11）：宿主已校验，这里只防旧客户端 / 手写 ticket
+ * 把 7 件之外的工具名塞进快照。tools 按 canonical 顺序去重；缺 tools = 全 7 件。
+ */
+function normalizeWorkerProfileSnapshot(raw: unknown): WorkerProfileSnapshot | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const row = raw as Record<string, unknown>;
+  const name = typeof row.name === "string" ? row.name.trim() : "";
+  if (!name) return undefined;
+  const known = new Set<string>(POOL_TOOL_NAMES);
+  const wanted = new Set(
+    Array.isArray(row.tools)
+      ? row.tools.filter((item): item is string => typeof item === "string" && known.has(item))
+      : [...POOL_TOOL_NAMES],
+  );
+  return {
+    name,
+    description: typeof row.description === "string" ? row.description.trim() : "",
+    persona: typeof row.persona === "string" ? row.persona.trim() : "",
+    tools: POOL_TOOL_NAMES.filter((tool) => wanted.has(tool)),
+    ...(ticketPermissionOf(row.permission) ? { permission: ticketPermissionOf(row.permission) } : {}),
+  };
 }
 
 /** 总管下发的项目只收敛形状：id/rootPath 缺一不可，其余字段能省就省。 */

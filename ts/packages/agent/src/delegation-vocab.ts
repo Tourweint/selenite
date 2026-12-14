@@ -103,12 +103,22 @@ export type DelegationEvent =
 	 * `terminal`（2026-12-08 P2-A）只由 settle 的终态汇报带：那份汇报已经在
 	 * `reportDelegationResult` 里自己写回 owner 会话并触发唤醒，全局订阅
 	 * （`worker-message`）不能再按"工人中途回话"写第二遍。
+	 *
+	 * `synthesized`（2026-12-12 F 第 3 档）：这条 report 是外部运行时（外部 CLI /
+	 * ACP）没有真实 transcript 时由入口层合成的终态；写入端把它放进
+	 * `agent.message` 条目的 data，界面可据此注明"合成，不是真实执行会话"。
+	 * 纯增量字段，pool / host 的 reply 不带。
 	 */
-	| { type: "agent_message"; message: AgentMessage; direction: "in" | "out"; terminal?: boolean };
+	| {
+			type: "agent_message";
+			message: AgentMessage;
+			direction: "in" | "out";
+			terminal?: boolean;
+			synthesized?: boolean;
+	  };
 
 export interface DelegationReport {
 	ticketId: string;
-	domain: string;
 	phase: DelegationPhase;
 	/** 写回会话的一行话，已截断到 80 字 */
 	text: string;
@@ -168,6 +178,16 @@ export interface DelegationReport {
 	 * 再写一次就是同一事实的第二个消息条目（用户实测：底部出现两条汇报）。
 	 */
 	alreadyDelivered?: boolean;
+	/**
+	 * 复用消息的真实投递承诺（2026-12-12）。
+	 *
+	 * settle 复用工人的 `reply(report)` 时，`alreadyDelivered` 只是"别再写第二条"
+	 * 的意图；这条消息实际由 `worker-message` 异步写 owner，可能失败。
+	 * `delivery` 是那条写入的 promise：`reportDelegationResult` 必须等它，
+	 * 结果为 false 时改走 `sayInConversation` 旧文本路径补写，避免"已交付"只活在记账里。
+	 * 旧调用方 / 没有异步写入时缺省 = 视为已交付。
+	 */
+	delivery?: Promise<boolean>;
 }
 
 export interface DelegationMirrorEntry {

@@ -6,6 +6,7 @@
 
 import type { DelegationReport } from "../delegation-vocab.ts";
 import { agentMessageEnabled, writeAgentMessageInConversation } from "../agent-message-write.ts";
+import type { ChiefReportDeliveryDeps } from "./chief-chat-report.ts";
 import { CHIEF_PARTNER_ID } from "../partner-contract.ts";
 import { chatModelRef, clampThinkingLevel, currentThinkingLevels, readLlmConfig } from "@lifediary/llm";
 import { CTX, ResolvedChat } from "./shared.ts";
@@ -13,6 +14,8 @@ import { Context } from "@earendil-works/chord/context";
 import type { Conversation, HookApi } from "@earendil-works/pi-durable";
 import { ThinkingLevel, ThinkingLevelSchema, type AgentMessage } from "@lifediary/shared";
 import { getHarness } from "./lifecycle-harness.ts";
+import { taskSessionModelIsolationEnabled } from "./task-session-model.ts";
+import { isTaskSession } from "../unattended.ts";
 
 const stickyLevels = new Map<number, ThinkingLevel>();
 
@@ -47,6 +50,9 @@ async function lastTurnInputTokens(
 }
 
 async function switchThinkingOnTool(api: HookApi, context: Context): Promise<void> {
+	// 执行会话模型隔离（2026-12-12 切片 B）：`task-` 会话的模型 / 推理档由建会话时的
+	// 票面快照决定，不能按主聊天的"首次工具调用升档"改写成全局模型。
+	if (taskSessionModelIsolationEnabled() && isTaskSession(api.conversationId)) return;
 	// 已经切过/已判定不切的，不再碰库（每次工具调用都去 configure/读上下文是白付的）
 	if (stickyThinkingLevel(api.conversationId) || thinkingRefused.has(api.conversationId)) return;
 	// 2026-10-31 命名整改（方案 D11）：这个名字以前叫 AGENT_TOOL_UPGRADE，
@@ -133,33 +139,136 @@ export async function sayInConversation(
  * （接收方模型看得见，方向相对本会话是 `in`）；旧路径 / 外部调用没有 messageId
  * 时退回 `sayInConversation(text)`，保证汇报不丢。控制开关 `AGENT_MESSAGE_ENABLED`。
  *
- * 2026-12-08 起旁路再投一条到用户可见的总管聊天（方案
- * docs/设计方案/2026-12-08-工人汇报到可见总管.md）：定时任务 / 自主轮的来源是
- * `partner-chief`，用户看不到；投递失败只 warn，不改变上面的返回值与销账。
- * 新路径用**同一个 messageId** 写同一封消息（不再复制文本）。
+ * 2026-12-12：settle 复用工人的 `reply(report)`（`alreadyDelivered`）时，这条消息
+ * 是 `worker-message` 异步写的，可能失败。`report.delivery` 是那次写入的结果：
+ * 等它，false 就改走 `sayInConversation` 旧文本路径补写（旧调用方不传 = 视为送达）。
+ *
+ * 2026-12-08 起的旁路再投（2026-12-12 接回自动链路）：写回成功后按开关
+ * `DELEGATION_REPORT_TO_CHIEF_CHAT`（缺省关）把同一封消息补投到用户可见的总管聊天；
+ * 方案 `docs/设计方案/2026-12-08-工人汇报到可见总管.md`。补投失败只 warn，不改变返回值。
  */
+export interface ReportDelegationDeps {
+	/** 旧文本路径替身（单测用）。 */
+	say?: (conversationId: number, text: string) => Promise<boolean>;
+	/** 入站消息写入替身（单测用）。 */
+	write?: (conversationId: number, agent: AgentMessage) => Promise<boolean>;
+	/** 可见总管补投的注入点（单测 / 手动端点共用同一套落点与去重）。 */
+	chief?: ChiefReportDeliveryDeps;
+	log?: (line: string) => void;
+}
+
+async function writeReportText(
+	conversationId: number,
+	report: DelegationReport,
+	deps: ReportDelegationDeps,
+	log: (line: string) => void,
+): Promise<"ok" | "missing" | "error"> {
+	try {
+		const delivered = await (deps.say ?? sayInConversation)(
+			conversationId,
+			report.body ?? report.text,
+		);
+		if (!delivered) {
+			log(`[agent] 任务 ${report.ticketId} 的会话 ${conversationId} 已不存在，跳过汇报`);
+			return "missing";
+		}
+		return "ok";
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error);
+		log(`[agent] 任务 ${report.ticketId} 写回会话失败: ${detail}`);
+		return "error";
+	}
+}
+
+async function mirrorReportToVisibleChief(
+	conversationId: number,
+	report: DelegationReport,
+	agent: AgentMessage | undefined,
+	deps: ReportDelegationDeps,
+	log: (line: string) => void,
+): Promise<void> {
+	try {
+		// 动态 import：本模块在生命周期链上，chief-chat-report 的默认写入又反向
+		// 动态引回本模块，静态引进来会把旁路变成环的一环。
+		const { deliverReportToVisibleChiefChat } = await import("./chief-chat-report.ts");
+		const status = await deliverReportToVisibleChiefChat(
+			{
+				originConversationId: conversationId,
+				ticketId: report.ticketId,
+				phase: report.phase,
+				text: report.text,
+				...(agent ? { agent } : {}),
+			},
+			deps.chief,
+		);
+		// disabled / duplicate / same_chat / no_target 都是既定结果，不刷日志。
+		if (status === "error") {
+			log(`[chief-report] 任务 ${report.ticketId} 补投到可见总管失败（不影响结算）`);
+		}
+	} catch (error) {
+		log(
+			`[chief-report] 任务 ${report.ticketId} 补投异常（不影响结算）: ${
+				error instanceof Error ? error.message.slice(0, 160) : String(error)
+			}`,
+		);
+	}
+}
+
 export async function reportDelegationResult(
 	conversationId: number,
 	report: DelegationReport,
+	deps: ReportDelegationDeps = {},
 ): Promise<"ok" | "missing" | "error"> {
-	// 工人已用 reply(report) 把终态汇报发回：复用那条消息，不再写第二条（2026-12-11）。
-	if (report.alreadyDelivered) return "ok";
+	const log = deps.log ?? ((line: string) => console.warn(line));
 	const agent = agentMessageEnabled() ? reportAgentMessageOf(report) : null;
 	let status: "ok" | "missing" | "error";
-	try {
-		const delivered = agent
-			? await writeAgentMessageInConversation(conversationId, { agent, direction: "in" })
-			: await sayInConversation(conversationId, report.text);
-		if (!delivered) {
-			console.warn(`[agent] 任务 ${report.ticketId} 的会话 ${conversationId} 已不存在，跳过汇报`);
-			status = "missing";
-		} else {
+	// 补投到可见总管用的那条消息：真的走消息路径就用同一封；文本兜底时不带 agent。
+	let mirrorAgent: AgentMessage | undefined;
+	if (report.alreadyDelivered) {
+		// 工人已用 reply(report) 把终态汇报发回：复用那条消息，不再写第二条（2026-12-11）。
+		// 但复用前提是它确实写进了会话；写失败就把结论改走旧文本路径补上（2026-12-12）。
+		const delivered = report.delivery
+			? await report.delivery.then(
+					(ok) => ok,
+					() => false,
+				)
+			: true;
+		if (delivered) {
 			status = "ok";
+			mirrorAgent = report.agent ?? agent ?? undefined;
+		} else {
+			log(
+				`[agent] 任务 ${report.ticketId} 的汇报没有真正写进会话 ${conversationId}，改走文本补写`,
+			);
+			status = await writeReportText(conversationId, report, deps, log);
 		}
-	} catch (error) {
-		const detail = error instanceof Error ? error.message : String(error);
-		console.warn(`[agent] 任务 ${report.ticketId} 写回会话失败: ${detail}`);
-		status = "error";
+	} else {
+		mirrorAgent = agent ?? undefined;
+		if (agent) {
+			try {
+				const delivered = await (deps.write ?? ((id, message) =>
+					writeAgentMessageInConversation(id, { agent: message, direction: "in" })))(
+					conversationId,
+					agent,
+				);
+				if (!delivered) {
+					log(`[agent] 任务 ${report.ticketId} 的会话 ${conversationId} 已不存在，跳过汇报`);
+					status = "missing";
+				} else {
+					status = "ok";
+				}
+			} catch (error) {
+				const detail = error instanceof Error ? error.message : String(error);
+				log(`[agent] 任务 ${report.ticketId} 写回会话失败: ${detail}`);
+				status = "error";
+			}
+		} else {
+			status = await writeReportText(conversationId, report, deps, log);
+		}
+	}
+	// 只有确实写回成功才补投；失败 / 会话不存在时不复制一条"看起来送达"的副本。
+	if (status === "ok") {
+		await mirrorReportToVisibleChief(conversationId, report, mirrorAgent, deps, log);
 	}
 	return status;
 }

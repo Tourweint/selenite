@@ -76,6 +76,12 @@ export function buildWorkerPrompt(
   layout?: WorkerLayout,
   /** 项目其他文件夹（2026-11-24）：共享读写真实目录，不进副本。 */
   projectRoots: readonly ProjectRootRef[] = [],
+  /**
+   * 命名工人配置的人设正文（2026-12-12）：追加在全局人设之后、任务要求之前。
+   * 空串 / 不传 = 不出段，旧 TASK.md 逐字节不变。外部 CLI 与 ACP 共用这份 TASK.md，
+   * 所以 profile 人设在这里一次覆盖两档；池 / host 走 run payload，不经过这里。
+   */
+  profilePersona?: string,
 ): string {
   const isolated = layout !== undefined;
   const rootsSection = renderProjectRootsSection(projectRoots, isolated);
@@ -121,6 +127,14 @@ ${renderUpstream(deps)}
 ${renderPersonaInner(persona)}
 `
     : "";
+  // 命名工人配置的人设（2026-12-12）：固定排在全局人设之后、任务段之前；
+  // 只追加新段，不重排已有段落（TASK.md 是缓存前缀相关的提示词资产）。
+  const profile = profilePersona?.trim() ?? "";
+  const profilePersonaSection = profile
+    ? `
+${renderPersonaInner(profile)}
+`
+    : "";
 
   // 2026-12-08 P2-A：外部 CLI 仍然没有 reply 通道，这里只标一句发件人；
   // 池 / host 的来源说明在首条输入（run-ticket 的 firstInputOf），不靠 TASK.md。
@@ -130,7 +144,7 @@ ${renderPersonaInner(persona)}
 
 你是 chancellor 派出的独立 worker。${whereSection}${rootsSection}
 你没有任何可以询问的人，必须自己把活干完，或者明确报告卡住。
-${personaSection}
+${personaSection}${profilePersonaSection}
 ## 任务
 标题：${task.title}
 

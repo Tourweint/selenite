@@ -84,6 +84,16 @@ export interface EmployeeTask {
    * 本机池用它渲染「工作边界」；外部 CLI 走 TASK.md，不读这个字段。
    */
   writes?: readonly string[];
+  /**
+   * 命名工人模板的人设正文（2026-12-11 一期）：追加在全局工人人设之后。
+   * 只对 pool / host 生效；外部 CLI 仍走 TASK.md 的全局人设。
+   */
+  profilePersona?: string;
+  /**
+   * 命名工人模板的工具子集（2026-12-11 一期，7 件精确列表）：本机池按它再收窄。
+   * 不传 = 旧行为（全局四件 + 协议三件）；只减不加。
+   */
+  profileTools?: readonly string[];
 }
 
 export interface EmployeeOutcome {

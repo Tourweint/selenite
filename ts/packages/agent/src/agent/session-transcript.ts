@@ -114,6 +114,12 @@ export interface TranscriptMessage {
 	author?: TranscriptAuthor;
 	/** Agent 间消息信封（2026-12-08 双向消息方案，纯增量）：入站 / 出站都带 */
 	agent?: AgentMessage;
+	/**
+	 * 外部运行时终态合成标记（2026-12-12 F 第 3 档，纯增量）：条目 data 里的
+	 * `synthesized:true` 原样带到消息上，界面据此注明「外部运行时 · 无真实执行会话」。
+	 * 普通 pool / host 消息不带；不进 `AgentMessage` 契约。
+	 */
+	synthesized?: true;
 }
 
 export function messageIdOf(externalId: string, entryId: number): string {
@@ -309,6 +315,7 @@ export function foldTranscriptEntries(
 						text,
 						at,
 						agent: parsed.agent,
+						...(parsed.synthesized === true ? { synthesized: true as const } : {}),
 					};
 					// 老客户端兼容：入站同时带 author = agent.from（新区段不认 agent 也不会崩）
 					const author = transcriptAuthorOfAgentParty(parsed.agent.from);
@@ -317,7 +324,13 @@ export function foldTranscriptEntries(
 				} else {
 					// 出站：本会话发出的消息，role = assistant，不带 author（不是外来人说的）。
 					// 先压住，等本轮收尾再吐——见 deferredOutbound 的说明。
-					deferredOutbound.push({ role: "assistant", text, at, agent: parsed.agent });
+					deferredOutbound.push({
+						role: "assistant",
+						text,
+						at,
+						agent: parsed.agent,
+						...(parsed.synthesized === true ? { synthesized: true as const } : {}),
+					});
 				}
 				continue;
 			}

@@ -47,14 +47,25 @@ test("条目 roundtrip：from / to 的 kind、id、name、domain 一个不丢", 
 		from: { kind: "partner", id: "p-1", name: "信使甲", domain: "inbox" },
 		to: { kind: "chief", id: "c-1", name: "总管" },
 		messageKind: "notice",
-		replyTo: "m-0",
 		status: "queued",
 	});
 	const back = agentMessageOfEntry(agentMessageEntryOf(source, "in"));
 	assert.deepEqual(back?.agent.from, source.from);
 	assert.deepEqual(back?.agent.to, source.to);
-	assert.equal(back?.agent.replyTo, "m-0");
 	assert.equal(back?.agent.status, "queued");
+});
+
+test("synthesized 标记：写进条目 data，回读保留；消息本体不受影响", () => {
+	const source = message({ messageKind: "report", body: "外部最终输出" });
+	const entry = agentMessageEntryOf(source, "in", { synthesized: true });
+	assert.equal(entry.data.synthesized, true);
+	assert.equal(entry.data.body, source.body);
+	assert.equal("synthesized" in source, false, "AgentMessage 本体不加字段");
+
+	const back = agentMessageOfEntry(entry);
+	assert.equal(back?.synthesized, true);
+	assert.deepEqual(back?.agent, source);
+	assert.equal(agentMessageOfEntry(agentMessageEntryOf(source, "in"))?.synthesized, undefined);
 });
 
 test("条目判型：只认 agent.message", () => {

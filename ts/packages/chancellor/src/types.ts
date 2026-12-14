@@ -115,6 +115,20 @@ export type WorkerKind = EmployeeKind;
 export type EmployeePermission = "read" | "edit" | "full";
 
 /**
+ * 思考档（2026-12-12 子智能体建设 一期 C）：七档，与 shared `ThinkingLevel` /
+ * pi-ai `ModelThinkingLevel` 逐字对齐。只对能表达的 runtime（pool / host）生效；
+ * 外部 CLI 没有原生参数时由宿主明确拒绝，不传假参数。
+ */
+export type WorkerThinkingLevel =
+  | "off"
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh"
+  | "max";
+
+/**
  * 一次派单的雇员参数（2026-11-16 多 CLI 适配；2026-11-19 加本机模型路由）。
  * 模型留空 = 不传参数，跟随 CLI 自己的配置；权限缺省 = full。
  * 2026-11-23 起 CodeBuddy / Qoder 也吃 permission（映射到各自 `--permission-mode`）。
@@ -138,6 +152,12 @@ export interface EmployeeProfile {
    * `keyEnv` 只是变量名，密钥值仍只在宿主 env 里，池进程按名自取。
    */
   modelRoute?: { baseUrl: string; keyEnv: string };
+  /**
+   * 思考档（2026-12-12）：只对 pool / host 生效；外部 CLI 适配器没有原生参数时
+   * 宿主在建单前就明确拒绝（`profile_not_supported`），不会到这里。
+   * 不传 = 关闭（旧行为，不向上游发 reasoning 参数）。
+   */
+  reasoning?: WorkerThinkingLevel;
 }
 
 /**
@@ -197,6 +217,12 @@ export interface EmployeeCapabilities {
    * 一次性 CLI 只能杀进程，缺省 false。
    */
   interactiveCancel?: boolean;
+  /**
+   * 是否支持原生 reasoning 档（2026-12-12）：目前只有 pool / host 为 true。
+   * 外部 CLI 适配器没有统一的 reasoning 参数，缺省 false；宿主据此明确拒绝
+   * 而不是传一个假参数。将来某 CLI 真有原生参数，再由它自己的能力表打开。
+   */
+  reasoning?: boolean;
 }
 
 export interface PlannedTask {
@@ -280,6 +306,44 @@ export interface TicketWorker {
   model?: string;
   /** 权限档；执行器不支持权限档（pool / 手机 / MCP）时不落这一键 */
   permission?: EmployeePermission;
+  /** 用的哪个命名模板（2026-12-12）；没套模板不落键。 */
+  profileName?: string;
+  /** 思考档（2026-12-12）；只对能表达的 runtime 落键，没有就不落。 */
+  reasoning?: WorkerThinkingLevel;
+}
+
+/**
+ * 命名工人模板（AgentProfile）的一次派单快照（2026-12-11 子智能体建设 一期 A+B）。
+ *
+ * 只落**新单**；续跑 / 崩溃恢复按这张快照走，不重读 `.data/worker-profiles/*.md`。
+ * 是「建会话时用哪套参数」的模板，不是工人身份：不注册工人、不跨单复用、不做记忆。
+ */
+export interface WorkerProfileSnapshot {
+  /** 模板名（= profile 文件名去掉 .md）。 */
+  name: string;
+  /** 给列表 / 任务详情看的一句话。 */
+  description: string;
+  /**
+   * 追加在全局工人人设之后的人设正文（2026-12-11 一期只对 pool / host 生效）。
+   * 空串 = 只靠全局人设。
+   */
+  persona: string;
+  /**
+   * 本单明确的工具子集（7 件固定名单，canonical 顺序）。没有写 `tools` 时 = 全 7 件。
+   * 只减不加：执行时仍与全局工具面取交集，协议三件恒开。
+   */
+  tools: string[];
+  /** 只对 CLI 执行器生效的权限档；pool / host 不读。 */
+  permission?: EmployeePermission;
+  /**
+   * 模板钉的模型（2026-12-12 一期 C）：宿主已按优先级解析并校验过；
+   * 续跑只读快照，不重读模板文件。
+   */
+  model?: string;
+  /** 模型所属供应商 id（同一次解析的结果；只用于展示与消歧）。 */
+  providerId?: string;
+  /** 模板钉的思考档；只对 pool / host 生效。 */
+  reasoning?: WorkerThinkingLevel;
 }
 
 export interface TicketOptions {
@@ -317,6 +381,11 @@ export interface TicketOptions {
    * 缺省 = 跟随 `CHANCELLOR_TASK_ISOLATION`（续跑 / 崩溃恢复按快照走）。
    */
   isolation?: TaskIsolation;
+  /**
+   * 命名工人模板快照（2026-12-11）：新单才落键；续跑按快照走。
+   * 旧 ticket.json 没有这个键 = 全局人设 + 固定 7 件（旧行为）。
+   */
+  workerProfile?: WorkerProfileSnapshot;
 }
 
 export interface Ticket {
@@ -607,6 +676,11 @@ export interface ChancellorRequest {
    * 只有 worktree / direct 落进 ticket.options 快照；续跑 / 崩溃恢复按快照走。
    */
   isolation?: TaskIsolation | "auto";
+  /**
+   * 命名工人模板快照（2026-12-11）：宿主已解析好，chancellor 不重读 profile 文件，
+   * 只原样落进 `ticket.options.workerProfile`。只影响新单；续跑按票面快照走。
+   */
+  workerProfile?: WorkerProfileSnapshot;
 }
 
 export type ChancellorEventType =
@@ -646,11 +720,7 @@ export interface ChancellorEvent {
 }
 
 export interface ChancellorTaskResult {
-  seq: number;
-  slug: string;
-  title: string;
   status: "passed" | "failed" | "blocked" | "waiting" | "dropped";
-  reason: string;
   dir: string;
   /** worker 卡住时提的具体问题；宿主拿它出「需要你」卡片，不用从 reason 里猜。 */
   attention?: WorkerAttention;

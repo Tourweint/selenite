@@ -7,6 +7,7 @@ import type { CliStepEvent } from "./steps.ts";
 import type { Employee, EmployeeOutcome, EmployeeTask } from "./index.ts";
 import type { PoolClient } from "./pool.ts";
 import { POOL_CAPABILITIES } from "./pool.ts";
+import { sessionStoreOwnedBy } from "./session-store.ts";
 
 /**
  * host 运行时执行器（2026-12-05 双运行时方案 §4）。
@@ -68,7 +69,14 @@ function readHostSession(dir: string): HostWorkerSession | null {
   try {
     const raw = JSON.parse(fs.readFileSync(path.join(dir, "session.json"), "utf8")) as {
       conversationId?: unknown;
+      store?: unknown;
+      runtime?: unknown;
     };
+    // 会话必须属于 host 库（2026-12-12 切片 B 铺路）：显式 store 优先，旧票按
+    // runtime 推断；两者都没有的老单按 host 旧路径认领。写了 pool / main / 未知 store
+    // 的一律不在这里续跑——数字 id 在别的库里可能撞上无关会话。`main` 的会话号由
+    // host-worker 按同一份 session.json 自己读（它才知道主 Harness 的库）。
+    if (!sessionStoreOwnedBy(raw, "host", { legacy: true })) return null;
     const conversationId =
       typeof raw.conversationId === "number" &&
       Number.isInteger(raw.conversationId) &&
@@ -114,11 +122,15 @@ export function createHostEmployee(): Employee {
           ...(task.upstream ? { upstream: task.upstream } : {}),
           ...(model ? { model } : {}),
           ...(route ? { modelRoute: route } : {}),
+          ...(task.settings?.reasoning ? { reasoning: task.settings.reasoning } : {}),
           ...(tools ? { tools } : {}),
           ...(task.writes ? { writes: [...task.writes] } : {}),
+          ...(task.profilePersona ? { profilePersona: task.profilePersona } : {}),
+          ...(task.profileTools ? { profileTools: [...task.profileTools] } : {}),
           ...(task.projectRoots?.length
             ? {
-                projectRoots: task.projectRoots.map((root) => ({
+                // 与池同一条载荷契约：运行时只认 `QueuedRun.roots`（2026-12-12 修断链）。
+                roots: task.projectRoots.map((root) => ({
                   label: root.label,
                   path: root.path,
                   role: root.role,

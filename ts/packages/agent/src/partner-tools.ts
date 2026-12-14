@@ -202,10 +202,15 @@ export function promotedConflictError(
  * 读手册；把 skill 关掉、delegate 还开着，等于让派活失去配套说明。两者都在目录里时，
  * 不允许"只关 skill 不关 delegate"；把 delegate 一起关掉则合法（这个人不派活）。
  *
+ * 2026-12-12 扩到 `delegate_batch`：它的描述同样指向 skill(delegate) 的「批量建子会话」一节。
+ * 目录里有几个派活入口，关 skill 时就要一起关几个——只关 delegate 漏掉 batch 仍是同一个坏组合。
+ *
  * 2026-11-17 补第二条：`tool_search` 是把按需工具加载进来的唯一入口，取消它 =
  * 所有 deferred 永久不可达（除非这个人已经提升过）。它在目录里就说明低频索引开着。
  * 返回 null = 允许；字符串 = 400 文案。
  */
+const DELEGATE_DEPENDENT_TOOLS = ["delegate", "delegate_batch"] as const;
+
 export function toolDependencyError(
 	disabled: readonly string[],
 	known: ReadonlySet<string>,
@@ -213,9 +218,12 @@ export function toolDependencyError(
 	if (disabled.includes("tool_search") && known.has("tool_search")) {
 		return "tool_search 是按需工具的唯一入口：取消它，没提升的工具就再也加载不进来";
 	}
-	if (!known.has("delegate") || !known.has("skill")) return null;
-	if (disabled.includes("skill") && !disabled.includes("delegate")) {
-		return "delegate 依赖 skill 读取派活手册：要关 skill 请同时关 delegate";
+	if (!known.has("skill")) return null;
+	const stillOn = DELEGATE_DEPENDENT_TOOLS.filter(
+		(name) => known.has(name) && !disabled.includes(name),
+	);
+	if (disabled.includes("skill") && stillOn.length > 0) {
+		return `delegate 依赖 skill 读取派活手册：要关 skill 请同时关 ${stillOn.join(" / ")}`;
 	}
 	return null;
 }

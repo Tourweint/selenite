@@ -40,9 +40,11 @@ export function agentMessageModelText(agent: AgentMessage): string {
 /** 一条消息写进一个已解析的会话。失败抛给调用方。 */
 export async function writeAgentMessageInChat(
 	chat: ResolvedChat,
-	input: { agent: AgentMessage; direction: "in" | "out" },
+	input: { agent: AgentMessage; direction: "in" | "out"; synthesized?: boolean },
 ): Promise<void> {
-	const shape = agentMessageEntryOf(input.agent, input.direction);
+	const shape = agentMessageEntryOf(input.agent, input.direction, {
+		...(input.synthesized === true ? { synthesized: true } : {}),
+	});
 	const entry = {
 		kind: shape.kind,
 		// 条目 data 只允许 JSON 值；这里来自已校验的 AgentMessage，形状确定可序列化。
@@ -60,6 +62,39 @@ export async function writeAgentMessageInChat(
 			: {}),
 	} satisfies EntryDraft;
 	await chat.conversation.submit({ type: "write", entry }, CTX);
+}
+
+/**
+ * 工人终态汇报的「是否真写进 owner 会话」投递承诺（2026-12-12）。
+ *
+ * 背景：`reply(report)` 的消息先经 `worker-message` 异步写 owner；settle 同步复用
+ * 同一条消息并标 `alreadyDelivered`。写失败时只有 warn，父会话永远收不到结论。
+ * 这里按 `messageId` 留一份 promise，settle 把它交给 `reportDelegationResult`：
+ * 等结果为 false 时改走 `sayInConversation` 旧文本路径补写。
+ *
+ * 只存最近 `AGENT_MESSAGE_DELIVERY_LIMIT` 条（同一场结算内用得到）；
+ * 不参与序列化、不进契约。测试可 `resetAgentMessageDeliveriesForTest` 清空。
+ */
+const agentMessageDeliveries = new Map<string, Promise<boolean>>();
+export const AGENT_MESSAGE_DELIVERY_LIMIT = 512;
+
+export function trackAgentMessageDelivery(messageId: string, delivery: Promise<boolean>): void {
+	if (!messageId) return;
+	agentMessageDeliveries.delete(messageId);
+	agentMessageDeliveries.set(messageId, delivery);
+	while (agentMessageDeliveries.size > AGENT_MESSAGE_DELIVERY_LIMIT) {
+		const oldest = agentMessageDeliveries.keys().next().value;
+		if (oldest === undefined) break;
+		agentMessageDeliveries.delete(oldest);
+	}
+}
+
+export function agentMessageDeliveryOf(messageId: string): Promise<boolean> | undefined {
+	return agentMessageDeliveries.get(messageId);
+}
+
+export function resetAgentMessageDeliveriesForTest(): void {
+	agentMessageDeliveries.clear();
 }
 
 /** 测试注入口：把「按内部 id 打开会话」换成替身（生产不传）。 */
@@ -82,7 +117,7 @@ async function openConversation(conversationId: number): Promise<ResolvedChat | 
  */
 export async function writeAgentMessageInConversation(
 	conversationId: number,
-	input: { agent: AgentMessage; direction: "in" | "out" },
+	input: { agent: AgentMessage; direction: "in" | "out"; synthesized?: boolean },
 	deps: AgentMessageWriteDeps = {},
 ): Promise<boolean> {
 	const chat = await (deps.openChat ?? openConversation)(conversationId);

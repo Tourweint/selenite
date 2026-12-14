@@ -328,6 +328,11 @@ export interface PartnerTurnOptions {
 	/** persistent = 复用主会话（默认）；fresh = 每次全新专线会话（跑完留着，task- 前缀不进列表） */
 	sessionMode?: "persistent" | "fresh";
 	/**
+	 * 指定这一轮跑在哪条会话（2026-12-14 定时任务专用会话）。
+	 * 有值就不再按 sessionMode 打开 canonical / fresh；人格对齐由调用方在建会话时完成。
+	 */
+	chat?: ResolvedChat;
+	/**
 	 * 安静契约是否适用于这一轮（2026-11-10 批 29）。
 	 *
 	 * 缺省 = 沿用"只有 autonomous 轮才判安静"的旧口径；显式 `false` = 这轮不适用安静契约
@@ -388,9 +393,10 @@ export async function runPartnerTurn(
 	}
 
 	const chat =
-		opts.sessionMode === "fresh"
+		opts.chat ??
+		(opts.sessionMode === "fresh"
 			? await ensureFreshPartnerSession(partnerId)
-			: await ensurePartnerSession(partnerId);
+			: await ensurePartnerSession(partnerId));
 	if (!chat) return { ok: false, text: "", error: "执事会话取不到（未启用或未配置模型）" };
 
 	const authority = opts.authority ?? "entrusted";
