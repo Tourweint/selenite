@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Hono } from "hono";
 import {
+	auditTimelineEnabled,
 	FLAG_DEFS,
 	flagEnabled,
 	flagValue,
@@ -1090,4 +1091,14 @@ test("SPLIT_SUGGEST_ENABLED：默认开；false/0/off 关；requires ORCHESTRATI
 	}
 	assert.equal(splitSuggestEnabled({ ORCHESTRATION_ENABLED: "false" }), false);
 	assert.equal(splitSuggestEnabled({ CHANCELLOR_ENABLED: "false" }), false);
+});
+
+test("AUDIT_TIMELINE：默认开；false/0/off 关；大小写不敏感；不进 plugins.json 清单", () => {
+	assert.equal(auditTimelineEnabled({}), true);
+	assert.equal(auditTimelineEnabled({ AUDIT_TIMELINE: "true" }), true);
+	assert.equal(auditTimelineEnabled({ AUDIT_TIMELINE: "" }), true);
+	for (const value of ["false", "0", "off", "OFF", "False"]) {
+		assert.equal(auditTimelineEnabled({ AUDIT_TIMELINE: value }), false, value);
+	}
+	assert.equal(FLAG_DEFS.some((def) => def.key === "AUDIT_TIMELINE"), false);
 });

@@ -19,7 +19,14 @@ import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { redactSecrets } from "@lifediary/memory";
 import { getStorageDb } from "./storage-tables.ts";
 
-export type EventScope = "ticket" | "turn" | "delegation" | "approval" | "memory" | "tool";
+export type EventScope =
+	| "ticket"
+	| "turn"
+	| "delegation"
+	| "approval"
+	| "memory"
+	| "tool"
+	| "autonomy";
 
 export type EventKind =
 	| "created"
@@ -258,6 +265,115 @@ export function queryEvents(input: QueryEventsInput): QueryEventsResult {
 	} catch (error) {
 		console.warn(`[event-log] 查询失败（回空）: ${errorLine(error)}`);
 		return { events: [], stats: snapshot };
+	}
+}
+
+/** 审计时间线 / 导出的对外投影：不带内部自增 id 与 scope_id。 */
+export interface AuditLine {
+	at: string;
+	scope: EventScope;
+	kind: EventKind;
+	actor: string | null;
+	data: Record<string, unknown> | null;
+	turnId?: string;
+}
+
+/** EventRow → 审计投影（ISO 时间；不暴露 scopeId；turnId 仅有时带）。 */
+export function projectAuditEvent(row: EventRow): AuditLine {
+	return {
+		at: new Date(row.at).toISOString(),
+		scope: row.scope,
+		kind: row.kind,
+		actor: row.actor,
+		data: row.data,
+		...(row.turnId ? { turnId: row.turnId } : {}),
+	};
+}
+
+export interface AuditRangeInput {
+	from: number;
+	to: number;
+	scope?: EventScope;
+	limit?: number;
+}
+
+export interface AuditRangeResult {
+	events: EventRow[];
+	truncated: boolean;
+	stats: EventLogStats;
+}
+
+/**
+ * 跨 scope 的时间范围查询（内部，失败抛错）：`[from, to]` 含边界，按 at 升序（同毫秒按 id）。
+ * `limit` 不在这里夹紧；调用方负责给上限（导出用它判超限，失败不能静默缺行）。
+ */
+export function queryAuditRows(input: {
+	from: number;
+	to: number;
+	scope?: EventScope;
+	limit: number;
+}): EventRow[] {
+	const where: string[] = ["at >= ?", "at <= ?"];
+	const params: Array<string | number> = [Math.floor(input.from), Math.floor(input.to)];
+	if (input.scope) {
+		where.push("scope = ?");
+		params.push(input.scope);
+	}
+	const rows = getStorageDb()
+		.prepare(
+			`SELECT at, scope, scope_id, kind, actor, data, turn_id
+			 FROM event_log
+			 WHERE ${where.join(" AND ")}
+			 ORDER BY at ASC, id ASC
+			 LIMIT ?`,
+		)
+		.all(...params, Math.max(1, Math.floor(input.limit))) as Array<{
+		at: number;
+		scope: string;
+		scope_id: string;
+		kind: string;
+		actor: string | null;
+		data: string | null;
+		turn_id: string | null;
+	}>;
+	return rows.map((row) => ({
+		at: Number(row.at),
+		scope: row.scope as EventScope,
+		scopeId: row.scope_id,
+		kind: row.kind as EventKind,
+		actor: row.actor,
+		data: parseData(row.data),
+		turnId: row.turn_id,
+	}));
+}
+
+/**
+ * 审计时间线查询（安全口径：`EVENT_LOG=off` 或库读失败返回空列表 + 统计，不抛）。
+ * 默认 200 条、上限 1000，与 `/agent/events` 同口径；多取一条判 `truncated`。
+ */
+export function queryAuditRange(input: AuditRangeInput): AuditRangeResult {
+	const snapshot = eventLogStats();
+	if (!eventLogEnabled()) return { events: [], truncated: false, stats: snapshot };
+	const rawLimit = Number(input.limit);
+	const limit =
+		Number.isFinite(rawLimit) && rawLimit > 0
+			? Math.min(Math.floor(rawLimit), EVENT_QUERY_MAX_LIMIT)
+			: EVENT_QUERY_DEFAULT_LIMIT;
+	try {
+		const rows = queryAuditRows({
+			from: input.from,
+			to: input.to,
+			...(input.scope ? { scope: input.scope } : {}),
+			limit: limit + 1,
+		});
+		return {
+			events: rows.slice(0, limit),
+			truncated: rows.length > limit,
+			stats: snapshot,
+		};
+	} catch (error) {
+		console.warn(`[event-log] 审计范围查询失败（回空）: ${errorLine(error)}`);
+		return { events: [], truncated: false, stats: snapshot };
 	}
 }
 

@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { emitEvent } from "./event-log.ts";
+import { auditTimelineEnabled } from "@lifediary/core/flags";
 import type { ApprovalCreateInput, ApprovalDecision, ApprovalGrant, ApprovalOutcome, ApprovalRecord, ApprovalStatus, PendingApproval } from "@lifediary/core/approval-types";
 import type { WorldFingerprint } from "@lifediary/core/world-state";
 
@@ -233,6 +234,16 @@ export class ApprovalStore {
 		record.answer = answer;
 		this.resolve(callId, "answered");
 		this.persist();
+		if (auditTimelineEnabled()) {
+			// 审计（阶段 4.5）：人答了问题也是一次关键动作；只记枚举与工具名，不记答复正文。
+			emitEvent({
+				scope: "approval",
+				scopeId: record.callId,
+				kind: "approval",
+				actor: "user",
+				data: { decision: "answered", tool: record.tool },
+			});
+		}
 		return record;
 	}
 

@@ -9,7 +9,7 @@ import type { DelegationEvent } from "./delegation-delegation-kickoff.ts";
 import { COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
 import type { RoutineDef, RoutineTrigger } from "@lifediary/agent/partner-types.ts";
-import { flagEnabled } from "@lifediary/core/flags";
+import { auditTimelineEnabled, flagEnabled } from "@lifediary/core/flags";
 import { ensurePartnerSession, runPartnerTurn } from "@lifediary/agent/partner-runtime.ts";
 import {
 	buildRoutinePrompt,
@@ -40,6 +40,7 @@ import { reflectVoiceWeekly } from "@lifediary/agent/partner-learning.ts";
 import { maybeScheduleNudge } from "@lifediary/agent/partner-proactive.ts";
 import { runSourceEnabled, type RunSource } from "./run-source.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { emitEvent } from "./event-log.ts";
 
 /**
  * 例行任务引擎（2026-11-05 批次B B3）。
@@ -92,6 +93,31 @@ const RUN_HISTORY_LIMIT = 50;
 const DEFERRED_RETRY_MS = 30_000;
 /** 回执去重窗口 */
 const RECEIPT_TTL_MS = 24 * 60 * 60_000;
+
+/** 审计（阶段 4.5）：只记枚举 / 数字；失败只 warn 不抛，不影响例行主链路。 */
+function auditRoutine(
+	routineId: string,
+	action: "routine_trigger" | "routine_skip" | "routine_run",
+	actor: "system" | "user",
+	fields: Record<string, unknown>,
+): void {
+	if (!auditTimelineEnabled()) return;
+	try {
+		emitEvent({
+			scope: "autonomy",
+			scopeId: routineId,
+			kind: fields.outcome === "failed" ? "error" : "state",
+			actor,
+			data: { source: "routine", subjectId: routineId, action, ...fields },
+		});
+	} catch (error) {
+		console.warn(
+			`[routine] 审计事件写入失败（不影响流程；规则 ${routineId.slice(0, 8)}）：${
+				error instanceof Error ? error.message.slice(0, 120) : "unknown"
+			}`,
+		);
+	}
+}
 
 export interface RoutineRunRecord {
 	id: string;
@@ -195,6 +221,9 @@ export const RoutineTask = defineTask<RoutineTaskInput, { phase: "wait" } | { ph
 				},
 				context,
 			);
+			auditRoutine(task.input.routineId, "routine_trigger", "system", {
+				outcome: stillValid ? "fired" : "stale",
+			});
 			if (stillValid) {
 				void engine.fire(routine, `定时（${new Date(task.input.fireAt).toISOString()}）`, `alarm:${task.input.routineId}:${task.input.fireAt}`);
 			}
@@ -419,6 +448,9 @@ class RoutineEngine {
 		console.log(
 			`[routine] 前置条件${unavailable ? "判定不可用" : "不成立"}，跳过本轮（规则 ${routine.id.slice(0, 8)}）`,
 		);
+		auditRoutine(routine.id, "routine_skip", "system", {
+			outcome: unavailable ? "condition_unavailable" : "condition_not_met",
+		});
 	}
 
 	/**
@@ -803,6 +835,11 @@ class RoutineEngine {
 			this.save();
 			// 达成条件 / 跑满上限 → 置停（不删，保留历史）。停完在飞的闹钟醒来对不上 revision 自动作废。
 			if (verdict.stop) this.stopRoutine(routine.id, verdict.outcome);
+			auditRoutine(routine.id, "routine_run", "system", {
+				outcome: verdict.outcome,
+				stop: verdict.stop,
+				...(skipped.length > 0 ? { skippedTools: skipped.length } : {}),
+			});
 		} catch (error) {
 			const finished = this.load();
 			const mark = finished.running[routine.id];
@@ -815,6 +852,10 @@ class RoutineEngine {
 			run.outcome = "failed";
 			finished.runs.push(run);
 			this.save();
+			auditRoutine(routine.id, "routine_run", "system", {
+				outcome: "failed",
+				stop: false,
+			});
 		}
 	}
 
@@ -864,6 +905,12 @@ class RoutineEngine {
 					state.runs.splice(0, state.runs.length - RUN_HISTORY_LIMIT);
 				}
 				this.save();
+				auditRoutine(routineId, "routine_run", "user", {
+					outcome,
+					stop: false,
+					manual: true,
+					...(skipped.length > 0 ? { skippedTools: skipped.length } : {}),
+				});
 			})
 			.catch(() => undefined);
 		this.lanes.set(routine.id, lane);

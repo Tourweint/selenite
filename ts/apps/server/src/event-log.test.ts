@@ -10,6 +10,9 @@ import {
 	eventLogEnabled,
 	EventBackfillError,
 	EVENT_DATA_MAX_BYTES,
+	projectAuditEvent,
+	queryAuditRange,
+	queryAuditRows,
 	queryEvents,
 	resetEventLogStatsForTest,
 } from "./event-log.ts";
@@ -284,4 +287,78 @@ test("保留策略：event_log 超 30 天归档后删除，新的保留", () => 
 		(getStorageDb().prepare("SELECT scope_id FROM event_log").get() as { scope_id: string }).scope_id,
 		"new-ticket",
 	);
+});
+
+test("autonomy scope + 审计范围查询：跨 scope、含边界、升序、scope 过滤、截断、投影无内部字段", () => {
+	freshDb();
+	const base = Date.parse("2026-12-20T00:00:00.000Z");
+	emitEvent({
+		scope: "ticket",
+		scopeId: "T-1",
+		kind: "created",
+		actor: "system",
+		data: { phase: "accepted" },
+	});
+	emitEvent({
+		scope: "autonomy",
+		scopeId: "P-1",
+		kind: "state",
+		actor: "system",
+		data: { source: "goal", action: "goal_settle", outcome: "continue" },
+	});
+	emitEvent({
+		scope: "tool",
+		scopeId: "write",
+		kind: "tool_call",
+		actor: "agent",
+		data: { tool: "write", ok: true, auto: true },
+		turnId: "turn-9",
+	});
+	const db = getStorageDb();
+	db.prepare("UPDATE event_log SET at = ? WHERE scope = 'ticket'").run(base);
+	db.prepare("UPDATE event_log SET at = ? WHERE scope = 'autonomy'").run(base + 1_000);
+	db.prepare("UPDATE event_log SET at = ? WHERE scope = 'tool'").run(base + 2_000);
+
+	const autonomy = queryEvents({ scope: "autonomy" });
+	assert.equal(autonomy.events.length, 1);
+	assert.equal(autonomy.events[0]?.scopeId, "P-1");
+
+	const all = queryAuditRange({ from: base, to: base + 2_000 });
+	assert.equal(all.events.length, 3, "含 [from, to] 两端边界");
+	assert.deepEqual(all.events.map((event) => event.scope), ["ticket", "autonomy", "tool"]);
+	assert.equal(all.truncated, false);
+	assert.equal(all.stats.writeFailures, 0);
+
+	const narrow = queryAuditRange({ from: base + 1, to: base + 1_999 });
+	assert.deepEqual(narrow.events.map((event) => event.scope), ["autonomy"]);
+
+	const onlyTool = queryAuditRange({ from: base, to: base + 2_000, scope: "tool" });
+	assert.equal(onlyTool.events.length, 1);
+	assert.equal(onlyTool.events[0]?.scopeId, "write");
+
+	const limited = queryAuditRange({ from: base, to: base + 2_000, limit: 2 });
+	assert.equal(limited.events.length, 2);
+	assert.equal(limited.truncated, true);
+	// 非法 limit（0）回落默认 200，不截断。
+	assert.equal(queryAuditRange({ from: base, to: base + 2_000, limit: 0 }).truncated, false);
+
+	const raw = queryAuditRows({ from: base, to: base + 2_000, limit: 10 });
+	assert.equal(raw.length, 3);
+	const projected = projectAuditEvent(onlyTool.events[0]!);
+	assert.equal("id" in projected, false);
+	assert.equal("scopeId" in projected, false);
+	assert.equal(projected.at, new Date(base + 2_000).toISOString());
+	assert.equal(projected.turnId, "turn-9");
+	assert.equal(JSON.stringify(projected).includes("scope_id"), false);
+	assert.equal(JSON.stringify(projected).includes("scopeId"), false);
+
+	// EVENT_LOG=off：范围查询回空 + truncated false。
+	process.env.EVENT_LOG = "off";
+	try {
+		const off = queryAuditRange({ from: base, to: base + 2_000 });
+		assert.deepEqual(off.events, []);
+		assert.equal(off.truncated, false);
+	} finally {
+		process.env.EVENT_LOG = "1";
+	}
 });

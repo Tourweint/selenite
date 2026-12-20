@@ -10,7 +10,7 @@ import { approvalStore } from "../agent-approval-port.ts";
 import { emitEvent } from "../agent-tools-port.ts";
 import { ASK_USER_TOOL_NAME, ASK_USER_WAITING_MESSAGE, askUserEnabled, createAskUserPending } from "../ask-user.ts";
 
-import { isAutonomyTurn } from "../autonomy-state.ts";
+import { isAutonomyTurn, writeToolAuditAuto } from "../autonomy-state.ts";
 import { bgJobWakePayload, canceledResult, moveToBackground, replacedResult, timeoutSecondsFromResult } from "../agent-tools-port.ts";
 import { getAgentDelegationPort, registerApprovalLevelSource } from "../agent-delegation-port.ts";
 import { runIdentityKey } from "../delegation-vocab.ts";
@@ -1564,6 +1564,8 @@ async function openHarness(): Promise<Harness> {
 										ok: settledResult.isError !== true,
 										bytes,
 										...(startedAt !== undefined ? { ms: Math.max(0, Date.now() - startedAt) } : {}),
+										// 审计（阶段 4.5）：自主轮里的写工具带 auto 标记；普通轮 / 开关关时不带这个键。
+										...writeToolAuditAuto(api.conversationId),
 									},
 								});
 							}

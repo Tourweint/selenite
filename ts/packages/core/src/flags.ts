@@ -437,6 +437,17 @@ export function taskBillEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 }
 
 /**
+ * 自主动作审计时间线回滚开关（2026-12-20 阶段 4.5）：
+ * `AUDIT_TIMELINE=false` / `0` / `off`（大小写不敏感）= 关；默认开。
+ * 纯 env 活读、不进 `plugins.json`。关时两个审计端点 404 `audit_timeline_disabled`，
+ * 本批新增留痕点不写；既有事件写入 / 查询 / 保留不变。
+ */
+export function auditTimelineEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.AUDIT_TIMELINE ?? "").trim().toLowerCase();
+	return !(raw === "false" || raw === "0" || raw === "off");
+}
+
+/**
  * 阶段 2.7 自动拆解回滚开关（2026-12-20）：
  * `SPLIT_SUGGEST_ENABLED=false` / `0` / `off`（大小写不敏感）= 关；默认开。
  * 纯 env 活读、不进 `plugins.json`；requires `ORCHESTRATION_ENABLED`（其自身 requires `CHANCELLOR_ENABLED`）。
