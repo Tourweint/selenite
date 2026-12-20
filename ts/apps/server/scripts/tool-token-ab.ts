@@ -20,7 +20,8 @@
  * 三个配套的开关现状：
  *   - 大结果落盘：`TOOL_RESULT_SPILL=off` 关（默认开）
  *   - 读文件状态：`TOOL_READ_STATE=off` 关（默认开）
- *   - 工具结果大小预算（按 token 计）：仓内未找到实现与开关，不纳入 A/B
+ *   - 工具结果大小预算（按 token 计）：2026-12-20 已落（`TOOL_RESULT_TOKEN_BUDGET` 默认开，4,000 token）；
+ *     本基准只比 spill/read 两件，故固定 `TOOL_RESULT_TOKEN_BUDGET=off` 以免混入第三个变量
  *
  * 不落仓库 .data：DB / providers / 工作目录 / 落盘目录都在 os.tmpdir()，跑完自删。
  * 用法（在 ts/apps/server 下）：
@@ -91,6 +92,9 @@ process.env.AGENT_COMPACT_ENABLED = "true";
 delete process.env.TOOL_RESULT_SPILL;
 delete process.env.TOOL_READ_STATE;
 delete process.env.TOOL_RESULT_SPILL_CHARS;
+// 本 A/B 只测字符落盘与读文件状态两件；token 预算固定关（另一个变量改天单独测）。
+process.env.TOOL_RESULT_TOKEN_BUDGET = "off";
+delete process.env.TOOL_RESULT_TOKEN_BUDGET_TOKENS;
 delete process.env.LLM_API_KEY;
 delete process.env.LLM_BASE_URL;
 delete process.env.LLM_MODEL;

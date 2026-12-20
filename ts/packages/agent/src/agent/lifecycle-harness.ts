@@ -100,6 +100,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { applyReadFileState } from "../read-file-state.ts";
 import { spillToolResult } from "../tool-result-spill.ts";
+import { applyToolResultTokenBudget } from "../tool-result-token-budget.ts";
 import { noteModelRequestTurn, noteWriteToolExecuted, retryingModels } from "../chat-retry.ts";
 import { reportDelegationResult, sayInChat, sayInConversation, switchThinkingOnTool } from "./lifecycle-thinking.ts";
 
@@ -1499,8 +1500,9 @@ async function openHarness(): Promise<Harness> {
 								? pathFailureHint(call, result, api.conversationId)
 								: undefined;
 						const finalResult = backgrounded ?? canceled ?? hinted ?? result;
-						// 阶段 1.1（2026-12-06）：先判「读文件未变」（同会话同 hash 换短桩），
-						// 再对剩下的结果判大小落盘。只替换模型可见的 output，结构化字段原样保留。
+						// 阶段 1.1（2026-12-06 / 2026-12-20）：先判「读文件未变」（同会话同 hash 换短桩），
+						// 再对剩下的结果判字符大小落盘，最后按 token 估算判预算（CJK 等高 token 密度）。
+						// 只替换模型可见的 output，结构化字段原样保留。
 						// 嵌套调用（工具内部 executeTool）不处理：它的 output 是给程序读的，
 						// 换成短桩等于改程序语义；顶层调用才是模型上下文。
 						let settledResult = finalResult;
@@ -1512,7 +1514,10 @@ async function openHarness(): Promise<Harness> {
 								cwd: sessionCwd(api.conversationId),
 							});
 							const spillOutcome = await spillToolResult(stateOutcome.result, { toolName: call.name });
-							settledResult = spillOutcome.result;
+							const budgetOutcome = await applyToolResultTokenBudget(spillOutcome.result, {
+								toolName: call.name,
+							});
+							settledResult = budgetOutcome.result;
 						}
 						emitPhase(api.conversationId, "thinking");
 						emitTool(api.conversationId, {

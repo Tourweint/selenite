@@ -285,7 +285,7 @@ function memorySettingsMarkup() {
         </div>
         <div class="card mem-a-props" id="mem-a-promocard" hidden>
           <div class="mem-a-props-head">
-            <span class="mem-a-props-title" data-tip="晋升建议 = 反复出现 / 被召回 / 你明确教过的偏好，经你逐条确认后升为契约（每轮全文置顶注入）。只建议，不自动晋升；必须逐条确认。">晋升建议</span>
+            <span class="mem-a-props-title" data-tip="晋升建议 = 反复出现 / 被召回 / 你明确教过的偏好可升为契约（每轮全文置顶注入）；反复出现 / 被召回的情节 / 事实 / 人事物可升为偏好。只建议，经你逐条确认才写库，不自动晋升。">晋升建议</span>
             <span class="mem-a-count" id="mem-a-promo-count"></span>
           </div>
           <div class="mem-a-props-list" id="mem-a-promo-list"></div>
@@ -506,8 +506,8 @@ function builtinMemoryJobs(gen) {
   ];
 }
 
-/* ── 记忆晋升建议（2026-12-20 阶段3.1）：偏好 → 契约，第一批只做 global ──
- * 逐条确认 / 暂不，没有批量确认入口；确认走二次确认框，服务端才写库。 */
+/* ── 记忆晋升建议（2026-12-20 阶段3.1）：情节/事实→偏好、偏好→契约，只做 global ──
+ * 逐条确认 / 暂不，没有批量确认入口；偏好→契约走二次确认框，服务端才写库。 */
 async function loadMemoryPromotions(gen) {
   const card = document.getElementById("mem-a-promocard");
   const list = document.getElementById("mem-a-promo-list");
@@ -579,7 +579,7 @@ async function confirmMemoryPromotion(card, gen) {
     card.classList.add("is-done");
     const actions = card.querySelector(".mem-prop-actions");
     if (actions) actions.innerHTML = `<span class="mem-prop-status">已晋升</span>`;
-    toast("已晋升：契约会每轮置顶注入");
+    toast(target === "contract" ? "已晋升：契约会每轮置顶注入" : "已晋升：已记为用户偏好");
     await refreshMemoryGroups(gen);
   } catch (error) {
     if (error.message !== "forbidden") toast(`晋升失败：${error.message}`);

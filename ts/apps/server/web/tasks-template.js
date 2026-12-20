@@ -23,6 +23,7 @@ import { el } from "./dom.js";
 import { esc } from "./markdown.js";
 import { request } from "./net.js";
 import { resize } from "./plus-menu.js";
+import { updateHomeMode } from "./shell.js";
 import { go } from "./route.js";
 import { state } from "./state.js";
 import {
@@ -43,6 +44,9 @@ const CHIP_ID = "draft-template-chip";
 let cardTemplate = null;
 let cardApplicationId = "";
 let cardBusy = false;
+// 单步模板写进输入框的预填原文；选多步模板时若输入框仍是这份旧预填，清掉再出卡，
+// 避免同屏同时出现旧预填文字和新模板卡（2026-12-20 浏览器回归观察项）。
+let singlePrefillText = "";
 
 function disabled() {
   return state.capabilities.taskTemplates === false;
@@ -98,6 +102,7 @@ function removeCard() {
   const card = document.getElementById(CARD_ID);
   if (card) card.remove();
   if (el.empty) el.empty.hidden = false;
+  if (card) updateHomeMode({ animate: false });
 }
 
 function clearCardState() {
@@ -162,6 +167,7 @@ function renderTemplateCard(template, applicationId) {
   }
   card.replaceChildren();
   if (el.empty) el.empty.hidden = true;
+  updateHomeMode({ animate: false });
 
   const head = document.createElement("header");
   head.className = "tt-head";
@@ -326,7 +332,9 @@ function applyTemplate(template) {
   const steps = Array.isArray(template.steps) ? template.steps : [];
   if (steps.length === 1) {
     clearCardState();
-    restoreInput(assembleStepRequirement(steps[0]));
+    const requirement = assembleStepRequirement(steps[0]);
+    restoreInput(requirement);
+    singlePrefillText = requirement;
     applyTemplateDefaults(template);
     setDraftTaskTemplate({ templateId: template.templateId, templateApplicationId: "" });
     toast(`已套用模板：${template.name}`);
@@ -334,6 +342,10 @@ function applyTemplate(template) {
   }
   if (steps.length >= 2) {
     clearCardState();
+    if (singlePrefillText && String(el.input?.value ?? "") === singlePrefillText) {
+      restoreInput("");
+    }
+    singlePrefillText = "";
     const applicationId = uuid();
     setDraftTaskTemplate({ templateId: template.templateId, templateApplicationId: applicationId });
     renderTemplateCard(template, applicationId);
@@ -861,11 +873,13 @@ export async function resumeDraftTemplate() {
       if (action.action === "prefill") {
         clearCardState();
         restoreInput(action.requirement);
+        singlePrefillText = action.requirement;
         applyTemplateDefaults(template);
         setDraftTaskTemplate({ templateId: template.templateId, templateApplicationId: "" });
         return;
       }
       if (action.action === "show-card") {
+        singlePrefillText = "";
         const applicationId =
           typeof draft.templateApplicationId === "string" && draft.templateApplicationId.trim()
             ? draft.templateApplicationId.trim()

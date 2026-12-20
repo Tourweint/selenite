@@ -1,5 +1,13 @@
 import type { Context, Hono } from "hono";
-import { collectPromotionCandidates, evaluatePromotionEvidence, type MemoryKind, type MemoryRecord, type PromotionTargetKind } from "@lifediary/memory";
+import {
+	collectPromotionCandidates,
+	evaluatePromotionEvidence,
+	PROMOTION_SOURCE_KINDS,
+	PROMOTION_TARGET_KINDS,
+	type MemoryKind,
+	type MemoryRecord,
+	type PromotionTargetKind,
+} from "@lifediary/memory";
 import { forgetMemory, memoryOverview, restoreMemory, supersedeMemory } from "@lifediary/agent/agent/session.ts";
 import { memoryEngine } from "@lifediary/agent/agent/assist.ts";
 import {
@@ -165,7 +173,7 @@ export function mountMemoryApi(app: Hono, deps: MemoryApiDeps): void {
 		});
 	});
 
-	// ── 记忆晋升（2026-12-20 阶段3.1，最小第一批：偏好 → 契约，global）──
+	// ── 记忆晋升（2026-12-20 阶段3.1：情节/事实→偏好、偏好→契约，global）──
 	// 生成是确定性计数（不调模型、不自动晋升）；确认 / 暂不都由人逐条点。
 	const PROMOTION_SCOPE = "global";
 	const promotionGuard = (c: Context): Response | null => {
@@ -226,19 +234,27 @@ export function mountMemoryApi(app: Hono, deps: MemoryApiDeps): void {
 				if (!promotionRowStillValid(row, source)) markPromotionStale(row.id);
 			}
 			// 确定性收集候选（幂等落 pending；已 rejected / confirmed 的源不再自动重现）。
-			const records = engine.browse({ scopes: [scope], kinds: ["preference"], limit: 2000 }).items;
-			const candidates = collectPromotionCandidates(records, { targetKind: "contract", scope });
-			for (const candidate of candidates) {
-				if (hasBlockingPromotion(candidate.source.id, candidate.targetKind)) continue;
-				insertPendingPromotion({
-					scope,
-					sourceId: candidate.source.id,
-					sourceKind: candidate.source.kind,
-					targetKind: candidate.targetKind,
-					content: candidate.source.content,
-					evidence: { ...candidate.evidence, triggers: candidate.triggers },
-					createdAt: nowIso,
-				});
+			// 按目标层选合适源类型：偏好→契约收 preference；情节/事实→偏好收 fact/episode/entity。
+			for (const targetKind of PROMOTION_TARGET_KINDS) {
+				const sourceKinds = PROMOTION_SOURCE_KINDS[targetKind];
+				const records = engine.browse({
+					scopes: [scope],
+					kinds: [...sourceKinds],
+					limit: 2000,
+				}).items;
+				const candidates = collectPromotionCandidates(records, { targetKind, scope });
+				for (const candidate of candidates) {
+					if (hasBlockingPromotion(candidate.source.id, candidate.targetKind)) continue;
+					insertPendingPromotion({
+						scope,
+						sourceId: candidate.source.id,
+						sourceKind: candidate.source.kind,
+						targetKind: candidate.targetKind,
+						content: candidate.source.content,
+						evidence: { ...candidate.evidence, triggers: candidate.triggers },
+						createdAt: nowIso,
+					});
+				}
 			}
 			const items = listPendingPromotions(scope).map((row) => ({
 				id: row.id,

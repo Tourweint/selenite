@@ -16,6 +16,7 @@ import { syncSendEnabled } from "./composer-send.js";
 import { el } from "./dom.js";
 import { request } from "./net.js";
 import { resize } from "./plus-menu.js";
+import { updateHomeMode } from "./shell.js";
 import { go } from "./route.js";
 import { state } from "./state.js";
 import { toast } from "./ui-atoms.js";
@@ -70,6 +71,7 @@ function removeCard() {
 	const card = document.getElementById(CARD_ID);
 	if (card) card.remove();
 	if (el.empty) el.empty.hidden = false;
+	if (card) updateHomeMode({ animate: false });
 }
 
 function clearCurrentSuggestion() {
@@ -208,6 +210,7 @@ function renderCard() {
 	}
 	card.replaceChildren();
 	if (el.empty) el.empty.hidden = true;
+	updateHomeMode({ animate: false });
 
 	const head = document.createElement("header");
 	head.className = "ss-head";

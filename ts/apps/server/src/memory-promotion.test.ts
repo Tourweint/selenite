@@ -361,6 +361,143 @@ test("并发确认同一建议：两次都返回同一契约，只建一条记�
 	assert.equal(engine.browse({ scopes: ["global"], kinds: ["contract"], limit: 200 }).total, before + 1);
 });
 
+test("情节/事实/人事物 → 偏好：确定性收集、确认新建偏好并 supersede 源、拒绝不再出卡", async () => {
+	const engine = memoryEngine!;
+	const db = new SqliteMemoryStore(process.env.MEMORY_DB_PATH as string, { fts: false });
+	const fact = engine.remember({
+		kind: "fact",
+		scope: { type: "global" },
+		content: "偏好晋升测试：喜欢早上喝美式",
+	});
+	const episode = engine.remember({
+		kind: "episode",
+		scope: { type: "global" },
+		content: "偏好晋升测试：上次说想每周跑步",
+	});
+	const entity = engine.remember({
+		kind: "entity",
+		scope: { type: "global" },
+		content: "偏好晋升测试：豆豆是猫",
+	});
+	engine.remember({
+		kind: "fact",
+		scope: { type: "global" },
+		content: "偏好晋升测试：低证据事实不应出卡",
+	});
+	engine.remember({
+		kind: "fact",
+		scope: { type: "global" },
+		content: "偏好晋升测试：只标 taught 但无计数的事实",
+		source: "taught",
+	});
+	const experience = engine.remember({
+		kind: "experience",
+		scope: { type: "global" },
+		content: "偏好晋升测试：经验不收进偏好候选",
+	});
+	engine.remember({
+		kind: "fact",
+		scope: { type: "session", id: "promo-pref-other" },
+		content: "偏好晋升测试：跨 scope 事实不应出卡",
+	});
+	db.patch(fact.id, { recallCount: 3 });
+	db.patch(episode.id, { mentionCount: 2 });
+	db.patch(entity.id, { usageCount: 3 });
+	db.patch(experience.id, { recallCount: 3 });
+	db.close();
+
+	const app = newApp();
+	const first = await jsonOf<{ items: PromoItem[] }>(
+		await app.request("/api/v1/agent/memory/promotions?scope=global"),
+	);
+	const prefItems = first.items.filter((item) => item.targetKind === "preference");
+	const bySourcePref = new Map(prefItems.map((item) => [item.sourceId, item]));
+	assert.ok(bySourcePref.has(fact.id), "fact recallCount≥3 应出 情节/事实→偏好 卡");
+	assert.ok(bySourcePref.has(episode.id), "episode mentionCount≥2 应出卡");
+	assert.ok(bySourcePref.has(entity.id), "entity usageCount≥3 应出卡");
+	assert.equal(bySourcePref.size, 3, "低证据 / 仅 taught 无计数 / experience / 跨 scope 不出卡");
+	assert.equal(bySourcePref.get(fact.id)!.sourceKind, "fact");
+	assert.equal(bySourcePref.get(episode.id)!.sourceKind, "episode");
+	assert.equal(bySourcePref.get(entity.id)!.sourceKind, "entity");
+	assert.equal(bySourcePref.get(fact.id)!.evidence.recallCount, 3);
+
+	// 幂等：同一批 pending id 不变。
+	const second = await jsonOf<{ items: PromoItem[] }>(
+		await app.request("/api/v1/agent/memory/promotions?scope=global"),
+	);
+	const secondPrefIds = second.items
+		.filter((item) => item.targetKind === "preference")
+		.map((item) => item.id)
+		.sort();
+	assert.deepEqual(secondPrefIds, prefItems.map((item) => item.id).sort());
+
+	// confirm：从 episode 新建 preference + 显式 supersede 源。
+	const episodeItem = bySourcePref.get(episode.id)!;
+	const confirmed = await app.request(
+		`/api/v1/agent/memory/promotions/${encodeURIComponent(episodeItem.id)}/confirm`,
+		{ method: "POST" },
+	);
+	assert.equal(confirmed.status, 200);
+	const confirmedBody = await jsonOf<{
+		promotion: { id: string; status: string };
+		record: { id: string; kind: string; source: string };
+		supersededSourceId: string;
+	}>(confirmed);
+	assert.equal(confirmedBody.record.kind, "preference");
+	assert.equal(confirmedBody.record.source, "promoted");
+	assert.equal(confirmedBody.supersededSourceId, episode.id);
+	const target = engine.getRecord(confirmedBody.record.id)!;
+	const source = engine.getRecord(episode.id)!;
+	assert.equal(target.kind, "preference");
+	assert.equal(target.source, "promoted");
+	assert.equal(target.promotedFrom, episode.id);
+	assert.equal(target.content, episodeItem.content);
+	assert.equal(source.supersededBy, target.id, "源情节被显式 supersede");
+	const evidence = JSON.parse(target.promotionEvidence ?? "{}") as {
+		from?: string;
+		to?: string;
+		evidence?: { mentionCount?: number };
+	};
+	assert.equal(evidence.from, "episode");
+	assert.equal(evidence.to, "preference");
+	assert.equal(evidence.evidence?.mentionCount, 2);
+	const prefList = await jsonOf<{ items: Array<{ id: string; kind: string }> }>(
+		await app.request("/api/v1/agent/memory?scope=global&kind=preference&limit=100"),
+	);
+	assert.ok(prefList.items.some((item) => item.id === target.id), "新偏好可在记忆列表看到");
+
+	// reject：只置 rejected，不写库；后续 GET 不再出卡。
+	const factItem = bySourcePref.get(fact.id)!;
+	const rejected = await app.request(
+		`/api/v1/agent/memory/promotions/${encodeURIComponent(factItem.id)}/reject`,
+		{ method: "POST" },
+	);
+	assert.equal(rejected.status, 200);
+	assert.equal(engine.getRecord(fact.id)!.supersededBy, null, "拒绝不改源事实");
+	const afterReject = await jsonOf<{ items: PromoItem[] }>(
+		await app.request("/api/v1/agent/memory/promotions?scope=global"),
+	);
+	assert.ok(!afterReject.items.some((item) => item.id === factItem.id), "拒绝后不再出卡");
+
+	// stale：源实体被作废后 confirm → 409 stale，GET 不再出卡。
+	const entityItem = bySourcePref.get(entity.id)!;
+	const superseded = await app.request(
+		`/api/v1/agent/memory/${encodeURIComponent(entity.id)}/supersede`,
+		{ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) },
+	);
+	assert.equal(superseded.status, 200);
+	const staleConfirm = await app.request(
+		`/api/v1/agent/memory/promotions/${encodeURIComponent(entityItem.id)}/confirm`,
+		{ method: "POST" },
+	);
+	assert.equal(staleConfirm.status, 409);
+	assert.equal((await jsonOf<{ error: string }>(staleConfirm)).error, "stale");
+	const finalList = await jsonOf<{ items: PromoItem[] }>(
+		await app.request("/api/v1/agent/memory/promotions?scope=global"),
+	);
+	assert.ok(!finalList.items.some((item) => item.id === entityItem.id), "stale 建议不再返回");
+});
+
 test("模型工具边界：记住不能写 contract；契约 memory_delete / memory_supersede 返回 contract_locked", async () => {
 	const engine = memoryEngine!;
 	const contract = engine.browse({ scopes: ["global"], kinds: ["contract"], limit: 100 }).items[0];

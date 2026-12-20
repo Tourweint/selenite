@@ -1048,8 +1048,18 @@ async function runMemoryConsolidateAll(gen, people) {
  * 原来这里还有一整页「设置 → 头像」（选对象 + 网格 + 上传 + 保存），
  * 2026-11-07 合并进人设弹窗后整页删除——头像不是独立设置项，是这个角色的一部分。 */
 
+const MEMORY_PROMOTION_KIND_LABEL = {
+  episode: "情节",
+  fact: "事实",
+  entity: "人事物",
+  preference: "偏好",
+  contract: "契约",
+};
+
+/** 晋升建议的层级标签：episode 按三级模型叫「情节」，事实/人事物/偏好/契约沿用记忆分类名。 */
 function memoryPromotionKindLabel(kind) {
-  return MEMORY_KIND_LABEL[String(kind || "")] || String(kind || "记忆");
+  const key = String(kind || "");
+  return MEMORY_PROMOTION_KIND_LABEL[key] || MEMORY_KIND_LABEL[key] || key || "记忆";
 }
 
 /** 晋升建议一条（2026-12-20 3.1）：目标层高亮、源正文、确定性证据行、逐条确认/暂不。 */

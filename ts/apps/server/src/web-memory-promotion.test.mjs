@@ -51,6 +51,24 @@ test("建议行渲染：标签、证据行、确认 / 暂不按钮；正文过�
 	assert.doesNotMatch(items, /全部确认|全部晋升/);
 });
 
+test("建议行两级标签：episode 显示「情节」，兼容 情节/事实/人事物 → 偏好 与 偏好 → 契约", () => {
+	assert.match(items, /episode:\s*"情节"/);
+	assert.match(items, /fact:\s*"事实"/);
+	assert.match(items, /entity:\s*"人事物"/);
+	assert.match(items, /preference:\s*"偏好"/);
+	assert.match(items, /contract:\s*"契约"/);
+	assert.match(items, /sourceLabel/);
+	assert.match(items, /targetLabel/);
+	assert.match(items, /\$\{esc\(`\$\{sourceLabel\} → \$\{targetLabel\}`\)\}/);
+});
+
+test("确认交互：偏好→契约仍走二次确认并提示置顶；情节/事实→偏好一次确认、提示已记为用户偏好", () => {
+	assert.match(page, /if \(target === "contract"\)\s*\{\s*const ok = await openConfirm\(/);
+	assert.match(page, /已晋升：契约会每轮置顶注入/);
+	assert.match(page, /已晋升：已记为用户偏好/);
+	assert.match(page, /情节 \/ 事实 \/ 人事物可升为偏好/);
+});
+
 test("契约条目隐藏「删除」按钮（只允许标过时 / 恢复，与 contract_locked 一致）", () => {
 	assert.match(items, /item\.kind === "contract" \? "" : `<button[^`]*data-mem-forget/);
 });

@@ -2322,6 +2322,58 @@ CREATE TABLE memories (
 		console.log("✓ 晋升判定：taught / recall / usage / mention 门槛命中，结构不符与低证据不命中");
 	}
 
+	// (2b) 情节/事实/人事物 → 偏好：确定性门槛与结构边界（S2）。
+	{
+		const eligibleCases: Array<[string, Partial<MemoryRecord>]> = [
+			["fact recallCount=3", { kind: "fact", recallCount: 3 }],
+			["episode usageCount=3", { kind: "episode", usageCount: 3 }],
+			["entity mentionCount=2", { kind: "entity", mentionCount: 2 }],
+			["fact inferred recallCount=3", { kind: "fact", veracity: "inferred", recallCount: 3 }],
+		];
+		for (const [label, overrides] of eligibleCases) {
+			const evaluation = evaluatePromotionEvidence(seed(`to-pref-${label}`, overrides), {
+				targetKind: "preference",
+			});
+			assert(evaluation.eligible, `${label} 应满足情节→偏好晋升`);
+		}
+		const notEligibleCases: Array<[string, Partial<MemoryRecord>]> = [
+			["taught 但无计数", { kind: "fact", source: "taught" }],
+			["fact recall=2 且 mention=1", { kind: "fact", recallCount: 2, mentionCount: 1 }],
+			["preference 不能升偏好", { kind: "preference", recallCount: 3 }],
+			["experience 不收", { kind: "experience", recallCount: 3 }],
+			["work 不收", { kind: "work", recallCount: 3 }],
+			["intention 不收", { kind: "intention", recallCount: 3 }],
+			["impression 不收", { kind: "impression", recallCount: 3 }],
+			["contract 不收", { kind: "contract", recallCount: 3 }],
+			["跨 scope", { kind: "fact", scope: "session:s1", recallCount: 3 }],
+			["已 superseded", { kind: "fact", supersededBy: "other", recallCount: 3 }],
+			["已 archived", { kind: "fact", archivedAt: at.toISOString(), recallCount: 3 }],
+		];
+		for (const [label, overrides] of notEligibleCases) {
+			const evaluation = evaluatePromotionEvidence(seed(`to-pref-no-${label}`, overrides), {
+				targetKind: "preference",
+			});
+			assert(!evaluation.eligible, `${label} 不应命中情节→偏好晋升`);
+		}
+		const toPrefRecords = [
+			seed("p-fact", { kind: "fact", recallCount: 3 }),
+			seed("p-episode", { kind: "episode", mentionCount: 2 }),
+			seed("p-low", { kind: "fact", recallCount: 2 }),
+			seed("p-experience", { kind: "experience", recallCount: 3 }),
+		];
+		const toPrefCandidates = collectPromotionCandidates(toPrefRecords, { targetKind: "preference" });
+		assert(
+			toPrefCandidates.map((item) => item.source.id).sort().join(",") === "p-episode,p-fact",
+			`情节→偏好候选应只含 fact/episode 命中项，实际 ${toPrefCandidates.map((item) => item.source.id).join(",")}`,
+		);
+		assert(toPrefCandidates.every((item) => item.targetKind === "preference"), "候选目标应为 preference");
+		assert(
+			collectPromotionCandidates(toPrefRecords).length === 0,
+			"默认方向仍是偏好→契约，不把事实/情节收进契约候选",
+		);
+		console.log("✓ 情节→偏好判定：fact/episode/entity 的 recall/usage/mention 命中，taught 与其它 kind / 跨 scope 不命中");
+	}
+
 	// (3) contract 保护：不进合并 / 淘汰建议；会话修剪不删；衰减系数 0（命中强化照常）。
 	{
 		const store = new InMemoryStore();
@@ -2431,6 +2483,40 @@ CREATE TABLE memories (
 			.find((row) => row.promotedFrom === failSource.id);
 		assert(leftover !== undefined && Boolean(leftover.archivedAt), "失败后新目标归档而非悬空 active");
 		console.log("✓ 晋升 promote：新建 + supersede 源 + 证据快照；失败补偿不半写");
+
+		// 情节/事实/人事物 → 偏好（S2）：同样新建目标 + 显式 supersede 源，正文不改写。
+		const epStore = new InMemoryStore();
+		const epEngine = new MemoryEngine({ store: epStore, now: () => at });
+		const epSource = epEngine.remember({
+			kind: "episode",
+			scope: { type: "global" },
+			content: "上次说过以后每天早上先看邮件",
+		});
+		epStore.patch(epSource.id, { recallCount: 3 });
+		const epPromoted = epEngine.promote(epSource.id, "preference");
+		assert(epPromoted.ok, "满足条件的情节应能晋升为偏好");
+		if (epPromoted.ok) {
+			const target = epPromoted.record;
+			assert(target.kind === "preference" && target.source === "promoted", "目标为 preference / promoted");
+			assert(target.promotedFrom === epSource.id, "目标带 promotedFrom 指回源情节");
+			assert(target.content === epSource.content, "晋升正文不改写");
+			assert(epStore.get(epSource.id)?.supersededBy === target.id, "源情节被显式 supersede 到偏好");
+			const payload = JSON.parse(target.promotionEvidence ?? "{}") as {
+				from?: string;
+				to?: string;
+				evidence?: { recallCount?: number };
+			};
+			assert(payload.from === "episode" && payload.to === "preference", "证据快照含 episode→preference");
+			assert(payload.evidence?.recallCount === 3, "证据快照含 recallCount");
+		}
+		assert(!epEngine.promote(epSource.id, "preference").ok, "已 superseded 的源情节不再可晋升");
+		const poorFact = epEngine.remember({
+			kind: "fact",
+			scope: { type: "global" },
+			content: "证据不足的事实",
+		});
+		assert(!epEngine.promote(poorFact.id, "preference").ok, "证据不足的事实不可晋升");
+		console.log("✓ 情节→偏好 promote：新建 preference + supersede 源 + 证据快照；低证据 / 已作废拒绝");
 	}
 
 	// (5) 注入：契约置顶全文（在偏好前、不吃 prefMax）；无契约逐字节不变；开关关跳过。
@@ -2471,7 +2557,7 @@ CREATE TABLE memories (
 		console.log("✓ 契约注入：置顶全文在偏好前；无契约逐字节不变；开关关跳过");
 	}
 
-	console.log("✓ 记忆晋升：mentionCount / 判定 / 契约保护 / promote / 置顶注入");
+	console.log("✓ 记忆晋升：mentionCount / 两级判定 / 契约保护 / promote / 情节→偏好 / 置顶注入");
 }
 
 console.log("✓ 记忆框架自测通过");

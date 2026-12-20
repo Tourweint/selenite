@@ -1,13 +1,19 @@
 /**
- * 记忆晋升判定（2026-12-20 阶段3.1，最小第一批：偏好 → 契约，global）。
+ * 记忆晋升判定（2026-12-20 阶段3.1：两级晋升，global）。
  *
  * 全部是确定性纯函数：不调模型、不碰库、不读环境变量。证据只来自记录上现成的
  * 计数字段与 source 标记；预览 / 确认 / 拒绝由服务端按人点击驱动（不自动晋升）。
  *
+ * 方向与源类型口径（照设计方案 §3.2）：
+ *   - 情节 → 偏好（S2）：源 kind ∈ fact / episode / entity（非 preference / contract，
+ *     也不收 work / intention / impression / experience）；scope=global、active；
+ *   - 偏好 → 契约（S1）：源 kind = preference；scope=global、veracity=stated、active。
+ *
  * 门槛（可单测注入覆盖）：
- *   - 被召回过：recallCount >= 3 或 usageCount >= 3
- *   - 重复提及：mentionCount >= 2
- *   - 用户明确说「记住」：source === "taught"，1 次即成立（仅偏好 → 契约）
+ *   - 被召回过：recallCount >= 3 或 usageCount >= 3（两级同口径）
+ *   - 重复提及：mentionCount >= 2（两级同口径）
+ *   - 用户明确说「记住」：source === "taught"，1 次即成立（仅偏好 → 契约；
+ *     taught 本身已是偏好，情节 → 偏好不收这条）
  */
 
 import type { MemoryKind, MemoryRecord } from "./types.ts";
@@ -20,6 +26,15 @@ export const PROMOTION_TAUGHT_MIN = 1;
 export const PROMOTION_SCOPE = "global";
 
 export type PromotionTargetKind = "contract" | "preference";
+
+/** 已启用的晋升方向（顺序 = 建议收集 / 展示顺序：先契约，后偏好）。 */
+export const PROMOTION_TARGET_KINDS: readonly PromotionTargetKind[] = ["contract", "preference"];
+
+/** 每个目标层接受的源 kind（确定性收集时按这张表选源，避免拿错类型凑候选）。 */
+export const PROMOTION_SOURCE_KINDS: Record<PromotionTargetKind, readonly MemoryKind[]> = {
+	contract: ["preference"],
+	preference: ["fact", "episode", "entity"],
+};
 
 export interface PromotionEvidenceThresholds {
 	/** 被召回过（recallCount）门槛；默认 3。 */
@@ -83,7 +98,7 @@ export function promotionEvidenceOf(record: MemoryRecord): PromotionEvidenceSnap
  *
  * 结构性条件（不满足直接 eligible=false）：
  *   - 偏好 → 契约：kind=preference、scope=global、veracity=stated、active；
- *   - 情节 → 偏好（预留，第一批不启用）：kind ∈ fact/episode/entity、scope=global、active；
+ *   - 情节 → 偏好：kind ∈ fact/episode/entity、scope=global、active（不限 veracity）；
  * 证据条件（任一命中）：
  *   - 偏好 → 契约：taught 1 次 / recallCount≥3 / usageCount≥3 / mentionCount≥2；
  *   - 情节 → 偏好：recallCount≥3 / usageCount≥3 / mentionCount≥2（taught 已是偏好，不走此路）。
@@ -103,14 +118,9 @@ export function evaluatePromotionEvidence(
 	const reasons: string[] = [];
 	const triggers: string[] = [];
 
-	if (targetKind === "contract") {
-		if (record.kind !== "preference") reasons.push("kind");
-		if (record.veracity !== "stated") reasons.push("veracity");
-	} else {
-		if (record.kind !== "fact" && record.kind !== "episode" && record.kind !== "entity") {
-			reasons.push("kind");
-		}
-	}
+	const sourceKinds = PROMOTION_SOURCE_KINDS[targetKind];
+	if (!sourceKinds.includes(record.kind)) reasons.push("kind");
+	if (targetKind === "contract" && record.veracity !== "stated") reasons.push("veracity");
 	if (record.scope !== scope) reasons.push("scope");
 	if (record.supersededBy !== null && record.supersededBy !== undefined) reasons.push("superseded");
 	if (record.archivedAt) reasons.push("archived");
@@ -126,7 +136,7 @@ export function evaluatePromotionEvidence(
 	return { eligible: reasons.length === 0, triggers, evidence, reasons };
 }
 
-/** 从一批记录里确定性收集满足门槛的晋升候选（默认只收偏好 → 契约）。 */
+/** 从一批记录里确定性收集满足门槛的晋升候选（默认只收偏好 → 契约；S2 传 targetKind="preference" 收情节 → 偏好）。 */
 export function collectPromotionCandidates(
 	records: readonly MemoryRecord[],
 	options: EvaluatePromotionOptions = {},

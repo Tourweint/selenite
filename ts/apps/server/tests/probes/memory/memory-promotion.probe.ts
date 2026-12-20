@@ -1,9 +1,11 @@
 /**
- * 记忆晋升 HTTP 探针（2026-12-20 阶段3.1，偏好 → 契约，global）。
+ * 记忆晋升 HTTP 探针（2026-12-20 阶段3.1：情节/事实→偏好、偏好→契约，global）。
  *
  * 真起服务、真 HTTP（faux 模型）、临时目录隔离（不碰 `.data/`）：
  *   1. 种一条 taught 偏好 → GET /memory/promotions 出建议；
  *   2. confirm → 新建契约 + 源偏好被 supersede；GET /memory?kind=contract 可见；
+ *   2b. 种 recall 事实 / mention 情节 → GET /memory/promotions 出 情节/事实→偏好 卡；
+ *       confirm 情节 → 新建偏好 + 源情节 supersede；reject 事实 → 不再出卡；
  *   3. faux 对话一轮 → context-inspect：注入含【定下的规矩】且排在【用户偏好】前、
  *      records 带 contract / source=promoted；
  *   4. 契约「标为过时 / 恢复」往返；
@@ -205,6 +207,36 @@ seedStore.put({
 	recallCount: 0,
 	lastRecalledAt: null,
 });
+// S2：一条被召回过 3 次的事实、一条重复提及 2 次的情节（都满足 情节/事实 → 偏好）。
+seedStore.put({
+	id: "33333333-3333-4333-8333-333333333333",
+	kind: "fact",
+	scope: "global",
+	content: "偏好晋升探针：喜欢早上喝美式",
+	importance: 0.8,
+	veracity: "stated",
+	source: "extract:fact",
+	createdAt: new Date(Date.now() - 2000).toISOString(),
+	validUntil: null,
+	supersededBy: null,
+	recallCount: 3,
+	lastRecalledAt: null,
+});
+seedStore.put({
+	id: "44444444-4444-4444-8444-444444444444",
+	kind: "episode",
+	scope: "global",
+	content: "偏好晋升探针：上次说以后每周跑步",
+	importance: 0.8,
+	veracity: "stated",
+	source: "extract:episode",
+	createdAt: new Date(Date.now() - 3000).toISOString(),
+	validUntil: null,
+	supersededBy: null,
+	recallCount: 0,
+	lastRecalledAt: null,
+	mentionCount: 2,
+});
 seedStore.close();
 
 let serverA: ChildProcess | null = null;
@@ -239,6 +271,70 @@ try {
 		check(
 			list.status === 200 && (list.body?.items ?? []).some((row: { id?: string }) => row.id === contractId),
 			"GET /memory?kind=contract 可见契约",
+		);
+	}
+
+	console.log("\n[1b] 情节/事实 → 偏好：建议、确认新建偏好并 supersede 源、拒绝");
+	const prefSuggestions = await api(PORT_A, "/api/v1/agent/memory/promotions?scope=global");
+	const factItem = (prefSuggestions.body?.items ?? []).find(
+		(entry: { sourceId?: string; targetKind?: string }) =>
+			entry.sourceId === "33333333-3333-4333-8333-333333333333",
+	);
+	const episodeItem = (prefSuggestions.body?.items ?? []).find(
+		(entry: { sourceId?: string; targetKind?: string }) =>
+			entry.sourceId === "44444444-4444-4444-8444-444444444444",
+	);
+	check(
+		factItem?.targetKind === "preference" && factItem?.sourceKind === "fact",
+		"recall 事实出 事实→偏好 建议",
+		JSON.stringify(factItem ?? null).slice(0, 160),
+	);
+	check(
+		episodeItem?.targetKind === "preference" && episodeItem?.sourceKind === "episode",
+		"mention 情节出 情节→偏好 建议",
+		JSON.stringify(episodeItem ?? null).slice(0, 160),
+	);
+	if (episodeItem) {
+		const confirmedPref = await api(
+			PORT_A,
+			`/api/v1/agent/memory/promotions/${encodeURIComponent(episodeItem.id)}/confirm`,
+			jsonInit("POST", {}),
+		);
+		check(confirmedPref.status === 200 && confirmedPref.body?.ok === true, "POST confirm 情节→偏好 200");
+		check(
+			confirmedPref.body?.record?.kind === "preference" &&
+				confirmedPref.body?.record?.source === "promoted",
+			"确认后新建 preference / source=promoted",
+			JSON.stringify(confirmedPref.body?.record ?? null),
+		);
+		const prefId = String(confirmedPref.body?.record?.id ?? "");
+		const prefList = await api(PORT_A, "/api/v1/agent/memory?scope=global&kind=preference&limit=100");
+		check(
+			prefList.status === 200 &&
+				(prefList.body?.items ?? []).some((row: { id?: string }) => row.id === prefId),
+			"GET /memory?kind=preference 可见新偏好",
+		);
+		const voidFacts = await api(PORT_A, "/api/v1/agent/memory?scope=global&superseded=1&limit=100");
+		check(
+			(voidFacts.body?.items ?? []).some(
+				(row: { id?: string }) => row.id === "44444444-4444-4444-8444-444444444444",
+			),
+			"源情节被显式 supersede 进已作废",
+		);
+	}
+	if (factItem) {
+		const rejectedFact = await api(
+			PORT_A,
+			`/api/v1/agent/memory/promotions/${encodeURIComponent(factItem.id)}/reject`,
+			jsonInit("POST", {}),
+		);
+		check(rejectedFact.status === 200 && rejectedFact.body?.status === "rejected", "POST reject 事实→偏好 200");
+		const afterReject = await api(PORT_A, "/api/v1/agent/memory/promotions?scope=global");
+		check(
+			!(afterReject.body?.items ?? []).some(
+				(entry: { sourceId?: string }) => entry.sourceId === "33333333-3333-4333-8333-333333333333",
+			),
+			"暂不后不再出现该建议",
 		);
 	}
 
