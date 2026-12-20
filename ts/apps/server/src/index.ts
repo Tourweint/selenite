@@ -269,7 +269,9 @@ import {
 	reportRecoveredTickets,
 	type DeadLetterChild,
 } from "./recovery-report.ts";
-import { recoverDelegations, type RecoveredTicket } from "@lifediary/chancellor";
+import { recoverDelegations, runChancellor, type RecoveredTicket } from "@lifediary/chancellor";
+import { installExecutionChecksPort } from "./execution-checks-port.ts";
+import { sweepStaleChecksOnStartup } from "./execution-check-runner.ts";
 // 恢复注记（2026-11-09 任务书 T3 §5）：只有进程内记账，无存储依赖。
 import { markRecoverResume, recoverNoteEnabled } from "@lifediary/agent/agent/recover-note.ts";
 // 注入审计（2026-11-10 批 26b §二）：只回元数据、不回正文的框架注入清单。
@@ -463,6 +465,7 @@ setAgentMemoryBankPort({
 	bankReadable,
 	validTargetScope,
 });
+installExecutionChecksPort();
 setAgentToolsPort({
 	createTools,
 	loadMcpTools,
@@ -1018,6 +1021,21 @@ serve({ fetch: app.fetch, port }, (info) => {
   startAskUserTimeoutWatcher();
   // 目标模式（2026-11-25）：把轮末结算接进 runPartnerTurn。开关关着时 sink 第一行就返回。
   installGoalMode();
+  // 阶段 4.2：启动清扫未收口的验证（running → abandoned，不自动重放）并复审父票汇总。
+  void sweepStaleChecksOnStartup({
+    run: (request, options) =>
+      runChancellor({ ...request, workRoot: chancellorWorkRoot() }, options).then((r) => ({
+        ticketId: r.ticketId,
+        status: r.status,
+        line: r.line,
+      })),
+    workRoot: chancellorWorkRoot(),
+    log: (line) => console.warn(line),
+  }).catch((error: unknown) => {
+    console.warn(
+      `[exec-checks] 启动清扫失败（不影响启动）: ${error instanceof Error ? error.message.slice(0, 120) : "unknown"}`,
+    );
+  });
   // 例行任务引擎（2026-11-05 批次B B3）：接全局事件口 + 结算遗留 running。
   // phase/tool 的全局口在 agent.ts，这里喂给引擎；delegation 口引擎自己订。
   if (COMPANIONS_ENABLED) {

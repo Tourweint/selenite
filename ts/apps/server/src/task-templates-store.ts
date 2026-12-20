@@ -9,6 +9,7 @@
  */
 
 import type {
+	ExecutionCheck,
 	TaskTemplate,
 	TaskTemplateSource,
 	TaskTemplateStep,
@@ -59,6 +60,10 @@ function parseSteps(raw: string): TaskTemplateStep[] {
 		) {
 			continue;
 		}
+		const checks =
+			Array.isArray(record.checks) && record.checks.length > 0
+				? (record.checks as ExecutionCheck[])
+				: undefined;
 		out.push({
 			stepId: record.stepId,
 			title: record.title,
@@ -70,6 +75,7 @@ function parseSteps(raw: string): TaskTemplateStep[] {
 			dependsOn: Array.isArray(record.dependsOn)
 				? record.dependsOn.filter((item): item is string => typeof item === "string")
 				: [],
+			...(checks ? { checks } : {}),
 		});
 	}
 	return out;

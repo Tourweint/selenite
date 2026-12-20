@@ -20,6 +20,7 @@ import {
 	RelayInvokeAbortFrameSchema,
 	TicketBillSchema,
 	TicketBillBriefSchema,
+	ExecutionCheckSchema,
 	SplitSuggestionSchema,
 	SplitSuggestionItemSchema,
 	SplitSuggestionItemInputSchema,
@@ -309,6 +310,35 @@ const MESSAGE_SHAPE = {
 	},
 };
 
+/** 阶段 4.2 可执行验收（2026-12-20）：检查定义形状（assert | cmd 联合）。 */
+const EXECUTION_CHECK_SHAPE = {
+	kind: "union",
+	of: [
+		{
+			kind: "object",
+			fields: {
+				key: { kind: "string" },
+				kind: { kind: "literal", value: "assert" },
+				op: {
+					kind: "enum",
+					values: ["path_exists", "file_nonempty", "report_artifacts_exist"],
+				},
+				path: { kind: "optional", of: { kind: "string" } },
+			},
+		},
+		{
+			kind: "object",
+			fields: {
+				argv: { kind: "array", of: { kind: "string" } },
+				cwd: { kind: "optional", of: { kind: "string" } },
+				key: { kind: "string" },
+				kind: { kind: "literal", value: "cmd" },
+				timeoutMs: { kind: "optional", of: { kind: "number" } },
+			},
+		},
+	],
+};
+
 /** 阶段 2.7 自动拆解（2026-12-20）：建议 / 提交 / 响应形状。 */
 const SPLIT_SUGGESTION_ITEM_SHAPE = {
 
@@ -320,6 +350,7 @@ const SPLIT_SUGGESTION_ITEM_SHAPE = {
 		doneWhen: { kind: "string" },
 		writes: { kind: "array", of: { kind: "string" } },
 		dependsOn: { kind: "array", of: { kind: "string" } },
+		checks: { kind: "optional", of: { kind: "array", of: EXECUTION_CHECK_SHAPE } },
 	},
 };
 const SPLIT_SUGGESTION_ITEM_INPUT_SHAPE = {
@@ -332,6 +363,7 @@ const SPLIT_SUGGESTION_ITEM_INPUT_SHAPE = {
 		doneWhen: { kind: "string" },
 		writes: { kind: "optional", of: { kind: "array", of: { kind: "string" } } },
 		dependsOn: { kind: "optional", of: { kind: "array", of: { kind: "string" } } },
+		checks: { kind: "optional", of: { kind: "array", of: EXECUTION_CHECK_SHAPE } },
 	},
 };
 const SPLIT_SUGGESTION_TICKET_SHAPE = {
@@ -384,6 +416,7 @@ const TASK_TEMPLATE_STEP_INPUT_SHAPE = {
 		doneWhen: { kind: "optional", of: { kind: "string" } },
 		writes: { kind: "optional", of: { kind: "array", of: { kind: "string" } } },
 		dependsOn: { kind: "optional", of: { kind: "array", of: { kind: "string" } } },
+		checks: { kind: "optional", of: { kind: "array", of: EXECUTION_CHECK_SHAPE } },
 	},
 };
 const TASK_TEMPLATE_STEP_SHAPE = {
@@ -395,6 +428,7 @@ const TASK_TEMPLATE_STEP_SHAPE = {
 		doneWhen: { kind: "string" },
 		writes: { kind: "array", of: { kind: "string" } },
 		dependsOn: { kind: "array", of: { kind: "string" } },
+		checks: { kind: "optional", of: { kind: "array", of: EXECUTION_CHECK_SHAPE } },
 	},
 };
 const TASK_TEMPLATE_SHAPE = {
@@ -714,6 +748,7 @@ const EXPECTED: Record<string, unknown> = {
 	},
 	SplitSuggestionTicketResultSchema: SPLIT_SUGGESTION_TICKET_SHAPE,
 	SplitSuggestionResultSchema: SPLIT_SUGGESTION_RESULT_SHAPE,
+	ExecutionCheckSchema: EXECUTION_CHECK_SHAPE,
 	SplitSuggestionSchema: SPLIT_SUGGESTION_SHAPE,
 	CreateSplitSuggestionRequestSchema: {
 		kind: "object",

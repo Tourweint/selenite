@@ -144,6 +144,7 @@ import { mountApprovalApi } from "./approval-api.ts";
 import { mountApprovalOrchApi } from "./approval-orch-api.ts";
 // 事件回放（2026-12-06 P3）：GET /api/v1/agent/events；EVENT_LOG=off 时回空列表。
 import { mountEventsApi } from "./events-api.ts";
+import { mountExecutionChecksApi } from "./execution-checks-api.ts";
 import { mountAuditApi } from "./audit-api.ts";
 import { mountOrchestrationApi } from "./orchestration-api.ts";
 // 阶段 2.7 自动拆解建议端点（2026-12-20）：挂在同一道 /api/v1/* 鉴权之内。
@@ -400,6 +401,8 @@ mountApprovalApi(app);
 mountApprovalOrchApi(app);
 // 事件回放（2026-12-06 P3）：挂在 /api/v1/* 鉴权之内；只读、无副作用。
 mountEventsApi(app);
+// 可执行验收证据（2026-12-20 阶段 4.2）：挂在 /api/v1/* 鉴权之内；只读，开关关 404。
+mountExecutionChecksApi(app);
 // 自主动作审计（2026-12-20 阶段 4.5）：时间线回放 + NDJSON 导出；开关 AUDIT_TIMELINE 关时 404。
 mountAuditApi(app);
 // bash 后台任务管理面（2026-11-10 批 21 §二）：转后台之后要能看见、能收尾。

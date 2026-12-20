@@ -1884,10 +1884,14 @@ function fauxConfig(): LlmConfig {
 				? { command: "sleep 2" }
 				: {};
 	})();
+	// 阶段 4.2 探针用：LLM_FAUX_REPLY 提供固定回复文本（含末行标记等）；未设置时逐字节不变。
+	const fauxReplyRaw = process.env.LLM_FAUX_REPLY;
+	const fauxReply =
+		typeof fauxReplyRaw === "string" && fauxReplyRaw.length > 0 ? fauxReplyRaw : null;
 	const respond = () =>
 		toolName
 			? fauxAssistantMessage([fauxToolCall(toolName, fauxArgs)], { stopReason: "toolUse" })
-			: fauxAssistantMessage("（faux 模型）链路已通。");
+			: fauxAssistantMessage(fauxReply ?? "（faux 模型）链路已通。");
 	provider.setResponses(Array.from({ length: 500 }, () => respond));
 	const model = provider.getModel();
 	const ref = { provider: model.provider, modelId: model.id };

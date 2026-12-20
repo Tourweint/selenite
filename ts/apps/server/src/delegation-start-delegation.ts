@@ -32,7 +32,9 @@ import {
 } from "./delegation-delegation-kickoff.ts";
 import type { DelegationKickoff, DelegationReport, DelegationRuntime } from "./delegation-delegation-kickoff.ts";
 import { registerTicketAbort, unregisterTicketAbort } from "./worker-control.ts";
-import { flagEnabled } from "@lifediary/core/flags";
+import { executionChecksEnabled, flagEnabled } from "@lifediary/core/flags";
+import { saveSubjectChecks } from "./execution-checks-store.ts";
+import { scheduleTicketChecksAfterTerminal } from "./execution-check-runner.ts";
 import { appendTaskWork } from "./task-work-log.ts";
 import { emitEvent } from "./event-log.ts";
 import { recordTaskBillEvent, recordTaskBillSettle } from "./task-bill.ts";
@@ -117,11 +119,21 @@ export function startDelegation(
 		}
 	};
 
+	/** 阶段 4.2：随新单带入的检查在拿到单号后立即落盘（单号可能在同步段/事件里出现）。 */
+	let checksPersisted = false;
+	const persistChecks = (id: string): void => {
+		if (checksPersisted) return;
+		if (!kick.checks || kick.checks.length === 0) return;
+		if (!id || (kick.resumeTicketId && id === kick.resumeTicketId)) return;
+		if (!executionChecksEnabled()) return;
+		if (saveSubjectChecks("ticket", id, kick.checks)) checksPersisted = true;
+	};
 	const translate = (event: ChancellorEvent): void => {
 		if (event.ticketId && !ticketId) {
 			ticketId = event.ticketId;
 			// 单号一出现就挂上控制器：取消端点按 ticketId 查得到它。
 			registerTicketAbort(ticketId, ticketAbort);
+			persistChecks(ticketId);
 		}
 		switch (event.type) {
 			case "ticket":
@@ -282,6 +294,20 @@ export function startDelegation(
 			runtime.log?.(`[orch] 终态钩子异常（不影响结算）: ${detail.slice(0, 200)}`);
 		}
 		return notice;
+	};
+
+	/** 检查收口后的父票汇总复审用（与 emitTerminalHook 同一 Runtime 形状）。 */
+	const checkRuntime = {
+		run: (request: Parameters<DelegationRuntime["run"]>[0], options: { signal?: AbortSignal }) => {
+			const launched = runtime.run(request, options);
+			return launched.then((r) => ({
+				ticketId: r.ticketId,
+				status: r.status,
+				line: r.line,
+			}));
+		},
+		workRoot: chancellorWorkRoot(),
+		log: (line: string) => runtime.log?.(line),
 	};
 
 	const settle = (result: TicketResult): void => {
@@ -503,6 +529,18 @@ export function startDelegation(
 		if (!questionPending && runtime.autoReport && runtime.report && result.status !== "idle") {
 			runtime.report(kick.conversationId, reportPayload);
 		}
+		// 阶段 4.2：终态步骤全部完成后，异步跑该票的显式可执行检查（不阻塞 / 不改终态）。
+		if (!canceled && ticketId) {
+			try {
+				scheduleTicketChecksAfterTerminal(ticketId, {
+					runtime: checkRuntime,
+					enabled: flagEnabled("ORCHESTRATION_ENABLED"),
+				});
+			} catch (error) {
+				const detail = error instanceof Error ? error.message : String(error);
+				runtime.log?.(`[orch] 票检查排程异常（不影响结算）: ${detail.slice(0, 160)}`);
+			}
+		}
 	};
 
 	const fail = (error: unknown, fallbackTicketId: string): void => {
@@ -626,6 +664,7 @@ export function startDelegation(
 			},
 			{ onEvent: translate, signal: ticketAbort.signal },
 		);
+		persistChecks(kick.ticketId || request.ticketId || ticketId);
 		// 这里必须同步读：run 的同步段已经把单号发出来了。
 		return { id: ticketId, promise };
 	};
@@ -756,6 +795,8 @@ export function startDelegation(
 	if (!dispatched && kick.resumeTicketId) {
 		unregisterTicketAbort(kick.resumeTicketId, ticketAbort);
 	}
+	// 阶段 4.2：随新单带入的显式检查在拿到单号后、等待结果前落盘（同步路径也先落）。
+	if (dispatched) persistChecks(accepted.id || ticketId || kick.ticketId || "");
 
 	// 派活留言（2026-11-07）：单号一确定就落一条"谁在什么时候说了什么"。
 	// 放在 launch 之后而不是之前：ticketId 要等 chancellor 的同步段发出来才有值。

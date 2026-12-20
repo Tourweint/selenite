@@ -18,6 +18,8 @@ import { runChancellor } from "@lifediary/chancellor";
 import { deadLetterStore } from "./delegation-jobs.ts";
 import { requestFingerprint } from "./delegation-receipts.ts";
 import type { EmployeePermission } from "@lifediary/chancellor/types";
+import type { ExecutionCheck } from "@lifediary/shared";
+import { executionChecksEnabled } from "@lifediary/core/flags";
 import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
 import { startDelegation } from "./delegation-start-delegation.ts";
 import type { DelegationMirrorEntry, DelegationRuntime } from "./delegation-delegation-kickoff.ts";
@@ -60,6 +62,8 @@ export interface DirectTaskInput {
 	dependsOn?: string[];
 	/** 权限档（父票只读汇总锚点用）；不传 = 跟随全局默认。 */
 	employeePermission?: EmployeePermission;
+	/** 阶段 4.2：显式可执行检查（开关关时忽略，不落表） */
+	checks?: ExecutionCheck[];
 }
 
 export type DirectTaskResponse =
@@ -235,6 +239,9 @@ export async function createDirectTask(input: DirectTaskInput): Promise<DirectTa
 			...(input.executor ? { executor: input.executor } : {}),
 			...(input.model ? { model: input.model } : {}),
 			...(input.providerId ? { providerId: input.providerId } : {}),
+			...(input.checks && input.checks.length > 0 && executionChecksEnabled()
+				? { checks: input.checks }
+				: {}),
 		});
 		const begun = receipts.begin(requestId, fingerprint, {
 			explicit: true,
@@ -337,6 +344,9 @@ export async function createDirectTask(input: DirectTaskInput): Promise<DirectTa
 				? { dependsOn: input.dependsOn }
 				: {}),
 			...(input.employeePermission ? { employeePermission: input.employeePermission } : {}),
+			...(input.checks && input.checks.length > 0 && executionChecksEnabled()
+				? { checks: input.checks.map((check) => ({ check })) }
+				: {}),
 		},
 		runtime,
 	);

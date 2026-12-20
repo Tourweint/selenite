@@ -20,7 +20,7 @@ import { CHIEF_PARTNER_ID } from "@lifediary/agent/partner-contract.ts";
 import { ProjectRef } from "@lifediary/agent/projects.ts";
 import { taskConversationExternalId } from "./task-conversation.ts";
 import { WorkSettlementInput } from "@lifediary/agent/work-record.ts";
-import { DelegationPhase, type AgentMessage, type AgentMessageKind } from "@lifediary/shared";
+import { DelegationPhase, type AgentMessage, type AgentMessageKind, type ExecutionCheck } from "@lifediary/shared";
 import path from "node:path";
 // 事件 / 汇报 / 镜像类型与派活纪律提示词已下沉 delegation-vocab.ts（B7）：
 // agent 与 delegation 都要用，放任一侧都会造成反向依赖；这里再导出保持旧引用。
@@ -224,6 +224,13 @@ export interface DelegationKickoff {
 	dependsOn?: string[];
 	/** E 批 O2：每票预算；缺省由 chancellor 按 ORCH_* env 填。 */
 	budgetJson?: import("@lifediary/chancellor/types").TicketBudget;
+	/** 阶段 4.2：随新单落盘的显式可执行检查（taskSeq 来自 tasks[] 序号）。 */
+	checks?: Array<{ check: ExecutionCheck; taskSeq?: number }>;
+	/**
+	 * 阶段 4.2：本次续跑的触发来源。`check_rework` = 宿主检查未通过发起的返工：
+	 * 不写冒充主人的 agent.message、不触发普通回话文案。
+	 */
+	trigger?: "check_rework";
 }
 
 export function chancellorWorkRoot(): string {

@@ -11,6 +11,8 @@ import {
 	parseSplitSuggestionJson,
 	SPLIT_SUGGEST_SYSTEM_PROMPT,
 } from "./split-suggest.ts";
+import { validateSplitCommitItems } from "./split-suggest-commit.ts";
+import type { ExecutionCheck } from "@lifediary/shared";
 import {
 	beginSplitCancel,
 	beginSplitCommit,
@@ -414,4 +416,67 @@ test("存储 cancel：pending → canceled 幂等；committed 拒绝；过期置
 	});
 	const gone = beginSplitCancel("00000000-0000-4000-8000-000000000000", now + 2);
 	assert.deepEqual(gone, { kind: "not_found" });
+});
+
+test("阶段 4.2 checks：拆解提交透传 checks / 非法 400 / 缺省不变 / 开关关忽略", () => {
+	const prev = process.env.EXECUTION_CHECKS;
+	try {
+		process.env.EXECUTION_CHECKS = "true";
+		const original = normalizeSplitSuggestion(validRaw())!;
+		const items = original.items.map((item) => ({
+			draftId: item.draftId,
+			title: item.title,
+			instruction: item.instruction,
+			doneWhen: item.doneWhen,
+			writes: item.writes,
+			dependsOn: item.dependsOn,
+			...(item === original.items[0]
+				? {
+						checks: [
+							{ kind: "assert", key: "pkg", op: "path_exists", path: "package.json" },
+						] as ExecutionCheck[],
+					}
+				: {}),
+		}));
+		const ok = validateSplitCommitItems(items, original.items);
+		assert.equal(ok.ok, true);
+		assert.equal(ok.ok && ok.items[0]?.checks?.length, 1);
+		assert.equal(ok.ok && "checks" in ok.items[1]!, false);
+
+		const bad = validateSplitCommitItems(
+			items.map((item, i) =>
+				i === 0
+					? {
+							...item,
+							checks: [
+								{ kind: "cmd", key: "x", argv: ["bash", "-c", "ls"] },
+							] as unknown as ExecutionCheck[],
+						}
+					: item,
+			),
+			original.items,
+		);
+		assert.equal(bad.ok, false);
+		assert.equal(bad.ok === false && bad.error, "bad_request");
+
+		process.env.EXECUTION_CHECKS = "false";
+		const off = validateSplitCommitItems(
+			items.map((item, i) =>
+				i === 0
+					? {
+							...item,
+							checks: [
+								{ kind: "cmd", key: "anything", argv: ["x;y"] },
+							] as unknown as ExecutionCheck[],
+						}
+					: item,
+			),
+			original.items,
+		);
+		assert.equal(off.ok, true);
+		assert.equal(off.ok && "checks" in off.items[0]!, false);
+	} finally {
+		if (prev === undefined) delete process.env.EXECUTION_CHECKS;
+		else process.env.EXECUTION_CHECKS = prev;
+	}
 });

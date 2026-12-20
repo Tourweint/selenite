@@ -31,6 +31,13 @@ import {
   orchestrationEnabled,
 } from "@lifediary/chancellor/config";
 import { emitEvent, queryEvents } from "./event-log.ts";
+import { executionChecksEnabled } from "@lifediary/core/flags";
+import {
+	hasSubjectChecks,
+	latestVerification,
+	listVerificationResults,
+	verificationClosed,
+} from "./execution-checks-store.ts";
 
 /** 对外可见的编排能力开关：apps 侧活读 flagEnabled，chancellor 侧读裸 env。 */
 export type EnabledFn = () => boolean;
@@ -207,7 +214,17 @@ export function readyBlockedTickets(store: Store, groupId: string): Ticket[] {
 /** 在票上写一条 state 事件（kind 固定，phase 是 data 里的枚举，不动 EventKind 联合）。 */
 export function emitOrchestrationState(
   ticketId: string,
-  phase: "blocked" | "deps_released" | "summarized" | "budget" | "queued" | "canceled",
+  phase:
+    | "blocked"
+    | "deps_released"
+    | "summarized"
+    | "budget"
+    | "queued"
+    | "canceled"
+    | "check_passed"
+    | "check_failed"
+    | "check_rework"
+    | "check_stopped",
   data: Record<string, string | number | boolean> = {},
 ): void {
   if (!ticketId) return;
@@ -241,6 +258,8 @@ export function shouldSummarize(
 
 /** 无证据子票的统一标记；含「不得当已证实结论」，模型不得把这类结论当事实（方案 §6）。 */
 export const NO_EVIDENCE_MARK = "无证据（不得当作已证实结论）";
+/** 阶段 4.2：可执行检查未通过（停时）的统一标记，与 NO_EVIDENCE_MARK 并列。 */
+export const CHECK_FAILED_MARK = "检查未通过（不得当作已完成）";
 
 /** 汇总轮证据整理：从子票的 REPORT.md 取摘要 + 证据；无证据字段直接标记 NO_EVIDENCE_MARK。 */
 export interface SummaryInput {
@@ -249,6 +268,7 @@ export interface SummaryInput {
   evidence: string[];
 }
 export function collectSummaryInputs(store: Store, parentId: string): SummaryInput[] {
+  const checksOn = executionChecksEnabled();
   return store.childrenOf(parentId).map((child) => {
     const dir = store.ticketDir(child.id);
     let raw = "";
@@ -257,14 +277,73 @@ export function collectSummaryInputs(store: Store, parentId: string): SummaryInp
     } catch {
       raw = "";
     }
-    const artifacts = extractArtifacts(raw);
-    const summary = extractSummary(raw) || child.lastAction || "(无摘要)";
+    let summary = "";
+    let artifacts: string[] = [];
+    let usedJson = false;
+    if (checksOn) {
+      const contract = parseReportContract(raw);
+      if (contract) {
+        usedJson = true;
+        summary = contract.summary;
+        artifacts = contract.artifacts;
+      }
+    }
+    if (!usedJson) {
+      summary = extractSummary(raw);
+      artifacts = extractArtifacts(raw);
+    }
+    summary = summary || child.lastAction || "(无摘要)";
+    let evidence: string[];
+    if (checksOn && hasSubjectChecks("ticket", child.id)) {
+      const latest = latestVerification("ticket", child.id);
+      if (latest?.status === "passed") {
+        const rows = listVerificationResults(latest.id);
+        const lines = rows.map((row) => `检查 ${row.checkKey} 通过`);
+        evidence = lines.length > 0 ? lines : ["检查 通过"];
+      } else {
+        const rows = latest ? listVerificationResults(latest.id) : [];
+        const lines = rows
+          .filter((row) => row.status !== "passed")
+          .map(
+            (row) =>
+              `检查 ${row.checkKey} ${row.status}${row.exitCode !== null ? ` exit=${row.exitCode}` : ""}`,
+          );
+        evidence = [CHECK_FAILED_MARK, ...lines];
+      }
+    } else {
+      evidence = artifacts.length > 0 ? artifacts : [NO_EVIDENCE_MARK];
+    }
     return {
       ticketId: child.id,
       summary: summary.slice(0, 240),
-      evidence: artifacts.length > 0 ? artifacts : [NO_EVIDENCE_MARK],
+      evidence,
     };
   });
+}
+
+/** 阶段 4.2：解析 REPORT.md 的 ```json 契约块（修正父汇总只认中文行的错位）。 */
+function parseReportContract(
+  raw: string,
+): { summary: string; artifacts: string[] } | null {
+  if (!raw) return null;
+  const match = /```json\s*([\s\S]*?)```/i.exec(raw);
+  if (!match || match[1] === undefined) return null;
+  try {
+    const parsed = JSON.parse(match[1]) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const obj = parsed as Record<string, unknown>;
+    const summary = typeof obj.summary === "string" ? obj.summary.trim().slice(0, 240) : "";
+    const artifactsRaw = Array.isArray(obj.artifacts) ? obj.artifacts : [];
+    const artifacts = artifactsRaw
+      .filter((item): item is string => typeof item === "string")
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .slice(0, 12);
+    if (!summary && artifacts.length === 0 && !("status" in obj)) return null;
+    return { summary, artifacts };
+  } catch {
+    return null;
+  }
 }
 
 function hasEvidence(input: SummaryInput): boolean {
@@ -277,9 +356,12 @@ function hasEvidence(input: SummaryInput): boolean {
  * 让模型不得把这类子票结论当已证实事实。
  */
 export function buildSummaryMessage(parentId: string, inputs: SummaryInput[]): string {
+  const checkFailed = inputs.some((input) => input.evidence.includes(CHECK_FAILED_MARK));
   const lines = [
     `【编排汇总】父票 ${parentId} 的子票已全部终态，以下是各子票的汇报与证据。`,
-    "请据此在父票会话里做一轮汇总；标注「无证据」的结论不得当作已证实事实。",
+    checkFailed
+      ? "请据此在父票会话里做一轮汇总；标注「无证据」或「检查未通过」的结论不得当作已证实事实。"
+      : "请据此在父票会话里做一轮汇总；标注「无证据」的结论不得当作已证实事实。",
     "",
   ];
   for (const input of inputs) {
@@ -717,6 +799,53 @@ export function wakeBlockedTicket(
     });
 }
 
+/** 子票检查是否全部收口（功能关 / 无检查 / 已收口验证）。 */
+function childrenChecksClosed(store: Store, children: Ticket[]): boolean {
+  return children.every((child) => verificationClosed("ticket", child.id));
+}
+
+function maybeSummarizeParent(
+  store: Store,
+  parentId: string,
+  runtime: OrchestrationRuntime,
+  enabled: boolean,
+): void {
+  const children = store.childrenOf(parentId);
+  if (children.length === 0) return;
+  if (!children.every(isTerminal)) return;
+  if (!childrenChecksClosed(store, children)) return;
+  if (shouldSummarize(store, parentId, summaryMarked)) {
+    summarizing.add(parentId);
+    runtime.log?.(`[orch] 父票收齐，触发汇总 ticket=${parentId.slice(0, 12)}`);
+    runParentSummary(parentId, runtime, enabled, store);
+  }
+}
+
+/**
+ * 子票检查收口（或启动清扫 abandoned）后复审父票汇总：幂等（summarized 事件 +
+ * 进程内占位）。只复审直接父票，不触发其它终态钩子动作。
+ */
+export function reviewParentSummaryForTicket(
+  ticketId: string,
+  runtime: OrchestrationRuntime,
+  enabled: boolean,
+): void {
+  if (!enabled || !ticketId) return;
+  try {
+    const store = new Store(runtime.workRoot);
+    try {
+      const ticket = readTicket(store, ticketId);
+      if (!ticket?.parentTicketId) return;
+      maybeSummarizeParent(store, ticket.parentTicketId, runtime, enabled);
+    } finally {
+      store.close();
+    }
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    runtime.log?.(`[orch] 汇总复审异常（不影响主链路）: ${detail.slice(0, 160)}`);
+  }
+}
+
 /**
  * 单票进入终态后的编排钩子（2026-12-20 缺陷修复后：canceled/failed 也调用）。
  *
@@ -839,7 +968,7 @@ export function onTicketTerminal(
         }
       }
 
-      // 4) 父票收齐 → 汇总（pause/degrade 不发起新模型轮）
+      // 4) 父票收齐 → 汇总（pause/degrade 不发起新模型轮；阶段 4.2：还要等子票检查收口）
       if (!paused && !degraded) {
         const parentIds = new Set<string>();
         if (ticket.parentTicketId) parentIds.add(ticket.parentTicketId);
@@ -847,13 +976,7 @@ export function onTicketTerminal(
           if (child.parentTicketId) parentIds.add(child.parentTicketId);
         }
         for (const parentId of parentIds) {
-          if (shouldSummarize(store, parentId, summaryMarked)) {
-            summarizing.add(parentId);
-            runtime.log?.(
-              `[orch] 父票收齐，触发汇总 ticket=${parentId.slice(0, 12)}`,
-            );
-            runParentSummary(parentId, runtime, enabled, store);
-          }
+          maybeSummarizeParent(store, parentId, runtime, enabled);
         }
       }
     } finally {

@@ -6,6 +6,7 @@ import { test } from "node:test";
 import {
 	buildGoalContinuationPrompt,
 	clampGoalMaxRounds,
+	decideGoalCheckAfterDone,
 	decideGoalSettlement,
 	extractGoalMarker,
 	GOAL_NO_PROGRESS_FUSE,
@@ -419,4 +420,68 @@ test("目标模式：清除目标 = 正文与状态行同一事务一起没", ()
 		store.close();
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test("目标检查结算：通过沿用 done/self_report；失败可返工 active/check_failed 记账；耗尽 paused/check_failed；预算优先", () => {
+	const base = active({ roundsUsed: 1, tokensUsed: 20, maxRounds: 5 });
+	const passed = decideGoalCheckAfterDone({
+		state: base,
+		verificationStatus: "passed",
+		reworkAllowed: true,
+		usage: { input: 10, output: 5, cacheRead: 0 },
+	});
+	assert.equal(passed.outcome, "done");
+	assert.equal(passed.state.status, "done");
+	assert.equal(passed.state.reason, "self_report");
+	assert.equal(passed.state.roundsUsed, 1, "通过不额外记账（旧 done 口径）");
+
+	const retry = decideGoalCheckAfterDone({
+		state: base,
+		verificationStatus: "failed",
+		reworkAllowed: true,
+		usage: { input: 10, output: 5, cacheRead: 2 },
+	});
+	assert.equal(retry.outcome, "continue");
+	assert.equal(retry.state.status, "active");
+	assert.equal(retry.state.reason, "check_failed");
+	assert.equal(retry.state.roundsUsed, 2);
+	assert.equal(retry.state.tokensUsed, 37);
+	assert.equal(retry.state.noProgressStreak, base.noProgressStreak);
+
+	const stopped = decideGoalCheckAfterDone({
+		state: base,
+		verificationStatus: "failed",
+		reworkAllowed: false,
+	});
+	assert.equal(stopped.outcome, "stopped");
+	assert.equal(stopped.state.status, "paused");
+	assert.equal(stopped.state.reason, "check_failed");
+	assert.equal(stopped.stopReason, "max_attempts");
+
+	const skipped = decideGoalCheckAfterDone({
+		state: base,
+		verificationStatus: "skipped",
+		reworkAllowed: true,
+	});
+	assert.equal(skipped.outcome, "stopped");
+	assert.equal(skipped.stopReason, "not_allowed");
+
+	const budget = decideGoalCheckAfterDone({
+		state: active({ roundsUsed: 4, maxRounds: 5 }),
+		verificationStatus: "failed",
+		reworkAllowed: true,
+	});
+	assert.equal(budget.outcome, "budget_limited");
+	assert.equal(budget.state.status, "budget_limited");
+	assert.equal(budget.state.reason, "rounds");
+	assert.equal(budget.stopReason, "budget");
+});
+
+test("目标续跑提示词：checkNote 只追加在尾部；未传时逐字节不变", () => {
+	const state = { roundsUsed: 2, maxRounds: 5 };
+	const plain = buildGoalContinuationPrompt("目标正文", state);
+	const withNote = buildGoalContinuationPrompt("目标正文", state, "检查未通过（第 1/2 次）：a=exit=1");
+	assert.ok(withNote.startsWith(plain));
+	assert.ok(withNote.includes("a=exit=1"));
+	assert.ok(!withNote.includes("stdout"));
 });

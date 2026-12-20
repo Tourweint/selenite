@@ -2266,6 +2266,42 @@ export const TicketBillResponseSchema = z.object({
 });
 export type TicketBillResponse = z.infer<typeof TicketBillResponseSchema>;
 
+/* ── 阶段 4.2 可执行验收（2026-12-20）──────────────────────────────────
+ *
+ * 检查定义由调用方显式声明：只做确定性 cmd（白名单 argv）/ assert（文件/REPORT 断言），
+ * 不恢复 D13 旧验收层、不做语义裁判、不改票终态。check 的 key 同一主体内唯一。
+ */
+
+export const ExecutionCheckAssertOpSchema = z.enum([
+  "path_exists",
+  "file_nonempty",
+  "report_artifacts_exist",
+]);
+export type ExecutionCheckAssertOp = z.infer<typeof ExecutionCheckAssertOpSchema>;
+
+export const ExecutionCheckAssertSchema = z.object({
+  kind: z.literal("assert"),
+  key: z.string(),
+  op: ExecutionCheckAssertOpSchema,
+  path: z.string().optional(),
+});
+export type ExecutionCheckAssert = z.infer<typeof ExecutionCheckAssertSchema>;
+
+export const ExecutionCheckCmdSchema = z.object({
+  kind: z.literal("cmd"),
+  key: z.string(),
+  argv: z.array(z.string()),
+  cwd: z.string().optional(),
+  timeoutMs: z.number().optional(),
+});
+export type ExecutionCheckCmd = z.infer<typeof ExecutionCheckCmdSchema>;
+
+export const ExecutionCheckSchema = z.union([
+  ExecutionCheckAssertSchema,
+  ExecutionCheckCmdSchema,
+]);
+export type ExecutionCheck = z.infer<typeof ExecutionCheckSchema>;
+
 /* ── 阶段 2.7 自动拆解（半自动，2026-12-20）────────────────────────────
  *
  * 模型只给拆分建议（子任务 + 依赖 + 风险），人确认后才建票；不新增总管工具。
@@ -2292,6 +2328,8 @@ export const SplitSuggestionItemSchema = z.object({
   writes: z.array(z.string()),
   /** 只能引用排在前面项的 draftId（提交顺序天然拓扑） */
   dependsOn: z.array(z.string()),
+  /** 阶段 4.2：显式可执行检查（缺省 / 空数组 = 旧行为） */
+  checks: z.array(ExecutionCheckSchema).optional(),
 });
 export type SplitSuggestionItem = z.infer<typeof SplitSuggestionItemSchema>;
 
@@ -2302,6 +2340,7 @@ export const SplitSuggestionItemInputSchema = z.object({
   doneWhen: z.string(),
   writes: z.array(z.string()).optional(),
   dependsOn: z.array(z.string()).optional(),
+  checks: z.array(ExecutionCheckSchema).optional(),
 });
 export type SplitSuggestionItemInput = z.infer<typeof SplitSuggestionItemInputSchema>;
 
@@ -2396,6 +2435,7 @@ export const TaskTemplateStepInputSchema = z.object({
   doneWhen: z.string().optional(),
   writes: z.array(z.string()).optional(),
   dependsOn: z.array(z.string()).optional(),
+  checks: z.array(ExecutionCheckSchema).optional(),
 });
 export type TaskTemplateStepInput = z.infer<typeof TaskTemplateStepInputSchema>;
 
@@ -2406,6 +2446,7 @@ export const TaskTemplateStepSchema = z.object({
   doneWhen: z.string(),
   writes: z.array(z.string()),
   dependsOn: z.array(z.string()),
+  checks: z.array(ExecutionCheckSchema).optional(),
 });
 export type TaskTemplateStep = z.infer<typeof TaskTemplateStepSchema>;
 

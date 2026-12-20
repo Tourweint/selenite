@@ -568,3 +568,103 @@ test("存储：迁移 0007 建表且可重入；CRUD、项目过滤（通用 ∪
 	assert.equal(getTaskTemplate(generic.templateId), null);
 	assert.equal(listTaskTemplates("proj-a").length, 1, "删掉通用模板后项目 A 只剩自己的");
 });
+
+test("阶段 4.2 checks：模板步骤透传 / 非法 400 / 缺省不变 / 套用随建票传入", async () => {
+	const prev = process.env.EXECUTION_CHECKS;
+	try {
+		process.env.EXECUTION_CHECKS = "true";
+		const normalized = normalizeTaskTemplateInput(
+			validInput({
+				steps: [
+					{
+						ref: "a",
+						title: "实现",
+						instruction: "写文件",
+						doneWhen: "文件存在",
+						writes: ["a.ts"],
+						dependsOn: [],
+						checks: [{ kind: "assert", key: "pkg", op: "path_exists", path: "package.json" }],
+					},
+				],
+			}),
+		);
+		assert.equal(normalized.ok, true);
+		assert.equal(normalized.ok && normalized.value.steps[0]?.checks?.length, 1);
+		const bare = normalizeTaskTemplateInput(validInput());
+		assert.equal(bare.ok, true);
+		assert.equal("checks" in (bare.ok ? bare.value.steps[0]! : {}), false, "缺省不落键");
+
+		const bad = normalizeTaskTemplateInput(
+			validInput({
+				steps: [
+					{
+						ref: "a",
+						title: "实现",
+						instruction: "写文件",
+						doneWhen: "文件存在",
+						writes: [],
+						dependsOn: [],
+						checks: [{ kind: "cmd", key: "x", argv: ["bash", "-c", "ls"] }],
+					},
+				],
+			}),
+		);
+		assert.equal(bad.ok, false);
+		assert.equal(bad.ok === false && bad.error, "bad_request");
+
+		const seen: DirectTaskInput[] = [];
+		const template = sampleTemplate({
+			steps: [
+				{
+					stepId: "11111111-1111-4111-8111-111111111111",
+					title: "单步",
+					instruction: "做",
+					doneWhen: "好",
+					writes: [],
+					dependsOn: [],
+					checks: [{ kind: "assert", key: "pkg", op: "path_exists", path: "package.json" }],
+				},
+			],
+		});
+		const applied = await applyTaskTemplate(
+			{ template, applicationId: "00000000-0000-4000-8000-000000000123" },
+			{
+				createTask: async (input) => {
+					seen.push(input);
+					return {
+						ok: true,
+						ticketId: "t-20261220-120000-abcd",
+						conversationId: "t-20261220-120000-abcd",
+						conversationReady: false,
+					};
+				},
+			},
+		);
+		assert.equal(applied.ok, true);
+		assert.deepEqual(seen[0]?.checks, [
+			{ kind: "assert", key: "pkg", op: "path_exists", path: "package.json" },
+		]);
+
+		process.env.EXECUTION_CHECKS = "false";
+		const off = normalizeTaskTemplateInput(
+			validInput({
+				steps: [
+					{
+						ref: "a",
+						title: "实现",
+						instruction: "写文件",
+						doneWhen: "文件存在",
+						writes: [],
+						dependsOn: [],
+						checks: [{ kind: "cmd", key: "anything", argv: ["x;y"] }],
+					},
+				],
+			}),
+		);
+		assert.equal(off.ok, true, "开关关时 checks 被忽略、保持旧请求形状");
+		assert.equal("checks" in (off.ok ? off.value.steps[0]! : {}), false);
+	} finally {
+		if (prev === undefined) delete process.env.EXECUTION_CHECKS;
+		else process.env.EXECUTION_CHECKS = prev;
+	}
+});

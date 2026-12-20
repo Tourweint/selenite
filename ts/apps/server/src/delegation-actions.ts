@@ -541,6 +541,58 @@ export async function continueTaskReplyAction(
 }
 
 /**
+ * 阶段 4.2：可执行检查未通过时的返工入口（复用 continueDone 同一条链）。
+ *
+ * 与 `continueTaskReplyAction` 的区别：
+ * - **不写冒充主人的 pi.user / agent.message**，不按普通「回话」文案广播；
+ * - feedback 只含固定模板（检查 key / 命令 / 退出码 / 尝试次数），不含 stdout/stderr；
+ * - 是否允许返工（开关 / 次数 / 预算 / 取消）由调用方（execution-check-runner）先判。
+ */
+export async function resumeTicketForCheckRework(input: {
+	ticketId: string;
+	feedback: string;
+}): Promise<{ ok: boolean; error?: string }> {
+	const found = findTicket(chancellorWorkRoot(), input.ticketId);
+	if (!found) return { ok: false, error: "not_found" };
+	try {
+		const ticket = found.ticket;
+		let canceled = false;
+		try {
+			canceled = deadLetterStore().isCanceled(ticket.id);
+		} catch {
+			/* 簿记库挂了不挡返工判定 */
+		}
+		if (canceled) return { ok: false, error: "ticket_canceled" };
+		let host = internalConversationId(ticket, ticket.id, deadLetterStore());
+		if (host === null) {
+			const direct = await ensureTaskConversation(ticket.id);
+			host = direct?.internalId ?? null;
+		}
+		if (host === null) return { ok: false, error: "missing_conversation" };
+		const { fellBack } = startDelegation(
+			{
+				conversationId: host,
+				domain: String(ticket.options?.domain ?? ""),
+				requirement: input.feedback,
+				resumeTicketId: ticket.id,
+				continueDone: true,
+				resumeOnly: true,
+				skipMessageMirror: true,
+				trigger: "check_rework",
+			},
+			defaultRetryRuntime(deadLetterStore()),
+		);
+		if (fellBack) return { ok: false, error: "resume_rejected" };
+		console.log(
+			`[ticket] 检查返工 ticket=${ticket.id.slice(0, 12)} chars=${input.feedback.length}`,
+		);
+		return { ok: true };
+	} finally {
+		found.store.close();
+	}
+}
+
+/**
  * 上报答复的续跑入口（2026-12-10 收敛）：worker 发完提问已结束本轮，答复作为
  * 同一会话新一轮的输入。与 `/tickets/:id/say` 的区别：不写第二条人类消息
  * （答复已由 escalation.ts 投影成 `agent.message`），只负责"续跑"这一半。

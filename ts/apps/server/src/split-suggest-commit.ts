@@ -13,10 +13,13 @@
  */
 
 import type {
+	ExecutionCheck,
 	SplitSuggestionItem,
 	SplitSuggestionResult,
 	SplitSuggestionTicketResult,
 } from "@lifediary/shared";
+import { executionChecksEnabled } from "@lifediary/core/flags";
+import { validateExecutionChecks } from "./execution-checks.ts";
 import type { EmployeePermission } from "@lifediary/chancellor/types";
 import { createDirectTask, type DirectTaskInput, type DirectTaskResponse } from "./direct-task.ts";
 import { cancelTicketAction } from "./delegation-actions.ts";
@@ -44,6 +47,7 @@ export interface SplitCommitItemInputLike {
 	doneWhen: string;
 	writes?: string[];
 	dependsOn?: string[];
+	checks?: ExecutionCheck[];
 }
 
 export type CommitValidationResult =
@@ -149,9 +153,25 @@ export function validateSplitCommitItems(
 			if (!dependsOn.includes(dep)) dependsOn.push(dep);
 		}
 
+		let checks: ExecutionCheck[] | undefined;
+		if (executionChecksEnabled() && raw.checks !== undefined && raw.checks !== null) {
+			const validated = validateExecutionChecks(raw.checks);
+			if (!validated.ok) {
+				return { ok: false, error: "bad_request", message: validated.message };
+			}
+			if (validated.checks.length > 0) checks = validated.checks;
+		}
 		seenSubmitted.add(draftId);
 		earlierDraftIds.add(draftId);
-		items.push({ draftId, title, instruction, doneWhen, writes, dependsOn });
+		items.push({
+			draftId,
+			title,
+			instruction,
+			doneWhen,
+			writes,
+			dependsOn,
+			...(checks ? { checks } : {}),
+		});
 	}
 	return { ok: true, items };
 }
@@ -247,6 +267,7 @@ export async function commitSplitTickets(
 				requirement: buildSubtaskRequirement(item),
 				...common,
 				requestId: `split:${input.suggestionId}:${item.draftId}`,
+				...(item.checks && item.checks.length > 0 ? { checks: item.checks } : {}),
 			});
 			if (!single.ok) {
 				throw new Error(`ticket_creation_failed:${String(single.body?.error ?? single.status)}`);
@@ -292,6 +313,7 @@ export async function commitSplitTickets(
 				parentTicketId,
 				groupId: parentTicketId,
 				...(dependsOn.length > 0 ? { dependsOn } : {}),
+				...(item.checks && item.checks.length > 0 ? { checks: item.checks } : {}),
 			});
 			if (!child.ok) {
 				throw new Error(`ticket_creation_failed:${String(child.body?.error ?? child.status)}`);

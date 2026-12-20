@@ -6,6 +6,12 @@ import { test } from "node:test";
 import { Hono } from "hono";
 import {
 	auditTimelineEnabled,
+	BUILTIN_EXECUTION_CHECK_ALLOWLIST,
+	executionCheckAllowlist,
+	executionCheckReworkMax,
+	executionCheckTimeoutMs,
+	executionChecksEnabled,
+	executionChecksRawEnabled,
 	FLAG_DEFS,
 	flagEnabled,
 	flagValue,
@@ -1101,4 +1107,47 @@ test("AUDIT_TIMELINE：默认开；false/0/off 关；大小写不敏感；不进
 		assert.equal(auditTimelineEnabled({ AUDIT_TIMELINE: value }), false, value);
 	}
 	assert.equal(FLAG_DEFS.some((def) => def.key === "AUDIT_TIMELINE"), false);
+});
+
+test("EXECUTION_CHECKS：默认开；false/0/OFF 关；票路径 requires ORCHESTRATION_ENABLED、目标路径 requires GOAL_MODE", () => {
+	const env = (value: Record<string, string | undefined>): NodeJS.ProcessEnv =>
+		value as NodeJS.ProcessEnv;
+	assert.equal(executionChecksRawEnabled(env({})), true);
+	assert.equal(executionChecksEnabled(env({ ORCHESTRATION_ENABLED: "true" })), true);
+	assert.equal(executionChecksEnabled(env({ ORCHESTRATION_ENABLED: "false" })), false);
+	for (const value of ["false", "0", "OFF", " False "]) {
+		assert.equal(executionChecksRawEnabled(env({ EXECUTION_CHECKS: value })), false, value);
+		assert.equal(
+			executionChecksEnabled(env({ EXECUTION_CHECKS: value, ORCHESTRATION_ENABLED: "true" })),
+			false,
+			value,
+		);
+	}
+	assert.equal(executionChecksEnabled(env({ EXECUTION_CHECKS: "true", ORCHESTRATION_ENABLED: "true" })), true);
+});
+
+test("EXECUTION_CHECK 数值 / 白名单边界：返工上限 0-3 缺省 1、超时 100-120000 缺省 30000、空白名单=不允 cmd", () => {
+	const env = (value: Record<string, string | undefined>): NodeJS.ProcessEnv =>
+		value as NodeJS.ProcessEnv;
+	assert.equal(executionCheckReworkMax(env({})), 1);
+	assert.equal(executionCheckReworkMax(env({ EXECUTION_CHECK_REWORK_MAX: "0" })), 0);
+	assert.equal(executionCheckReworkMax(env({ EXECUTION_CHECK_REWORK_MAX: "3" })), 3);
+	for (const bad of ["-1", "4", "abc", "1.5", ""]) {
+		assert.equal(executionCheckReworkMax(env({ EXECUTION_CHECK_REWORK_MAX: bad })), 1, bad);
+	}
+	assert.equal(executionCheckTimeoutMs(env({})), 30_000);
+	assert.equal(executionCheckTimeoutMs(env({ EXECUTION_CHECK_TIMEOUT_MS: "100" })), 100);
+	assert.equal(executionCheckTimeoutMs(env({ EXECUTION_CHECK_TIMEOUT_MS: "120000" })), 120_000);
+	for (const bad of ["99", "120001", "abc", "-5"]) {
+		assert.equal(executionCheckTimeoutMs(env({ EXECUTION_CHECK_TIMEOUT_MS: bad })), 30_000, bad);
+	}
+	assert.deepEqual(
+		executionCheckAllowlist(env({})),
+		BUILTIN_EXECUTION_CHECK_ALLOWLIST.map((prefix) => [...prefix]),
+	);
+	assert.deepEqual(executionCheckAllowlist(env({ EXECUTION_CHECK_ALLOWLIST: "" })), []);
+	assert.deepEqual(
+		executionCheckAllowlist(env({ EXECUTION_CHECK_ALLOWLIST: "pnpm test, node  --test" })),
+		[["pnpm", "test"], ["node", "--test"]],
+	);
 });

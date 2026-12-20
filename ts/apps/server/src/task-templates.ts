@@ -21,7 +21,8 @@ import type {
 	TaskTemplateStep,
 } from "@lifediary/shared";
 import type { EmployeePermission } from "@lifediary/chancellor/types";
-import { taskExecutorPickerEnabled } from "@lifediary/core/flags";
+import { executionChecksEnabled, taskExecutorPickerEnabled } from "@lifediary/core/flags";
+import { validateExecutionChecks } from "./execution-checks.ts";
 import { createDirectTask, type DirectTaskInput, type DirectTaskResponse } from "./direct-task.ts";
 import { cancelTicketAction } from "./delegation-actions.ts";
 import { deadLetterStore } from "./delegation-jobs.ts";
@@ -298,6 +299,14 @@ export function normalizeTaskTemplateInput(
 			}
 		}
 
+		let checks: TaskTemplateStep["checks"];
+		if (executionChecksEnabled() && rawStep.checks !== undefined && rawStep.checks !== null) {
+			const validated = validateExecutionChecks(rawStep.checks);
+			if (!validated.ok) {
+				return { ok: false, error: "bad_request", message: validated.message };
+			}
+			if (validated.checks.length > 0) checks = validated.checks;
+		}
 		const stepId = randomUUID();
 		seenRefs.add(ref);
 		refToStepId.set(ref, stepId);
@@ -308,6 +317,7 @@ export function normalizeTaskTemplateInput(
 			doneWhen,
 			writes,
 			dependsOn: dependsOnStepIds,
+			...(checks ? { checks } : {}),
 		});
 	}
 
@@ -465,6 +475,7 @@ export async function applyTaskTemplate(
 				requirement: buildStepRequirement(step),
 				...common,
 				requestId: `${prefix}:${step.stepId}`,
+				...(step.checks && step.checks.length > 0 ? { checks: step.checks } : {}),
 			});
 			if (!single.ok) {
 				throw new Error(
@@ -513,6 +524,7 @@ export async function applyTaskTemplate(
 				parentTicketId,
 				groupId: parentTicketId,
 				...(dependsOn.length > 0 ? { dependsOn } : {}),
+				...(step.checks && step.checks.length > 0 ? { checks: step.checks } : {}),
 			});
 			if (!child.ok) {
 				throw new Error(

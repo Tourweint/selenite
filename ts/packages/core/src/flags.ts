@@ -427,6 +427,85 @@ export function taskExecutorPickerEnabled(env: NodeJS.ProcessEnv = process.env):
 }
 
 /**
+ * 阶段 4.2 可执行验收开关（2026-12-20）：`EXECUTION_CHECKS` 默认开；
+ * `false` / `0` / `off`（大小写不敏感）= 关。纯 env 活读、不进 `plugins.json`。
+ * 它本身是裸开关（存储 / 端点 / 执行器判断都用它）；票 / 父汇总路径还受
+ * `ORCHESTRATION_ENABLED` 约束，目标路径还受 `GOAL_MODE` 约束。
+ */
+export function executionChecksRawEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.EXECUTION_CHECKS ?? "").trim().toLowerCase();
+	return !(raw === "false" || raw === "0" || raw === "off");
+}
+
+/** 票 / 父汇总检查的生效开关：requires ORCHESTRATION_ENABLED。 */
+export function executionChecksEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	if (!executionChecksRawEnabled(env)) return false;
+	return flagEnabled("ORCHESTRATION_ENABLED", env);
+}
+
+/** 目标检查的生效开关：requires GOAL_MODE。 */
+export function goalExecutionChecksEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	if (!executionChecksRawEnabled(env)) return false;
+	return flagEnabled("GOAL_MODE", env);
+}
+
+/** `EXECUTION_CHECK_REWORK_MAX`（0–3，缺省 1；非法回落 1）。 */
+export function executionCheckReworkMax(env: NodeJS.ProcessEnv = process.env): number {
+	const text = (env.EXECUTION_CHECK_REWORK_MAX ?? "").trim();
+	if (!text) return 1;
+	const raw = Number(text);
+	if (!Number.isInteger(raw) || raw < 0 || raw > 3) return 1;
+	return raw;
+}
+
+/** `EXECUTION_CHECK_TIMEOUT_MS`（100–120000，缺省 30000；非法回落默认）。 */
+export function executionCheckTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+	const text = (env.EXECUTION_CHECK_TIMEOUT_MS ?? "").trim();
+	if (!text) return 30_000;
+	const raw = Number(text);
+	if (!Number.isFinite(raw) || raw < 100 || raw > 120_000) return 30_000;
+	return Math.floor(raw);
+}
+
+/**
+ * 内置只读验证命令前缀（argv token 数组）。
+ *
+ * 注意（2026-12-20 复核）：Windows 上 `pnpm` / `npm` / `npx` 通常解析到 `.cmd` shim，
+ * 而 `spawn(shell:false)` 不能直接起 `.cmd/.bat`，执行器会把它们收口为
+ * `skipped(reason=unsupported_shim)`（不 spawn、不算 error、不记失败连击）；
+ * 原生 `.exe`（如 `node --test` 的 `node.exe`）照常执行。前缀保留跨平台口径，
+ * 未在 Windows 上删掉仅供 POSIX 使用的条目。
+ */
+export const BUILTIN_EXECUTION_CHECK_ALLOWLIST: readonly string[][] = [
+	["pnpm", "test"],
+	["pnpm", "typecheck"],
+	["pnpm", "lint"],
+	["npm", "test"],
+	["npm", "run", "typecheck"],
+	["npm", "run", "lint"],
+	["node", "--test"],
+	["npx", "tsc", "--noEmit"],
+];
+
+/**
+ * `EXECUTION_CHECK_ALLOWLIST`（逗号分隔 argv 前缀）：
+ * - 未设置：内置只读验证前缀；
+ * - 显式设为空串：空清单 = 不允许任何 `cmd`（断言仍可跑）。
+ */
+export function executionCheckAllowlist(env: NodeJS.ProcessEnv = process.env): string[][] {
+	const raw = env.EXECUTION_CHECK_ALLOWLIST;
+	if (raw === undefined) return BUILTIN_EXECUTION_CHECK_ALLOWLIST.map((prefix) => [...prefix]);
+	const trimmed = raw.trim();
+	if (!trimmed) return [];
+	const out: string[][] = [];
+	for (const entry of trimmed.split(",")) {
+		const tokens = entry.trim().split(/\s+/).filter(Boolean);
+		if (tokens.length > 0) out.push(tokens);
+	}
+	return out;
+}
+
+/**
  * 任务账单回滚开关（2026-12-20）：`TASK_BILL=false` / `0` / `off` = 停写账单事件、
  * `GET /api/v1/tickets/:id/bill` 回 404 `task_bill_disabled`、列表不带 `brief`、前端隐藏。
  * 只读 env，默认开（不在 plugins.json 里建设置行）。

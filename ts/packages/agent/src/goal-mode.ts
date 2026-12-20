@@ -20,6 +20,7 @@
  * 日志只记枚举与数字（outcome / 轮数 / 连击），不记目标正文与回复。
  */
 
+import { randomUUID } from "node:crypto";
 import { defineTask } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ResolvedChat } from "./agent/shared.ts";
@@ -28,9 +29,16 @@ import { conversationIsBusy } from "./agent/session.ts";
 import { approvalStore } from "./agent-approval-port.ts";
 import { emitEvent } from "./agent-tools-port.ts";
 import { auditTimelineEnabled, flagEnabled, flagValue } from "@lifediary/core/flags";
+import type { ExecutionCheck } from "@lifediary/shared";
+import {
+	getExecutionChecksPort,
+	type GoalCheckRunOutcome,
+} from "./execution-checks-port.ts";
+import { writeAgentMessageInConversation } from "./agent-message-write.ts";
 import {
 	buildGoalContinuationPrompt,
 	clampGoalMaxRounds,
+	decideGoalCheckAfterDone,
 	decideGoalSettlement,
 	isSameBoot,
 	newGoalState,
@@ -102,6 +110,8 @@ interface GoalContinueInput {
 	token: string;
 	/** 建任务时的进程启动号；醒来对不上 = 中间重启过，作废（不自动重放） */
 	boot: string;
+	/** 阶段 4.2：检查返工的固定摘要（只含 key/命令/退出码），追加在续跑提示词尾部 */
+	checkNote?: string;
 }
 
 /** 与 RoutineTask 同款：到点醒来 → 对号 → 终态；模型执行在任务图之外（fire-and-forget）。 */
@@ -162,6 +172,7 @@ export async function scheduleGoalContinuation(
 	partnerId: string,
 	token: string,
 	delayMs: number = GOAL_CONTINUE_DELAY_MS,
+	checkNote?: string,
 ): Promise<boolean> {
 	if (!goalModeEnabled() || scheduled.get(partnerId) === token) {
 		auditGoal(partnerId, "system", "goal_continue", { outcome: "not_scheduled", delayMs });
@@ -192,7 +203,13 @@ export async function scheduleGoalContinuation(
 			(tx) =>
 				tx.createTask(
 					GoalContinueTask,
-					{ partnerId, fireAt: Date.now() + delayMs, token, boot: BOOT_ID },
+					{
+						partnerId,
+						fireAt: Date.now() + delayMs,
+						token,
+						boot: BOOT_ID,
+						...(checkNote ? { checkNote: checkNote.slice(0, 600) } : {}),
+					},
 					{ ownership: { kind: "conversation" } },
 				),
 			CTX,
@@ -246,7 +263,7 @@ async function runGoalContinuation(input: GoalContinueInput): Promise<void> {
 		}
 		const result = await runPartnerTurn(
 			input.partnerId,
-			buildGoalContinuationPrompt(partner.currentGoal, goal),
+			buildGoalContinuationPrompt(partner.currentGoal, goal, input.checkNote),
 			{
 				authority: "autonomous",
 				quiet: false,
@@ -257,6 +274,63 @@ async function runGoalContinuation(input: GoalContinueInput): Promise<void> {
 	} catch (error) {
 		auditGoal(input.partnerId, "system", "goal_continue", { outcome: "failed" });
 		throw error;
+	}
+}
+
+/** 目标检查启用且配置了检查时返回 port + checks；否则 null（旧路径）。 */
+function goalCheckContext(partnerId: string): {
+	port: NonNullable<ReturnType<typeof getExecutionChecksPort>>;
+	checks: ExecutionCheck[];
+} | null {
+	const port = getExecutionChecksPort();
+	if (!port || !port.goalEnabled()) return null;
+	const checks = port.listGoalChecks(partnerId);
+	if (checks.length === 0) return null;
+	return { port, checks };
+}
+
+function goalCheckOutcomeText(outcome: GoalCheckRunOutcome): string {
+	const failed = outcome.results.filter((r) => r.status !== "passed" && r.status !== "skipped");
+	const parts = failed.map((r) => {
+		const tag =
+			r.status === "timeout"
+				? "timeout"
+				: r.exitCode === null
+					? r.status
+					: `exit=${r.exitCode}`;
+		return `${r.checkKey}=${tag}`;
+	});
+	return parts.join("；") || "unknown";
+}
+
+function goalCheckNote(outcome: GoalCheckRunOutcome, maxAttempts: number): string {
+	const head = `检查未通过（第 ${outcome.attempt}/${maxAttempts} 次）：${goalCheckOutcomeText(outcome)}`;
+	const lines = outcome.results
+		.filter((r) => r.status !== "passed" && r.status !== "skipped")
+		.map(
+			(r) =>
+				`- ${r.checkKey}（${r.command}）：${r.status}${r.exitCode !== null ? ` exit=${r.exitCode}` : ""}`,
+		);
+	return lines.length > 0 ? `${head}\n${lines.join("\n")}`.slice(0, 600) : head.slice(0, 600);
+}
+
+async function notifyGoalCheckStopped(partnerId: string, text: string): Promise<void> {
+	try {
+		const chat = await ensurePartnerSession(partnerId);
+		if (!chat) return;
+		const agent = {
+			messageId: randomUUID(),
+			threadId: `goal-${partnerId}`,
+			from: { kind: "system" as const, id: "execution-checks", name: "系统" },
+			to: { kind: "partner" as const, id: partnerId, name: "执事" },
+			messageKind: "notice" as const,
+			body: text.slice(0, 600),
+			status: "delivered" as const,
+			createdAt: new Date().toISOString(),
+		};
+		await writeAgentMessageInConversation(chat.internalId, { agent, direction: "in" });
+	} catch {
+		// 通知失败不影响已落库的状态
 	}
 }
 
@@ -294,6 +368,68 @@ export async function settleGoalTurn(
 			...(signal.usage ? { usage: signal.usage } : {}),
 		});
 		if (decision.outcome === "none") return true;
+		// 阶段 4.2：自报完成（[[goal-done]]）且配置了检查时，先跑确定性检查再落最终状态。
+		if (decision.outcome === "done") {
+			const ctx = goalCheckContext(signal.partnerId);
+			if (ctx) {
+				const outcome = await ctx.port.runGoalChecks({
+					partnerId: signal.partnerId,
+					trigger: "settle",
+					mode: "settle",
+				});
+				const maxAttempts = ctx.port.reworkMax() + 1;
+				const reworkAllowed = outcome.reworkUsed < ctx.port.reworkMax();
+				const checkDecision = decideGoalCheckAfterDone({
+					state: current,
+					verificationStatus:
+						outcome.status === "abandoned" || outcome.status === "running"
+							? "error"
+							: outcome.status,
+					reworkAllowed,
+					...(signal.usage ? { usage: signal.usage } : {}),
+				});
+				if (outcome.verificationId) {
+					if (checkDecision.outcome === "continue") {
+						ctx.port.updateGoalVerification(outcome.verificationId, { reworkScheduled: true });
+					} else if (checkDecision.stopReason) {
+						ctx.port.updateGoalVerification(outcome.verificationId, {
+							stopReason: checkDecision.stopReason,
+						});
+					}
+				}
+				const checkSaved = store.goals.upsert(signal.partnerId, checkDecision.state);
+				console.warn(
+					`[goal] 检查结算 partner=${signal.partnerId.slice(0, 8)} outcome=${checkDecision.outcome} check=${outcome.status} attempt=${outcome.attempt} rounds=${checkSaved.roundsUsed}/${checkSaved.maxRounds} streak=${checkSaved.noProgressStreak}`,
+				);
+				if (checkDecision.usageMissing) {
+					console.warn(`[goal] 本轮读不到 usage，未计入预算（partner=${signal.partnerId.slice(0, 8)}）`);
+				}
+				auditGoal(signal.partnerId, "system", "goal_settle", {
+					outcome: checkDecision.outcome,
+					reason: checkSaved.reason,
+					roundsUsed: checkSaved.roundsUsed,
+					maxRounds: checkSaved.maxRounds,
+					streak: checkSaved.noProgressStreak,
+					tokensUsed: checkSaved.tokensUsed,
+					tokenBudget: checkSaved.tokenBudget,
+					usageMissing: checkDecision.usageMissing,
+					check: outcome.status,
+					checkAttempt: outcome.attempt,
+				});
+				if (checkDecision.outcome === "continue") {
+					await scheduleGoalContinuation(
+						signal.partnerId,
+						checkSaved.updatedAt,
+						0,
+						goalCheckNote(outcome, maxAttempts),
+					);
+				} else if (checkDecision.outcome !== "done") {
+					const notice = `检查未通过（${outcome.attempt}/${maxAttempts} 次）：${goalCheckOutcomeText(outcome)}`;
+					await notifyGoalCheckStopped(signal.partnerId, notice);
+				}
+				return true;
+			}
+		}
 		const saved = store.goals.upsert(signal.partnerId, decision.state);
 		console.warn(
 			`[goal] 结算 partner=${signal.partnerId.slice(0, 8)} outcome=${decision.outcome} rounds=${saved.roundsUsed}/${saved.maxRounds} streak=${saved.noProgressStreak}`,
@@ -395,11 +531,13 @@ export interface GoalView {
 	maxRounds: number;
 	tokensUsed: number;
 	tokenBudget: number | null;
+	/** 阶段 4.2：配置了检查时才出现，否则保持旧六字段形状 */
+	checks?: ExecutionCheck[];
 }
 
-export function goalView(goal: GoalState | null): GoalView | null {
+export function goalView(goal: GoalState | null, partnerId?: string): GoalView | null {
 	if (!goal) return null;
-	return {
+	const base: GoalView = {
 		status: goal.status,
 		reason: goal.reason,
 		roundsUsed: goal.roundsUsed,
@@ -407,6 +545,14 @@ export function goalView(goal: GoalState | null): GoalView | null {
 		tokensUsed: goal.tokensUsed,
 		tokenBudget: goal.tokenBudget,
 	};
+	if (partnerId) {
+		const port = getExecutionChecksPort();
+		if (port?.goalEnabled()) {
+			const checks = port.listGoalChecks(partnerId);
+			if (checks.length > 0) return { ...base, checks };
+		}
+	}
+	return base;
 }
 
 export type GoalActionResult =
@@ -416,7 +562,15 @@ export type GoalActionResult =
 /** 动作端点的全部业务（companion-api 只做形状映射）。执事不存在由端点先判 404。 */
 export function applyGoalAction(
 	partnerId: string,
-	input: { action: unknown; maxRounds?: unknown; tokenBudget?: unknown },
+	input: {
+		action: unknown;
+		maxRounds?: unknown;
+		tokenBudget?: unknown;
+		/** 阶段 4.2：已由服务端校验的检查定义；undefined = 不动，空数组 = 清掉 */
+		checks?: ExecutionCheck[];
+		/** 有检查时必填：已登记项目根（校验后的 realpath） */
+		projectRoot?: string;
+	},
 ): GoalActionResult {
 	const store = partnersStore();
 	const partner = store.get(partnerId);
@@ -432,12 +586,20 @@ export function applyGoalAction(
 	if (!plan.ok) return { ok: false, message: plan.message };
 	const verb = typeof input.action === "string" ? input.action : "";
 	if (plan.state === null) {
-		// 清除目标：状态行与正文同一事务删掉（setCurrentGoal 内）
+		// 清除目标：状态行与正文同一事务删掉（setCurrentGoal 内）；检查定义一并清。
 		store.setCurrentGoal(partnerId, null);
+		getExecutionChecksPort()?.clearGoalChecks(partnerId);
 		auditGoal(partnerId, "user", "goal_action", { verb, outcome: "cleared" });
 		return { ok: true, goal: null };
 	}
 	const saved = store.goals.upsert(partnerId, plan.state);
+	if (verb !== "pause" && input.checks !== undefined) {
+		const port = getExecutionChecksPort();
+		if (port) {
+			if (input.checks.length === 0) port.clearGoalChecks(partnerId);
+			else port.saveGoalChecks(partnerId, input.checks, input.projectRoot ?? "");
+		}
+	}
 	auditGoal(partnerId, "user", "goal_action", {
 		verb,
 		outcome: "ok",
@@ -459,7 +621,10 @@ export function applyGoalAction(
 export function onGoalTextChanged(partnerId: string, goalText: string | null): GoalState | null {
 	if (!goalModeEnabled()) return null;
 	const store = partnersStore();
-	if (!goalText) return null;
+	if (!goalText) {
+		getExecutionChecksPort()?.clearGoalChecks(partnerId);
+		return null;
+	}
 	const existing = store.goals.get(partnerId);
 	if (!existing) return store.goals.upsert(partnerId, newGoalState(goalMaxRounds()));
 	return store.goals.upsert(partnerId, { ...existing, noProgressStreak: 0 });
