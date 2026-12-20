@@ -17,7 +17,7 @@
  */
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import {
 	backfillToolUsage,
 	bumpToolUsage,

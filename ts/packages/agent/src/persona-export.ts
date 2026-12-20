@@ -2,7 +2,7 @@ import { appendFile, mkdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { COMPANIONS_ENABLED } from "./partner-contract.ts";
 import { partnersStore, resolvePartnerScope } from "./partner-rows.ts";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { runtimeModelInfo } from "@lifediary/llm";
 import { TASK_CONVERSATION_PREFIX } from "./agent/shared.ts";
 

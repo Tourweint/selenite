@@ -26,6 +26,25 @@
   font-size: 12px;
 }
 
+.orch-group {
+  border-top: 1px solid var(--card-border);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+.orch-group:first-child {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0;
+}
+.orch-group-title {
+  padding: 2px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
 .orch-node {
   display: flex;
   flex-direction: column;
@@ -38,7 +57,7 @@
   gap: 2px;
   min-height: 0;
   height: auto;
-  padding: 5px 6px;
+  padding: 5px 6px 5px calc(6px + var(--orch-depth, 0) * 10px);
 }
 .orch-node-meta {
   display: block;

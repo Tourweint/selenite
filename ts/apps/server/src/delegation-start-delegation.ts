@@ -18,7 +18,7 @@ import {
 	type CustomExecutorDef,
 	type ExecutorKind,
 } from "./executor-config.ts";
-import { failureStreak, takeoverHintEnabled } from "@lifediary/core";
+import { failureStreak, takeoverHintEnabled } from "@lifediary/core/failure-streak";
 import { noteWorkSettlementForConversation } from "@lifediary/agent/partner-living.ts";
 import { WorkStatus } from "@lifediary/agent/work-record.ts";
 import { AgentMessageSchema, DelegationPhase, type AgentMessage } from "@lifediary/shared";
@@ -32,9 +32,10 @@ import {
 } from "./delegation-delegation-kickoff.ts";
 import type { DelegationKickoff, DelegationReport, DelegationRuntime } from "./delegation-delegation-kickoff.ts";
 import { registerTicketAbort, unregisterTicketAbort } from "./worker-control.ts";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { appendTaskWork } from "./task-work-log.ts";
 import { emitEvent } from "./event-log.ts";
+import { recordTaskBillEvent, recordTaskBillSettle } from "./task-bill.ts";
 import { onTicketTerminal } from "./orchestrate.ts";
 
 export function startDelegation(
@@ -237,6 +238,12 @@ export function startDelegation(
 				});
 				break;
 			}
+			// 任务账单（2026-12-20）：池 / host 执行器的用量与工具调用，只含数字与枚举；
+			// 写失败只 warn（task-bill 内部兜住），不挡派单 / 进度 / 汇报。
+			case "bill": {
+				if (event.bill) recordTaskBillEvent(event.ticketId || ticketId, event.bill);
+				break;
+			}
 			default:
 				break;
 		}
@@ -256,6 +263,8 @@ export function startDelegation(
 		// 对同一单再落一条，违反"每单一条、终态写一次、中间态不写"。
 		// 写失败只 warn，不影响结算主流程（recordWork 自身也兜了一层）。
 		const canceled = runtime.isCanceled?.(ticketId) ?? false;
+		// 任务账单（2026-12-20）：终态时间记一笔；写失败只 warn，不挡结算。
+		recordTaskBillSettle(ticketId, result.status, canceled);
 		// 事件表（P3）：终态只记一次；status 是枚举，line/failure 正文不落。
 		emitEvent({
 			scope: "ticket",
@@ -487,6 +496,8 @@ export function startDelegation(
 		// （没有可归属的单）。作废单的失败照样结算，但终态按用户的取消记 canceled
 		// （与 settle 口径一致）。结果行固定，不把原始错误写进履历（日志纪律）。
 		const canceled = runtime.isCanceled?.(ticketId) ?? false;
+		// 任务账单（2026-12-20）：派单失败也是终态；只记枚举与时间。
+		recordTaskBillSettle(ticketId, canceled ? "canceled" : "failed", canceled);
 		// 事件表（P3）：派单失败也是终态；原始错误只在服务端日志，不进 data。
 		emitEvent({
 			scope: "ticket",

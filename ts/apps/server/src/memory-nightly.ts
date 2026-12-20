@@ -20,7 +20,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { memoryEngine } from "@lifediary/agent/agent/assist.ts";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { consolidateLlmEnabled, reviewModelAvailable, startReview } from "./memory-consolidate.ts";
 import { runConsolidatePass } from "./memory-consolidate-pass.ts";
 import { applySplitPlan, buildSplitPlan, memorySplitEnabled } from "./memory-split.ts";

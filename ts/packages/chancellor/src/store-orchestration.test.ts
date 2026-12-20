@@ -119,3 +119,99 @@ test("O2：JSON 字段坏数据（字符串坏值）落库容错，saveTicket �
 		store.close();
 	}
 });
+
+test("P2：入票 groupId 默认取父票号；显式保留；开关关不写编排列", () => {
+	const workRoot = tempRoot();
+	const store = new Store(workRoot);
+	const prev = process.env.ORCHESTRATION_ENABLED;
+	try {
+		delete process.env.ORCHESTRATION_ENABLED;
+		const parent = intake(store, "父票", { dry: false, maxTasks: 1, workRoot }, "pool");
+		const child = intake(
+			store,
+			"子票默认组",
+			{ dry: false, maxTasks: 1, workRoot },
+			"pool",
+			undefined,
+			parent.id,
+		);
+		assert.equal(child.groupId, parent.id);
+
+		const explicit = intake(
+			store,
+			"子票显式组",
+			{ dry: false, maxTasks: 1, workRoot },
+			"pool",
+			undefined,
+			parent.id,
+			undefined,
+			undefined,
+			undefined,
+			"grp-explicit",
+		);
+		assert.equal(explicit.groupId, "grp-explicit");
+
+		process.env.ORCHESTRATION_ENABLED = "false";
+		const off = intake(
+			store,
+			"开关关子票",
+			{ dry: false, maxTasks: 1, workRoot },
+			"pool",
+			undefined,
+			parent.id,
+			undefined,
+			undefined,
+			undefined,
+			"grp-off",
+			["dep"],
+			{ maxTokens: 10, maxMinutes: 1, maxToolCalls: 1, onExceed: "pause" },
+		);
+		assert.equal(off.parentTicketId, parent.id);
+		assert.equal(off.groupId, undefined);
+		assert.equal(off.dependsOn, undefined);
+		assert.equal(off.budgetJson, undefined);
+	} finally {
+		if (prev === undefined) delete process.env.ORCHESTRATION_ENABLED;
+		else process.env.ORCHESTRATION_ENABLED = prev;
+		store.close();
+	}
+});
+
+test("P2/最近模式：recentOrchestrationTicketIds 过滤无痕迹、倒序、limit、缺父票补入", () => {
+	const workRoot = tempRoot();
+	const store = new Store(workRoot);
+	try {
+		const make = (id: string, createdAt: string, extra: Partial<Ticket> = {}) => {
+			const ticket: Ticket = {
+				id,
+				prompt: `任务 ${id}`,
+				status: "received",
+				created_at: createdAt,
+				updated_at: createdAt,
+				options: { dry: false, maxTasks: 1, workRoot },
+				employee: "pool",
+				...extra,
+			};
+			store.saveTicket(ticket);
+		};
+		make("plain", "2026-12-20T05:00:00.000Z");
+		make("parent", "2026-12-20T00:00:00.000Z");
+		make("child", "2026-12-20T04:00:00.000Z", { parentTicketId: "parent" });
+		make("grouped", "2026-12-20T03:00:00.000Z", { groupId: "g1" });
+		make("dep", "2026-12-20T02:00:00.000Z", { dependsOn: ["child"] });
+		make("budget", "2026-12-20T01:00:00.000Z", {
+			budgetJson: { maxTokens: 1, maxMinutes: 1, maxToolCalls: 1, onExceed: "pause" },
+		});
+
+		assert.deepEqual(store.recentOrchestrationTicketIds(2), ["child", "grouped", "parent"]);
+		assert.deepEqual(store.recentOrchestrationTicketIds(50), [
+			"child",
+			"grouped",
+			"dep",
+			"budget",
+			"parent",
+		]);
+	} finally {
+		store.close();
+	}
+});

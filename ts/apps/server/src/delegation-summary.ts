@@ -17,6 +17,8 @@ import { fanoutGroupEnabled } from "./delegation-gates.ts";
 import { applyCancelProjection, deadLetterStore, runStateOf } from "./delegation-jobs.ts";
 import type { TicketSummary } from "./delegation-jobs.ts";
 import { ticketWorkerView } from "./ticket-worker.ts";
+import { taskBillEnabled } from "@lifediary/core/flags";
+import { buildTicketBillBrief } from "./task-bill.ts";
 
 function externalChatIdsLoader(): () => Promise<Map<number, string>> {
 	let pending: Promise<Map<number, string>> | null = null;
@@ -198,6 +200,15 @@ async function summarizeTickets(
 					groupId: fanoutGroupEnabled()
 						? String(ticket?.idempotencyKey ?? "").trim() || null
 						: null,
+					// 任务账单短摘要（2026-12-20）：只读账单事件 + 票面时间（不扫任务目录）。
+					...(taskBillEnabled() && ticket
+						? {
+								brief: buildTicketBillBrief({
+									ticket,
+									canceled: canceledIds.has(row.id),
+								}),
+							}
+						: {}),
 				};
 			}),
 		);

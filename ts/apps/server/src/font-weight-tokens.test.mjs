@@ -131,7 +131,7 @@ test("P5 CSS 默认：--fw-emphasis-sm=400、--fw-emphasis 仍是 600", () => {
   );
 });
 
-test("P5 守护：style-*.css 里 var(--fw-emphasis-sm) 至少 45 处", () => {
+test("P5 守护：style-*.css 里 var(--fw-emphasis-sm) 至少 42 处", () => {
   const files = readdirSync(WEB_DIR).filter((name) => /^style-.*\.css$/.test(name));
   assert.ok(files.length > 0, "应找到 style-*.css 文件");
   let count = 0;
@@ -140,7 +140,7 @@ test("P5 守护：style-*.css 里 var(--fw-emphasis-sm) 至少 45 处", () => {
     count += (source.match(/var\(--fw-emphasis-sm\)/g) ?? []).length;
   }
   assert.ok(
-    count >= 45,
-    `var(--fw-emphasis-sm) 引用应至少 45 处（守 51 处小字规则没被误改），实测 ${count}`,
+    count >= 42,
+    `var(--fw-emphasis-sm) 引用应至少 42 处（原阈值 45；2026-12-20 删除记忆库旧槽位卡死样式 4 处后下调，实测 ${count}）`,
   );
 });

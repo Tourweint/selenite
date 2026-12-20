@@ -28,14 +28,21 @@ export function failureRatePercent(rate) {
 /**
  * 按 parentTicketId 把节点铺成树：根节点（无父或父不在本组）在前，子节点紧跟父后。
  * 同一父下保原顺序；依赖边 dependsOn 只在渲染层标注，不改变树形。
+ * 2026-12-20 收口：返回节点浅拷贝并带 `depth`（根 0，子 +1），保持可 `.ticketId` 直取。
  */
 export function buildTicketTree(nodes) {
-  const list = Array.isArray(nodes) ? nodes : [];
-  const byId = new Map(list.map((node) => [node.ticketId, node]));
+  const list = Array.isArray(nodes) ? nodes.filter((node) => node && typeof node === "object") : [];
+  const byId = new Map();
+  for (const node of list) {
+    const id = String(node.ticketId || "");
+    if (id && !byId.has(id)) byId.set(id, node);
+  }
   const children = new Map();
   const roots = [];
   for (const node of list) {
-    const parent = node.parentTicketId && byId.has(node.parentTicketId) ? node.parentTicketId : null;
+    const id = String(node.ticketId || "");
+    const parentId = typeof node.parentTicketId === "string" ? node.parentTicketId : "";
+    const parent = parentId && parentId !== id && byId.has(parentId) ? parentId : null;
     if (!parent) roots.push(node);
     else {
       if (!children.has(parent)) children.set(parent, []);
@@ -43,12 +50,84 @@ export function buildTicketTree(nodes) {
     }
   }
   const flat = [];
-  const visit = (node) => {
-    flat.push(node);
-    for (const child of children.get(node.ticketId) ?? []) visit(child);
+  const seen = new Set();
+  const visit = (node, depth) => {
+    const id = String(node?.ticketId || "");
+    if (id && seen.has(id)) return;
+    if (id) seen.add(id);
+    flat.push({ ...node, depth });
+    for (const child of children.get(id) ?? []) visit(child, depth + 1);
   };
-  for (const root of roots) visit(root);
+  for (const root of roots) visit(root, 0);
+  // 异常环数据兜底：未被访问到的节点按根补出，避免整块丢失。
+  for (const node of list) {
+    const id = String(node?.ticketId || "");
+    if (!id || !seen.has(id)) visit(node, 0);
+  }
   return flat;
+}
+
+/**
+ * 观察面板分段：把节点按编排组归组（Map 保首次出现顺序）。
+ * 口径：显式 groupId 优先；缺失时若父票在列表内则随父票归组；
+ * 根票缺失 groupId 但被其他票当作 groupId / parentTicketId 引用时归到自己票号；其余归 ""。
+ */
+export function groupNodesByGroup(nodes) {
+  const list = Array.isArray(nodes) ? nodes.filter((node) => node && typeof node === "object") : [];
+  const byId = new Map();
+  const referenced = new Set();
+  for (const node of list) {
+    const id = String(node.ticketId || "").trim();
+    if (id && !byId.has(id)) byId.set(id, node);
+    const parentId = typeof node.parentTicketId === "string" ? node.parentTicketId.trim() : "";
+    if (parentId) referenced.add(parentId);
+    const groupId = typeof node.groupId === "string" ? node.groupId.trim() : "";
+    if (groupId) referenced.add(groupId);
+  }
+  const keyOf = (node, stack = new Set()) => {
+    const id = String(node?.ticketId || "").trim();
+    const raw = typeof node?.groupId === "string" ? node.groupId.trim() : "";
+    const parentId = typeof node?.parentTicketId === "string" ? node.parentTicketId.trim() : "";
+    const parent = parentId && parentId !== id ? byId.get(parentId) : null;
+    if (parent && !stack.has(parentId)) {
+      const next = new Set(stack);
+      if (id) next.add(id);
+      const parentKey = keyOf(parent, next);
+      // 子票 groupId 就是父票号（入票默认）或为空时，跟父票同一段展示。
+      if (!raw || raw === parentId || raw === id) return parentKey || parentId;
+    }
+    if (raw) return raw;
+    if (id && referenced.has(id)) return id;
+    return "";
+  };
+  const groups = new Map();
+  for (const node of list) {
+    const key = keyOf(node);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(node);
+  }
+  return groups;
+}
+
+/** 视图指纹：键序稳定的规范化 JSON，相同内容返回同一串（用于轮询跳过重绘）。 */
+export function viewFingerprint(view) {
+  const canonical = (value) => {
+    if (Array.isArray(value)) return value.map(canonical);
+    if (value && typeof value === "object") {
+      const out = {};
+      for (const key of Object.keys(value).sort()) {
+        if (value[key] === undefined) continue;
+        out[key] = canonical(value[key]);
+      }
+      return out;
+    }
+    return value;
+  };
+  try {
+    return JSON.stringify(canonical(view ?? null));
+  } catch {
+    return "";
+  }
 }
 
 /** 一行的展示口径：票号 + 需求首行 + 状态 + 依赖 / 阻塞 / 预算 / 花销 / 最后动作。 */
@@ -99,5 +178,24 @@ export function groupApprovalsByTicket(items, tickets) {
     }
   }
   return map;
+}
+
+/**
+ * 审批「全部批准」的范围口径（2026-12-20 收口）：只保留本卡票集合内的
+ * task-<ticketId> 项且有 callId 的条目；全局其它待办不进入本卡批量。
+ * tickets 接受 { ticketId } 列表或票号字符串数组（兼容单测/旧调用）。
+ */
+export function approvableItemsForGroup(items, tickets) {
+  const allowed = new Set();
+  for (const ticket of Array.isArray(tickets) ? tickets : []) {
+    const ticketId =
+      typeof ticket === "string" ? ticket.trim() : String(ticket?.ticketId ?? "").trim();
+    if (ticketId) allowed.add(ticketId);
+  }
+  return (Array.isArray(items) ? items : []).filter((item) => {
+    if (!item || !item.callId) return false;
+    const external = String(item.conversationId || "");
+    return external.startsWith("task-") && allowed.has(external.slice(5));
+  });
 }
 

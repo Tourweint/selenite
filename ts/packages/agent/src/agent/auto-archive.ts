@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { listManagers } from "@lifediary/chancellor/manager/registry";
 import { TERMINAL_TICKET_STATUS } from "../delegation-vocab.ts";
-import { flagEnabled, flagValue } from "@lifediary/core";
+import { flagEnabled, flagValue } from "@lifediary/core/flags";
 import { getHarness } from "./lifecycle.ts";
 import {
 	CTX,

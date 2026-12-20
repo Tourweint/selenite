@@ -5,7 +5,7 @@
  */
 
 import { preferenceExtractionEnabled } from "../memory-extract.ts";
-import { memoryExtractMode } from "@lifediary/core";
+import { memoryExtractMode } from "@lifediary/core/memory-extract-mode";
 import { agentMessageOfEntry } from "../agent-message.ts";
 import { partnersStore } from "../partner-rows.ts";
 import type { PartnerSessionLinkRow } from "../partner-types.ts";

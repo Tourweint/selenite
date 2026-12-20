@@ -18,6 +18,8 @@ import {
 	RelayInvokeChunkFrameSchema,
 	RelayInvokeEndFrameSchema,
 	RelayInvokeAbortFrameSchema,
+	TicketBillSchema,
+	TicketBillBriefSchema,
 	createSseDecoder,
 	encodeSseEvent,
 	type ChatEvent,
@@ -114,6 +116,8 @@ const SCHEMAS = {
 	RelayInvokeChunkFrameSchema,
 	RelayInvokeEndFrameSchema,
 	RelayInvokeAbortFrameSchema,
+	TicketBillSchema,
+	TicketBillBriefSchema,
 };
 
 /** 步骤形状被两处引用（TranscriptStep / messages[].steps），抽出来免得改一处漏一处。 */
@@ -427,6 +431,104 @@ const EXPECTED: Record<string, unknown> = {
 			id: { kind: "string" },
 			kind: { kind: "literal", value: "invoke_end" },
 			payload: { kind: "object", fields: {} },
+		},
+	},
+
+	// 2026-12-20 任务账单：未知=null 的契约形状（加/删字段必须过 review）
+	TicketBillBriefSchema: {
+		kind: "object",
+		fields: {
+			calls: { kind: "nullable", of: { kind: "number" } },
+			elapsedMs: { kind: "nullable", of: { kind: "number" } },
+			partial: { kind: "boolean" },
+			tokens: { kind: "nullable", of: { kind: "number" } },
+		},
+	},
+	TicketBillSchema: {
+		kind: "object",
+		fields: {
+			elapsed: {
+				kind: "object",
+				fields: {
+					activeMs: { kind: "nullable", of: { kind: "number" } },
+					attempts: { kind: "number" },
+					elapsedMs: { kind: "nullable", of: { kind: "number" } },
+					queueMs: { kind: "nullable", of: { kind: "number" } },
+				},
+			},
+			generatedAt: { kind: "string" },
+			partial: { kind: "boolean" },
+			sources: {
+				kind: "object",
+				fields: {
+					elapsed: { kind: "enum", values: ["recorded", "estimated"] },
+					tokens: { kind: "enum", values: ["recorded", "unrecorded"] },
+					tools: { kind: "enum", values: ["recorded", "backfilled", "unrecorded"] },
+				},
+			},
+			stuck: {
+				kind: "object",
+				fields: {
+					blockedReason: { kind: "nullable", of: { kind: "string" } },
+					error: { kind: "nullable", of: { kind: "string" } },
+					failure: {
+						kind: "nullable",
+						of: {
+							kind: "object",
+							fields: {
+								attempt: { kind: "number" },
+								failureClass: { kind: "string" },
+								taskSeq: { kind: "number" },
+								taskSlug: { kind: "string" },
+							},
+						},
+					},
+					lastAction: { kind: "nullable", of: { kind: "string" } },
+					lastHeartbeat: { kind: "nullable", of: { kind: "string" } },
+					runState: {
+						kind: "enum",
+						values: ["queued", "running", "waiting", "stopped", "failed"],
+					},
+					status: { kind: "string" },
+					waitingFor: {
+						kind: "enum",
+						values: [
+							"worker",
+							"user",
+							"dependencies",
+							"queue",
+							"budget",
+							"file_lease",
+							"next_step",
+							"none",
+							"unknown",
+						],
+					},
+					waitingOn: { kind: "nullable", of: { kind: "string" } },
+				},
+			},
+			ticketId: { kind: "string" },
+			tokens: {
+				kind: "nullable",
+				of: {
+					kind: "object",
+					fields: {
+						cacheRead: { kind: "number" },
+						cacheWrite: { kind: "number" },
+						input: { kind: "number" },
+						output: { kind: "number" },
+						total: { kind: "number" },
+					},
+				},
+			},
+			tools: {
+				kind: "object",
+				fields: {
+					calls: { kind: "nullable", of: { kind: "number" } },
+					errors: { kind: "nullable", of: { kind: "number" } },
+					source: { kind: "enum", values: ["recorded", "backfilled", "unrecorded"] },
+				},
+			},
 		},
 	},
 	RelayInvokeAbortFrameSchema: {

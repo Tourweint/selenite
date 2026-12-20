@@ -295,6 +295,11 @@ export class HostWorkerSupervisor {
 				if (conversationId === undefined) return;
 				this.states.get(conversationId)?.emit({ type: "work", work: step });
 			},
+			// 任务账单（2026-12-20）：用量与工具调用走事件流回宿主落库（只含数字/枚举）。
+			emitBill: (conversationId, bill) => {
+				if (conversationId === undefined) return;
+				this.states.get(conversationId)?.emit({ type: "bill", bill });
+			},
 			releaseConversation: (conversationId) => {
 				this.states.delete(conversationId);
 			},

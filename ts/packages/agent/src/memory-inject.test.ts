@@ -13,6 +13,7 @@ import {
 	memoryInjectLimit,
 	memoryInjectMaxChars,
 	memoryInjectPrefMax,
+	memoryInjectTraceEnabled,
 } from "./memory-inject.ts";
 
 const env = (pairs: Record<string, string> = {}): NodeJS.ProcessEnv =>
@@ -77,6 +78,17 @@ test("召回后去重开关：默认开，false / 0 / off 关", () => {
 	assert.equal(memoryInjectDedupeEnabled(env({ MEMORY_INJECT_DEDUPE: "off" })), false);
 	assert.equal(memoryInjectDedupeEnabled(env({ MEMORY_INJECT_DEDUPE: "true" })), true);
 	assert.equal(memoryInjectDedupeEnabled(env({ MEMORY_INJECT_DEDUPE: "  " })), true);
+});
+
+test("注入溯源开关：默认开，false / 0 / off 关", () => {
+	assert.equal(memoryInjectTraceEnabled(env()), true);
+	assert.equal(memoryInjectTraceEnabled(env({ MEMORY_INJECT_TRACE: "  " })), true);
+	assert.equal(memoryInjectTraceEnabled(env({ MEMORY_INJECT_TRACE: "true" })), true);
+	assert.equal(memoryInjectTraceEnabled(env({ MEMORY_INJECT_TRACE: "false" })), false);
+	assert.equal(memoryInjectTraceEnabled(env({ MEMORY_INJECT_TRACE: "FALSE" })), false);
+	assert.equal(memoryInjectTraceEnabled(env({ MEMORY_INJECT_TRACE: "0" })), false);
+	assert.equal(memoryInjectTraceEnabled(env({ MEMORY_INJECT_TRACE: "off" })), false);
+	assert.equal(memoryInjectTraceEnabled(env({ MEMORY_INJECT_TRACE: " OFF " })), false);
 });
 
 test("注入预算：buildContext 真按 16 条 / 2000 字截断；空库返回空串", () => {

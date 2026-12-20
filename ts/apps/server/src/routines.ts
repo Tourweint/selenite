@@ -2,14 +2,14 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { defineTask } from "@earendil-works/pi-durable";
-import { ROUTINE_TASK_NAME } from "@lifediary/core";
+import { ROUTINE_TASK_NAME } from "@lifediary/core/reminder-types";
 import type { GlobalAgentEvent } from "@lifediary/agent/agent/shared.ts";
 import { watchAllDelegationEvents } from "./delegation-delegation-kickoff.ts";
 import type { DelegationEvent } from "./delegation-delegation-kickoff.ts";
 import { COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
 import type { RoutineDef, RoutineTrigger } from "@lifediary/agent/partner-types.ts";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { ensurePartnerSession, runPartnerTurn } from "@lifediary/agent/partner-runtime.ts";
 import {
 	buildRoutinePrompt,
@@ -29,7 +29,7 @@ import {
 	type TriggerGateState,
 } from "./routine-conditions.ts";
 import { evaluateRoutineCondition } from "./routine-gate.ts";
-import { routineQuietEnabled } from "@lifediary/core";
+import { routineQuietEnabled } from "@lifediary/core/routine-quiet";
 import {
 	PERSONA_DIGEST_INSTRUCTION,
 	applyRoutineDigest,

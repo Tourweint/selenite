@@ -19,7 +19,7 @@ import { contentText } from "@earendil-works/pi-ai";
 import type { MemoryRecord, MemoryScope } from "@lifediary/memory";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 
 export function consolidateLlmEnabled(): boolean {
 	return !isOff(process.env.MEMORY_CONSOLIDATE_LLM);

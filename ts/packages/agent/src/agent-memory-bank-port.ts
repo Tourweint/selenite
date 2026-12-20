@@ -5,11 +5,7 @@
  * 能力位、检索/写入结果与抽取器实例。装配层启动早期注入。
  */
 
-import type {
-	PersonaAskResult,
-	PersonaWriteInput,
-	PersonaWriteResult,
-} from "@lifediary/core";
+import type { PersonaAskResult, PersonaWriteInput, PersonaWriteResult } from "@lifediary/core/bank-types";
 
 export type MemoryBankActive = "builtin" | "external";
 export type MemoryExtractMode = "auto" | "llm" | "rule" | "off";

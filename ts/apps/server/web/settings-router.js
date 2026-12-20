@@ -579,15 +579,13 @@ async function renderSettings() {
       void wireAboutMe();
     } else if (tab === "memory") {
       // 记忆页 A 版（2026-11-13 用户拍板）：现在是「注入 → 索引」。
-      // 2026-11-23：记忆库卡切换槽位后要重渲染这一页（重建卡 + 内置模块显隐），
-      // 把 renderSettings 当回调交给 wireMemorySettings；不整页刷新。
       // 2026-11-25：MEMORY_ENABLED 关着时只读空态，不接轮询。
       const memoryOn = await pageFlagOn("MEMORY_ENABLED");
       el.settingsInner.innerHTML = injectTabsMarkup(tab) + (memoryOn
         ? memorySettingsMarkup()
         : surfaceEmptyMarkup("记忆未启用", "关闭时不会自动记、也不会自动带；已有记忆保留，重新打开即恢复。"));
       if (memoryOn) {
-        void wireMemorySettings({ rerender: () => { void renderSettings(); } });
+        void wireMemorySettings();
       }
     } else if (tab === "skills") {
       // 技能页（2026-11-08）：给 AI 的操作手册；2026-11-21 从一级分区收进注入。

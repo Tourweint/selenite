@@ -574,3 +574,90 @@ test("reply：submitReply 失败时返回 isError 与原因，不假装已发送
 		else process.env.AGENT_MESSAGE_ENABLED = previous;
 	}
 });
+
+test("任务账单：afterResponse 报 usage、afterTool 报顶层工具调用；嵌套不计；TASK_BILL=false 不报", () => {
+	const previous = process.env.TASK_BILL;
+	const bills: Array<{
+		kind: string;
+		eventId?: string;
+		at?: number;
+		input?: number;
+		output?: number;
+		cacheRead?: number;
+		cacheWrite?: number;
+		tool?: string;
+		ok?: boolean;
+	}> = [];
+	const deps: PoolToolDeps = {
+		dirsOf: () => [TASK_DIR, WORK_DIR],
+		bashTimeoutSeconds: 0,
+		submitEscalation: () => ({ ok: true }),
+		submitReply: () => ({ ok: true }),
+		emitWork: () => undefined,
+		emitBill: (_conversationId, bill) => bills.push(bill),
+	};
+	try {
+		delete process.env.TASK_BILL;
+		const registry = buildPoolRegistry(deps);
+		const extension = registry.snapshot().extension("lifediary-worker-pool");
+		assert.ok(extension);
+		const toolHook = extension.hooks?.find((entry) => entry.task === ToolTask.definition.name);
+		const genHook = extension.hooks?.find((entry) => entry.task === GenerationTask.definition.name);
+		assert.ok(toolHook && genHook);
+		const afterTool = (toolHook.handlers as unknown as {
+			afterTool?: (call: ToolHookCall, result: { isError?: boolean }, api?: { conversationId?: number }) => unknown;
+		}).afterTool;
+		const afterResponse = (genHook.handlers as unknown as {
+			afterResponse?: (message: unknown, api?: { conversationId?: number }) => unknown;
+		}).afterResponse;
+		assert.ok(afterTool && afterResponse);
+
+		afterTool({ type: "toolCall", id: "c1", name: "read", arguments: { path: "a.ts" } }, { isError: false }, { conversationId: 7 });
+		afterTool({ type: "toolCall", id: "c2", name: "bash", arguments: { command: "false" } }, { isError: true }, { conversationId: 7 });
+		afterTool(
+			{ type: "toolCall", id: "c3", name: "read", arguments: { path: "a.ts" }, parent: { taskId: 1 as never, callId: "p" } },
+			{ isError: false },
+			{ conversationId: 7 },
+		);
+		afterResponse(
+			{
+				content: [],
+				usage: { input: 10, output: 5, cacheRead: 20, cacheWrite: 2 },
+			},
+			{ conversationId: 7 },
+		);
+		// usage 缺失 = 不记事件（不能编 0）。
+		afterResponse({ content: [] }, { conversationId: 7 });
+
+		const toolBills = bills.filter((bill) => bill.kind === "tool");
+		assert.equal(toolBills.length, 2, "只记顶层调用；嵌套不计");
+		assert.deepEqual(
+			toolBills.map((bill) => [bill.tool, bill.ok]),
+			[
+				["read", true],
+				["bash", false],
+			],
+		);
+		assert.ok(toolBills.every((bill) => typeof bill.eventId === "string" && bill.eventId.length > 0));
+		assert.ok(toolBills.every((bill) => typeof bill.at === "number"));
+		const usageBills = bills.filter((bill) => bill.kind === "usage");
+		assert.equal(usageBills.length, 1);
+		assert.deepEqual(
+			[usageBills[0]?.input, usageBills[0]?.output, usageBills[0]?.cacheRead, usageBills[0]?.cacheWrite],
+			[10, 5, 20, 2],
+		);
+
+		// 回滚开关：关 = 不再产生账单事件，也不影响工具/工作事件主链路。
+		process.env.TASK_BILL = "false";
+		const before = bills.length;
+		afterTool({ type: "toolCall", id: "c4", name: "read", arguments: {} }, { isError: false }, { conversationId: 7 });
+		afterResponse(
+			{ content: [], usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
+			{ conversationId: 7 },
+		);
+		assert.equal(bills.length, before);
+	} finally {
+		if (previous === undefined) delete process.env.TASK_BILL;
+		else process.env.TASK_BILL = previous;
+	}
+});

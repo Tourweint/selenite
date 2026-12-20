@@ -20,8 +20,10 @@ import { request } from "./net.js";
 import { parsePartnerExternalId } from "./partner-sessions.js";
 import { currentRoute } from "./route.js";
 import { openContextSectionEditor } from "./settings-context-edit.js";
+import { MEMORY_KIND_LABEL } from "./settings-memory.js";
+import { memoryShortDate, memorySourceLabel } from "./memory-page.js";
 import { state } from "./state.js";
-import { toast } from "./ui-atoms.js";
+import { openConfirm, toast } from "./ui-atoms.js";
 
 const STABILITY = {
 	fixed: { label: "固定", cls: "is-fixed" },
@@ -329,6 +331,37 @@ function badgeMarkup(stability) {
 const CHEVRON = chevSvg("ctx-chevron chev");
 
 /**
+ * 记忆召回逐条：类型 / 来源 / 日期 / 正文，行尾标为过时 / 删除（2026-12-20 阶段3.3）。
+ * 操作按钮只放在正文区（不放进行头按钮内），避免嵌套按钮被行展开委托吃掉。
+ */
+function memoryRecordMarkup(record) {
+	const id = String(record.id || "");
+	const kind = MEMORY_KIND_LABEL[String(record.kind || "")] || String(record.kind || "记忆");
+	const source = memorySourceLabel(record.source);
+	const when = memoryShortDate(record.createdAt);
+	const text = String(record.text || "");
+	const clipped = text.length > POP_TEXT_MAX;
+	const meta = [kind, source, when].filter(Boolean).map(esc).join(" · ");
+	const actions = record._handled
+		? `<span class="ctx-mem-done">${esc(record._handled)}</span>`
+		: `<button class="ctx-link" type="button" data-ctx-mem-action="supersede">标为过时</button>
+      <button class="ctx-link is-danger" type="button" data-ctx-mem-action="forget">删除</button>`;
+	return `<div class="ctx-mem-record" data-ctx-mem-id="${esc(id)}">
+    <div class="ctx-mem-head">
+      <span class="ctx-mem-meta">${meta}</span>
+      <span class="ctx-mem-actions">${actions}</span>
+    </div>
+    <pre class="ctx-text">${esc(clipped ? text.slice(0, POP_TEXT_MAX) : text)}</pre>${
+			clipped || record.truncated
+				? `<div class="ctx-trunc">${record.truncated ? "服务端已截断" : "卡片只显示前 3,000 字"} · 共 ${fmtNum(
+						record.chars || text.length,
+					)} 字</div>`
+				: ""
+		}
+  </div>`;
+}
+
+/**
  * 一行 = 名字 + 徽标 + token；点开是原文，空行点开是「当前没有开销」。
  * plain（请求详情用）：去掉序号与稳定性徽标——那是解释，不是内容；
  * 「调用 / 结果」「可编辑」仍保留，前者区分同名条目，后者是功能入口。
@@ -339,8 +372,11 @@ function rowMarkup(row, { plain = false } = {}) {
 	const mono = row.mono ? " is-mono" : "";
 	const text = String(row.text || "");
 	const clipped = text.length > POP_TEXT_MAX;
+	const records = Array.isArray(row.records) ? row.records : [];
 	let body;
-	if (row.text) {
+	if (records.length > 0) {
+		body = `<div class="ctx-mem-records">${records.map(memoryRecordMarkup).join("")}</div>`;
+	} else if (row.text) {
 		body = `<pre class="ctx-text">${esc(clipped ? text.slice(0, POP_TEXT_MAX) : text)}</pre>${
 			clipped || row.truncated
 				? `<div class="ctx-trunc">${row.truncated ? "服务端已截断" : "卡片只显示前 3,000 字"} · 共 ${fmtNum(
@@ -979,7 +1015,13 @@ function buildGroups(data) {
 		// 它不再是 system 段，只剩这一处可见），所以只把「记忆召回」那一行按开关过滤。
 		if (last) {
 			if (data.memory.enabled && last.text) {
-				rows.push({ name: "记忆召回", tokens: last.tokens, text: last.text, stability: "turn" });
+				rows.push({
+					name: "记忆召回",
+					tokens: last.tokens,
+					text: last.text,
+					records: last.records,
+					stability: "turn",
+				});
 			}
 			for (const other of last.others || []) {
 				rows.push({
@@ -1850,6 +1892,49 @@ function openEditorFor(key) {
 	);
 }
 
+/** 上下文页「记忆召回」的标过时 / 删除：复用记忆库既有端点 + 二次确认。 */
+async function actOnContextMemory(action, id) {
+	if (!id) return;
+	const supersede = action === "supersede";
+	const ok = await openConfirm({
+		title: supersede ? "标为过时" : "删除记忆",
+		message: supersede ? "把这条标成过时？" : "删掉这条记忆？",
+		detail: supersede ? "之后不会再被想起，但记录还留着。" : "删了就找不回来了。",
+		confirmText: supersede ? "标为过时" : "删除",
+		danger: !supersede,
+	});
+	if (!ok) return;
+	try {
+		const response = supersede
+			? await request(`/api/v1/agent/memory/${encodeURIComponent(id)}/supersede`, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({}),
+				})
+			: await request(`/api/v1/agent/memory/${encodeURIComponent(id)}`, { method: "DELETE" });
+		if (!response.ok) {
+			const data = await response.json().catch(() => ({}));
+			throw new Error(data.message || String(response.status));
+		}
+		const doneText = supersede ? "已标为过时" : "已删除";
+		toast(doneText);
+		const record = (currentData?.memory?.last?.records || []).find(
+			(item) => String(item.id) === String(id),
+		);
+		if (record) record._handled = doneText;
+		// 不关浮层，只把当前 DOM 里这条的操作区换成状态，避免重新打开又像没生效。
+		for (const recordEl of document.querySelectorAll(".ctx-mem-record")) {
+			if (recordEl.getAttribute("data-ctx-mem-id") !== String(id)) continue;
+			const actions = recordEl.querySelector(".ctx-mem-actions");
+			if (actions) actions.innerHTML = `<span class="ctx-mem-done">${esc(doneText)}</span>`;
+		}
+	} catch (error) {
+		if (error?.message !== "forbidden") {
+			toast(`${supersede ? "操作失败" : "删除失败"}：${error?.message || error}`);
+		}
+	}
+}
+
 function wireClicks() {
 	const root = document.getElementById("ctx-content");
 	if (!root) return;
@@ -1859,6 +1944,17 @@ function wireClicks() {
 		const modeButton = target.closest("[data-ctx-mode]");
 		if (modeButton) {
 			setMode(modeButton.dataset.ctxMode);
+			return;
+		}
+		// 2026-12-20：记忆召回的操作先接住，别落到行展开 / 浮层关闭分支。
+		const memoryAction = target.closest("[data-ctx-mem-action]");
+		if (memoryAction) {
+			event.preventDefault();
+			const recordEl = memoryAction.closest(".ctx-mem-record");
+			void actOnContextMemory(
+				memoryAction.getAttribute("data-ctx-mem-action") || "",
+				recordEl?.getAttribute("data-ctx-mem-id") || "",
+			);
 			return;
 		}
 		// 页面上铺开的行与浮层里的行共用一套收展（2026-11-23 起正文段也在页面上）。

@@ -2,20 +2,9 @@ import type { Hono } from "hono";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { hostname } from "node:os";
 import QRCode from "qrcode";
-import type { PairingStore, PendingClaimStore } from "@lifediary/core";
-import {
-  buildPairUrl,
-  hardwareHashForRequest,
-  isLoopback,
-  issuePairCode,
-  normalizeClaimField,
-  pairAdoptEnabled,
-  pairTwoStepEnabled,
-  provisionUsbDevices,
-  resolvePairBase,
-  usbAutoPairingEnabled,
-  wifiTapPairEnabled,
-} from "@lifediary/core";
+import type { PairingStore, PendingClaimStore } from "@lifediary/core/pairing";
+import { buildPairUrl, hardwareHashForRequest, issuePairCode, normalizeClaimField, pairAdoptEnabled, pairTwoStepEnabled, provisionUsbDevices, resolvePairBase, usbAutoPairingEnabled, wifiTapPairEnabled } from "@lifediary/core/pairing";
+import { isLoopback } from "@lifediary/core/auth";
 import { pairPage } from "./pair-page.ts";
 import { SERVER_VERSION } from "./server-version.ts";
 

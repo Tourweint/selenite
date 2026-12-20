@@ -2080,4 +2080,97 @@ CREATE TABLE memories (
 	console.log("✓ 偏好单列上限：前 6 条全文 / 第 7 条标题行 / prefMax=0 旧行为");
 }
 
+// ── 24. 注入可溯源：buildContextDetailed 的 records（2026-12-20 阶段3.3）──
+// records 只收真正渲染成功的条目（顺序=渲染顺序）：预算截断的半截 / break / 未进分组不算，
+// prefMax 压成标题行仍算注入；buildContext 文本行为不变。
+{
+	const at = new Date("2026-12-20T00:00:00.000Z");
+	const put = (store: InMemoryStore, id: string, kind: MemoryRecord["kind"], content: string, importance: number, source = "test") => {
+		store.put({
+			id,
+			kind,
+			scope: "global",
+			content,
+			importance,
+			veracity: "stated",
+			source,
+			createdAt: at.toISOString(),
+			validUntil: null,
+			supersededBy: null,
+			recallCount: 0,
+			lastRecalledAt: null,
+		});
+	};
+
+	// (1) 预算截断不算：超长第一条被截断 + 第二条完整 + 第三条放不下 break。
+	const budgetStore = new InMemoryStore();
+	put(budgetStore, "long", "fact", "长".repeat(600), 0.9);
+	put(budgetStore, "second", "fact", "第二条", 0.5);
+	put(budgetStore, "third", "fact", "第三条", 0.4);
+	const budgetEngine = new MemoryEngine({ store: budgetStore, now: () => at });
+	const detailed = budgetEngine.buildContextDetailed(
+		{ text: "测试", scopes: ["global"], limit: 10 },
+		{ maxChars: 200 },
+	);
+	assert(detailed.text.includes("长"), "超长条目仍按预算渲染前缀");
+	assert(detailed.records.length === 1, `预算截断/break 不算：records 应只 1 条，实际 ${detailed.records.length}`);
+	assert(detailed.records[0]!.id === "second", `records 应是完整放下的第二条，实际 ${detailed.records[0]?.id}`);
+	assert(detailed.records[0]!.content === "第二条", "records 保存完整正文");
+	assert(
+		detailed.text === budgetEngine.buildContext({ text: "测试", scopes: ["global"], limit: 10 }, { maxChars: 200 }),
+		"buildContext 只取 text，文本拼接逐字节不变",
+	);
+
+	// (2) 偏好 prefMax 压成标题行仍算注入（记录里保留完整正文）。
+	const prefEngine = new MemoryEngine({ store: new InMemoryStore(), now: () => at });
+	const prefIds: string[] = [];
+	for (let index = 0; index < 7; index += 1) {
+		const row = prefEngine.remember({
+			kind: "preference",
+			scope: { type: "global" },
+			content: `偏好第 ${index} 条正文：这是一段刻意超过二十四个字符的说明，用来确保标题被截断\nWhy: 原因 ${index}\nHow: 做法 ${index}`,
+			importance: 0.9 - index * 0.05,
+		});
+		prefIds.push(row.id);
+	}
+	const prefDetailed = prefEngine.buildContextDetailed(
+		{ text: "偏好 正文", scopes: ["global"], limit: 10 },
+		{ maxChars: 4000 },
+	);
+	assert(prefDetailed.records.length === 7, `prefMax 标题行也算注入：应有 7 条，实际 ${prefDetailed.records.length}`);
+	assert(
+		prefDetailed.records.map((record) => record.id).join(",") === prefIds.join(","),
+		"records 顺序 = 渲染顺序（偏好按命中顺序）",
+	);
+	assert(prefDetailed.records[6]!.content.includes("Why: 原因 6"), "标题行对应记录保留完整正文");
+
+	// (3) 渲染顺序 = 分组顺序：偏好 → 打算 → 其它，元信息完整。
+	const orderStore = new InMemoryStore();
+	put(orderStore, "p", "preference", "注入顺序 偏好", 0.9, "user");
+	put(orderStore, "i", "intention", "注入顺序 打算", 0.8, "extract");
+	put(orderStore, "f", "fact", "注入顺序 事实", 0.7, "user");
+	const orderEngine = new MemoryEngine({ store: orderStore, now: () => at });
+	const orderDetailed = orderEngine.buildContextDetailed(
+		{ text: "注入顺序", scopes: ["global"], limit: 10 },
+		{ maxChars: 4000 },
+	);
+	assert(
+		orderDetailed.records.map((record) => record.kind).join(",") === "preference,intention,fact",
+		`records 顺序应与渲染分组一致，实际 ${orderDetailed.records.map((record) => record.kind).join(",")}`,
+	);
+	assert(
+		orderDetailed.records[0]!.source === "user" && orderDetailed.records[0]!.scope === "global" && orderDetailed.records[0]!.createdAt === at.toISOString(),
+		"records 携带 id / kind / source / createdAt / scope",
+	);
+
+	// (4) 空库：text / records 都为空。
+	const emptyDetailed = new MemoryEngine({ store: new InMemoryStore() }).buildContextDetailed({
+		text: "随便",
+		scopes: ["global"],
+	});
+	assert(emptyDetailed.text === "" && emptyDetailed.records.length === 0, "空库 detailed 返回空文本与空 records");
+
+	console.log("✓ 注入可溯源：records 只含真注入 / 预算截断不算 / prefMax 标题行算 / 顺序=渲染顺序");
+}
+
 console.log("✓ 记忆框架自测通过");

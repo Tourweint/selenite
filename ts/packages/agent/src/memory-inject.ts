@@ -16,7 +16,7 @@
  * 按需取的，不受这里约束——主动查多查少由模型判断。
  */
 
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { DEFAULT_INJECT_PREF_MAX } from "@lifediary/memory";
 
 /** 只作边界与默认值，改这里 = 改行为，必须进变更记录。 */
@@ -78,4 +78,18 @@ export function memoryInjectPrefMax(env: NodeJS.ProcessEnv = process.env): numbe
  */
 export function memoryInjectDedupeEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	return flagEnabled("MEMORY_INJECT_DEDUPE", env);
+}
+
+/**
+ * 记忆注入溯源开关（2026-12-20 阶段3.3）：`MEMORY_INJECT_TRACE`。
+ *
+ * 默认**开**：每轮注入同时记下真正渲染成功的记录列表，上下文页可逐条展示与操作。
+ * `false` / `0` / `off` = 关（records 恒空，页面退回一行注入文本）。
+ *
+ * 内部边界开关：直接读 process.env，不进 plugins.json（照 skills-api.ts 的
+ * linkedSkillsEnabled 写法——未登记的 flag 经 flagEnabled 恒 false，不能走那条路）。
+ */
+export function memoryInjectTraceEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const value = (env.MEMORY_INJECT_TRACE ?? "").trim().toLowerCase();
+	return value !== "false" && value !== "0" && value !== "off";
 }

@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { dirname, resolve } from "node:path";
 import type { MemoryEngine } from "@lifediary/memory";
 import type { Hono } from "hono";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 
 /**
  * 提醒沉淀 · 建议快照与采纳（2026-11-19 批4，照 skill-advice.ts 批 30 同款分工）。
@@ -28,12 +28,12 @@ export interface ReminderAdviceSnapshot {
 	adopted: string[];
 }
 
-import { reminderAdviceEnabled, reminderAdvicePath } from "@lifediary/core";
+import { reminderAdviceEnabled, reminderAdvicePath } from "@lifediary/core/reminder-types";
 
-export { reminderAdvicePath } from "@lifediary/core";
+export { reminderAdvicePath } from "@lifediary/core/reminder-types";
 
 /** 回滚开关：与收集端点 / 入口同一个 `REMINDER_DISTILL_ENABLED`，一行退回改动前。 */
-export { reminderAdviceEnabled } from "@lifediary/core";
+export { reminderAdviceEnabled } from "@lifediary/core/reminder-types";
 
 /** 一次最多落多少条：多合并少罗列，30 条已是清单不是建议。 */
 export const REMINDER_ADVICE_MAX_ITEMS = 30;

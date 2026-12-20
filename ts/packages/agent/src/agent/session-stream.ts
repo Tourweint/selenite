@@ -5,7 +5,7 @@
  */
 
 import { approvalStore } from "../agent-approval-port.ts";
-import { OutgoingPart } from "@lifediary/core";
+import { OutgoingPart } from "@lifediary/core/attachments";
 import type { DelegationEvent } from "../delegation-vocab.ts";
 import { getAgentDelegationPort } from "../agent-delegation-port.ts";
 import { watchChiefNotice, watchRelayReceipt } from "../partner-relay.ts";

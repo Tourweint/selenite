@@ -1306,7 +1306,7 @@ test("persona 端点鉴权：没凭据 403 空体", async () => {
 	const partner = store.create("人格执事戊");
 	// 本机凭据落盘也要隔离（auth 首次取 localSecret 时会写这个文件）
 	process.env.AGENT_LOCAL_SECRET_PATH = join(root, "local-secret");
-	const { createAuthMiddleware } = await import("@lifediary/core");
+	const { createAuthMiddleware } = await import("@lifediary/core/auth");
 	const secured = new Hono();
 	secured.use("/api/v1/*", createAuthMiddleware("secret-token"));
 	mountCompanions(secured);

@@ -23,7 +23,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import type { MemoryEngine, MemoryKind, MemoryRecord } from "@lifediary/memory";
 import { stripFrontmatter } from "./memory-frontmatter.ts";
 

@@ -3,9 +3,28 @@
 	"version": "0.1.0",
 	"private": true,
 	"type": "module",
-	"main": "./src/index.ts",
 	"exports": {
-		".": "./src/index.ts"
+		"./appearance-wallpaper": "./src/appearance-wallpaper.ts",
+		"./approval-types": "./src/approval-types.ts",
+		"./attachment-files": "./src/attachment-files.ts",
+		"./attachments": "./src/attachments.ts",
+		"./auth": "./src/auth.ts",
+		"./bank-types": "./src/bank-types.ts",
+		"./failure-streak": "./src/failure-streak.ts",
+		"./flags": "./src/flags.ts",
+		"./gate-audit": "./src/gate-audit.ts",
+		"./memory-extract-mode": "./src/memory-extract-mode.ts",
+		"./pairing": "./src/pairing.ts",
+		"./path-guard": "./src/path-guard.ts",
+		"./read-allowlist": "./src/read-allowlist.ts",
+		"./redact": "./src/redact.ts",
+		"./reminder-types": "./src/reminder-types.ts",
+		"./routine-quiet": "./src/routine-quiet.ts",
+		"./scheduled-run-context": "./src/scheduled-run-context.ts",
+		"./token-estimate": "./src/token-estimate.ts",
+		"./watchdog": "./src/watchdog.ts",
+		"./world-state": "./src/world-state.ts",
+		"./zip": "./src/zip.ts"
 	},
 	"scripts": {
 		"typecheck": "tsc --noEmit"

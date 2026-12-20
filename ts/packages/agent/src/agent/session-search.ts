@@ -9,8 +9,8 @@ import {
 	stripAskUserAnswerInstruction,
 	stripAskUserTimeoutInstruction,
 } from "./turn-gate.ts";
-import { stripScheduledRunHeader } from "@lifediary/core";
-import { flagEnabled } from "@lifediary/core";
+import { stripScheduledRunHeader } from "@lifediary/core/scheduled-run-context";
+import { flagEnabled } from "@lifediary/core/flags";
 
 /**
  * 会话考古：跨会话检索 transcript（2026-11-09 T4 §4）。

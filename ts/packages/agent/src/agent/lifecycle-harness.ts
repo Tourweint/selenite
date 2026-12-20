@@ -14,9 +14,9 @@ import { isAutonomyTurn } from "../autonomy-state.ts";
 import { bgJobWakePayload, canceledResult, moveToBackground, replacedResult, timeoutSecondsFromResult } from "../agent-tools-port.ts";
 import { getAgentDelegationPort, registerApprovalLevelSource } from "../agent-delegation-port.ts";
 import { runIdentityKey } from "../delegation-vocab.ts";
-import { failureStreak } from "@lifediary/core";
-import type { GateBlockCategory } from "@lifediary/core";
-import { auditGateBlock } from "@lifediary/core";
+import { failureStreak } from "@lifediary/core/failure-streak";
+import type { GateBlockCategory } from "@lifediary/core/gate-audit";
+import { auditGateBlock } from "@lifediary/core/gate-audit";
 import { loopGuardEnabled, loopGuardFor, resetLoopGuard } from "../loop-guard.ts";
 import type { RelayDeliverResult, RelaySenderContext } from "../partner-relay.ts";
 import { RELAY_AUTONOMY_BLOCK_MESSAGE, RELAY_CALLER_BLOCK_MESSAGE, RELAY_CHIEF_BLOCK_MESSAGE, RELAY_GROUP_BLOCK_MESSAGE, RELAY_HOP_BLOCK_MESSAGE, RELAY_TOOL_NAME, beginRelayRun, claimRelayTarget, clearRelayTarget, currentRelayRunKey, emitRelayReceipt, isRelayRun, markRelayRun, markRelayTarget, partnerRelayEnabled, partnerRelayReceiptEnabled, partnerRelayWhenBusy, relayDeliveryEntryOf, relayOutcomeEntry, relaySettledText } from "../partner-relay.ts";
@@ -24,7 +24,7 @@ import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "../partner-contract.ts";
 import { partnersStore } from "../partner-rows.ts";
 import { createPartnerSideSession, ensurePartnerSession } from "../partner-runtime.ts";
 import { partnerSelfSessionEnabled } from "../partner-session-role.ts";
-import { pathGuardBlockReason } from "@lifediary/core";
+import { pathGuardBlockReason } from "@lifediary/core/path-guard";
 // 记忆库槽位（2026-11-23 外部记忆库接入；2026-11-24 旧形态退役）：recall / remember 恒按槽位分发。
 import {
 	activeBank,
@@ -40,7 +40,7 @@ import { PROGRESS_TOOL_NAME, progressReportAllowed, progressReportEnabled } from
 import { projectsStore, workspaceRootsReal } from "../projects.ts";
 import { currentModels, contextWindowsByRef, readLlmConfig } from "@lifediary/llm";
 import { compactionSummary, readCompactionConfig } from "../compaction-settings.ts";
-import { isReadOnlyShellCommand, readAllowlistEnabled } from "@lifediary/core";
+import { isReadOnlyShellCommand, readAllowlistEnabled } from "@lifediary/core/read-allowlist";
 import { noteRequestInjections } from "../context-inspect.ts";
 import { buildHarnessSettings, reliabilitySummary } from "../reliability.ts";
 import { reminderTask, routineTask, routineEngine, routineSelfServiceEnabled } from "../agent-scheduler-port.ts";
@@ -50,7 +50,7 @@ import { searchModule } from "@lifediary/llm";
 import { makeSkillAdviceSaver, skillAdviceEnabled, skillAdvicePath } from "@lifediary/skills";
 import { WORKER_SKILL_OWNER, workerSkillScopeEnabled } from "@lifediary/skills";
 import { makeReminderAdviceSaver } from "../agent-scheduler-port.ts";
-import { reminderAdviceEnabled, reminderAdvicePath } from "@lifediary/core";
+import { reminderAdviceEnabled, reminderAdvicePath } from "@lifediary/core/reminder-types";
 import { capabilityOf } from "@lifediary/tools";
 import { markDeferred } from "../tool-index.ts";
 import { recordToolUse } from "../agent-tools-port.ts";
@@ -60,7 +60,7 @@ import { createTools } from "../agent-tools-port.ts";
 // 本地 MCP（2026-11-30 方案 §5.1）：空配置 / MCP_ENABLED=false 时返回 []，既有工具面逐字节不变。
 import { loadMcpTools } from "../agent-tools-port.ts";
 import { UNATTENDED_SKIP_MESSAGE, isUnattended, noteTurnToolError, noteUnattendedSkip, resolveUnattendedVerdict, unattendedDenyReason, unattendedPolicyEnabled } from "../unattended.ts";
-import { WORLD_STATE_TOOLS, confirmWorldStateEnabled, verifyWorldState, worldStateTarget } from "@lifediary/core";
+import { WORLD_STATE_TOOLS, confirmWorldStateEnabled, verifyWorldState, worldStateTarget } from "@lifediary/core/world-state";
 import { approvalArgsHash } from "./approval-key.ts";
 import { firstStackFrame } from "./error-log.ts";
 import { chancellorEnabled, memoryEngine, scopeOf, skillStore } from "./assist.ts";
@@ -94,7 +94,7 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { setProjectionDeps, wrapShellTool } from "@lifediary/tools";
 import type { AgentState, EntryRecord, Extension, PromptSection, ToolExecutionResult, ToolHookCall } from "@earendil-works/pi-durable";
 import type { CompactionArchiveStore } from "../compaction-archive.ts";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { AgentDoc, GenerationTask, Harness, LiveDoc, ProviderDoc, ToolTask, createRegistry, defineExtension, hook } from "@earendil-works/pi-durable";
 import { mkdirSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";

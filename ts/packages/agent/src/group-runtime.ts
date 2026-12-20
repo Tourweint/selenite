@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { renderFileManifest, type FinishReason, type GroupAttachment, type GroupSender, type TurnPhase } from "@lifediary/shared";
-import type { OutgoingPart } from "@lifediary/core";
+import type { OutgoingPart } from "@lifediary/core/attachments";
 import type { ResolvedChat } from "./agent/shared.ts";
 import { getPartnerAgentPort } from "./partner-agent-port.ts";
 import {

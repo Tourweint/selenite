@@ -17,7 +17,7 @@
 
 import type { ConstraintRow } from "../compaction-archive.ts";
 import { formatConstraintLedger, MAX_LEDGER_INJECTION_ITEMS } from "../constraint-ledger.ts";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { getCompactionArchiveStore } from "./compaction-archive-registry.ts";
 import { INJECTION_ORDER, type InjectionProvider } from "./injection.ts";
 

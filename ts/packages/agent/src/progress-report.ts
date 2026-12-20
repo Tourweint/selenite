@@ -3,7 +3,7 @@ import { LiveDoc, defineTool, type ToolRegistration } from "@earendil-works/pi-d
 import { CHIEF_PARTNER_ID } from "./partner-contract.ts";
 import { partnersStore } from "./partner-rows.ts";
 import { emitDelegation } from "./agent-delegation-port.ts";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { isTaskSession } from "./unattended.ts";
 import { encodeToolResult, err, ok, type ToolResult } from "@lifediary/tools";
 import { runIdentityKey as progressRunKey } from "./delegation-vocab.ts";

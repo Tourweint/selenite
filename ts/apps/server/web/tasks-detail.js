@@ -17,6 +17,7 @@ import { flagOn } from "./surfaces.js";
 import { ticketActionButtons } from "./tasks-board.js";
 import { hideTasksState } from "./tasks-cards.js";
 import { SUBTASK_STATUS, TASK_STATUS, employeeText, relativeTime, stalenessHint, statusError, ticketStagesHtml } from "./tasks-model.js";
+import { billCardHtml } from "./task-bill-model.js";
 
 async function showTicketDetail(ticketId) {
   hideTasksState();
@@ -32,12 +33,24 @@ async function showTicketDetail(ticketId) {
   el.tasksDetail.replaceChildren(loading);
 
   try {
+    // 任务账单（2026-12-20）：与详情并行拉；/bill 404（开关关）或失败只是不渲染账单卡，
+    // 不能把详情页带成报错页。
+    const billPromise = request(`/api/v1/tickets/${encodeURIComponent(ticketId)}/bill`, {
+      cache: "no-store",
+    })
+      .then(async (billResponse) => {
+        if (!billResponse.ok) return null;
+        const body = await billResponse.json().catch(() => null);
+        return body && body.ok === true ? body.bill || null : null;
+      })
+      .catch(() => null);
     const response = await request(`/api/v1/tickets/${encodeURIComponent(ticketId)}`, {
       cache: "no-store",
     });
+    const bill = await billPromise;
     if (!response.ok) throw statusError(response.status);
     const data = await response.json();
-    renderTicketDetail(data, ticketId);
+    renderTicketDetail(data, ticketId, bill);
   } catch (error) {
     const notFound = error && error.status === 404;
     const wrap = document.createElement("div");
@@ -70,7 +83,7 @@ async function showTicketDetail(ticketId) {
   }
 }
 
-function renderTicketDetail(data, fallbackId) {
+function renderTicketDetail(data, fallbackId, bill = null) {
   const ticket = data.ticket || {};
   const tasks = Array.isArray(data.tasks) ? data.tasks : [];
   const reviews = Array.isArray(data.reviews) ? data.reviews : [];
@@ -203,6 +216,7 @@ function renderTicketDetail(data, fallbackId) {
       ${total > 0 ? `<div class="tk-bar"><i style="width:${percent}%"></i></div>` : ""}
       ${noteVisible ? `<p class="td-note" data-tone="${failTone ? "fail" : "ask"}">${esc(error)}</p>` : ""}
     </div>
+    ${billCardHtml(bill)}
     ${actionButtons ? `<div class="td-actions">${actionButtons}</div>` : ""}
     <section class="td-section">
       <h3>任务<span>${passed}/${total}</span></h3>

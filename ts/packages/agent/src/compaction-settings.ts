@@ -27,7 +27,7 @@
  */
 
 import type { CompactionPolicy, CompactionSettings } from "@earendil-works/pi-durable";
-import { flagValue } from "@lifediary/core";
+import { flagValue } from "@lifediary/core/flags";
 
 type Env = Record<string, string | undefined>;
 

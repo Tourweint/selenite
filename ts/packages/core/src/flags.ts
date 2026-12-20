@@ -427,6 +427,16 @@ export function taskExecutorPickerEnabled(env: NodeJS.ProcessEnv = process.env):
 }
 
 /**
+ * 任务账单回滚开关（2026-12-20）：`TASK_BILL=false` / `0` / `off` = 停写账单事件、
+ * `GET /api/v1/tickets/:id/bill` 回 404 `task_bill_disabled`、列表不带 `brief`、前端隐藏。
+ * 只读 env，默认开（不在 plugins.json 里建设置行）。
+ */
+export function taskBillEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.TASK_BILL ?? "").trim().toLowerCase();
+	return !(raw === "false" || raw === "0" || raw === "off");
+}
+
+/**
  * 群头像回滚开关（2026-12-07 群聊头像与附件方案）：`GROUP_AVATAR_ENABLED=false`
  * → 投影不输出 avatar、PATCH 带 avatar 400；数据库里的值保留，重开即恢复。
  * `hot:true`，消费点每次请求现读。

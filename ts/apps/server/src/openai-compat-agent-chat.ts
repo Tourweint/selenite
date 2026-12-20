@@ -8,7 +8,7 @@
 import { TASK_CONVERSATION_PREFIX } from "@lifediary/agent/agent/shared.ts";
 import { applyChatMode, chatStream, configureTaskChat, conversationThinkingLevel, openChat, openOrCreateChat } from "@lifediary/agent/agent/session.ts";
 import { chatModelRef, readLlmConfig, taskModelRef } from "@lifediary/llm";
-import { stallWatchdog } from "@lifediary/core";
+import { stallWatchdog } from "@lifediary/core/watchdog";
 import { streamSSE } from "hono/streaming";
 import { Context } from "hono";
 import { UPSTREAM_ERROR_TEXT, conversationIdFor, decideMode, observeRoute } from "./openai-compat-mount-open-ai-compat.ts";

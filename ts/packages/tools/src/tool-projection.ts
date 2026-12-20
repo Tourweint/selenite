@@ -23,7 +23,7 @@ import type {
 	ToolExecutionResult,
 	ToolRegistration,
 } from "@earendil-works/pi-durable";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 
 /** 内核 bash / powershell 的 structuredOutput 形状（@earendil-works/pi-durable tools/bash）。 */
 interface ShellStructuredOutput {

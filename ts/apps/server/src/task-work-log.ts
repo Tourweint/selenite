@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { CliStepEvent } from "@lifediary/chancellor/employee/steps";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 
 /**
  * 工人工作过程旁路日志（2026-12-01，方案《工人工作可见与续跑》Phase 1）。
@@ -46,6 +46,11 @@ function workDir(): string {
 function fileOf(ticketId: string): string | null {
 	const id = safeTicketId(ticketId);
 	return id ? join(workDir(), `${id}.jsonl`) : null;
+}
+
+/** 任务工作日志落点（任务账单回算用；非法票号 / 空串返回 null，不碰文件系统）。 */
+export function taskWorkFileOf(ticketId: string): string | null {
+	return fileOf(ticketId);
 }
 
 /** 进程内记住每张票最后写到的 n；首次写时从文件末行恢复。 */

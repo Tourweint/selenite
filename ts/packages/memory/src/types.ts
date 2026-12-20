@@ -225,6 +225,28 @@ export interface RecallHit {
 	score: number;
 }
 
+/**
+ * 注入时真正渲染进 prompt 的一条记忆（2026-12-20 阶段3.3 记忆注入可溯源）。
+ *
+ * 只是给页面 / 诊断看的记录，不进 prompt；id 不写进注入文本。
+ * `content` 是记忆完整正文（偏好被 prefMax 压成标题行、主动组短截只影响 prompt 行，
+ * 不改这里的原文）。
+ */
+export interface InjectedMemoryRecord {
+	id: string;
+	kind: MemoryKind;
+	source: string;
+	createdAt: string;
+	scope: string;
+	content: string;
+}
+
+/** `buildContextDetailed` 的返回：注入文本 + 真正渲染成功的条目（按渲染顺序）。 */
+export interface BuiltMemoryContext {
+	text: string;
+	records: InjectedMemoryRecord[];
+}
+
 /** 注入结果的预算约束：prompt 里给记忆留多少字 */
 export interface InjectOptions {
 	maxChars?: number;

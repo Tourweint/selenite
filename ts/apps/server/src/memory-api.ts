@@ -21,7 +21,7 @@ import { applySmartSplit, MAX_SMART_SPLIT_RECORDS, resolveSplitModel, runSmartSp
 import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
 import { projectsStore } from "@lifediary/agent/projects.ts";
-import { PERSONA_GROUP_ORDER, type PersonaGroup } from "@lifediary/core";
+import { PERSONA_GROUP_ORDER, type PersonaGroup } from "@lifediary/core/bank-types";
 import {
 	activeBank,
 	bankAsk,
@@ -33,7 +33,7 @@ import {
 	setExternalBank,
 	setMemoryBankTimeouts,
 } from "./memory-bank.ts";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { memoryScopeMoveEnabled, moveScopeChecked } from "@lifediary/agent/memory-scope-move.ts";
 
 /** 记忆管理端点接受的 kind 全集（2026-11-13：列表过滤与排除都只认这些）。 */

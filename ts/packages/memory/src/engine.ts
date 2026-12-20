@@ -14,7 +14,9 @@ import { dedupeRecallHits, directlyRelevant, touchRecall, WeightedRetriever, typ
 import type { MemoryStore } from "./store.ts";
 import {
 	scopeKey,
+	type BuiltMemoryContext,
 	type InjectOptions,
+	type InjectedMemoryRecord,
 	type MemoryDocument,
 	type MemoryKind,
 	type MemoryRecord,
@@ -320,8 +322,22 @@ export class MemoryEngine {
 	 * 召回算法、候选集、打分权重都没变，同一批 hits 按 kind 稳定分组而已
 	 * （当时的改动没有动 `RecallQuery`；2026-12-05 W4 给 `Retriever.recall` 增加了
 	 * 可选 `options`，旧调用形态不变）。
+	 *
+	 * 2026-12-20 阶段3.3：拆出 `buildContextDetailed`，注入文本一字不动，调用方只取 text。
 	 */
 	buildContext(query: RecallQuery, options: InjectOptions = {}): string {
+		return this.buildContextDetailed(query, options).text;
+	}
+
+	/**
+	 * 同 `buildContext`，但同时回**真正渲染成功**的条目（用于上下文页溯源）。
+	 *
+	 * records 口径：只收通过 `pushEntry` 整条放得下的条目（顺序=渲染顺序）；
+	 * 预算截断的半截条目、`pushEntry` 返回 false 后 break 的、未进任何分组的都不算。
+	 * 偏好被 prefMax 压成标题行仍走成功分支，因此算注入。记录里存完整正文，
+	 * 不把 id 写进 prompt。
+	 */
+	buildContextDetailed(query: RecallQuery, options: InjectOptions = {}): BuiltMemoryContext {
 		const maxChars = options.maxChars ?? 1200;
 		const at = this.now();
 		// `boostScopes` 由装配层放进 InjectOptions（会话绑定项目 ×1.2），打分口径见 recall。
@@ -329,7 +345,7 @@ export class MemoryEngine {
 		// 召回后去重（2026-11-15 上下文预算批）：同一件事的多种说法只留分数最高的那条，
 		// 别让复读占掉名额。默认关（库层旧行为），server 装配处按开关传 true。
 		const hits = options.dedupe ? dedupeRecallHits(recalled) : recalled;
-		if (hits.length === 0) return "";
+		if (hits.length === 0) return { text: "", records: [] };
 
 		const preferences = hits.filter((hit) => hit.record.kind === "preference");
 		// 未过期的 intention 紧随偏好单独成组（2026-11-09 T4 §3）：
@@ -361,6 +377,7 @@ export class MemoryEngine {
 		}
 
 		const lines: string[] = [];
+		const records: InjectedMemoryRecord[] = [];
 		let used = 0;
 		/** 单条正文至少留这么多字才值得注入（低于它就停，别注入半截噪声）。 */
 		const MIN_ENTRY_CHARS = 40;
@@ -373,6 +390,14 @@ export class MemoryEngine {
 			used += line.length;
 			return true;
 		};
+		const traceRecord = (record: MemoryRecord): InjectedMemoryRecord => ({
+			id: record.id,
+			kind: record.kind,
+			source: record.source,
+			createdAt: record.createdAt,
+			scope: record.scope,
+			content: record.content,
+		});
 		/**
 		 * 正文一条（2026-12-05 修复：一条超长不再 break 掉整组）。
 		 *
@@ -380,8 +405,10 @@ export class MemoryEngine {
 		 * - 放不下：按剩余预算截断这一条（保留前缀 + `…`），而不是直接丢弃后续；
 		 * - 后面还有条目时，截断预留 `MIN_ENTRY_CHARS`，保证超长那条不会把后面全挤没；
 		 * - 剩余预算已不足最小可读长度：停止（返回 false，调用方 break）。
+		 *
+		 * 只有「整条放得下」才记入 records；按预算截断的半截条目不算真正注入。
 		 */
-		const pushEntry = (line: string): boolean => {
+		const pushEntry = (line: string, record: MemoryRecord): boolean => {
 			const remaining = maxChars - used;
 			entriesLeft -= 1;
 			// 剩余预算已不足一个最小可读长度：到此为止（不再注入半截条目）。
@@ -389,6 +416,7 @@ export class MemoryEngine {
 			if (line.length <= remaining) {
 				lines.push(line);
 				used += line.length;
+				records.push(traceRecord(record));
 				return true;
 			}
 			const reserve = entriesLeft > 0 ? MIN_ENTRY_CHARS : 0;
@@ -430,14 +458,14 @@ export class MemoryEngine {
 					index < fullPrefCount
 						? flat(hit.record.content)
 						: preferenceTitle(hit.record.content);
-				if (!pushEntry(labeled(hit.record, body) ?? `- ${body}`)) break;
+				if (!pushEntry(labeled(hit.record, body) ?? `- ${body}`, hit.record)) break;
 			}
 		}
 		if (intentions.length > 0) {
 			pushLine("【打算】");
 			for (const hit of intentions) {
 				const body = flat(hit.record.content);
-				if (!pushEntry(labeled(hit.record, body) ?? `- ${body}`)) break;
+				if (!pushEntry(labeled(hit.record, body) ?? `- ${body}`, hit.record)) break;
 			}
 		}
 		if (others.length > 0) {
@@ -445,7 +473,7 @@ export class MemoryEngine {
 			if (preferences.length > 0 || intentions.length > 0) pushLine("【其它】");
 			for (const hit of others) {
 				const body = flat(hit.record.content);
-				if (!pushEntry(labeled(hit.record, body) ?? `- [${hit.record.kind}] ${body}`)) break;
+				if (!pushEntry(labeled(hit.record, body) ?? `- [${hit.record.kind}] ${body}`, hit.record)) break;
 			}
 		}
 		// 固定放最后：主动提起是"顺带一句"，不该挤掉当轮真正相关的记忆。
@@ -453,15 +481,18 @@ export class MemoryEngine {
 			pushLine("【也许值得提起】");
 			for (const hit of proactive) {
 				const body = clipped(hit.record.content);
-				if (!pushEntry(labeled(hit.record, body) ?? `- [${hit.record.kind}] ${body}`)) break;
+				if (!pushEntry(labeled(hit.record, body) ?? `- [${hit.record.kind}] ${body}`, hit.record)) break;
 			}
 		}
-		if (lines.length === 0) return "";
+		if (lines.length === 0) return { text: "", records: [] };
 
-		return [
-			"以下是你记得的关于这个人的信息（按相关度排序）。自然使用，不要逐条复述，也不要提及「记忆」这个词。这一段是本轮已经自动想起来的，里面的条目不必再检索一遍：",
-			...lines,
-		].join("\n");
+		return {
+			text: [
+				"以下是你记得的关于这个人的信息（按相关度排序）。自然使用，不要逐条复述，也不要提及「记忆」这个词。这一段是本轮已经自动想起来的，里面的条目不必再检索一遍：",
+				...lines,
+			].join("\n"),
+			records,
+		};
 	}
 
 	/**

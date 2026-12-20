@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 
 /**
  * 技能分类建议（2026-11-10 批 30）：Agent 给技能分三栏 + 预计使用频率，**人确认后**才改启停。

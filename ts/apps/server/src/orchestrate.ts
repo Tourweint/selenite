@@ -54,6 +54,64 @@ function groupTickets(store: Store, groupId: string): Ticket[] {
   }
 }
 
+/**
+ * 观察/审批聚合读口径（2026-12-20 收口）：
+ * - group 非空：ticketsInGroup(group) ∪ childrenOf（递归后代）∪ 票号=group 的父票；
+ * - group 为空：最近 50 张带编排痕迹的票（Store 只读查询已补缺父票）。
+ * 仅服务只读观察/聚合，不改变调度/预算/汇总用的 groupTickets 语义。
+ */
+const RECENT_ORCHESTRATION_LIMIT = 50;
+function observationTickets(
+  store: Store,
+  groupId: string,
+  limit = RECENT_ORCHESTRATION_LIMIT,
+): Ticket[] {
+  const group = typeof groupId === "string" ? groupId.trim() : "";
+  if (!group) {
+    let ids: string[] = [];
+    try {
+      ids = store.recentOrchestrationTicketIds(limit);
+    } catch {
+      return [];
+    }
+    const recent: Ticket[] = [];
+    for (const id of ids) {
+      const ticket = readTicket(store, id);
+      if (ticket) recent.push(ticket);
+    }
+    return recent;
+  }
+  const map = new Map<string, Ticket>();
+  const add = (ticket: Ticket | null | undefined): void => {
+    if (ticket && !map.has(ticket.id)) map.set(ticket.id, ticket);
+  };
+  try {
+    for (const ticket of store.ticketsInGroup(group)) add(ticket);
+  } catch {
+    // 老库缺列当空，观察接口仍能靠父票/子票兜底。
+  }
+  add(readTicket(store, group));
+  const walked = new Set<string>();
+  const walkChildren = (id: string): void => {
+    if (!id || walked.has(id)) return;
+    walked.add(id);
+    let children: Ticket[] = [];
+    try {
+      children = store.childrenOf(id);
+    } catch {
+      children = [];
+    }
+    for (const child of children) {
+      add(child);
+      walkChildren(child.id);
+    }
+  };
+  walkChildren(group);
+  // group 命中其他根票时，把它们的后代也并进同一观察树。
+  for (const id of [...map.keys()]) walkChildren(id);
+  return [...map.values()];
+}
+
 // ---------------------------------------------------------------------------
 // O1：环检测 + 就绪判定 + 父票汇总
 // ---------------------------------------------------------------------------
@@ -452,7 +510,7 @@ export function prepareApprovalAggregate(
   groupId: string,
   pendingByTicket: (ticketId: string) => number,
 ): ApprovalAggregate {
-  const tickets = groupTickets(store, groupId).map((t) => ({
+  const tickets = observationTickets(store, groupId).map((t) => ({
     ticketId: t.id,
     pending: pendingByTicket(t.id),
   }));
@@ -502,8 +560,8 @@ export function buildOrchestrationView(
     stats: { running: 0, queued: 0, failureRate: 0 },
     replay: { scope: "ticket", ids: [] },
   };
-  if (!enabled || !groupId) return empty;
-  const all = groupTickets(store, groupId);
+  if (!enabled) return empty;
+  const all = observationTickets(store, groupId);
   const nodes: OrchestrationNode[] = all.map((t) => ({
     ticketId: t.id,
     prompt: t.prompt.slice(0, 200),

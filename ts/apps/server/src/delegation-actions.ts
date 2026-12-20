@@ -28,7 +28,7 @@ import type { TicketActionResult } from "./delegation-checks.ts";
 import { readTicketJson } from "./delegation-summary.ts";
 import { findTicket } from "./delegation-mount.ts";
 import { abortWorkerTicket, abortTicket, sayWorker } from "./worker-control.ts";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { activeEscalationOf } from "./escalation.ts";
 
 function internalConversationId(

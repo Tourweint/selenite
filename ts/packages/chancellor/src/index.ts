@@ -408,6 +408,8 @@ export async function runChancellor(
       // 工人回话（2026-12-08 P2-A）：池 / host 的 reply 消息原样上送，宿主决定落点。
       onAgentMessage: (agentMessage) =>
         emit({ type: "agent_message", ticketId: ticket.id, agentMessage }),
+      // 任务账单（2026-12-20）：池 / host 的用量与工具调用原样上送，宿主落库。
+      onBill: (bill) => emit({ type: "bill", ticketId: ticket.id, bill }),
       // 流式步骤（2026-11-23）：只进任务事件 / 任务中心，不拼进任何模型上下文。
       onStep: (seq, slug, step: CliStepEvent) =>
         emit({
@@ -1169,6 +1171,8 @@ async function wakeTicket(
       // 工人回话（2026-12-08 P2-A）：与主路径同一份透传。
       onAgentMessage: (agentMessage) =>
         emit({ type: "agent_message", ticketId: ticket.id, agentMessage }),
+      // 任务账单（2026-12-20）：与主路径同一份透传。
+      onBill: (bill) => emit({ type: "bill", ticketId: ticket.id, bill }),
       onStep: (seq, slug, step: CliStepEvent) =>
         emit({ type: "step", ticketId: ticket.id, seq, slug, message: stepLineOf(step), step }),
     });
@@ -1361,6 +1365,8 @@ async function resumeTicket(
       // 续跑的单也能发回消息（2026-12-08 P2-A）。
       onAgentMessage: (agentMessage) =>
         emit({ type: "agent_message", ticketId: ticket.id, agentMessage }),
+      // 续跑同样透传任务账单事件（2026-12-20）。
+      onBill: (bill) => emit({ type: "bill", ticketId: ticket.id, bill }),
       // 续跑也要能看到过程（2026-11-23 流式事件）。
       onStep: (seq, slug, step: CliStepEvent) =>
         emit({

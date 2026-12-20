@@ -299,6 +299,55 @@ export class Store {
     return tickets;
   }
 
+  /**
+   * E 批 O4 收口（2026-12-20）：最近 limit 张带编排痕迹的票（只读）。
+   * 任一列非空：group_id / parent_ticket_id / depends_on / budget_json；按 created_at 降序。
+   * 缺父票则补：结果里票的 parent_ticket_id 不在结果内且明文存在时补进结果（递归补祖先）。
+   * 不加表不改迁移；老库缺列由 conn() 的既有 migrate 补齐。
+   */
+  recentOrchestrationTicketIds(limit = 50): string[] {
+    const n = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 50;
+    const rows = this.conn()
+      .prepare(
+        `SELECT id, parent_ticket_id FROM tickets
+         WHERE COALESCE(TRIM(group_id), '') <> ''
+            OR COALESCE(TRIM(parent_ticket_id), '') <> ''
+            OR COALESCE(TRIM(depends_on), '') NOT IN ('', '[]', 'null')
+            OR COALESCE(TRIM(budget_json), '') NOT IN ('', 'null')
+         ORDER BY created_at DESC
+         LIMIT ?`,
+      )
+      .all(Math.max(n * 2, n + 50)) as Array<{ id?: unknown; parent_ticket_id?: unknown }>;
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    const missingParents: string[] = [];
+    const ticketFile = (id: string) => path.join(this.ticketDir(id), "ticket.json");
+    for (const row of rows) {
+      if (typeof row.id !== "string" || seen.has(row.id)) continue;
+      if (!fs.existsSync(ticketFile(row.id))) continue;
+      seen.add(row.id);
+      ids.push(row.id);
+      const parentId =
+        typeof row.parent_ticket_id === "string" ? row.parent_ticket_id.trim() : "";
+      if (parentId && !seen.has(parentId)) missingParents.push(parentId);
+      if (ids.length >= n) break;
+    }
+    // 父票本身可能没有编排列（例如老根票）：按明文补入，缺失文件跳过。
+    const queue = [...missingParents];
+    while (queue.length > 0) {
+      const parentId = queue.shift()!;
+      if (!parentId || seen.has(parentId)) continue;
+      const ticket = readJson<Ticket>(ticketFile(parentId));
+      if (!ticket) continue;
+      seen.add(parentId);
+      ids.push(parentId);
+      if (ticket.parentTicketId && !seen.has(ticket.parentTicketId)) {
+        queue.push(ticket.parentTicketId);
+      }
+    }
+    return ids;
+  }
+
   /** E 批 O1/O2：按阻塞原因取票（deps / queue / budget）；排队用 created_at 做 FIFO。 */
   ticketsByBlockedReason(reason: string): Ticket[] {
     const rows = this.conn()

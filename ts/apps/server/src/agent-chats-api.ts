@@ -34,15 +34,10 @@ import {
   loadChatMapTurns,
   readSingleTranscriptMessage,
 } from "@lifediary/agent/agent/chat-map.ts";
-import {
-  assembleUserContent,
-  attachmentsEnabled,
-  editResendEnabled,
-  fileAttachmentsEnabled,
-} from "@lifediary/core";
+import { assembleUserContent, attachmentsEnabled, editResendEnabled, fileAttachmentsEnabled } from "@lifediary/core/attachments";
 // 浏览器上传的附件落盘（2026-11-13 附件走路径）：壳里走原生选择器，这里只服务浏览器。
-import { saveUploadedAttachment } from "@lifediary/core";
-import { createAuthMiddleware, isLoopback } from "@lifediary/core";
+import { saveUploadedAttachment } from "@lifediary/core/attachment-files";
+import { createAuthMiddleware, isLoopback } from "@lifediary/core/auth";
 // 导出数据打包（2026-11-13）：format=zip 的采集与拼包全在这个模块，端点只管参数与响应头。
 import {
   buildExportBundle,
@@ -57,35 +52,13 @@ import { ChatEventStore, sseSeqEnabled } from "@lifediary/agent/chat-events.ts";
 import { CompactionArchiveStore } from "@lifediary/agent/compaction-archive.ts";
 import { closeCompactionArchiveStore, setCompactionArchiveStore } from "@lifediary/agent/agent/lifecycle.ts";
 // stream_stalled 看门狗（2026-11-09 任务书 T3 §4）：只记账，不改行为、不中断。
-import { stallWatchdog } from "@lifediary/core";
+import { stallWatchdog } from "@lifediary/core/watchdog";
 import { mountOpenAiCompat } from "./openai-compat.ts";
-import {
-  PairingStore,
-  PendingClaimStore,
-  buildPairUrl,
-  hardwareHashForRequest,
-  hashToken,
-  issuePairCode,
-  normalizeClaimField,
-  pairAdoptEnabled,
-  pairTwoStepEnabled,
-  provisionUsbDevices,
-  resolvePairBase,
-  startUsbProvisionLoop,
-  usbAutoPairingEnabled,
-  wifiTapPairEnabled,
-} from "@lifediary/core";
+import { PairingStore, PendingClaimStore, buildPairUrl, hardwareHashForRequest, hashToken, issuePairCode, normalizeClaimField, pairAdoptEnabled, pairTwoStepEnabled, provisionUsbDevices, resolvePairBase, startUsbProvisionLoop, usbAutoPairingEnabled, wifiTapPairEnabled } from "@lifediary/core/pairing";
 import { pairPage } from "./pair-page.ts";
 import { mountPhoneWorker } from "./phone-worker.ts";
 import { mountProjects, projectsStore, resolveChatDir, seedDefaultWorkspace, type ChatDirPick } from "@lifediary/agent/projects.ts";
-import {
-  chatProjectLabelEnabled,
-  flagCascadeEnabled,
-  flagEnabled,
-  flagsUiEnabled,
-  loadFlagOverrides,
-  mountFlags,
-} from "@lifediary/core";
+import { chatProjectLabelEnabled, flagCascadeEnabled, flagEnabled, flagsUiEnabled, loadFlagOverrides, mountFlags } from "@lifediary/core/flags";
 import { toolUsageEnabled, toolUsageRows } from "./tool-usage.ts";
 // 全局工具池（2026-11-17 设置→工具页）：目录与摘要复用 partner-tools，避免另抄一份。
 import { modelToolCatalog, toolSummaryOf } from "@lifediary/agent/partner-tools.ts";
@@ -135,7 +108,7 @@ import { createPartnerSideSession } from "@lifediary/agent/partner-runtime-run-p
 import type { Tx } from "@earendil-works/pi-durable";
 // 壁纸（2026-11-14 外观页扩展）：.data/appearance 存一张图 + GET/POST/DELETE 三个端点。
 // AGENT_APPEARANCE_WALLPAPER=0 时整组不挂（界面那块也自己藏掉）。
-import { mountAppearanceWallpaper, wallpaperEnabled } from "@lifediary/core";
+import { mountAppearanceWallpaper, wallpaperEnabled } from "@lifediary/core/appearance-wallpaper";
 import { mountDelegationApi } from "./delegation-api.ts";
 import { initEscalationRouting, mountEscalationApi } from "./escalation-api.ts";
 // 执行器设置（2026-11-16 多 CLI 打手适配）：任务中心派活用哪个 CLI + 模型/权限。
@@ -325,7 +298,7 @@ import { MigrationError, migrateLifediaryDb, openLifediaryDb } from "./db-migrat
 // 本地表保留策略与删前归档（2026-12-06 P2）：启动后延迟一次 + 每 24h，定时器 unref。
 import { startStorageRetention } from "./storage-retention.ts";
 // 事件表（2026-12-06 P3）：旧 gate-blocks 一次性迁入 + 回放接口。
-import { gateAuditPath } from "@lifediary/core";
+import { gateAuditPath } from "@lifediary/core/gate-audit";
 import { backfillGateBlocks } from "./event-log.ts";
 
 const archiveChatHandler = async (c: Context) => {

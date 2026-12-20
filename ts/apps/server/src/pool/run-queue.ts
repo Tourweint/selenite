@@ -2,6 +2,7 @@ import { basename, isAbsolute } from "node:path";
 import type { AgentMessage, AgentParty } from "@lifediary/shared";
 import type { CliStepEvent } from "@lifediary/chancellor/employee/steps";
 import type { EscalationInput } from "./pool-tools.ts";
+import type { ChancellorBillEvent } from "@lifediary/chancellor/types";
 
 /** 池的一票要用的项目文件夹（2026-11-24）：结构对齐 chancellor 的 ProjectRootRef。 */
 export interface PoolProjectRoot {
@@ -70,6 +71,8 @@ export type TicketEvent =
 	 * `direction` 相对收件人（总管）的会话，恒为 `in`；宿主按 `threadId` 落专线、按会话落 owner。
 	 */
 	| { type: "agent_message"; message: AgentMessage; direction: "in" }
+	/** 任务账单事件（2026-12-20）：用量 / 工具调用，只含数字与枚举；宿主按 eventId 幂等落库。 */
+	| { type: "bill"; bill: ChancellorBillEvent }
 	| { type: "report"; raw: string }
 	| { type: "settled"; ok: boolean; reason: string };
 

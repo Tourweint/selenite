@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import { Hono } from "hono";
-import { createAuthMiddleware } from "@lifediary/core";
+import { createAuthMiddleware } from "@lifediary/core/auth";
 import {
   executeAdbShell,
   mountWorkerShell,

@@ -10,9 +10,10 @@
 
 import { contentText, getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import type { ContextView } from "@earendil-works/pi-durable";
-import { memoryInjectLimit, memoryInjectMaxChars } from "./memory-inject.ts";
-import { estimateTokens } from "@lifediary/core";
-import { flagEnabled } from "@lifediary/core";
+import { memoryInjectLimit, memoryInjectMaxChars, memoryInjectTraceEnabled } from "./memory-inject.ts";
+import type { InjectedMemoryRecord } from "@lifediary/memory";
+import { estimateTokens } from "@lifediary/core/token-estimate";
+import { flagEnabled } from "@lifediary/core/flags";
 
 export type ContextSectionStability = "fixed" | "session" | "turn";
 
@@ -107,6 +108,19 @@ export interface LastRequestInjections {
 	items: ContextInjectionNote[];
 }
 
+/** 上下文页「记忆召回」逐条记录（只用于展示与操作，id 不写进 prompt）。 */
+export interface ContextMemoryRecordView {
+	id: string;
+	kind: string;
+	source: string;
+	createdAt: string;
+	scope: string;
+	chars: number;
+	tokens: number;
+	text: string;
+	truncated?: boolean;
+}
+
 export interface ContextInspectPayload extends ContextInspectView {
 	conversationId: string;
 	title: string | null;
@@ -122,6 +136,8 @@ export interface ContextInspectPayload extends ContextInspectView {
 			chars: number;
 			tokens: number;
 			text: string;
+			/** 仅 `text` 非空时才有；纯增量字段（2026-12-20 阶段3.3）。 */
+			records?: ContextMemoryRecordView[];
 			others: { id: string; label: string; chars: number; tokens: number; text: string; truncated?: boolean }[];
 		} | null;
 	};
@@ -418,6 +434,8 @@ export function contextInspectPayloadOf(input: {
 	view: ContextView;
 	memoryEnabled: boolean;
 	lastInjections?: LastRequestInjections | null;
+	/** 装配层从 memory-injected 取的 records（不重跑召回）。 */
+	memoryRecords?: readonly InjectedMemoryRecord[] | null;
 	env?: NodeJS.ProcessEnv;
 	now?: number;
 }): ContextInspectPayload {
@@ -426,6 +444,24 @@ export function contextInspectPayloadOf(input: {
 	const last = input.lastInjections ?? null;
 	const recall = last?.items.find((item) => item.id === "memory_recall");
 	const recallText = recall?.text ?? "";
+	const memoryRecords: ContextMemoryRecordView[] = !recallText
+		? []
+		: !memoryInjectTraceEnabled(env)
+			? []
+			: (input.memoryRecords ?? []).map((record) => {
+					const clipped = clipEntryText(record.content || "");
+					return {
+						id: record.id,
+						kind: record.kind,
+						source: record.source,
+						createdAt: record.createdAt,
+						scope: record.scope,
+						chars: countString(record.content || ""),
+						tokens: estimateTokens(record.content || ""),
+						text: clipped.text,
+						...(clipped.truncated ? { truncated: true } : {}),
+					};
+				});
 	const others = (last?.items ?? [])
 		.filter((item) => item.id !== "memory_recall")
 		.map((item) => {
@@ -457,6 +493,7 @@ export function contextInspectPayloadOf(input: {
 							chars: countString(recallText),
 							tokens: estimateTokens(recallText),
 							text: recallText,
+							...(recallText ? { records: memoryRecords } : {}),
 							others,
 						}
 					: null,

@@ -11,7 +11,7 @@
  * 提示词与 run 记录回到改动前（回滚一行 env）。
  */
 
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 
 /** 模型声明"完成条件已达成"的固定标记（回复最后单独一行）。 */
 export const ROUTINE_DONE_MARKER = "[[routine-done]]";

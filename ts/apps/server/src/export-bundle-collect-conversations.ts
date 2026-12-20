@@ -8,7 +8,7 @@
 import type { ChatIndexEntry } from "@lifediary/agent/agent/session.ts";
 import { listChatsForExport, openChat, readTranscript, usageSummary } from "@lifediary/agent/agent/session.ts";
 import { memoryEngine } from "@lifediary/agent/agent/assist.ts";
-import { listFlags } from "@lifediary/core";
+import { listFlags } from "@lifediary/core/flags";
 import { COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
 import { projectsStore } from "@lifediary/agent/projects.ts";

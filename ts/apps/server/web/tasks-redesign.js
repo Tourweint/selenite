@@ -19,6 +19,7 @@ import { employeeName, hideTasksState } from "./tasks-cards.js";
 import { loadTickets } from "./tasks-kanban.js";
 import { TASK_STATUS, employeeText, relativeTime } from "./tasks-model.js";
 import { renderReview, shiftDayKey, todayKey } from "./tasks-review.js";
+import { billBriefLine } from "./task-bill-model.js";
 
 const SCHEDULER_POLL_MS = 10_000; // 调度状态最快 10s 拉一次（跟随 autoSyncTick 的 5s 心跳节流）
 
@@ -155,12 +156,14 @@ function sessionRowHtml(ticket) {
   const project = String(ticket.project || "").trim();
   const last = briefText(ticket.lastAction || "", 60);
   const meta = [worker, project, last].filter(Boolean).join(" · ");
+  const billLine = ticket.brief ? billBriefLine(ticket.brief) : "";
   const at = ticket.updated_at || ticket.lastHeartbeat || "";
   return `<div class="tk2-session-row" data-session-open="${attr(id)}" role="button" tabindex="0">
     <span class="tk-chip" data-tone="${attr(tone)}">${esc(label)}</span>
     <span class="tk2-session-main">
       <span class="tk2-session-title">${esc(title)}</span>
       ${meta ? `<span class="tk2-session-meta">${esc(meta)}</span>` : ""}
+      ${billLine ? `<span class="tk2-session-bill">${esc(billLine)}</span>` : ""}
     </span>
     <span class="tk2-session-time">${esc(relativeTime(at))}</span>
     <a class="tk2-session-detail" href="${attr(tasksHash({ ticket: id }))}" data-ticket-detail>详情</a>

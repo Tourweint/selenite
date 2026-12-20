@@ -31,7 +31,7 @@ import {
 	type ProjectRef,
 	type ProjectsStore,
 } from "@lifediary/agent/projects.ts";
-import { workerRuntimeAllows } from "@lifediary/core";
+import { workerRuntimeAllows } from "@lifediary/core/flags";
 import {
 	currentRelayClient,
 	deviceAutoDispatchEnabled,
@@ -71,7 +71,7 @@ import {
 	writeToolResult,
 	textToolResult,
 } from "./tool-handler-common.ts";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { cycleIfCreate, defaultBudget } from "./orchestrate.ts";
 import { readJson, Store } from "@lifediary/chancellor/store";
 import path from "node:path";

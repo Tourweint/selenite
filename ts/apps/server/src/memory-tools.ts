@@ -19,7 +19,7 @@ import {
 	resolveProjectWriteTarget,
 } from "@lifediary/agent/agent/project-scope.ts";
 import { projectsStore, type Project } from "@lifediary/agent/projects.ts";
-import { memoryRecallSkipInjectedEnabled, recallKeywordGateEnabled } from "@lifediary/core";
+import { memoryRecallSkipInjectedEnabled, recallKeywordGateEnabled } from "@lifediary/core/flags";
 import { err, ok } from "@lifediary/tools";
 import {
 	REMEMBER_MAX_CHARS,

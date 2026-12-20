@@ -2161,3 +2161,107 @@ export const CreateDirectTaskSchema = z.object({
 	providerId: z.string().optional(),
 });
 export type CreateDirectTask = z.infer<typeof CreateDirectTaskSchema>;
+
+/* ── 任务账单（2026-12-20，方案：2026-12-20-任务账单（单票用量·耗时·工具调用）方案.md）──
+ * 单票只读投影：模型用量 / 耗时 / 工具调用 / 卡在哪。
+ * 未知 = null（不是 0）：外部 CLI 未回传用量就显示「未采集」，不能伪装成花了 0 token。 */
+
+export const TicketBillTokensSchema = z.object({
+  input: z.number(),
+  output: z.number(),
+  cacheRead: z.number(),
+  cacheWrite: z.number(),
+  total: z.number(),
+});
+export type TicketBillTokens = z.infer<typeof TicketBillTokensSchema>;
+
+export const TicketBillElapsedSchema = z.object({
+  /** 建单到终态（或当前）的墙钟耗时（ms）；时间戳缺失 = null。 */
+  elapsedMs: z.number().nullable(),
+  /** 各任务目录 attempt-*.json 的 durationMs 之和；没有 attempt = null。 */
+  activeMs: z.number().nullable(),
+  /** 各 attempt 的 queueMs 之和；没有 attempt = null。 */
+  queueMs: z.number().nullable(),
+  /** attempt 记录条数；0 = 没有 attempt 文件。 */
+  attempts: z.number(),
+});
+export type TicketBillElapsed = z.infer<typeof TicketBillElapsedSchema>;
+
+export const TicketBillToolsSchema = z.object({
+  /** 真实执行次数；null = 未记录（不能当 0）。 */
+  calls: z.number().nullable(),
+  /** 其中失败次数；null = 未记录。 */
+  errors: z.number().nullable(),
+  /** recorded=账单事件；backfilled=从 task-work 日志回算；unrecorded=没数。 */
+  source: z.enum(["recorded", "backfilled", "unrecorded"]),
+});
+export type TicketBillTools = z.infer<typeof TicketBillToolsSchema>;
+
+export const TicketBillFailureSchema = z.object({
+  taskSeq: z.number(),
+  taskSlug: z.string(),
+  attempt: z.number(),
+  failureClass: z.string(),
+});
+export type TicketBillFailure = z.infer<typeof TicketBillFailureSchema>;
+
+/** 「卡在哪」的结构化投影；只读票面与 attempt 事实，不另造状态机。 */
+export const TicketBillStuckSchema = z.object({
+  runState: z.enum(["queued", "running", "waiting", "stopped", "failed"]),
+  status: z.string(),
+  /** 等谁 / 等什么：worker=执行器在跑；user=等你回复；file_lease=文件租约；… */
+  waitingFor: z.enum([
+    "worker",
+    "user",
+    "dependencies",
+    "queue",
+    "budget",
+    "file_lease",
+    "next_step",
+    "none",
+    "unknown",
+  ]),
+  waitingOn: z.string().nullable(),
+  blockedReason: z.string().nullable(),
+  error: z.string().nullable(),
+  lastAction: z.string().nullable(),
+  lastHeartbeat: z.string().nullable(),
+  failure: TicketBillFailureSchema.nullable(),
+});
+export type TicketBillStuck = z.infer<typeof TicketBillStuckSchema>;
+
+export const TicketBillSourcesSchema = z.object({
+  tokens: z.enum(["recorded", "unrecorded"]),
+  tools: z.enum(["recorded", "backfilled", "unrecorded"]),
+  elapsed: z.enum(["recorded", "estimated"]),
+});
+export type TicketBillSources = z.infer<typeof TicketBillSourcesSchema>;
+
+export const TicketBillSchema = z.object({
+  ticketId: z.string(),
+  generatedAt: z.string(),
+  tokens: TicketBillTokensSchema.nullable(),
+  elapsed: TicketBillElapsedSchema,
+  tools: TicketBillToolsSchema,
+  stuck: TicketBillStuckSchema,
+  sources: TicketBillSourcesSchema,
+  /** 存在未采集项或估算项（不表示整张票失败）。 */
+  partial: z.boolean(),
+});
+export type TicketBill = z.infer<typeof TicketBillSchema>;
+
+/** 任务中心列表行的账单短摘要（不读任务目录，轻量投影）。 */
+export const TicketBillBriefSchema = z.object({
+  tokens: z.number().nullable(),
+  calls: z.number().nullable(),
+  elapsedMs: z.number().nullable(),
+  partial: z.boolean(),
+});
+export type TicketBillBrief = z.infer<typeof TicketBillBriefSchema>;
+
+export const TicketBillResponseSchema = z.object({
+  ok: z.literal(true),
+  ticketId: z.string(),
+  bill: TicketBillSchema,
+});
+export type TicketBillResponse = z.infer<typeof TicketBillResponseSchema>;

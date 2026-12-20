@@ -1,4 +1,5 @@
 import { Type } from "typebox";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
 	createRegistry,
@@ -19,6 +20,8 @@ import {
 	type PlanStep,
 } from "@lifediary/chancellor/employee/steps";
 import { pathBlockReason } from "@lifediary/chancellor/work-task-profile";
+import type { ChancellorBillEvent } from "@lifediary/chancellor/types";
+import { taskBillEnabled } from "@lifediary/core/flags";
 import { agentMessageEnabled } from "@lifediary/agent/agent-message-write.ts";
 import { LOOP_GUARD_BLOCK_MESSAGE } from "@lifediary/agent/agent/turn-gate.ts";
 import { loopGuardEnabled, loopGuardFor } from "@lifediary/agent/loop-guard.ts";
@@ -95,6 +98,12 @@ export interface PoolToolDeps {
 	 * `conversationId` 用来路由回该票的 run handle（池串行时可忽略）。
 	 */
 	emitWork: (conversationId: number | undefined, step: CliStepEvent) => void;
+	/**
+	 * 任务账单出口（2026-12-20）：用量与工具调用，只含数字与枚举。
+	 * 装配层接 SSE（`TicketEvent.type="bill"`），宿主按 `eventId` 幂等落 `task_bill_events`。
+	 * 不传 = 不记账单（单测 / 旧装配零改动）。
+	 */
+	emitBill?: (conversationId: number | undefined, bill: ChancellorBillEvent) => void;
 	/**
 	 * 票结束时清装配层自己的按会话表（host：目录表）。由 `releasePoolConversation` 调用；
 	 * 池不用传——进程回收后自然清空。
@@ -388,6 +397,44 @@ function buildWritePlanTool(emitWork: PoolToolDeps["emitWork"]) {
 	});
 }
 
+/**
+ * 从 pi-ai 的 AssistantMessage 读 usage（2026-12-20）：只认数值字段，缺字段不编 0；
+ * 有任意一个有限数值才算 provider 回了用量，全缺 = null（不记事件）。
+ */
+function usageOfMessage(
+	message: unknown,
+): { input: number; output: number; cacheRead: number; cacheWrite: number } | null {
+	if (!message || typeof message !== "object") return null;
+	const rawUsage = (message as { usage?: unknown }).usage;
+	if (!rawUsage || typeof rawUsage !== "object" || Array.isArray(rawUsage)) return null;
+	const record = rawUsage as Record<string, unknown>;
+	const keys = ["input", "output", "cacheRead", "cacheWrite"] as const;
+	const out = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+	let any = false;
+	for (const key of keys) {
+		const value = record[key];
+		if (typeof value === "number" && Number.isFinite(value)) {
+			out[key] = Math.max(0, Math.floor(value));
+			any = true;
+		}
+	}
+	return any ? out : null;
+}
+
+/** 任务账单上报（2026-12-20）：开关关着 / 没有出口 = 空转；失败不影响工具执行。 */
+function emitBill(
+	deps: PoolToolDeps,
+	conversationId: number | undefined,
+	bill: ChancellorBillEvent,
+): void {
+	if (!taskBillEnabled() || !deps.emitBill) return;
+	try {
+		deps.emitBill(conversationId, bill);
+	} catch {
+		// 旁路账不能挡主链路
+	}
+}
+
 /** 每个 registry 的按会话状态；`releasePoolConversation` 靠它找到该清的表。 */
 interface PoolRegistryState {
 	turnCalls: Map<number, number>;
@@ -511,6 +558,17 @@ export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createR
 								}),
 							);
 						}
+						// 任务账单（2026-12-20）：顶层真实执行完的调用记一次（含 write_plan / escalate / reply）；
+						// 被 beforeTool 拦下的调用走不到 afterTool，天然不计（与 tool_usage 同口径）。
+						if (call.parent === undefined) {
+							emitBill(deps, conversationId, {
+								kind: "tool",
+								eventId: randomUUID(),
+								at: Date.now(),
+								...(call.name ? { tool: String(call.name).slice(0, 120) } : {}),
+								ok: result.isError !== true,
+							});
+						}
 						if (!loopGuardEnabled() || call.parent !== undefined) return undefined;
 						if (conversationId === undefined) return undefined;
 						const warned = loopGuardFor(conversationId).after(call.name, call.arguments, {
@@ -530,8 +588,19 @@ export function buildPoolRegistry(deps: PoolToolDeps): ReturnType<typeof createR
 					// 不在 delta 上做：池与宿主之间是 SSE，逐 token 推送会把任务线程写成流式日志；
 					// 人要看的是「这一段想了什么、说了什么」，整段足够。
 					afterResponse: (message, api) => {
-						if (!Array.isArray(message.content)) return;
 						const conversationId = conversationIdOf(api);
+						// 任务账单（2026-12-20）：一次模型响应结束就把 provider 回来的 usage 记下；
+						// 缺 usage（外部 CLI / 旧内核 / 某些 provider）= 不记事件，账单显示「未采集」。
+						const usage = usageOfMessage(message);
+						if (usage) {
+							emitBill(deps, conversationId, {
+								kind: "usage",
+								eventId: randomUUID(),
+								at: Date.now(),
+								...usage,
+							});
+						}
+						if (!Array.isArray(message.content)) return;
 						for (const block of message.content) {
 							if (block.type === "thinking") {
 								const text = clipWorkText(block.thinking);

@@ -7,7 +7,7 @@ import {
 } from "@lifediary/memory";
 import { CHIEF_PARTNER_ID } from "./partner-contract.ts";
 import { partnersStore } from "./partner-rows.ts";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 
 /**
  * 工作履历的落账与读取（2026-11-08 员工人格化刀二 E2）。

@@ -24,7 +24,7 @@ import { currentAuthority } from "./delegation-authority.ts";
 import { taskConversationMirror } from "./task-conversation.ts";
 import { projectsStore, resolveDelegationProject, type ProjectRef } from "@lifediary/agent/projects.ts";
 import { RelayInvokeError, type RelayClient } from "./relay-client.ts";
-import { chancellorRuntimeEnabled } from "@lifediary/core";
+import { chancellorRuntimeEnabled } from "@lifediary/core/flags";
 import { autoCandidates, queryBusyMaps, selectAutoDevice } from "./relay-auto.ts";
 // 忙碌位附带排队深度（2026-11-22 M4）：纯增量，读不到就退回只报 active 的旧形状。
 import { admissionSnapshot } from "@lifediary/chancellor/admission";

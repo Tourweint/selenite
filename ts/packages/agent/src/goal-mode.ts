@@ -26,7 +26,7 @@ import type { ResolvedChat } from "./agent/shared.ts";
 import { chatKindOf } from "./agent/session-open.ts";
 import { conversationIsBusy } from "./agent/session.ts";
 import { approvalStore } from "./agent-approval-port.ts";
-import { flagEnabled, flagValue } from "@lifediary/core";
+import { flagEnabled, flagValue } from "@lifediary/core/flags";
 import {
 	buildGoalContinuationPrompt,
 	clampGoalMaxRounds,

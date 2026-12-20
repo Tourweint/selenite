@@ -1,16 +1,6 @@
 import { getPolicy } from "@lifediary/agent/agent/policy.ts";
-import {
-  attachmentsEnabled,
-  editResendEnabled,
-  fileAttachmentsEnabled,
-  chatProjectLabelEnabled,
-  chatKindTaskEnabled,
-  taskExecutorPickerEnabled,
-  flagCascadeEnabled,
-  flagsUiEnabled,
-  groupAttachmentsEnabled,
-  groupAvatarEnabled,
-} from "@lifediary/core";
+import { attachmentsEnabled, editResendEnabled, fileAttachmentsEnabled, groupAttachmentsEnabled } from "@lifediary/core/attachments";
+import { chatProjectLabelEnabled, chatKindTaskEnabled, taskExecutorPickerEnabled, flagCascadeEnabled, flagsUiEnabled, groupAvatarEnabled } from "@lifediary/core/flags";
 import { chatMapEnabled } from "@lifediary/agent/agent/chat-map.ts";
 import { chatBranchEnabled } from "@lifediary/agent/agent/branch-copy.ts";
 

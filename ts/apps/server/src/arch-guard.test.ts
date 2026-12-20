@@ -379,12 +379,33 @@ test("边界：工作区包只许依赖白名单内的包", () => {
 		for (const file of sourceFiles(join(PACKAGES_ROOT, pkg))) {
 			for (const { spec, line } of specifierLines(readFileSync(file, "utf8"))) {
 				if (!spec.startsWith("@lifediary/")) continue;
-				if (allowed.includes(spec)) continue;
+				if (allowed.some((base) => spec === base || spec.startsWith(`${base}/`))) continue;
 				bad.push(`${relative(TS_ROOT, file)}:${line} -> ${spec}`);
 			}
 		}
 	}
 	assert.deepEqual(bad, [], `包依赖超出自名单：\n${bad.join("\n")}`);
+});
+
+// 2026-12-20：@lifediary/core 改为显式子路径入口，不再暴露整桶 index。
+test("边界：core 只暴露子路径入口，不得恢复整桶 index", () => {
+	const coreRoot = join(PACKAGES_ROOT, "core");
+	const pkg = JSON.parse(readFileSync(join(coreRoot, "package.json"), "utf8")) as { exports?: Record<string, string> };
+	assert.equal(pkg.exports?.["."], undefined, "core 不得暴露整桶 '.' 入口");
+	assert.equal(existsSync(join(coreRoot, "src", "index.ts")), false, "core/src/index.ts 整桶文件不得重新出现");
+	const bad: string[] = [];
+	const files = [
+		...sourceFiles(PACKAGES_ROOT, [".ts", ".mjs"]),
+		...sourceFiles(SERVER_ROOT, [".ts", ".mjs"]),
+	];
+	for (const file of files) {
+		for (const { spec, line } of specifierLines(readFileSync(file, "utf8"))) {
+			if (spec === "@lifediary/core" || spec === "@lifediary/core/") {
+				bad.push(`${relative(TS_ROOT, file)}:${line} -> ${spec}`);
+			}
+		}
+	}
+	assert.deepEqual(bad, [], `@lifediary/core 根入口已删除，应改子路径：\n${bad.join("\n")}`);
 });
 
 // B5a（2026-12-05）：三个纯再导出桶已删除，引用方直连真实模块；不得回头再长出桶。

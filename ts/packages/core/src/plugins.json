@@ -273,7 +273,7 @@
 		{
 			"key": "MEMORY_EXTERNAL",
 			"label": "外部记忆库入口",
-			"summary": "记忆页底部显示外部记忆库的库边界；关掉整块不显示。默认开，即时生效。",
+			"summary": "旧外接记忆库只读端点（/agent/memory/external）的开关；关掉端点 404。外接记忆库现改在 设置 → 注入 → MCP 页作为普通 MCP server 接入；该开关不影响它。默认开，即时生效。",
 			"group": "memory",
 			"type": "boolean",
 			"values": [
@@ -291,7 +291,7 @@
 		{
 			"key": "PERSONA_MEMORY_ENABLED",
 			"label": "一生记忆库（查）",
-			"summary": "问到很久以前的事、或要原文出处时，去当前外接记忆库检索证据。默认开；关掉 = recall 的外部槽直接回「已关闭」，轻召回与库目录也不跑。槽位与接入在 设置 → 注入 → 索引 → 记忆索引。",
+			"summary": "休眠外接槽位的读闸。默认开；关掉 = recall 的外部槽直接回「已关闭」，轻召回与库目录也不跑。外接记忆库现改在 设置 → 注入 → MCP 页作为普通 MCP server 接入；该开关只作用于休眠槽位。",
 			"group": "persona",
 			"type": "boolean",
 			"values": [
@@ -306,7 +306,7 @@
 		{
 			"key": "PERSONA_MEMORY_INJECT",
 			"label": "记忆自动带上（查）",
-			"summary": "每轮自动从当前外接记忆库带一点背景：固定一段「库的边界」目录 + 聊到旧事时消息尾部最多 3 条早年的记录。前置条件：当前槽位 = 外部接入（设置 → 注入 → 索引 → 记忆索引）。默认开；关掉只停自动注入，recall / remember 工具仍可用。",
+			"summary": "休眠外接槽位每轮自动带一点背景：固定一段「库的边界」目录 + 聊到旧事时消息尾部最多 3 条早年的记录。前置条件：当前槽位 = 外部接入。外接记忆库现改在 设置 → 注入 → MCP 页作为普通 MCP server 接入；该开关只作用于休眠槽位。默认开；关掉只停自动注入，recall / remember 工具仍可用。",
 			"group": "persona",
 			"type": "boolean",
 			"values": [

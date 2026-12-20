@@ -1,5 +1,5 @@
 import { approvalStore } from "../agent-approval-port.ts";
-import type { ApprovalOutcome, PendingApproval } from "@lifediary/core";
+import type { ApprovalOutcome, PendingApproval } from "@lifediary/core/approval-types";
 import { CHIEF_PARTNER_ID } from "../partner-contract.ts";
 
 /**

@@ -1,10 +1,5 @@
-import { flagEnabled } from "@lifediary/core";
-import {
-	PERSONA_GROUP_ORDER,
-	type PersonaAskResult,
-	type PersonaGroup,
-	type PersonaHit,
-} from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
+import { PERSONA_GROUP_ORDER, type PersonaAskResult, type PersonaGroup, type PersonaHit } from "@lifediary/core/bank-types";
 // 读闸的唯一判据（2026-11-24）。循环 import：memory-bank 也 import 本模块的
 // clearPersonaLightRecall / personaCatalogTrim / personaInjectGatesClosed；两边都只在
 // 函数体内引用（函数声明提升），模块初始化期不取值，ESM 循环安全。

@@ -29,7 +29,7 @@ import {
 	isSelectableExecutorKind,
 	readExecutorConfig,
 } from "./executor-config.ts";
-import { taskExecutorPickerEnabled, workerRuntime } from "@lifediary/core";
+import { taskExecutorPickerEnabled, workerRuntime } from "@lifediary/core/flags";
 import { projectsStore, resolveDelegationProject } from "@lifediary/agent/projects.ts";
 import {
 	appendTaskEvent,

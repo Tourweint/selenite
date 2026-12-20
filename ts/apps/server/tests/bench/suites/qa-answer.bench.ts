@@ -26,7 +26,7 @@
 import { copyFileSync, existsSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { MemoryEngine, SqliteMemoryStore } from "@lifediary/memory";
 import type { BenchCase, BenchSuite, CaseOutput, Condition, RunContext } from "../runners/types.ts";
 import {

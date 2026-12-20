@@ -8,7 +8,7 @@
 import type { ChatStats } from "./session.ts";
 import { SqliteExecutor } from "@earendil-works/chord/sqlite";
 import type { NodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 
 export function chatHardDeleteEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	return flagEnabled("CHAT_HARD_DELETE", env);

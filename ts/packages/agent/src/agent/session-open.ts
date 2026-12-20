@@ -5,7 +5,7 @@
  */
 
 import { auxPinnedModelId, auxiliaryEnabled } from "@lifediary/llm";
-import { chatKindTaskEnabled } from "@lifediary/core";
+import { chatKindTaskEnabled } from "@lifediary/core/flags";
 import { COMPANIONS_ENABLED } from "../partner-contract.ts";
 import { partnersStore } from "../partner-rows.ts";
 import { projectsStore } from "../projects.ts";

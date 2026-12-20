@@ -278,6 +278,55 @@ test("O4：观察面板数据——票树/预算/最后动作/三数/回放入�
 	}
 });
 
+test("观察收口：带 group 用并集口径（组列 ∪ 递归子票 ∪ 票号=group 父票）", () => {
+	const workRoot = tempRoot();
+	const store = new Store(workRoot);
+	try {
+		makeTicket(store, "G-P", { groupId: "batch-1", status: "dispatching" });
+		makeTicket(store, "G-C", { parentTicketId: "G-P", status: "dispatching" });
+		makeTicket(store, "G-GC", { parentTicketId: "G-C", status: "received" });
+		makeTicket(store, "G-OTHER", { groupId: "batch-2", status: "dispatching" });
+
+		const byBatch = buildOrchestrationView(store, "batch-1", true);
+		assert.deepEqual(byBatch.nodes.map((n) => n.ticketId).sort(), ["G-C", "G-GC", "G-P"]);
+
+		const byParent = buildOrchestrationView(store, "G-P", true);
+		assert.deepEqual(byParent.nodes.map((n) => n.ticketId).sort(), ["G-C", "G-GC", "G-P"]);
+
+		const agg = prepareApprovalAggregate(store, "G-P", () => 1);
+		assert.deepEqual(agg.tickets.map((t) => t.ticketId).sort(), ["G-C", "G-GC", "G-P"]);
+	} finally {
+		store.close();
+	}
+});
+
+test("观察收口：不带 group 走最近模式，过滤无痕迹票并补父票", () => {
+	const workRoot = tempRoot();
+	const store = new Store(workRoot);
+	try {
+		makeTicket(store, "plain", { created_at: "2026-12-20T05:00:00.000Z" });
+		makeTicket(store, "parent", { created_at: "2026-12-20T00:00:00.000Z" });
+		makeTicket(store, "child", {
+			created_at: "2026-12-20T04:00:00.000Z",
+			parentTicketId: "parent",
+			status: "dispatching",
+		});
+		const view = buildOrchestrationView(store, "", true);
+		assert.equal(view.enabled, true);
+		assert.equal(view.groupId, "");
+		assert.deepEqual(view.nodes.map((n) => n.ticketId), ["child", "parent"]);
+
+		const agg = prepareApprovalAggregate(store, "", (id) => (id === "child" ? 2 : 0));
+		assert.equal(agg.groupId, "");
+		assert.deepEqual(agg.tickets, [
+			{ ticketId: "child", pending: 2 },
+			{ ticketId: "parent", pending: 0 },
+		]);
+	} finally {
+		store.close();
+	}
+});
+
 test("O2：wake 请求复用原票号（不另建执行器）", () => {
 	const workRoot = tempRoot();
 	const store = new Store(workRoot);

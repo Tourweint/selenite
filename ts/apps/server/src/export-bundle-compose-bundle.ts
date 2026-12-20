@@ -6,9 +6,9 @@
  */
 
 import type { ChatIndexEntry, TranscriptMessage } from "@lifediary/agent/agent/session.ts";
-import type { ZipEntry } from "@lifediary/core";
-import { buildZip } from "@lifediary/core";
-import { flagEnabled } from "@lifediary/core";
+import type { ZipEntry } from "@lifediary/core/zip";
+import { buildZip } from "@lifediary/core/zip";
+import { flagEnabled } from "@lifediary/core/flags";
 
 export const EXPORT_PART_IDS = ["conversations", "memory", "library", "team", "config"] as const;
 
