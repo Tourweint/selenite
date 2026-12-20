@@ -2425,6 +2425,7 @@ export const TaskTemplateSourceSchema = z.enum([
   "draft",
   "orchestration",
   "suggestion",
+  "retrospective",
 ]);
 export type TaskTemplateSource = z.infer<typeof TaskTemplateSourceSchema>;
 
@@ -2533,3 +2534,157 @@ export const ApplyTaskTemplateResponseSchema = z.object({
   conversationId: z.string().nullable(),
 });
 export type ApplyTaskTemplateResponse = z.infer<typeof ApplyTaskTemplateResponseSchema>;
+
+/* ── 阶段 4.3 复盘与改进（2026-12-20）────────────────────────────────────
+ *
+ * 复盘只产出建议，全部人工逐条确认后才写目标库；对外 id 一律 uuid v4。
+ * 证据包（evidence_json）只存服务端功能数据，不进本契约响应。
+ */
+export const RetrospectiveTriggerKindSchema = z.enum([
+  "milestone_end",
+  "parent_summary_end",
+  "periodic",
+  "manual",
+]);
+export type RetrospectiveTriggerKind = z.infer<typeof RetrospectiveTriggerKindSchema>;
+
+export const RetrospectiveSubjectTypeSchema = z.enum(["milestone", "ticket_group", "period"]);
+export type RetrospectiveSubjectType = z.infer<typeof RetrospectiveSubjectTypeSchema>;
+
+export const RetrospectiveStatusSchema = z.enum(["generating", "ready", "dismissed", "failed"]);
+export type RetrospectiveStatus = z.infer<typeof RetrospectiveStatusSchema>;
+
+export const RetrospectiveSuggestionKindSchema = z.enum([
+  "memory_preference",
+  "memory_contract",
+  "skill",
+  "task_template",
+]);
+export type RetrospectiveSuggestionKind = z.infer<typeof RetrospectiveSuggestionKindSchema>;
+
+export const RetrospectiveSuggestionStatusSchema = z.enum([
+  "pending",
+  "confirmed",
+  "rejected",
+  "stale",
+]);
+export type RetrospectiveSuggestionStatus = z.infer<typeof RetrospectiveSuggestionStatusSchema>;
+
+export const RetrospectiveNarrativeSchema = z.object({
+  did: z.string(),
+  worked: z.array(z.string()),
+  failed: z.array(z.string()),
+  lessons: z.array(z.string()),
+});
+export type RetrospectiveNarrative = z.infer<typeof RetrospectiveNarrativeSchema>;
+
+export const RetrospectiveSuggestionPayloadSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("memory_preference"),
+    content: z.string(),
+    reason: z.string().optional(),
+  }),
+  z.object({
+    kind: z.literal("memory_contract"),
+    sourceMemoryId: z.string().uuid(),
+    reason: z.string().optional(),
+  }),
+  z.object({
+    kind: z.literal("skill"),
+    name: z.string(),
+    summary: z.string(),
+    content: z.string(),
+  }),
+  z.object({
+    kind: z.literal("task_template"),
+    template: CreateTaskTemplateRequestSchema,
+  }),
+]);
+export type RetrospectiveSuggestionPayload = z.infer<typeof RetrospectiveSuggestionPayloadSchema>;
+
+export const RetrospectiveSuggestionResultSchema = z.union([
+  z.object({ type: z.literal("memory"), recordId: z.string().uuid() }),
+  z.object({ type: z.literal("skill"), name: z.string() }),
+  z.object({ type: z.literal("task_template"), templateId: z.string().uuid() }),
+]);
+export type RetrospectiveSuggestionResult = z.infer<typeof RetrospectiveSuggestionResultSchema>;
+
+export const RetrospectiveSuggestionSchema = z.object({
+  suggestionId: z.string().uuid(),
+  kind: RetrospectiveSuggestionKindSchema,
+  status: RetrospectiveSuggestionStatusSchema,
+  payload: RetrospectiveSuggestionPayloadSchema,
+  createdAt: z.number(),
+  decidedAt: z.number().nullable(),
+  result: RetrospectiveSuggestionResultSchema.nullable(),
+});
+export type RetrospectiveSuggestion = z.infer<typeof RetrospectiveSuggestionSchema>;
+
+export const RetrospectiveSchema = z.object({
+  retrospectiveId: z.string().uuid(),
+  triggerKind: RetrospectiveTriggerKindSchema,
+  subjectType: RetrospectiveSubjectTypeSchema,
+  subjectId: z.string(),
+  projectId: z.string().nullable(),
+  windowStart: z.number().nullable(),
+  windowEnd: z.number().nullable(),
+  status: RetrospectiveStatusSchema,
+  errorCode: z.string().nullable(),
+  narrative: RetrospectiveNarrativeSchema.nullable(),
+  suggestions: z.array(RetrospectiveSuggestionSchema),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export type Retrospective = z.infer<typeof RetrospectiveSchema>;
+
+export const CreateRetrospectiveRequestSchema = z.object({
+  subjectType: z.literal("ticket_group"),
+  subjectId: z.string(),
+  project: z.string().optional(),
+  requestId: z.string().uuid().optional(),
+});
+export type CreateRetrospectiveRequest = z.infer<typeof CreateRetrospectiveRequestSchema>;
+
+export const CreateRetrospectiveResponseSchema = z.object({
+  ok: z.literal(true),
+  retrospective: RetrospectiveSchema,
+});
+export type CreateRetrospectiveResponse = z.infer<typeof CreateRetrospectiveResponseSchema>;
+
+export const RetrospectiveListResponseSchema = z.object({
+  ok: z.literal(true),
+  retrospectives: z.array(RetrospectiveSchema),
+});
+export type RetrospectiveListResponse = z.infer<typeof RetrospectiveListResponseSchema>;
+
+export const RetrospectiveResponseSchema = z.object({
+  ok: z.literal(true),
+  retrospective: RetrospectiveSchema,
+});
+export type RetrospectiveResponse = z.infer<typeof RetrospectiveResponseSchema>;
+
+export const ConfirmRetrospectiveSuggestionRequestSchema = z.object({
+  enable: z.boolean().optional(),
+});
+export type ConfirmRetrospectiveSuggestionRequest = z.infer<typeof ConfirmRetrospectiveSuggestionRequestSchema>;
+
+export const ConfirmRetrospectiveSuggestionResponseSchema = z.object({
+  ok: z.literal(true),
+  suggestion: RetrospectiveSuggestionSchema,
+  result: RetrospectiveSuggestionResultSchema,
+});
+export type ConfirmRetrospectiveSuggestionResponse = z.infer<typeof ConfirmRetrospectiveSuggestionResponseSchema>;
+
+export const RejectRetrospectiveSuggestionResponseSchema = z.object({
+  ok: z.literal(true),
+  suggestionId: z.string().uuid(),
+  status: z.literal("rejected"),
+});
+export type RejectRetrospectiveSuggestionResponse = z.infer<typeof RejectRetrospectiveSuggestionResponseSchema>;
+
+export const DismissRetrospectiveResponseSchema = z.object({
+  ok: z.literal(true),
+  retrospectiveId: z.string().uuid(),
+  status: z.literal("dismissed"),
+});
+export type DismissRetrospectiveResponse = z.infer<typeof DismissRetrospectiveResponseSchema>;

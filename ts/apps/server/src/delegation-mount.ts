@@ -24,9 +24,10 @@ import { ticketWorkerView } from "./ticket-worker.ts";
 import { cancelTicketAction, continueTaskReplyAction, defaultRetryRuntime, forwardWorkerMessageAction, internalConversationId, retryTicketAction } from "./delegation-actions.ts";
 import { createDirectTask } from "./direct-task.ts";
 import { CreateDirectTaskSchema } from "@lifediary/shared";
-import { chancellorRuntimeEnabled, taskBillEnabled } from "@lifediary/core/flags";
+import { acceptanceInspectorEnabled, chancellorRuntimeEnabled, taskBillEnabled } from "@lifediary/core/flags";
 import { readTaskWork } from "./task-work-log.ts";
 import { buildTicketBill } from "./task-bill.ts";
+import { acceptanceViewOf, readAcceptanceReport } from "./acceptance-inspect.ts";
 import { readChatMeta } from "@lifediary/agent/agent/session-meta.ts";
 import { TASK_CONVERSATION_PREFIX } from "@lifediary/agent/agent/shared.ts";
 import { chiefChatReportEnabled, deliverReportToVisibleChiefChat } from "@lifediary/agent/agent/chief-chat-report.ts";
@@ -212,6 +213,18 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 					})()
 				: [];
 			const worker = ticketWorkerView(found.ticket);
+			// 阶段 2.3 可选验收人（2026-12-20）：开关开且报告文件可读时才出现可选字段；
+			// 开关关 / 文件缺 / JSON 坏都不出现、不 500（坏文件只 warn）。
+			const acceptanceCheck = acceptanceInspectorEnabled()
+				? (() => {
+						try {
+							const file = readAcceptanceReport(found.store, found.ticket.id);
+							return file ? acceptanceViewOf(file) : null;
+						} catch {
+							return null;
+						}
+					})()
+				: null;
 			return c.json({
 				ok: true,
 				ticket: projected,
@@ -241,6 +254,8 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 				// 派活留言（2026-11-07）：谁在什么时候说了什么。老单没有记录 = 空数组。
 				// 2026-12-10：新单从 task-<票号> 会话投影，旧留言表只给存量单兜底。
 				messages: await messagesOf(found.ticket.id),
+				// 阶段 2.3 验收检查（2026-12-20）：开关开且有可读报告时才出现（纯增量）。
+				...(acceptanceCheck ? { acceptanceCheck } : {}),
 				// 路径只给相对项目信息，不把 workRoot 绝对路径下发给客户端。
 				project: found.ticket.options.project ?? null,
 				// 计划附件（2026-11-09 §2.3）：可选字段，不出现 = 前端零影响。

@@ -527,6 +527,30 @@ export function auditTimelineEnabled(env: NodeJS.ProcessEnv = process.env): bool
 }
 
 /**
+ * 阶段 4.4 止损与上报回滚开关（2026-12-20）：`STOP_LOSS=false` / `0` / `off`
+ * （大小写不敏感）= 关；默认开。纯 env 活读、不进 `plugins.json`。
+ * 关 = 逐字节旧行为：不记目标 failureStreak、失败轮不排续跑/不落 failed、不发
+ * 止损系统 notice、`[[goal-blocked]]` 说明不上浮、票预算不做组级去重 / 不发
+ * escalate notice、escalation 建卡回 `approvalTimeoutSeconds`。
+ */
+export function stopLossEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.STOP_LOSS ?? "").trim().toLowerCase();
+	return !(raw === "false" || raw === "0" || raw === "off");
+}
+
+/**
+ * 目标连续失败熔断阈值（`GOAL_FAILURE_FUSE`，整数 1–10，缺省 / 非法 / 0 回落 3）。
+ * 仅 `STOP_LOSS` 开时生效；纯 env 活读。
+ */
+export function goalFailureFuse(env: NodeJS.ProcessEnv = process.env): number {
+	const text = (env.GOAL_FAILURE_FUSE ?? "").trim();
+	if (!text) return 3;
+	const value = Number(text);
+	if (!Number.isInteger(value) || value < 1 || value > 10) return 3;
+	return value;
+}
+
+/**
  * 阶段 2.7 自动拆解回滚开关（2026-12-20）：
  * `SPLIT_SUGGEST_ENABLED=false` / `0` / `off`（大小写不敏感）= 关；默认开。
  * 纯 env 活读、不进 `plugins.json`；requires `ORCHESTRATION_ENABLED`（其自身 requires `CHANCELLOR_ENABLED`）。
@@ -547,6 +571,19 @@ export function splitSuggestEnabled(env: NodeJS.ProcessEnv = process.env): boole
 export function taskTemplatesEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	const raw = (env.TASK_TEMPLATES ?? "").trim().toLowerCase();
 	if (raw === "false" || raw === "0" || raw === "off") return false;
+	return flagEnabled("ORCHESTRATION_ENABLED", env);
+}
+
+/**
+ * 阶段 2.3 可选验收人回滚开关（2026-12-20）：
+ * `ACCEPTANCE_INSPECTOR_ENABLED=true|1|on`（大小写不敏感）且 `ORCHESTRATION_ENABLED` 为真才生效；
+ * **默认关**（空白 / false / 0 / off 都算关）；纯 env 活读、不进 `plugins.json`。
+ * 关时：父汇总后不触发检查、`POST /api/v1/tickets/:id/acceptance-check` 回 404
+ * `acceptance_inspector_disabled`、详情不读不返回 `acceptanceCheck`、policy 投影 false。
+ */
+export function acceptanceInspectorEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.ACCEPTANCE_INSPECTOR_ENABLED ?? "").trim().toLowerCase();
+	if (!(raw === "true" || raw === "1" || raw === "on")) return false;
 	return flagEnabled("ORCHESTRATION_ENABLED", env);
 }
 
@@ -586,6 +623,46 @@ export function recallKeywordGateEnabled(env: NodeJS.ProcessEnv = process.env): 
  */
 export function memoryRecallSkipInjectedEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	return flagEnabled("MEMORY_RECALL_SKIP_INJECTED", env);
+}
+
+/**
+ * 阶段 4.3 复盘与改进回滚开关（2026-12-20）：
+ * `RETROSPECTIVE_ENABLED=false` / `0` / `off`（大小写不敏感）= 关；默认开。
+ * 纯 env 活读、不进 `plugins.json`。关时 7 个复盘端点 404 `retrospective_disabled`、
+ * 父票汇总成功不触发、周期定时器不启动、policy 投影 false；已确认的沉淀资产保留。
+ */
+export function retrospectiveEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.RETROSPECTIVE_ENABLED ?? "").trim().toLowerCase();
+	return !(raw === "false" || raw === "0" || raw === "off");
+}
+
+/**
+ * 周期复盘窗口天数（`RETROSPECTIVE_PERIODIC_DAYS`，默认 7；0 = 关闭周期触发；
+ * 非法 / 负数回落 7；1–90，超界 clamp 到 1–90）。
+ */
+export function retrospectivePeriodicDays(env: NodeJS.ProcessEnv = process.env): number {
+	const text = (env.RETROSPECTIVE_PERIODIC_DAYS ?? "").trim();
+	if (!text) return 7;
+	const raw = Number(text);
+	if (!Number.isInteger(raw) || raw < 0) return 7;
+	if (raw === 0) return 0;
+	if (raw < 1) return 1;
+	if (raw > 90) return 90;
+	return raw;
+}
+
+/**
+ * 每日周期复盘检查时点（`RETROSPECTIVE_PERIODIC_AT`，`HH:MM`，默认 `04:10`；
+ * 非法回落默认，口径同 memory-nightly 的 `MEMORY_NIGHTLY_AT`）。
+ */
+export function retrospectivePeriodicAt(env: NodeJS.ProcessEnv = process.env): string {
+	const raw = (env.RETROSPECTIVE_PERIODIC_AT ?? "").trim();
+	const match = /^(\d{1,2}):(\d{2})$/.exec(raw);
+	if (!match) return "04:10";
+	const hour = Number(match[1]);
+	const minute = Number(match[2]);
+	if (!Number.isInteger(hour) || !Number.isInteger(minute) || hour > 23 || minute > 59) return "04:10";
+	return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
 export function flagsPath(env: NodeJS.ProcessEnv = process.env): string {

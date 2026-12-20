@@ -20,6 +20,7 @@ import { el } from "./dom.js";
 import { request } from "./net.js";
 import { state } from "./state.js";
 import { openSaveTemplateFromOrchestration } from "./tasks-template.js";
+import { openRetrospectiveForGroup, openRetrospectiveList } from "./retrospectives.js";
 import {
   buildTicketTree,
   eventTimeline,
@@ -120,7 +121,12 @@ export function renderOrchestrationPanel(view, box = el.chats) {
   head.innerHTML = `<span class="chat-folder-name">编排观察</span>
     <span class="orch-stat" data-orch="running">在跑 ${Number(stats.running) || 0}</span>
     <span class="orch-stat" data-orch="queued">排队 ${Number(stats.queued) || 0}</span>
-    <span class="orch-stat attention" data-orch="failure">失败率 ${failureRatePercent(stats.failureRate)}</span>`;
+    <span class="orch-stat attention" data-orch="failure">失败率 ${failureRatePercent(stats.failureRate)}</span>
+    ${state.capabilities.retrospective !== false ? `<button type="button" class="ghost orch-retro-list" aria-label="最近复盘">最近复盘</button>` : ""}`;
+  head.querySelector(".orch-retro-list")?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    void openRetrospectiveList("");
+  });
   wrap.append(head);
   const fold = document.createElement("div");
   fold.className = "chat-folder-fold";
@@ -153,6 +159,19 @@ export function renderOrchestrationPanel(view, box = el.chats) {
           void openSaveTemplateFromOrchestration(groupId);
         });
         section.append(save);
+      }
+      // 阶段 4.3 复盘与改进（2026-12-20）：带编排组的票树可「写复盘」（开关关时不渲染）。
+      if (groupId && state.capabilities.retrospective !== false) {
+        const retro = document.createElement("button");
+        retro.type = "button";
+        retro.className = "ghost orch-retro-save";
+        retro.textContent = "写复盘";
+        retro.setAttribute("aria-label", "为这次编排写一份复盘");
+        retro.addEventListener("click", (event) => {
+          event.stopPropagation();
+          void openRetrospectiveForGroup(groupId);
+        });
+        section.append(retro);
       }
       for (const node of buildTicketTree(groupNodes)) section.append(orchRow(node));
       body.append(section);

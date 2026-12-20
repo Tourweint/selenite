@@ -44,6 +44,24 @@ import {
 	TaskTemplateDeleteResponseSchema,
 	TaskTemplateApplyTicketSchema,
 	ApplyTaskTemplateResponseSchema,
+	RetrospectiveTriggerKindSchema,
+	RetrospectiveSubjectTypeSchema,
+	RetrospectiveStatusSchema,
+	RetrospectiveSuggestionKindSchema,
+	RetrospectiveSuggestionStatusSchema,
+	RetrospectiveNarrativeSchema,
+	RetrospectiveSuggestionPayloadSchema,
+	RetrospectiveSuggestionResultSchema,
+	RetrospectiveSuggestionSchema,
+	RetrospectiveSchema,
+	CreateRetrospectiveRequestSchema,
+	CreateRetrospectiveResponseSchema,
+	RetrospectiveListResponseSchema,
+	RetrospectiveResponseSchema,
+	ConfirmRetrospectiveSuggestionRequestSchema,
+	ConfirmRetrospectiveSuggestionResponseSchema,
+	RejectRetrospectiveSuggestionResponseSchema,
+	DismissRetrospectiveResponseSchema,
 	createSseDecoder,
 	encodeSseEvent,
 	type ChatEvent,
@@ -165,6 +183,24 @@ const SCHEMAS = {
 	TaskTemplateDeleteResponseSchema,
 	TaskTemplateApplyTicketSchema,
 	ApplyTaskTemplateResponseSchema,
+	RetrospectiveTriggerKindSchema,
+	RetrospectiveSubjectTypeSchema,
+	RetrospectiveStatusSchema,
+	RetrospectiveSuggestionKindSchema,
+	RetrospectiveSuggestionStatusSchema,
+	RetrospectiveNarrativeSchema,
+	RetrospectiveSuggestionPayloadSchema,
+	RetrospectiveSuggestionResultSchema,
+	RetrospectiveSuggestionSchema,
+	RetrospectiveSchema,
+	CreateRetrospectiveRequestSchema,
+	CreateRetrospectiveResponseSchema,
+	RetrospectiveListResponseSchema,
+	RetrospectiveResponseSchema,
+	ConfirmRetrospectiveSuggestionRequestSchema,
+	ConfirmRetrospectiveSuggestionResponseSchema,
+	RejectRetrospectiveSuggestionResponseSchema,
+	DismissRetrospectiveResponseSchema,
 };
 
 /** 步骤形状被两处引用（TranscriptStep / messages[].steps），抽出来免得改一处漏一处。 */
@@ -444,7 +480,7 @@ const TASK_TEMPLATE_SHAPE = {
 		steps: { kind: "array", of: TASK_TEMPLATE_STEP_SHAPE },
 		source: {
 			kind: "enum",
-			values: ["manual", "draft", "orchestration", "suggestion"],
+			values: ["manual", "draft", "orchestration", "suggestion", "retrospective"],
 		},
 		createdAt: { kind: "number" },
 		updatedAt: { kind: "number" },
@@ -457,6 +493,119 @@ const TASK_TEMPLATE_APPLY_TICKET_SHAPE = {
 		ticketId: { kind: "string" },
 		parentTicketId: { kind: "nullable", of: { kind: "string" } },
 		dependsOn: { kind: "array", of: { kind: "string" } },
+	},
+};
+
+const CREATE_TASK_TEMPLATE_REQUEST_SHAPE = {
+	kind: "object",
+	fields: {
+		name: { kind: "string" },
+		description: { kind: "optional", of: { kind: "string" } },
+		project: { kind: "optional", of: { kind: "string" } },
+		executor: { kind: "optional", of: { kind: "string" } },
+		model: { kind: "optional", of: { kind: "string" } },
+		providerId: { kind: "optional", of: { kind: "string" } },
+		steps: { kind: "array", of: TASK_TEMPLATE_STEP_INPUT_SHAPE },
+		source: {
+			kind: "optional",
+			of: {
+				kind: "enum",
+				values: ["manual", "draft", "orchestration", "suggestion", "retrospective"],
+			},
+		},
+	},
+};
+const RETRO_NARRATIVE_SHAPE = {
+	kind: "object",
+	fields: {
+		did: { kind: "string" },
+		worked: { kind: "array", of: { kind: "string" } },
+		failed: { kind: "array", of: { kind: "string" } },
+		lessons: { kind: "array", of: { kind: "string" } },
+	},
+};
+const RETRO_RESULT_SHAPE = {
+	kind: "union",
+	of: [
+		{ kind: "object", fields: { type: { kind: "literal", value: "memory" }, recordId: { kind: "string" } } },
+		{ kind: "object", fields: { type: { kind: "literal", value: "skill" }, name: { kind: "string" } } },
+		{ kind: "object", fields: { type: { kind: "literal", value: "task_template" }, templateId: { kind: "string" } } },
+	],
+};
+const RETRO_PAYLOAD_SHAPE = {
+	kind: "union",
+	of: [
+		{
+			kind: "object",
+			fields: {
+				kind: { kind: "literal", value: "memory_preference" },
+				content: { kind: "string" },
+				reason: { kind: "optional", of: { kind: "string" } },
+			},
+		},
+		{
+			kind: "object",
+			fields: {
+				kind: { kind: "literal", value: "memory_contract" },
+				sourceMemoryId: { kind: "string" },
+				reason: { kind: "optional", of: { kind: "string" } },
+			},
+		},
+		{
+			kind: "object",
+			fields: {
+				kind: { kind: "literal", value: "skill" },
+				name: { kind: "string" },
+				summary: { kind: "string" },
+				content: { kind: "string" },
+			},
+		},
+		{
+			kind: "object",
+			fields: {
+				kind: { kind: "literal", value: "task_template" },
+				template: CREATE_TASK_TEMPLATE_REQUEST_SHAPE,
+			},
+		},
+	],
+};
+const RETRO_SUGGESTION_SHAPE = {
+	kind: "object",
+	fields: {
+		suggestionId: { kind: "string" },
+		kind: {
+			kind: "enum",
+			values: ["memory_preference", "memory_contract", "skill", "task_template"],
+		},
+		status: {
+			kind: "enum",
+			values: ["pending", "confirmed", "rejected", "stale"],
+		},
+		payload: RETRO_PAYLOAD_SHAPE,
+		createdAt: { kind: "number" },
+		decidedAt: { kind: "nullable", of: { kind: "number" } },
+		result: { kind: "nullable", of: RETRO_RESULT_SHAPE },
+	},
+};
+const RETRO_SHAPE = {
+	kind: "object",
+	fields: {
+		retrospectiveId: { kind: "string" },
+		triggerKind: {
+			kind: "enum",
+			values: ["milestone_end", "parent_summary_end", "periodic", "manual"],
+		},
+		subjectType: { kind: "enum", values: ["milestone", "ticket_group", "period"] },
+		subjectId: { kind: "string" },
+		projectId: { kind: "nullable", of: { kind: "string" } },
+		windowStart: { kind: "nullable", of: { kind: "number" } },
+		windowEnd: { kind: "nullable", of: { kind: "number" } },
+		status: { kind: "enum", values: ["generating", "ready", "dismissed", "failed"] },
+		errorCode: { kind: "nullable", of: { kind: "string" } },
+		narrative: { kind: "nullable", of: RETRO_NARRATIVE_SHAPE },
+		suggestions: { kind: "array", of: RETRO_SUGGESTION_SHAPE },
+		createdAt: { kind: "number" },
+		updatedAt: { kind: "number" },
 	},
 };
 
@@ -794,7 +943,7 @@ const EXPECTED: Record<string, unknown> = {
 	// 2026-12-20 阶段 2.6 任务模板
 	TaskTemplateSourceSchema: {
 		kind: "enum",
-		values: ["manual", "draft", "orchestration", "suggestion"],
+		values: ["manual", "draft", "orchestration", "suggestion", "retrospective"],
 	},
 	TaskTemplateStepInputSchema: TASK_TEMPLATE_STEP_INPUT_SHAPE,
 	TaskTemplateStepSchema: TASK_TEMPLATE_STEP_SHAPE,
@@ -813,7 +962,7 @@ const EXPECTED: Record<string, unknown> = {
 				kind: "optional",
 				of: {
 					kind: "enum",
-					values: ["manual", "draft", "orchestration", "suggestion"],
+					values: ["manual", "draft", "orchestration", "suggestion", "retrospective"],
 				},
 			},
 		},
@@ -832,7 +981,7 @@ const EXPECTED: Record<string, unknown> = {
 				kind: "optional",
 				of: {
 					kind: "enum",
-					values: ["manual", "draft", "orchestration", "suggestion"],
+					values: ["manual", "draft", "orchestration", "suggestion", "retrospective"],
 				},
 			},
 		},
@@ -878,6 +1027,92 @@ const EXPECTED: Record<string, unknown> = {
 			parentTicketId: { kind: "nullable", of: { kind: "string" } },
 			tickets: { kind: "array", of: TASK_TEMPLATE_APPLY_TICKET_SHAPE },
 			conversationId: { kind: "nullable", of: { kind: "string" } },
+		},
+	},
+	// 2026-12-20 阶段 4.3 复盘与改进
+	RetrospectiveTriggerKindSchema: {
+		kind: "enum",
+		values: ["milestone_end", "parent_summary_end", "periodic", "manual"],
+	},
+	RetrospectiveSubjectTypeSchema: {
+		kind: "enum",
+		values: ["milestone", "ticket_group", "period"],
+	},
+	RetrospectiveStatusSchema: {
+		kind: "enum",
+		values: ["generating", "ready", "dismissed", "failed"],
+	},
+	RetrospectiveSuggestionKindSchema: {
+		kind: "enum",
+		values: ["memory_preference", "memory_contract", "skill", "task_template"],
+	},
+	RetrospectiveSuggestionStatusSchema: {
+		kind: "enum",
+		values: ["pending", "confirmed", "rejected", "stale"],
+	},
+	RetrospectiveNarrativeSchema: RETRO_NARRATIVE_SHAPE,
+	RetrospectiveSuggestionPayloadSchema: RETRO_PAYLOAD_SHAPE,
+	RetrospectiveSuggestionResultSchema: RETRO_RESULT_SHAPE,
+	RetrospectiveSuggestionSchema: RETRO_SUGGESTION_SHAPE,
+	RetrospectiveSchema: RETRO_SHAPE,
+	CreateRetrospectiveRequestSchema: {
+		kind: "object",
+		fields: {
+			subjectType: { kind: "literal", value: "ticket_group" },
+			subjectId: { kind: "string" },
+			project: { kind: "optional", of: { kind: "string" } },
+			requestId: { kind: "optional", of: { kind: "string" } },
+		},
+	},
+	CreateRetrospectiveResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			retrospective: RETRO_SHAPE,
+		},
+	},
+	RetrospectiveListResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			retrospectives: { kind: "array", of: RETRO_SHAPE },
+		},
+	},
+	RetrospectiveResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			retrospective: RETRO_SHAPE,
+		},
+	},
+	ConfirmRetrospectiveSuggestionRequestSchema: {
+		kind: "object",
+		fields: {
+			enable: { kind: "optional", of: { kind: "boolean" } },
+		},
+	},
+	ConfirmRetrospectiveSuggestionResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			suggestion: RETRO_SUGGESTION_SHAPE,
+			result: RETRO_RESULT_SHAPE,
+		},
+	},
+	RejectRetrospectiveSuggestionResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			suggestionId: { kind: "string" },
+			status: { kind: "literal", value: "rejected" },
+		},
+	},
+	DismissRetrospectiveResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			retrospectiveId: { kind: "string" },
+			status: { kind: "literal", value: "dismissed" },
 		},
 	},
 };

@@ -35,6 +35,7 @@ const SOURCES = new Set<TaskTemplateSource>([
 	"draft",
 	"orchestration",
 	"suggestion",
+	"retrospective",
 ]);
 
 function parseSource(raw: string): TaskTemplateSource {

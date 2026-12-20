@@ -110,6 +110,7 @@ import type { Tx } from "@earendil-works/pi-durable";
 // AGENT_APPEARANCE_WALLPAPER=0 时整组不挂（界面那块也自己藏掉）。
 import { mountAppearanceWallpaper, wallpaperEnabled } from "@lifediary/core/appearance-wallpaper";
 import { mountDelegationApi } from "./delegation-api.ts";
+import { mountAcceptanceCheckApi } from "./acceptance-check-api.ts";
 import { initEscalationRouting, mountEscalationApi } from "./escalation-api.ts";
 // 工人回话落点（2026-12-08 P2-A）：订阅 agent_message，写 owner 会话与任务专线，不唤醒。
 import { initWorkerMessageRouting } from "./worker-message.ts";
@@ -151,6 +152,8 @@ import { mountOrchestrationApi } from "./orchestration-api.ts";
 import { mountOrchestrationSuggestApi } from "./orchestration-suggest-api.ts";
 // 阶段 2.6 任务模板端点（2026-12-20）：挂在同一道 /api/v1/* 鉴权之内。
 import { mountTaskTemplateApi } from "./task-template-api.ts";
+// 阶段 4.3 复盘与改进端点（2026-12-20）：挂在同一道 /api/v1/* 鉴权之内。
+import { mountRetrospectiveApi } from "./retrospectives-api.ts";
 // 提问超时（2026-12-02）：到点结算 ask_user pending 并向会话续跑一轮；审批超时不在此列。
 import { installAskUserTimeoutHandler, startAskUserTimeoutWatcher } from "@lifediary/agent/ask-user-timeout.ts";
 import { continueConversation } from "@lifediary/agent/agent/session-transcript.ts";
@@ -444,6 +447,10 @@ mountOrchestrationApi(app);
 mountOrchestrationSuggestApi(app);
 // 任务模板 6 端点（2026-12-20 阶段 2.6）：开关关时各回 404 task_templates_disabled。
 mountTaskTemplateApi(app);
+// 阶段 4.3 复盘与改进 7 端点（2026-12-20）：开关关时各回 404 retrospective_disabled。
+mountRetrospectiveApi(app);
+// 阶段 2.3 可选验收人手动触发（2026-12-20）：挂在同一道 /api/v1/* 鉴权之内；开关关 404。
+mountAcceptanceCheckApi(app);
 
 // 界面（2026-11-03）：原来那张 M0 调试页换成了真界面，仍然是同源静态文件。
 // 桌面壳和浏览器打开的都是这个 `/`。

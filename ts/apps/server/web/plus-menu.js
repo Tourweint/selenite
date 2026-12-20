@@ -312,6 +312,10 @@ async function loadCapabilities() {
     // 阶段 2.6 任务模板（2026-12-20）：false = 不渲染模板 chip / 管理入口、草稿里的
     // templateId / templateApplicationId 被忽略并清理；缺字段按开。
     state.capabilities.taskTemplates = data.taskTemplates !== false;
+    // 阶段 2.3 验收检查（2026-12-20，默认关）：只有服务端显式 true 才渲染卡片/按钮。
+    state.capabilities.acceptanceInspector = data.acceptanceInspector === true;
+    // 阶段 4.3 复盘与改进（2026-12-20）：false = 隐藏复盘入口；缺字段按开。
+    state.capabilities.retrospective = data.retrospective !== false;
     window.dispatchEvent(new Event("capabilitieschange"));
     // 分支按钮（2026-11-25）：同一条能力投影，缺字段按开处理
     state.capabilities.chatBranch = data.chatBranch !== false;

@@ -31,13 +31,16 @@ import {
   orchestrationEnabled,
 } from "@lifediary/chancellor/config";
 import { emitEvent, queryEvents } from "./event-log.ts";
-import { executionChecksEnabled } from "@lifediary/core/flags";
+import { executionChecksEnabled, stopLossEnabled } from "@lifediary/core/flags";
+import { stopLossDeduper, ticketBudgetLine } from "@lifediary/core/stop-loss";
 import {
 	hasSubjectChecks,
 	latestVerification,
 	listVerificationResults,
 	verificationClosed,
 } from "./execution-checks-store.ts";
+import { maybeAutoAcceptanceCheck, type AcceptanceRunDeps } from "./acceptance-inspect.ts";
+import { requestRetrospective } from "./retrospectives.ts";
 
 /** 对外可见的编排能力开关：apps 侧活读 flagEnabled，chancellor 侧读裸 env。 */
 export type EnabledFn = () => boolean;
@@ -415,6 +418,48 @@ export function runParentSummary(
       )
       .then(() => {
         runtime.log?.(`[orch] 父票汇总轮完成 ticket=${parentId.slice(0, 12)}`);
+        // 阶段 2.3 可选验收人（2026-12-20）：开关开时在汇总成功之后旁路跑一次只读检查；
+        // fire-and-forget，失败只 warn + error 事件（不含正文），不影响结算与终态。
+        void maybeAutoAcceptanceCheck(parentId, runtime).catch((error) => {
+          const detail = error instanceof Error ? error.message : String(error);
+          runtime.log?.(
+            `[acceptance] 父票 ${parentId.slice(0, 8)} 自动检查调用异常（不影响结算）: ${detail.slice(0, 160)}`,
+          );
+          emitEvent({
+            scope: "ticket",
+            scopeId: parentId,
+            kind: "error",
+            actor: "system",
+            data: { phase: "acceptance_failed", trigger: "auto", reason: "session_failed" },
+          });
+        });
+        // 阶段 4.3 复盘与改进（2026-12-20）：父票汇总成功后旁路触发一次复盘（fire-and-forget，
+        // 不 await、不计入 shouldSummarize 占位链路、不改汇总 / 结算语义；失败只记枚举）。
+        try {
+          void requestRetrospective({
+            triggerKind: "parent_summary_end",
+            subjectType: "ticket_group",
+            subjectId: parentId,
+          })
+            .then((result) => {
+              if (!result.ok) {
+                runtime.log?.(
+                  `[retrospective] 父票 ${parentId.slice(0, 8)} 复盘生成失败（不影响结算）: ${result.error}`,
+                );
+              }
+            })
+            .catch((error) => {
+              const detail = error instanceof Error ? error.message : String(error);
+              runtime.log?.(
+                `[retrospective] 父票 ${parentId.slice(0, 8)} 复盘触发异常（不影响结算）: ${detail.slice(0, 120)}`,
+              );
+            });
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          runtime.log?.(
+            `[retrospective] 父票 ${parentId.slice(0, 8)} 复盘触发异常（不影响结算）: ${detail.slice(0, 120)}`,
+          );
+        }
       })
       .catch((error) => {
         const detail = error instanceof Error ? error.message : String(error);
@@ -537,8 +582,9 @@ export function budgetNoticeLine(
   action: Exclude<BudgetAction, "none">,
   budget: TicketBudget,
   spent: TicketSpent,
+  groupEffect = false,
 ): string {
-  return `【预算】超限（${action}）：tokens=${spent.tokens}/${budget.maxTokens}，minutes=${spent.minutes}/${budget.maxMinutes}，toolCalls=${spent.toolCalls}/${budget.maxToolCalls}`;
+  return ticketBudgetLine(action, budget, spent, groupEffect);
 }
 
 /**
@@ -767,7 +813,11 @@ export interface OrchestrationRuntime {
     action: Exclude<BudgetAction, "none">,
     budget: TicketBudget,
     spent: TicketSpent,
+    /** 阶段 4.4：STOP_LOSS 开时为 true，宿主给行追加组效果（旧假件忽略第 5 参不影响） */
+    groupEffect?: boolean,
   ) => void;
+  /** 阶段 2.3 验收检查的测试注入（生产不传）。 */
+  acceptanceDeps?: AcceptanceRunDeps;
 }
 
 /** 唤醒单张阻塞票（依赖满足 / 槽位空出），跑完后递归触发下一轮释放。 */
@@ -885,34 +935,65 @@ export function onTicketTerminal(
         );
       }
 
-      // 1) 预算止损（checkBudget 的真实执行方）
+      // 1) 预算止损（checkBudget 的真实执行方；阶段 4.4：同组去重 + escalate 每票一次）
       const exceeded = evaluateTicketBudget(ticket);
       if (exceeded) {
         const alreadyMarked =
           ticket.blockedReason === "budget" || ticket.blockedReason === "budget_degraded";
         if (!alreadyMarked) {
-          emitOrchestrationState(ticketId, "budget", {
-            action: exceeded.action,
-            tokens: exceeded.spent.tokens,
-            minutes: exceeded.spent.minutes,
-            toolCalls: exceeded.spent.toolCalls,
-            maxTokens: exceeded.budget.maxTokens,
-            maxMinutes: exceeded.budget.maxMinutes,
-            maxToolCalls: exceeded.budget.maxToolCalls,
-          });
-          if (exceeded.action === "pause" || exceeded.action === "degrade") {
-            ticket.blockedReason = exceeded.action === "pause" ? "budget" : "budget_degraded";
-            store.saveTicket(ticket);
+          const stopOn = stopLossEnabled();
+          let report = true;
+          let mark = exceeded.action === "pause" || exceeded.action === "degrade";
+          let groupEffect = false;
+          if (stopOn) {
+            if (mark) {
+              const marker = exceeded.action === "pause" ? "budget" : "budget_degraded";
+              // 同组已有任一票带同一预算标记 → 不再报，也不再给本票写标记（状态层去重）。
+              const groupMarked = groupTickets(store, groupId).some(
+                (t) => t.id !== ticketId && t.blockedReason === marker,
+              );
+              if (
+                groupMarked ||
+                !stopLossDeduper.shouldReport(
+                  `ticket-group:${groupId}:budget:${exceeded.action}`,
+                )
+              ) {
+                report = false;
+                mark = false;
+              } else {
+                groupEffect = true;
+              }
+            } else if (exceeded.action === "escalate") {
+              // escalate 不写 blockedReason、不阻断调度，仍每票只报一次。
+              report = stopLossDeduper.shouldReport(`ticket:${ticketId}:escalate`);
+              groupEffect = report;
+            }
           }
-          try {
-            runtime.notifyBudget?.(
-              ticket,
-              exceeded.action,
-              exceeded.budget,
-              exceeded.spent,
-            );
-          } catch {
-            /* 上报钩子异常不影响结算 */
+          if (report) {
+            emitOrchestrationState(ticketId, "budget", {
+              action: exceeded.action,
+              tokens: exceeded.spent.tokens,
+              minutes: exceeded.spent.minutes,
+              toolCalls: exceeded.spent.toolCalls,
+              maxTokens: exceeded.budget.maxTokens,
+              maxMinutes: exceeded.budget.maxMinutes,
+              maxToolCalls: exceeded.budget.maxToolCalls,
+            });
+            if (mark) {
+              ticket.blockedReason = exceeded.action === "pause" ? "budget" : "budget_degraded";
+              store.saveTicket(ticket);
+            }
+            try {
+              runtime.notifyBudget?.(
+                ticket,
+                exceeded.action,
+                exceeded.budget,
+                exceeded.spent,
+                groupEffect,
+              );
+            } catch {
+              /* 上报钩子异常不影响结算 */
+            }
           }
         }
       }

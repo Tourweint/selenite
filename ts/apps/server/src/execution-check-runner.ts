@@ -19,7 +19,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { readJson, Store } from "@lifediary/chancellor/store";
 import type { Ticket } from "@lifediary/chancellor/types";
-import { executionCheckReworkMax, executionChecksEnabled, flagEnabled } from "@lifediary/core/flags";
+import { executionCheckReworkMax, executionChecksEnabled, flagEnabled, stopLossEnabled } from "@lifediary/core/flags";
+import { buildStopLine, stopLossDeduper } from "@lifediary/core/stop-loss";
 import { failureStreak } from "@lifediary/core/failure-streak";
 import { writeAgentMessageInConversation } from "@lifediary/agent/agent-message-write.ts";
 import {
@@ -385,8 +386,18 @@ async function finishStopped(
 				/* ignore */
 			}
 		}
-		const body = `检查未通过（${attempt}/${maxAttempts} 次）：${outcomeSummary(results)}；stop=${stopReason}`;
-		await notifyDispatcher(ticket, ticketId, body);
+		const rawBody = `检查未通过（${attempt}/${maxAttempts} 次）：${outcomeSummary(results)}；stop=${stopReason}`;
+		if (!stopLossEnabled()) {
+			await notifyDispatcher(ticket, ticketId, rawBody);
+			return;
+		}
+		// 阶段 4.4：票检查停点收敛到统一停止入口（同一停点只发一条；正文保持 4.2 模板）。
+		if (!stopLossDeduper.shouldReport(`ticket-check:${ticketId}:stopped:${attempt}`)) return;
+		await notifyDispatcher(
+			ticket,
+			ticketId,
+			buildStopLine({ cause: "check_failed", note: rawBody }),
+		);
 	}
 }
 

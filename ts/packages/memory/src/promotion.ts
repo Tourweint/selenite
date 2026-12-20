@@ -167,6 +167,8 @@ export interface PromotionRecordEvidence {
 	confirmedBy: string;
 	evidence: PromotionEvidenceSnapshot;
 	sourceIds: string[];
+	/** 可选备注（如复盘确认来源 retrospective:<id>）；不改变门槛与门控。 */
+	note?: string;
 }
 
 export function buildPromotionEvidencePayload(input: {
@@ -177,6 +179,7 @@ export function buildPromotionEvidencePayload(input: {
 	confirmedBy: string;
 	evidence: PromotionEvidenceSnapshot;
 	sourceIds?: string[];
+	note?: string;
 }): PromotionRecordEvidence {
 	return {
 		from: input.from,
@@ -186,5 +189,6 @@ export function buildPromotionEvidencePayload(input: {
 		confirmedBy: input.confirmedBy,
 		evidence: input.evidence,
 		sourceIds: input.sourceIds?.length ? [...input.sourceIds] : [input.sourceId],
+		...(input.note ? { note: input.note } : {}),
 	};
 }

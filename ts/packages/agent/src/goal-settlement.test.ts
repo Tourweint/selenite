@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
@@ -8,7 +9,9 @@ import {
 	clampGoalMaxRounds,
 	decideGoalCheckAfterDone,
 	decideGoalSettlement,
+	decideGoalTurnFailure,
 	extractGoalMarker,
+	GOAL_FAILURE_FUSE,
 	GOAL_NO_PROGRESS_FUSE,
 	isSameBoot,
 	newGoalState,
@@ -41,6 +44,7 @@ function active(overrides: Partial<GoalState> = {}): GoalState {
 		tokenBudget: null,
 		tokensUsed: 0,
 		noProgressStreak: 0,
+		failureStreak: 0,
 		...overrides,
 	};
 }
@@ -484,4 +488,174 @@ test("目标续跑提示词：checkNote 只追加在尾部；未传时逐字节�
 	assert.ok(withNote.startsWith(plain));
 	assert.ok(withNote.includes("a=exit=1"));
 	assert.ok(!withNote.includes("stdout"));
+});
+
+
+// ── 阶段 4.4：连续失败计数 / blocked note ─────────────────
+
+test("blocked 结算带出 note 且状态不变（说明只进停止通知，不进状态字段）", () => {
+	const decision = decideGoalSettlement({
+		state: active({ failureStreak: 2 }),
+		replyText: "缺权限\n[[goal-blocked: 需要你给仓库写权限]]",
+		toolCalls: 1,
+		isContinuation: true,
+	});
+	assert.equal(decision.outcome, "blocked");
+	assert.equal(decision.note, "需要你给仓库写权限");
+	assert.equal(decision.state.status, "paused");
+	assert.equal(decision.state.reason, "blocked");
+	assert.equal(decision.state.failureStreak, 0, "正常结算清零失败连击");
+});
+
+test("decideGoalTurnFailure：顺序固定（none → 记账 → 预算 → failureStreak/fuse）", () => {
+	// 非 active → none，状态原样
+	const idle = active({ status: "paused", reason: "user", failureStreak: 2 });
+	assert.deepEqual(decideGoalTurnFailure({ state: idle }), {
+		outcome: "none",
+		state: idle,
+		usageMissing: false,
+	});
+
+	// 第 1/2 次失败：记账（轮数 + token）并 continue
+	const first = decideGoalTurnFailure({
+		state: active({ roundsUsed: 0, tokensUsed: 100, failureStreak: 0 }),
+		usage: { input: 10, output: 5, cacheRead: 2 },
+	});
+	assert.equal(first.outcome, "continue");
+	assert.equal(first.state.roundsUsed, 1);
+	assert.equal(first.state.tokensUsed, 117);
+	assert.equal(first.state.failureStreak, 1);
+	assert.equal(first.state.status, "active");
+	assert.equal(first.usageMissing, false);
+
+	const second = decideGoalTurnFailure({ state: first.state });
+	assert.equal(second.outcome, "continue");
+	assert.equal(second.state.roundsUsed, 2);
+	assert.equal(second.state.tokensUsed, 117, "读不到 usage 不加 token");
+	assert.equal(second.usageMissing, true);
+	assert.equal(second.state.failureStreak, 2);
+
+	// 第 3 次满阈值 → paused / failed
+	const third = decideGoalTurnFailure({ state: second.state });
+	assert.equal(third.outcome, "failed");
+	assert.equal(third.state.status, "paused");
+	assert.equal(third.state.reason, "failed");
+	assert.equal(third.state.failureStreak, GOAL_FAILURE_FUSE);
+	assert.equal(third.state.roundsUsed, 3);
+
+	// 自定义阈值（1–10 经 env 校验后传入）
+	const fuseTwo = decideGoalTurnFailure({ state: first.state, fuse: 2 });
+	assert.equal(fuseTwo.outcome, "failed");
+	assert.equal(fuseTwo.state.failureStreak, 2);
+});
+
+test("decideGoalTurnFailure：预算优先于失败计数（轮数 / token）", () => {
+	const byRounds = decideGoalTurnFailure({
+		state: active({ roundsUsed: 0, maxRounds: 1, failureStreak: 2 }),
+		usage,
+	});
+	assert.equal(byRounds.outcome, "budget_limited");
+	assert.equal(byRounds.state.status, "budget_limited");
+	assert.equal(byRounds.state.reason, "rounds");
+	assert.equal(byRounds.state.failureStreak, 2, "预算先到不累加失败连击");
+	assert.equal(byRounds.state.roundsUsed, 1);
+
+	const byTokens = decideGoalTurnFailure({
+		state: active({ tokensUsed: 90, tokenBudget: 100, failureStreak: 0 }),
+		usage: { input: 10, output: 0, cacheRead: 0 },
+	});
+	assert.equal(byTokens.outcome, "budget_limited");
+	assert.equal(byTokens.state.reason, "tokens");
+	assert.equal(byTokens.state.tokensUsed, 100);
+	assert.equal(byTokens.state.failureStreak, 0);
+});
+
+test("成功结算 / 用户动作 / 新状态行都清零 failureStreak", () => {
+	const continued = decideGoalSettlement({
+		state: active({ failureStreak: 2 }),
+		replyText: "做了一步",
+		toolCalls: 1,
+		isContinuation: true,
+	});
+	assert.equal(continued.state.failureStreak, 0);
+	const done = decideGoalSettlement({
+		state: active({ failureStreak: 2 }),
+		replyText: "完\n[[goal-done]]",
+		toolCalls: 1,
+		isContinuation: true,
+	});
+	assert.equal(done.state.failureStreak, 0);
+	const budget = decideGoalSettlement({
+		state: active({ roundsUsed: 9, maxRounds: 10, failureStreak: 2 }),
+		replyText: "做了一步",
+		toolCalls: 1,
+		isContinuation: true,
+	});
+	assert.equal(budget.state.failureStreak, 0);
+
+	for (const action of ["start", "resume", "reopen"] as const) {
+		const state =
+			action === "reopen"
+				? active({ status: "done", reason: "self_report", failureStreak: 2 })
+				: active({ status: "paused", reason: "failed", failureStreak: 2 });
+		const plan = planGoalAction({
+			action,
+			state,
+			hasGoalText: true,
+			defaultMaxRounds: 10,
+		});
+		assert.ok(plan.ok, action);
+		assert.equal(plan.ok && plan.state?.failureStreak, 0, action);
+	}
+	assert.equal(newGoalState(3).failureStreak, 0);
+});
+
+test("partner_goals 迁移：旧库无 failure_streak 列 → 启动补列，默认 0，幂等可重入", () => {
+	const dir = mkdtempSync(join(tmpdir(), "lifediary-goal-migrate-"));
+	const dbPath = join(dir, "partners.sqlite");
+	// 造旧库：只有旧列，预置一行
+	const old = new DatabaseSync(dbPath);
+	old.exec(`CREATE TABLE partner_goals (
+		partner_id TEXT PRIMARY KEY,
+		status TEXT NOT NULL,
+		reason TEXT NOT NULL,
+		rounds_used INTEGER NOT NULL DEFAULT 0,
+		max_rounds INTEGER NOT NULL,
+		token_budget INTEGER,
+		tokens_used INTEGER NOT NULL DEFAULT 0,
+		no_progress_streak INTEGER NOT NULL DEFAULT 0,
+		updated_at TEXT NOT NULL
+	)`);
+	old.prepare(
+		"INSERT INTO partner_goals (partner_id, status, reason, max_rounds, updated_at) VALUES (?, ?, ?, ?, ?)",
+	).run("p-old", "active", "user", 5, "2026-12-20T00:00:00.000Z");
+	old.close();
+
+	let store: PartnersStore | null = null;
+	try {
+		store = new PartnersStore(dbPath, join(dir, "homes"));
+		const oldRow = store.goals.get("p-old");
+		assert.equal(oldRow?.failureStreak, 0, "旧行补列后默认 0");
+		const saved = store.goals.upsert("p-old", { ...oldRow!, failureStreak: 2 });
+		assert.equal(saved.failureStreak, 2);
+		assert.equal(store.goals.get("p-old")?.failureStreak, 2);
+		store.close();
+		store = null;
+
+		// 二次启动：表已在，不乱补列、不报错，值保持
+		const again = new PartnersStore(dbPath, join(dir, "homes"));
+		store = again;
+		assert.equal(again.goals.get("p-old")?.failureStreak, 2);
+		const check = new DatabaseSync(dbPath);
+		const cols = check.prepare("PRAGMA table_info(partner_goals)").all() as { name?: string }[];
+		check.close();
+		assert.ok(cols.some((col) => col.name === "failure_streak"));
+	} finally {
+		try {
+			store?.close();
+		} catch {
+			/* ignore */
+		}
+		rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+	}
 });

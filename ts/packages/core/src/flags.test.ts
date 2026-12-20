@@ -15,12 +15,14 @@ import {
 	FLAG_DEFS,
 	flagEnabled,
 	flagValue,
+	goalFailureFuse,
 	flagsPath,
 	listFlags,
 	loadFlagOverrides,
 	mountFlags,
 	setFlag,
 	splitSuggestEnabled,
+	stopLossEnabled,
 	workerRuntime,
 	workerRuntimeAllows,
 } from "./flags.ts";
@@ -1150,4 +1152,24 @@ test("EXECUTION_CHECK 数值 / 白名单边界：返工上限 0-3 缺省 1、超
 		executionCheckAllowlist(env({ EXECUTION_CHECK_ALLOWLIST: "pnpm test, node  --test" })),
 		[["pnpm", "test"], ["node", "--test"]],
 	);
+});
+
+
+test("STOP_LOSS / GOAL_FAILURE_FUSE：默认开 / 默认 3；false·0·off 关、大小写不敏感、不进 plugins.json", () => {
+	assert.equal(stopLossEnabled({}), true);
+	assert.equal(stopLossEnabled({ STOP_LOSS: "" }), true);
+	assert.equal(stopLossEnabled({ STOP_LOSS: "true" }), true);
+	for (const value of ["false", "0", "off", "FALSE", " Off "]) {
+		assert.equal(stopLossEnabled({ STOP_LOSS: value }), false, value);
+	}
+	assert.equal(FLAG_DEFS.some((def) => def.key === "STOP_LOSS"), false);
+	assert.equal(FLAG_DEFS.some((def) => def.key === "GOAL_FAILURE_FUSE"), false);
+
+	assert.equal(goalFailureFuse({}), 3);
+	assert.equal(goalFailureFuse({ GOAL_FAILURE_FUSE: "" }), 3);
+	assert.equal(goalFailureFuse({ GOAL_FAILURE_FUSE: "1" }), 1);
+	assert.equal(goalFailureFuse({ GOAL_FAILURE_FUSE: "10" }), 10);
+	for (const bad of ["0", "-1", "11", "1.5", "abc"]) {
+		assert.equal(goalFailureFuse({ GOAL_FAILURE_FUSE: bad }), 3, bad);
+	}
 });

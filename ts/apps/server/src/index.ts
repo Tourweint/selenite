@@ -152,6 +152,7 @@ import { continueConversation } from "@lifediary/agent/agent/session-transcript.
 import { mountBgJobs } from "./bg-jobs-api.ts";
 import { mountMemoryApi } from "./memory-api.ts";
 import { startMemoryNightlyScheduler } from "./memory-nightly.ts";
+import { startRetrospectivePeriodicScheduler } from "./retrospectives-periodic.ts";
 // 技能管理（2026-11-08 扫尾批 9-S）：设置页「技能」分区的增删改查，写操作锁死在技能目录内。
 // SKILLS_ADMIN=false 时 mountSkills 内部直接返回，整组路由 404（同 COMPANIONS 口径）。
 import { mountSkills } from "@lifediary/skills";
@@ -1050,6 +1051,9 @@ serve({ fetch: app.fetch, port }, (info) => {
   // 每晚记忆整理（2026-11-14）：每天 03:30 对我 + 各在职执事各跑一次"整理建议"。
   // 只出建议、不应用；MEMORY_NIGHTLY_REVIEW=false 时不挂定时器。
   startMemoryNightlyScheduler();
+  // 阶段 4.3 周期复盘（2026-12-20）：每天 04:10 检查（RETROSPECTIVE_PERIODIC_AT），默认 7 天窗口，
+  // 无完成工作只推进游标；RETROSPECTIVE_ENABLED=false 时整体 no-op。
+  startRetrospectivePeriodicScheduler();
   // chat-meta 自愈（2026-11-13）：清库会在归档/置顶/改名单里留孤儿 id，
   // 归档页会显示"N 条"却取不出东西。启动时清一次，列归档清单时还会再兜一次。
   void pruneChatMetaOrphans().catch((error: unknown) => {

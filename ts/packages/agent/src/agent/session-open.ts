@@ -151,6 +151,28 @@ export async function configureTaskChat(
 	);
 }
 
+/**
+ * 隐藏只读检查会话配置（2026-12-20 阶段 2.3 验收人）。
+ * 与 configureTaskChat 同形：固定提示词 + 只读工具面 + 摘掉 lifediaryExt + cwd；
+ * 不依赖遗留的 configureJudgeChat（旧裁判层已删）。
+ */
+export async function configureInspectChat(
+	chat: ResolvedChat,
+	prompt: string,
+	tools: readonly ToolRegistration[],
+	cwd?: string,
+): Promise<void> {
+	await chat.conversation.configure(
+		{
+			instructions: prompt,
+			tools,
+			...(lifediaryExt ? { extensions: { remove: [lifediaryExt] } } : {}),
+			...(cwd ? { cwd } : {}),
+		},
+		CTX,
+	);
+}
+
 export async function configureJudgeChat(
 	chat: ResolvedChat,
 	prompt: string,

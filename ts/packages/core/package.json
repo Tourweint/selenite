@@ -21,6 +21,7 @@
 		"./reminder-types": "./src/reminder-types.ts",
 		"./routine-quiet": "./src/routine-quiet.ts",
 		"./scheduled-run-context": "./src/scheduled-run-context.ts",
+		"./stop-loss": "./src/stop-loss.ts",
 		"./token-estimate": "./src/token-estimate.ts",
 		"./watchdog": "./src/watchdog.ts",
 		"./world-state": "./src/world-state.ts",

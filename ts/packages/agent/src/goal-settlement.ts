@@ -24,7 +24,8 @@ export type GoalReason =
 	| "rounds"
 	| "tokens"
 	| "self_report"
-	| "check_failed";
+	| "check_failed"
+	| "failed";
 
 export interface GoalState {
 	status: GoalStatus;
@@ -37,6 +38,8 @@ export interface GoalState {
 	tokensUsed: number;
 	/** 连续"零工具调用的续跑轮"次数；任何一次工具调用清零 */
 	noProgressStreak: number;
+	/** 连续失败（续跑轮跑失败 / 异常）次数；成功结算或用户动作清零 */
+	failureStreak: number;
 }
 
 /** 一轮的用量（与 shared `TurnUsage` 同形；这里不 import shared，保持纯文件）。 */
@@ -51,6 +54,8 @@ export type GoalAction = (typeof GOAL_ACTIONS)[number];
 
 /** 零工具连击满几次暂停。复用工人续行（worker-continue.ts `NO_PROGRESS_FUSE`）的同一个数。 */
 export const GOAL_NO_PROGRESS_FUSE = 3;
+/** 连续失败熔断默认阈值（与 `GOAL_FAILURE_FUSE` 缺省一致；运行时经参数传入）。 */
+export const GOAL_FAILURE_FUSE = 3;
 export const GOAL_MAX_ROUNDS_MIN = 1;
 export const GOAL_MAX_ROUNDS_MAX = 200;
 /** token 预算的下界：再小的话一轮都跑不完，设了等于立刻 budget_limited。 */
@@ -131,6 +136,8 @@ export interface GoalSettlementDecision {
 	state: GoalState;
 	/** 本轮没读到 usage（没计入预算） */
 	usageMissing: boolean;
+	/** `[[goal-blocked: 说明]]` 的说明（只给停止通知用，不进审计/日志） */
+	note?: string;
 }
 
 /**
@@ -154,15 +161,16 @@ export function decideGoalSettlement(input: GoalSettlementInput): GoalSettlement
 	if (marker.kind === "done") {
 		return {
 			outcome: "done",
-			state: { ...current, status: "done", reason: "self_report" },
+			state: { ...current, status: "done", reason: "self_report", failureStreak: 0 },
 			usageMissing: false,
 		};
 	}
 	if (marker.kind === "blocked") {
 		return {
 			outcome: "blocked",
-			state: { ...current, status: "paused", reason: "blocked" },
+			state: { ...current, status: "paused", reason: "blocked", failureStreak: 0 },
 			usageMissing: false,
+			note: marker.note,
 		};
 	}
 
@@ -173,6 +181,7 @@ export function decideGoalSettlement(input: GoalSettlementInput): GoalSettlement
 		...current,
 		roundsUsed: current.roundsUsed + 1,
 		tokensUsed: current.tokensUsed + used,
+		failureStreak: 0,
 	};
 
 	// ④ 上限
@@ -200,6 +209,76 @@ export function decideGoalSettlement(input: GoalSettlementInput): GoalSettlement
 		return {
 			outcome: "no_progress",
 			state: { ...advanced, status: "paused", reason: "no_progress" },
+			usageMissing,
+		};
+	}
+	return { outcome: "continue", state: advanced, usageMissing };
+}
+
+// ── 续跑轮失败结算 ───────────────────────────────────────
+
+export type GoalTurnFailureOutcome = "none" | "budget_limited" | "failed" | "continue";
+
+export interface GoalTurnFailureDecision {
+	outcome: GoalTurnFailureOutcome;
+	/** 落库用的新状态（outcome=none 时原样返回） */
+	state: GoalState;
+	/** 本轮没读到 usage（没计入预算） */
+	usageMissing: boolean;
+}
+
+export interface GoalTurnFailureInput {
+	state: GoalState;
+	/** 失败轮通常读不到用量 → usageMissing=true，token 不计数 */
+	usage?: GoalUsage;
+	/** 连续失败阈值（运行时传 goalFailureFuse()；缺省 3） */
+	fuse?: number;
+}
+
+/**
+ * 续跑轮跑失败（上游 unanswered / 抛错）时的纯判定，顺序固定：
+ *   ① 非 active → none
+ *   ② 记账：roundsUsed+1；有 usage 加 tokens
+ *   ③ 轮数 / token 预算到 → budget_limited（预算优先于失败计数）
+ *   ④ failureStreak+1；满阈值 → paused / failed（outcome=failed）
+ *   ⑤ 否则 outcome=continue（调用方排下一轮续跑）
+ */
+export function decideGoalTurnFailure(input: GoalTurnFailureInput): GoalTurnFailureDecision {
+	const current = input.state;
+	if (current.status !== "active") {
+		return { outcome: "none", state: current, usageMissing: false };
+	}
+	const usageMissing = input.usage === undefined;
+	const used = input.usage ? input.usage.input + input.usage.output + input.usage.cacheRead : 0;
+	const accounted: GoalState = {
+		...current,
+		roundsUsed: current.roundsUsed + 1,
+		tokensUsed: current.tokensUsed + used,
+	};
+	if (accounted.roundsUsed >= accounted.maxRounds) {
+		return {
+			outcome: "budget_limited",
+			state: { ...accounted, status: "budget_limited", reason: "rounds" },
+			usageMissing,
+		};
+	}
+	if (accounted.tokenBudget !== null && accounted.tokensUsed >= accounted.tokenBudget) {
+		return {
+			outcome: "budget_limited",
+			state: { ...accounted, status: "budget_limited", reason: "tokens" },
+			usageMissing,
+		};
+	}
+	const fuse =
+		input.fuse !== undefined && Number.isInteger(input.fuse) && input.fuse >= 1
+			? input.fuse
+			: GOAL_FAILURE_FUSE;
+	const failureStreak = current.failureStreak + 1;
+	const advanced: GoalState = { ...accounted, failureStreak };
+	if (failureStreak >= fuse) {
+		return {
+			outcome: "failed",
+			state: { ...advanced, status: "paused", reason: "failed" },
 			usageMissing,
 		};
 	}
@@ -235,7 +314,7 @@ export function decideGoalCheckAfterDone(input: {
 	if (input.verificationStatus === "passed") {
 		return {
 			outcome: "done",
-			state: { ...current, status: "done", reason: "self_report" },
+			state: { ...current, status: "done", reason: "self_report", failureStreak: 0 },
 			usageMissing: false,
 		};
 	}
@@ -245,6 +324,7 @@ export function decideGoalCheckAfterDone(input: {
 		...current,
 		roundsUsed: current.roundsUsed + 1,
 		tokensUsed: current.tokensUsed + used,
+		failureStreak: 0,
 	};
 	if (accounted.roundsUsed >= accounted.maxRounds) {
 		return {
@@ -294,6 +374,7 @@ export function newGoalState(maxRounds: number): GoalState {
 		tokenBudget: null,
 		tokensUsed: 0,
 		noProgressStreak: 0,
+		failureStreak: 0,
 	};
 }
 
@@ -393,7 +474,7 @@ export function planGoalAction(input: GoalActionInput): GoalActionPlan {
 	}
 	return {
 		ok: true,
-		state: { ...state, status: "active", reason: "user", noProgressStreak: 0 },
+		state: { ...state, status: "active", reason: "user", noProgressStreak: 0, failureStreak: 0 },
 		reschedule: true,
 	};
 }

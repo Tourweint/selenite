@@ -74,6 +74,8 @@ export interface PromoteOptions {
 	confirmedAt?: Date;
 	confirmedBy?: string;
 	sourceIds?: string[];
+	/** 可选备注（如复盘来源）；写入证据快照，不改门槛。 */
+	note?: string;
 }
 
 /** 列表 / 分组排序：偏好 → 打算 → 事实 → 经验 → 人事物 → 经历 → 履历（2026-11-13 补 experience/work）。 */
@@ -308,6 +310,7 @@ export class MemoryEngine {
 			confirmedBy: options.confirmedBy ?? "user",
 			evidence: evaluation.evidence,
 			...(options.sourceIds ? { sourceIds: options.sourceIds } : {}),
+			...(options.note ? { note: options.note } : {}),
 		});
 		const record: MemoryRecord = {
 			id: crypto.randomUUID(),

@@ -32,6 +32,7 @@ import {
 } from "./orchestrate.ts";
 import { queryEvents } from "./event-log.ts";
 import { resetStorageDbForTest } from "./storage-tables.ts";
+import { stopLossDeduper } from "@lifediary/core/stop-loss";
 import type { ChancellorRequest } from "@lifediary/chancellor/types";
 
 /** 每份测试独立临时 runs/，不碰 live 库。 */
@@ -830,6 +831,156 @@ test("P6：canceled 子票也触发父汇总（父票能收齐）", async () => 
 		assert.equal(requests.length, 1);
 		assert.equal(requests[0]?.resumeTicketId, "P6-SUM-P");
 	} finally {
+		resetWakingForTest();
+		store.close();
+	}
+});
+
+
+// ── 阶段 4.4：票预算组级去重 / escalate 每票一次 / STOP_LOSS 回滚 ──
+
+test("P5-4.4：同组两张票先后超同一预算 pause → 只发一次事件/通知，第二张不写组标记", () => {
+	summaryTestEnv("budget-group-dedupe");
+	resetWakingForTest();
+	stopLossDeduper.reset();
+	const workRoot = tempRoot();
+	const store = new Store(workRoot);
+	try {
+		const budgetJson = { maxTokens: 10, maxMinutes: 30, maxToolCalls: 200, onExceed: "pause" as const };
+		const spentJson = { tokens: 99, minutes: 1, toolCalls: 1 };
+		makeTicket(store, "P5G-A", { groupId: "group-pause-dedupe", status: "done", budgetJson, spentJson });
+		makeTicket(store, "P5G-B", { groupId: "group-pause-dedupe", status: "done", budgetJson, spentJson });
+		const notices: Array<{ action: string; groupEffect?: boolean }> = [];
+		const runtime: OrchestrationRuntime = {
+			workRoot,
+			run: async (req) => ({ ticketId: String(req.wakeTicketId ?? ""), status: "done", line: "" }),
+			notifyBudget: (_ticket, action, _budget, _spent, groupEffect) =>
+				notices.push({ action, groupEffect }),
+		};
+		onTicketTerminal("P5G-A", "done", runtime, true);
+		onTicketTerminal("P5G-B", "done", runtime, true);
+		assert.deepEqual(notices, [{ action: "pause", groupEffect: true }], "同组只报一次");
+		assert.equal(readTicketOf(store, "P5G-A")?.blockedReason, "budget");
+		assert.equal(readTicketOf(store, "P5G-B")?.blockedReason, undefined, "第二张不再写组标记");
+		const eventsA = queryEvents({ scope: "ticket", scopeId: "P5G-A", limit: 100 }).events.filter(
+			(e) => (e.data as Record<string, unknown> | null)?.phase === "budget",
+		);
+		const eventsB = queryEvents({ scope: "ticket", scopeId: "P5G-B", limit: 100 }).events.filter(
+			(e) => (e.data as Record<string, unknown> | null)?.phase === "budget",
+		);
+		assert.equal(eventsA.length, 1);
+		assert.equal(eventsB.length, 0);
+		assert.equal(stopLossDeduper.shouldReport("ticket-group:group-pause-dedupe:budget:pause"), false);
+	} finally {
+		stopLossDeduper.reset();
+		resetWakingForTest();
+		store.close();
+	}
+});
+
+test("P5-4.4：同组 degrade 只报一次且父汇总仍跳过；escalate 每票一次并带组效果文案", () => {
+	summaryTestEnv("budget-group-escalate");
+	resetWakingForTest();
+	stopLossDeduper.reset();
+	const workRoot = tempRoot();
+	const store = new Store(workRoot);
+	try {
+		const budgetDeg = { maxTokens: 10, maxMinutes: 30, maxToolCalls: 200, onExceed: "degrade" as const };
+		const spent = { tokens: 99, minutes: 1, toolCalls: 1 };
+		makeTicket(store, "P5D-P", { status: "done" });
+		makeTicket(store, "P5D-A", {
+			groupId: "group-deg-dedupe",
+			parentTicketId: "P5D-P",
+			status: "done",
+			budgetJson: budgetDeg,
+			spentJson: spent,
+		});
+		makeTicket(store, "P5D-B", {
+			groupId: "group-deg-dedupe",
+			parentTicketId: "P5D-P",
+			status: "done",
+			budgetJson: budgetDeg,
+			spentJson: spent,
+		});
+		const requests: ChancellorRequest[] = [];
+		const degNotices: string[] = [];
+		const runtime: OrchestrationRuntime = {
+			workRoot,
+			run: async (req) => {
+				requests.push(req);
+				return { ticketId: String(req.resumeTicketId ?? ""), status: "done", line: "" };
+			},
+			notifyBudget: (_ticket, action) => degNotices.push(action),
+		};
+		onTicketTerminal("P5D-A", "done", runtime, true);
+		onTicketTerminal("P5D-B", "done", runtime, true);
+		assert.deepEqual(degNotices, ["degrade"]);
+		assert.equal(readTicketOf(store, "P5D-A")?.blockedReason, "budget_degraded");
+		assert.equal(readTicketOf(store, "P5D-B")?.blockedReason, undefined);
+		assert.equal(requests.length, 0, "父汇总已跳过");
+
+		const budgetEsc = { maxTokens: 10, maxMinutes: 30, maxToolCalls: 200, onExceed: "escalate" as const };
+		makeTicket(store, "P5E-A", {
+			groupId: "group-esc-dedupe",
+			status: "done",
+			budgetJson: budgetEsc,
+			spentJson: spent,
+		});
+		const escNotices: Array<{ action: string; groupEffect?: boolean }> = [];
+		const escRuntime: OrchestrationRuntime = {
+			workRoot,
+			run: async (req) => ({ ticketId: String(req.wakeTicketId ?? ""), status: "done", line: "" }),
+			notifyBudget: (_ticket, action, _budget, _spent, groupEffect) =>
+				escNotices.push({ action, groupEffect }),
+		};
+		onTicketTerminal("P5E-A", "done", escRuntime, true);
+		onTicketTerminal("P5E-A", "done", escRuntime, true);
+		assert.deepEqual(escNotices, [{ action: "escalate", groupEffect: true }], "同票只报一次");
+		assert.equal(readTicketOf(store, "P5E-A")?.blockedReason, undefined);
+		assert.equal(
+			stopLossDeduper.shouldReport("ticket:P5E-A:escalate"),
+			false,
+			"escalate 去重键已占",
+		);
+	} finally {
+		stopLossDeduper.reset();
+		resetWakingForTest();
+		store.close();
+	}
+});
+
+test("P5-4.4：STOP_LOSS=false 回到旧行为（仅单票 alreadyMarked，同组第二张仍上报）", () => {
+	summaryTestEnv("budget-stop-loss-off");
+	resetWakingForTest();
+	stopLossDeduper.reset();
+	const previous = process.env.STOP_LOSS;
+	process.env.STOP_LOSS = "false";
+	const workRoot = tempRoot();
+	const store = new Store(workRoot);
+	try {
+		const budgetJson = { maxTokens: 10, maxMinutes: 30, maxToolCalls: 200, onExceed: "pause" as const };
+		const spentJson = { tokens: 99, minutes: 1, toolCalls: 1 };
+		makeTicket(store, "P5O-A", { groupId: "group-off-dedupe", status: "done", budgetJson, spentJson });
+		makeTicket(store, "P5O-B", { groupId: "group-off-dedupe", status: "done", budgetJson, spentJson });
+		const notices: Array<{ action: string; groupEffect?: boolean }> = [];
+		const runtime: OrchestrationRuntime = {
+			workRoot,
+			run: async (req) => ({ ticketId: String(req.wakeTicketId ?? ""), status: "done", line: "" }),
+			notifyBudget: (_ticket, action, _budget, _spent, groupEffect) =>
+				notices.push({ action, groupEffect }),
+		};
+		onTicketTerminal("P5O-A", "done", runtime, true);
+		onTicketTerminal("P5O-B", "done", runtime, true);
+		assert.deepEqual(notices, [
+			{ action: "pause", groupEffect: false },
+			{ action: "pause", groupEffect: false },
+		]);
+		assert.equal(readTicketOf(store, "P5O-A")?.blockedReason, "budget");
+		assert.equal(readTicketOf(store, "P5O-B")?.blockedReason, "budget");
+	} finally {
+		if (previous === undefined) delete process.env.STOP_LOSS;
+		else process.env.STOP_LOSS = previous;
+		stopLossDeduper.reset();
 		resetWakingForTest();
 		store.close();
 	}

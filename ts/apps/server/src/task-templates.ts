@@ -43,6 +43,7 @@ const TASK_TEMPLATE_SOURCES: readonly TaskTemplateSource[] = [
 	"draft",
 	"orchestration",
 	"suggestion",
+	"retrospective",
 ];
 
 function charLength(value: string): number {

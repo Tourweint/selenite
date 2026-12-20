@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import {
 	answerEscalation,
 	buildChiefEscalationPrompt,
+	createAskUserPendingForEscalation,
 	defaultEscalationDeps,
 	escalateToUser,
 	escalationMaxPerTask,
@@ -13,6 +17,7 @@ import {
 	type EscalationRoutingDeps,
 } from "./escalation.ts";
 import type { DelegationEvent } from "./delegation-delegation-kickoff.ts";
+import { approvalStore } from "./approvals.ts";
 
 /** 上报事件构造器（形状与 DelegationEvent 的 escalation 成员一致）。 */
 function escalationEvent(overrides: Partial<Extract<DelegationEvent, { type: "escalation" }>> = {}) {
@@ -420,5 +425,49 @@ test("respond_escalation：escalate → ask 卡挂到派活方会话；answer �
 		assert.equal((noAnswer as { error?: { code?: string } }).error?.code, "bad_request");
 	} finally {
 		setEscalationRoutingDeps(defaultEscalationDeps);
+	}
+});
+
+
+test("escalation 建 ask 卡超时：STOP_LOSS 开取 AGENT_ASK_USER_TIMEOUT_S，关回旧 AGENT_APPROVAL_TIMEOUT_S", () => {
+	const dir = mkdtempSync(join(tmpdir(), "lifediary-esc-timeout-"));
+	const prevApprovals = process.env.AGENT_APPROVALS_PATH;
+	process.env.AGENT_APPROVALS_PATH = join(dir, "approvals.json");
+	try {
+		const env = { AGENT_ASK_USER_TIMEOUT_S: "30", AGENT_APPROVAL_TIMEOUT_S: "90" };
+		const created = createAskUserPendingForEscalation({
+			conversationId: 9001,
+			callId: "esc-timeout-on",
+			question: "选哪个？",
+			options: ["A", "B"],
+			env,
+		});
+		assert.equal(created.ok, true);
+		const pending = approvalStore().pendingOf(9001);
+		assert.equal(pending.length, 1);
+		assert.equal(
+			Date.parse(pending[0]!.deadlineAt) - pending[0]!.createdAt,
+			30_000,
+			"STOP_LOSS 开 = 提问等待时间（30s）",
+		);
+
+		const off = createAskUserPendingForEscalation({
+			conversationId: 9002,
+			callId: "esc-timeout-off",
+			question: "选哪个？",
+			options: ["A", "B"],
+			env: { ...env, STOP_LOSS: "false" },
+		});
+		assert.equal(off.ok, true);
+		const oldPending = approvalStore().pendingOf(9002);
+		assert.equal(oldPending.length, 1);
+		assert.equal(
+			Date.parse(oldPending[0]!.deadlineAt) - oldPending[0]!.createdAt,
+			90_000,
+			"STOP_LOSS 关 = 旧审批超时（90s）",
+		);
+	} finally {
+		if (prevApprovals === undefined) delete process.env.AGENT_APPROVALS_PATH;
+		else process.env.AGENT_APPROVALS_PATH = prevApprovals;
 	}
 });

@@ -10,7 +10,7 @@ import type { EmployeeProfile } from "@lifediary/chancellor/types";
 import { CHIEF_PARTNER_ID } from "@lifediary/agent/partner-contract.ts";
 import { agentMessageEnabled } from "@lifediary/agent/agent-message-write.ts";
 import { randomUUID } from "node:crypto";
-import { TAKEOVER_HINT } from "@lifediary/agent/agent/turn-gate.ts";
+import { TAKEOVER_HINT_TEXT as TAKEOVER_HINT } from "@lifediary/core/stop-loss";
 import { authorityRecheckEnabled, recheckAuthority } from "./delegation-authority.ts";
 import {
 	executorForDelegation,
@@ -32,7 +32,7 @@ import {
 } from "./delegation-delegation-kickoff.ts";
 import type { DelegationKickoff, DelegationReport, DelegationRuntime } from "./delegation-delegation-kickoff.ts";
 import { registerTicketAbort, unregisterTicketAbort } from "./worker-control.ts";
-import { executionChecksEnabled, flagEnabled } from "@lifediary/core/flags";
+import { executionChecksEnabled, flagEnabled, stopLossEnabled } from "@lifediary/core/flags";
 import { saveSubjectChecks } from "./execution-checks-store.ts";
 import { scheduleTicketChecksAfterTerminal } from "./execution-check-runner.ts";
 import { appendTaskWork } from "./task-work-log.ts";
@@ -261,6 +261,59 @@ export function startDelegation(
 		}
 	};
 
+	/** 阶段 4.4：票预算 escalate 额外一条系统 notice（派活方会话可见，单独可注意）。 */
+	const notifyBudgetEscalation = (
+		tid: string,
+		action: "pause" | "degrade" | "escalate",
+		budget: Parameters<typeof budgetNoticeLine>[1],
+		spent: Parameters<typeof budgetNoticeLine>[2],
+		groupEffect: boolean,
+	): void => {
+		if (action !== "escalate" || !stopLossEnabled()) return;
+		try {
+			const notice = budgetNoticeLine(action, budget, spent, groupEffect);
+			const sender = kick.sender;
+			const to = sender
+				? {
+						kind: sender.kind,
+						id:
+							sender.id ??
+							(sender.kind === "chief" ? CHIEF_PARTNER_ID : sender.name),
+						name: sender.name,
+					}
+				: { kind: "chief" as const, id: CHIEF_PARTNER_ID, name: "总管" };
+			const agent: AgentMessage = {
+				messageId: randomUUID(),
+				threadId: tid,
+				from: { kind: "system", id: "stop-loss", name: "系统·止损" },
+				to,
+				messageKind: "notice",
+				body: notice,
+				status: "delivered",
+				createdAt: new Date().toISOString(),
+			};
+			if (agentMessageEnabled() && runtime.writeMessage) {
+				void Promise.resolve(
+					runtime.writeMessage({
+						conversationId: kick.conversationId,
+						agent,
+						direction: "in",
+					}),
+				).catch((error: unknown) => {
+					runtime.log?.(
+						`[stop-loss] 预算上报 notice 写入失败（不影响结算）：${
+							error instanceof Error ? error.message.slice(0, 120) : "unknown"
+						}`,
+					);
+				});
+			} else {
+				runtime.emit(kick.conversationId, { type: "notice", text: notice });
+			}
+		} catch {
+			/* 通知失败不影响结算 */
+		}
+	};
+
 	/**
 	 * E 批 O1/O3 终态钩子（2026-12-20 缺陷修复）：settle / fail 共用；canceled / failed
 	 * 也调用（父汇总能收齐、失败依赖能传播）。预算超限时把上报行带回来附进终态汇报。
@@ -283,8 +336,16 @@ export function startDelegation(
 					},
 					workRoot: chancellorWorkRoot(),
 					log: (line) => runtime.log?.(line),
-					notifyBudget: (_ticket, action, budget, spent) => {
-						notice = budgetNoticeLine(action, budget, spent);
+					notifyBudget: (ticket, action, budget, spent, groupEffect) => {
+						const withEffect = stopLossEnabled() && groupEffect === true;
+						notice = budgetNoticeLine(action, budget, spent, withEffect);
+						notifyBudgetEscalation(
+							ticket.id || tid,
+							action,
+							budget,
+							spent,
+							withEffect,
+						);
 					},
 				},
 				true,

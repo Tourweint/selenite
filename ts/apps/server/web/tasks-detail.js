@@ -18,7 +18,9 @@ import { ticketActionButtons } from "./tasks-board.js";
 import { hideTasksState } from "./tasks-cards.js";
 import { SUBTASK_STATUS, TASK_STATUS, employeeText, relativeTime, stalenessHint, statusError, ticketStagesHtml } from "./tasks-model.js";
 import { billCardHtml } from "./task-bill-model.js";
+import { acceptanceCardHtml, acceptanceErrorText, acceptanceRunButtonText } from "./task-acceptance-check.js";
 import { openSaveTemplateFromOrchestration } from "./tasks-template.js";
+import { openRetrospectiveForGroup } from "./retrospectives.js";
 
 async function showTicketDetail(ticketId) {
   hideTasksState();
@@ -185,6 +187,21 @@ function renderTicketDetail(data, fallbackId, bill = null) {
   const templateButtonHtml = templateSaveId
     ? `<button class="ghost" type="button" data-save-template="${esc(templateSaveId)}">存为模板</button>`
     : "";
+  // 阶段 4.3 复盘与改进（2026-12-20）：有子票的任务树可「写复盘」（开关关时不渲染）。
+  const retrospectiveSaveId = children.length > 0 && state.capabilities.retrospective !== false
+    ? String(ticket.id || fallbackId || "")
+    : "";
+  const retrospectiveButtonHtml = retrospectiveSaveId
+    ? `<button class="ghost" type="button" data-write-retrospective="${esc(retrospectiveSaveId)}">写复盘</button>`
+    : "";
+
+  // 阶段 2.3 验收检查（2026-12-20）：开关开时渲染参考报告卡，或满足条件时渲染运行按钮。
+  const detailTicketId = String(ticket.id || fallbackId || "");
+  const acceptanceHtml = acceptanceCardHtml(data.acceptanceCheck || null, {
+    capability: state.capabilities?.acceptanceInspector === true,
+    children,
+    ticketId: detailTicketId,
+  });
 
   // 计划附件（2026-11-09 §2.4）：默认只显示"现在到哪一步"，点开才展开全部 steps。
   // 没有 steps 就整块不出现；返工单在行尾带上轮次，避免"怎么又回到第一步"的困惑。
@@ -225,7 +242,8 @@ function renderTicketDetail(data, fallbackId, bill = null) {
       ${noteVisible ? `<p class="td-note" data-tone="${failTone ? "fail" : "ask"}">${esc(error)}</p>` : ""}
     </div>
     ${billCardHtml(bill)}
-    ${actionButtons || templateButtonHtml ? `<div class="td-actions">${actionButtons}${templateButtonHtml}</div>` : ""}
+    ${acceptanceHtml}
+    ${actionButtons || templateButtonHtml || retrospectiveButtonHtml ? `<div class="td-actions">${actionButtons}${templateButtonHtml}${retrospectiveButtonHtml}</div>` : ""}
     <section class="td-section">
       <h3>任务<span>${passed}/${total}</span></h3>
       <ul class="td-tasks">${taskRows}</ul>
@@ -238,6 +256,70 @@ function renderTicketDetail(data, fallbackId, bill = null) {
     templateSaveButton.addEventListener("click", () => {
       void openSaveTemplateFromOrchestration(templateSaveButton.getAttribute("data-save-template") || "");
     });
+  }
+  const retrospectiveButton = el.tasksDetail.querySelector("[data-write-retrospective]");
+  if (retrospectiveButton) {
+    retrospectiveButton.addEventListener("click", () => {
+      void openRetrospectiveForGroup(
+        retrospectiveButton.getAttribute("data-write-retrospective") || "",
+        String(data.projectId || project?.id || ""),
+      );
+    });
+  }
+  const runAcceptanceButton = el.tasksDetail.querySelector("[data-run-acceptance-check]");
+  if (runAcceptanceButton) {
+    runAcceptanceButton.addEventListener("click", () => {
+      void runAcceptanceCheckFromDetail(runAcceptanceButton, detailTicketId);
+    });
+  }
+}
+
+/** 手动触发验收检查：按钮显示「检查中…」并禁用；成功后重拉详情，失败给一行人话并允许再点。 */
+async function runAcceptanceCheckFromDetail(button, ticketId) {
+  if (!button || button.disabled) return;
+  button.disabled = true;
+  button.textContent = acceptanceRunButtonText(true);
+  const card = button.closest("[data-acceptance-check]");
+  const errorEl = card ? card.querySelector("[data-acceptance-error]") : null;
+  if (errorEl) {
+    errorEl.hidden = true;
+    errorEl.textContent = "";
+  }
+  try {
+    const response = await request(`/api/v1/tickets/${encodeURIComponent(ticketId)}/acceptance-check`, {
+      method: "POST",
+      cache: "no-store",
+    });
+    const body = await response.json().catch(() => null);
+    if (response.ok && body && body.ok === true && body.acceptanceCheck) {
+      await showTicketDetail(ticketId);
+      return;
+    }
+    const text = acceptanceErrorText({
+      status: response.status,
+      error: body?.error,
+      reason: body?.reason,
+    });
+    if (errorEl) {
+      errorEl.hidden = false;
+      errorEl.textContent = text;
+    } else if (card) {
+      const line = document.createElement("p");
+      line.className = "td-note";
+      line.dataset.tone = "fail";
+      line.textContent = text;
+      card.append(line);
+    }
+    button.disabled = false;
+    button.textContent = acceptanceRunButtonText(false);
+  } catch {
+    const text = acceptanceErrorText({ status: 0 });
+    if (errorEl) {
+      errorEl.hidden = false;
+      errorEl.textContent = text;
+    }
+    button.disabled = false;
+    button.textContent = acceptanceRunButtonText(false);
   }
 }
 

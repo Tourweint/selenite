@@ -28,18 +28,21 @@ import { chatKindOf } from "./agent/session-open.ts";
 import { conversationIsBusy } from "./agent/session.ts";
 import { approvalStore } from "./agent-approval-port.ts";
 import { emitEvent } from "./agent-tools-port.ts";
-import { auditTimelineEnabled, flagEnabled, flagValue } from "@lifediary/core/flags";
+import { auditTimelineEnabled, flagEnabled, flagValue, goalFailureFuse, stopLossEnabled } from "@lifediary/core/flags";
+import { buildStopLine, stopLossDeduper, type StopCause, type StopLineInput } from "@lifediary/core/stop-loss";
 import type { ExecutionCheck } from "@lifediary/shared";
 import {
 	getExecutionChecksPort,
 	type GoalCheckRunOutcome,
 } from "./execution-checks-port.ts";
-import { writeAgentMessageInConversation } from "./agent-message-write.ts";
+import { agentMessageEnabled, writeAgentMessageInChat } from "./agent-message-write.ts";
+import { getPartnerAgentPort } from "./partner-agent-port.ts";
 import {
 	buildGoalContinuationPrompt,
 	clampGoalMaxRounds,
 	decideGoalCheckAfterDone,
 	decideGoalSettlement,
+	decideGoalTurnFailure,
 	isSameBoot,
 	newGoalState,
 	planGoalAction,
@@ -271,10 +274,91 @@ async function runGoalContinuation(input: GoalContinueInput): Promise<void> {
 			},
 		);
 		auditGoal(input.partnerId, "system", "goal_continue", { outcome: result.ok ? "ran" : "failed" });
+		if (!result.ok && stopLossEnabled()) {
+			try {
+				await handleGoalContinuationFailure(input.partnerId, result.usage);
+			} catch (failureError) {
+				console.warn(
+					`[goal] 失败轮结算异常（不影响主流程；partner=${input.partnerId.slice(0, 8)}）：${
+						failureError instanceof Error ? failureError.message.slice(0, 120) : "unknown"
+					}`,
+				);
+			}
+		}
 	} catch (error) {
 		auditGoal(input.partnerId, "system", "goal_continue", { outcome: "failed" });
+		if (stopLossEnabled()) {
+			try {
+				await handleGoalContinuationFailure(input.partnerId);
+			} catch (failureError) {
+				console.warn(
+					`[goal] 失败轮结算异常（不影响主流程；partner=${input.partnerId.slice(0, 8)}）：${
+						failureError instanceof Error ? failureError.message.slice(0, 120) : "unknown"
+					}`,
+				);
+			}
+		}
 		throw error;
 	}
+}
+
+/**
+ * 续跑轮失败记账（阶段 4.4）：decideGoalTurnFailure → upsert → audit goal_settle →
+ * continue 排下一轮 / failed·budget_limited 走统一停止入口。只记枚举/数字，不记错误原文。
+ * `STOP_LOSS=false` 时调用方不会走这里（保持旧行为）。
+ */
+export async function handleGoalContinuationFailure(
+	partnerId: string,
+	usage?: GoalUsage,
+): Promise<"none" | "budget_limited" | "failed" | "continue"> {
+	if (!stopLossEnabled()) return "none";
+	const store = partnersStore();
+	const current = store.goals.get(partnerId);
+	if (!current) return "none";
+	const fuse = goalFailureFuse();
+	const decision = decideGoalTurnFailure({
+		state: current,
+		...(usage ? { usage } : {}),
+		fuse,
+	});
+	if (decision.outcome === "none") return "none";
+	const saved = store.goals.upsert(partnerId, decision.state);
+	console.warn(
+		`[goal] 失败轮结算 partner=${partnerId.slice(0, 8)} outcome=${decision.outcome} rounds=${saved.roundsUsed}/${saved.maxRounds} failureStreak=${saved.failureStreak}/${fuse}`,
+	);
+	if (decision.usageMissing) {
+		console.warn(`[goal] 本轮读不到 usage，未计入预算（partner=${partnerId.slice(0, 8)}）`);
+	}
+	auditGoal(partnerId, "system", "goal_settle", {
+		outcome: decision.outcome,
+		reason: saved.reason,
+		roundsUsed: saved.roundsUsed,
+		maxRounds: saved.maxRounds,
+		streak: saved.noProgressStreak,
+		failureStreak: saved.failureStreak,
+		tokensUsed: saved.tokensUsed,
+		tokenBudget: saved.tokenBudget,
+		usageMissing: decision.usageMissing,
+	});
+	if (decision.outcome === "continue") {
+		await scheduleGoalContinuation(partnerId, saved.updatedAt);
+	} else if (decision.outcome === "failed") {
+		await reportGoalStop(partnerId, "goal_failed", saved.updatedAt, {
+			roundsUsed: saved.roundsUsed,
+			maxRounds: saved.maxRounds,
+			streak: saved.failureStreak,
+			threshold: fuse,
+		});
+	} else if (decision.outcome === "budget_limited") {
+		await reportGoalStop(partnerId, "goal_budget", saved.updatedAt, {
+			reason: saved.reason,
+			roundsUsed: saved.roundsUsed,
+			maxRounds: saved.maxRounds,
+			tokensUsed: saved.tokensUsed,
+			tokenBudget: saved.tokenBudget,
+		});
+	}
+	return decision.outcome;
 }
 
 /** 目标检查启用且配置了检查时返回 port + checks；否则 null（旧路径）。 */
@@ -328,9 +412,54 @@ async function notifyGoalCheckStopped(partnerId: string, text: string): Promise<
 			status: "delivered" as const,
 			createdAt: new Date().toISOString(),
 		};
-		await writeAgentMessageInConversation(chat.internalId, { agent, direction: "in" });
+		await writeAgentMessageInChat(chat, { agent, direction: "in" });
 	} catch {
 		// 通知失败不影响已落库的状态
+	}
+}
+
+/**
+ * 统一停止入口（阶段 4.4）：状态已落库后，向执事主会话发一条系统 notice。
+ * 只在 active → 停的结算里调；进程内 StopDeduper 与状态迁移双保险，同一停点只发一次。
+ * 通知失败只 warn，不抛进结算主流程；`AGENT_MESSAGE_ENABLED=false` 回落旧文本路径。
+ */
+export async function reportGoalStop(
+	partnerId: string,
+	cause: StopCause,
+	token: string,
+	input: Omit<StopLineInput, "cause"> = {},
+): Promise<void> {
+	if (!stopLossEnabled()) return;
+	if (!stopLossDeduper.shouldReport(`partner:${partnerId}:stop:${token}`)) return;
+	const line = buildStopLine({ cause, ...input });
+	if (!line.trim()) return;
+	try {
+		const chat = await ensurePartnerSession(partnerId);
+		if (!chat) {
+			console.warn(`[goal] 停止通知跳过：执事会话取不到（partner=${partnerId.slice(0, 8)} cause=${cause}）`);
+			return;
+		}
+		if (agentMessageEnabled()) {
+			const agent = {
+				messageId: randomUUID(),
+				threadId: `goal-${partnerId}`,
+				from: { kind: "system" as const, id: "stop-loss", name: "系统·止损" },
+				to: { kind: "partner" as const, id: partnerId, name: "执事" },
+				messageKind: "notice" as const,
+				body: line,
+				status: "delivered" as const,
+				createdAt: new Date().toISOString(),
+			};
+			await writeAgentMessageInChat(chat, { agent, direction: "in" });
+		} else {
+			await getPartnerAgentPort().sayInConversation(chat.internalId, line);
+		}
+	} catch (error) {
+		console.warn(
+			`[goal] 停止通知写入失败（不影响已落库状态；partner=${partnerId.slice(0, 8)} cause=${cause}）：${
+				error instanceof Error ? error.message.slice(0, 120) : "unknown"
+			}`,
+		);
 	}
 }
 
@@ -425,7 +554,13 @@ export async function settleGoalTurn(
 					);
 				} else if (checkDecision.outcome !== "done") {
 					const notice = `检查未通过（${outcome.attempt}/${maxAttempts} 次）：${goalCheckOutcomeText(outcome)}`;
-					await notifyGoalCheckStopped(signal.partnerId, notice);
+					if (stopLossEnabled()) {
+						await reportGoalStop(signal.partnerId, "check_failed", checkSaved.updatedAt, {
+							note: notice,
+						});
+					} else {
+						await notifyGoalCheckStopped(signal.partnerId, notice);
+					}
 				}
 				return true;
 			}
@@ -447,7 +582,28 @@ export async function settleGoalTurn(
 			tokenBudget: saved.tokenBudget,
 			usageMissing: decision.usageMissing,
 		});
-		if (decision.outcome !== "continue") return true;
+		if (decision.outcome !== "continue") {
+			if (decision.outcome === "blocked") {
+				await reportGoalStop(signal.partnerId, "goal_blocked", saved.updatedAt, {
+					...(decision.note ? { note: decision.note } : {}),
+				});
+			} else if (decision.outcome === "budget_limited") {
+				await reportGoalStop(signal.partnerId, "goal_budget", saved.updatedAt, {
+					reason: saved.reason,
+					roundsUsed: saved.roundsUsed,
+					maxRounds: saved.maxRounds,
+					tokensUsed: saved.tokensUsed,
+					tokenBudget: saved.tokenBudget,
+				});
+			} else if (decision.outcome === "no_progress") {
+				await reportGoalStop(signal.partnerId, "goal_no_progress", saved.updatedAt, {
+					roundsUsed: saved.roundsUsed,
+					maxRounds: saved.maxRounds,
+					streak: saved.noProgressStreak,
+				});
+			}
+			return true;
+		}
 		await scheduleGoalContinuation(signal.partnerId, saved.updatedAt);
 		return true;
 	} catch (error) {
@@ -627,7 +783,7 @@ export function onGoalTextChanged(partnerId: string, goalText: string | null): G
 	}
 	const existing = store.goals.get(partnerId);
 	if (!existing) return store.goals.upsert(partnerId, newGoalState(goalMaxRounds()));
-	return store.goals.upsert(partnerId, { ...existing, noProgressStreak: 0 });
+	return store.goals.upsert(partnerId, { ...existing, noProgressStreak: 0, failureStreak: 0 });
 }
 
 /** 装配时调一次（index.ts）：把结算接进 runPartnerTurn 的轮末。 */
