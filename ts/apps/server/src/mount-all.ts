@@ -145,6 +145,8 @@ import { mountApprovalOrchApi } from "./approval-orch-api.ts";
 // 事件回放（2026-12-06 P3）：GET /api/v1/agent/events；EVENT_LOG=off 时回空列表。
 import { mountEventsApi } from "./events-api.ts";
 import { mountOrchestrationApi } from "./orchestration-api.ts";
+// 阶段 2.7 自动拆解建议端点（2026-12-20）：挂在同一道 /api/v1/* 鉴权之内。
+import { mountOrchestrationSuggestApi } from "./orchestration-suggest-api.ts";
 // 提问超时（2026-12-02）：到点结算 ask_user pending 并向会话续跑一轮；审批超时不在此列。
 import { installAskUserTimeoutHandler, startAskUserTimeoutWatcher } from "@lifediary/agent/ask-user-timeout.ts";
 import { continueConversation } from "@lifediary/agent/agent/session-transcript.ts";
@@ -430,6 +432,8 @@ mountReminderAdvice(app, {
 // 多智能体编排观察面板（E 批 O4）：挂在 mount 集中区块末尾、mountWeb 之前，
 // 不重排既有 mount 顺序（Hono 按注册顺序匹配）。ORCHESTRATION_ENABLED=false 时返回空态。
 mountOrchestrationApi(app);
+// 自动拆解建议 4 端点（2026-12-20 阶段 2.7）：开关关时各回 404 split_suggest_disabled。
+mountOrchestrationSuggestApi(app);
 
 // 界面（2026-11-03）：原来那张 M0 调试页换成了真界面，仍然是同源静态文件。
 // 桌面壳和浏览器打开的都是这个 `/`。

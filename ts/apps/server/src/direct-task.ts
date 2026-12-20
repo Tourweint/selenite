@@ -16,6 +16,8 @@ import process from "node:process";
 import { allocateTicketId } from "@lifediary/chancellor/intake";
 import { runChancellor } from "@lifediary/chancellor";
 import { deadLetterStore } from "./delegation-jobs.ts";
+import { requestFingerprint } from "./delegation-receipts.ts";
+import type { EmployeePermission } from "@lifediary/chancellor/types";
 import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
 import { startDelegation } from "./delegation-start-delegation.ts";
 import type { DelegationMirrorEntry, DelegationRuntime } from "./delegation-delegation-kickoff.ts";
@@ -50,6 +52,14 @@ export interface DirectTaskInput {
 	model?: string;
 	/** 2026-12-08 建单指定模型所属供应商（pool/host 消歧）。 */
 	providerId?: string;
+	/** 阶段 2.7（2026-12-20）：幂等键（走既有回执簿；不传时行为不变）。 */
+	requestId?: string;
+	/** E 批编排字段（2026-12-20 阶段 2.7 建父/子票用）：只对新单生效，不传时旧票形状。 */
+	parentTicketId?: string;
+	groupId?: string;
+	dependsOn?: string[];
+	/** 权限档（父票只读汇总锚点用）；不传 = 跟随全局默认。 */
+	employeePermission?: EmployeePermission;
 }
 
 export type DirectTaskResponse =
@@ -211,6 +221,58 @@ export async function createDirectTask(input: DirectTaskInput): Promise<DirectTa
 		};
 	}
 
+	const requestId = typeof input.requestId === "string" ? input.requestId.trim() : "";
+	const receipts = requestId ? deadLetterStore() : null;
+	if (receipts && requestId) {
+		const fingerprint = requestFingerprint({
+			kind: "direct-task",
+			requirement,
+			projectId: gate.project.id,
+			...(input.parentTicketId ? { parentTicketId: input.parentTicketId } : {}),
+			...(input.groupId ? { groupId: input.groupId } : {}),
+			...(input.dependsOn && input.dependsOn.length > 0 ? { dependsOn: input.dependsOn } : {}),
+			...(input.employeePermission ? { employeePermission: input.employeePermission } : {}),
+			...(input.executor ? { executor: input.executor } : {}),
+			...(input.model ? { model: input.model } : {}),
+			...(input.providerId ? { providerId: input.providerId } : {}),
+		});
+		const begun = receipts.begin(requestId, fingerprint, {
+			explicit: true,
+			workRoot: chancellorWorkRoot(),
+		});
+		if (begun.kind === "existing" || begun.kind === "conflict") {
+			const existing = begun.receipt?.ticketId ?? "";
+			if (existing) {
+				return {
+					ok: true,
+					ticketId: existing,
+					conversationId: taskConversationExternalId(existing),
+					conversationReady: false,
+				};
+			}
+			return {
+				ok: false,
+				status: 400,
+				body: {
+					ok: false,
+					error: begun.kind === "conflict" ? "request_conflict" : "request_in_progress",
+					message: begun.kind === "conflict" ? "同一请求号内容不一致" : "同一请求正在处理中",
+				},
+			};
+		}
+		if (begun.kind === "uncertain") {
+			return {
+				ok: false,
+				status: 400,
+				body: {
+					ok: false,
+					error: "request_uncertain",
+					message: "同一请求号结果未知，不重复建单",
+				},
+			};
+		}
+	}
+
 	const workRoot = chancellorWorkRoot();
 	const ticketId = allocateTicketId(workRoot);
 	// 先把线程建起来、把主人这句话落成 pi.user；专线不可用也不挡派活（只影响可见线程）。
@@ -268,6 +330,13 @@ export async function createDirectTask(input: DirectTaskInput): Promise<DirectTa
 			// 留言表照写；专线镜像跳过——那句话已经以真 pi.user 落过了。
 			sender: { kind: "chief", name: "主人" },
 			skipMessageMirror: true,
+			...(requestId ? { requestId } : {}),
+			...(input.parentTicketId ? { parentTicketId: input.parentTicketId } : {}),
+			...(input.groupId ? { groupId: input.groupId } : {}),
+			...(input.dependsOn && input.dependsOn.length > 0
+				? { dependsOn: input.dependsOn }
+				: {}),
+			...(input.employeePermission ? { employeePermission: input.employeePermission } : {}),
 		},
 		runtime,
 	);
@@ -281,6 +350,7 @@ export async function createDirectTask(input: DirectTaskInput): Promise<DirectTa
 	});
 
 	const finalTicketId = accepted || ticketId;
+	if (receipts && requestId) receipts.accept(requestId, finalTicketId, chat?.internalId);
 	return {
 		ok: true,
 		ticketId: finalTicketId,

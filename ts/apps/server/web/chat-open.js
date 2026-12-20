@@ -1008,6 +1008,38 @@ function setDraftTaskOverride(override) {
   return true;
 }
 
+/**
+ * 阶段 2.7 自动拆解（2026-12-20）：草稿里的拆解开关 / 建议 id / 原文落 localStorage。
+ * 只改给出的键；空值删除该键（保持旧草稿形状不变）。
+ */
+function setDraftTaskSplit(patch) {
+  const draft = state.draftTask;
+  if (!draft || !patch || typeof patch !== "object") return false;
+  if ("splitMode" in patch) {
+    if (patch.splitMode === true) draft.splitMode = true;
+    else delete draft.splitMode;
+  }
+  if ("splitSuggestionId" in patch) {
+    const id = typeof patch.splitSuggestionId === "string" ? patch.splitSuggestionId.trim() : "";
+    if (id) draft.splitSuggestionId = id;
+    else delete draft.splitSuggestionId;
+  }
+  if ("splitRequirement" in patch) {
+    if (typeof patch.splitRequirement === "string" && patch.splitRequirement) {
+      draft.splitRequirement = patch.splitRequirement;
+    } else {
+      delete draft.splitRequirement;
+    }
+  }
+  try {
+    localStorage.setItem(DRAFT_TASK_KEY, JSON.stringify(draft));
+  } catch {
+    /* 写不进去就只保留内存态 */
+  }
+  window.dispatchEvent(new Event("drafttaskchange"));
+  return true;
+}
+
 /** 空白任务页的标题前缀；项目名跟在后面，让用户看清建到哪。 */
 const DRAFT_TASK_TITLE = "新建任务";
 
@@ -1093,6 +1125,10 @@ function restoreDraftTask() {
   syncEmptyMark();
   syncChatHeadAvatar();
   window.dispatchEvent(new Event("drafttaskchange"));
+  // 阶段 2.7：刷新后若草稿带 splitSuggestionId，按服务端建议状态恢复（建议卡 / 原文 / 跳转）。
+  void import("./tasks-split.js")
+    .then((module) => module.resumeDraftSplitSuggestion())
+    .catch(() => undefined);
   return true;
 }
 
@@ -1137,4 +1173,4 @@ function startNewChat(kind = "chief") {
   el.input.focus();
 }
 
-export { CHAT_HISTORY_PAGE_SIZE, clearHistoryTop, discardDraftTask, jumpToAnchor, loadOlderMessages, openChat, openConversation, prependHistoryMessages, renderHistoryMessages, renderHistoryTop, renderTranscriptMessage, restoreDraftTask, setDraftTaskOverride, setTaskTranscriptRenderer, startChatLiveWatch, startDraftTask, startNewChat, stopChatLiveWatch, stopLiveTurn, stopRunningWatch, syncChatLiveIndicator, watchRunningTurn };
+export { CHAT_HISTORY_PAGE_SIZE, clearHistoryTop, discardDraftTask, jumpToAnchor, loadOlderMessages, openChat, openConversation, prependHistoryMessages, renderHistoryMessages, renderHistoryTop, renderTranscriptMessage, restoreDraftTask, setDraftTaskOverride, setDraftTaskSplit, setTaskTranscriptRenderer, startChatLiveWatch, startDraftTask, startNewChat, stopChatLiveWatch, stopLiveTurn, stopRunningWatch, syncChatLiveIndicator, watchRunningTurn };

@@ -1,0 +1,138 @@
+/*
+ * 阶段 2.7 自动拆解（半自动，2026-12-20）：草稿页「拆解」chip + 建议卡。
+ * 只新增 #draft-split-chip / .split-suggest-card / .ss-*，复用现有 token 与按钮原子；
+ * 不改既有样式（默认关时本文件零可见影响）。
+ */
+
+#draft-split-chip { display: none; }
+.main[data-draft-task="1"] #draft-split-chip:not([hidden]) { display: inline-flex; }
+#draft-split-trigger[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.split-suggest-card {
+  width: min(860px, 100%);
+  margin: 0 auto 18px;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--card-border);
+  border-radius: var(--r-lg);
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 5%, transparent), transparent 46%),
+    var(--surface-low);
+  box-shadow: var(--card-glow);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ss-head { display: flex; flex-direction: column; gap: 4px; }
+.ss-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: var(--fw-emphasis);
+  color: var(--text);
+}
+.ss-badge {
+  padding: 1px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: var(--fw-emphasis-sm);
+  white-space: nowrap;
+}
+.ss-req {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.ss-risks {
+  margin: 0;
+  padding: 8px 12px 8px 26px;
+  border: 1px solid color-mix(in srgb, var(--c-tertiary) 30%, transparent);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--c-tertiary) 8%, transparent);
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--text-2);
+}
+.ss-items { display: flex; flex-direction: column; gap: 10px; }
+.ss-item {
+  padding: 10px 12px;
+  border: 1px solid var(--divider);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--card) 78%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.ss-item.is-off { opacity: .62; }
+.ss-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.ss-check input { accent-color: var(--accent); }
+.ss-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.ss-input,
+.ss-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border: 1px solid var(--divider);
+  border-radius: var(--r-sm);
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ss-textarea { resize: vertical; min-height: 48px; }
+.ss-input:focus,
+.ss-textarea:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.ss-writes { font-size: 10.5px; color: var(--text-3); overflow-wrap: anywhere; }
+.ss-deps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+.ss-deps-label { color: var(--text-3); font-size: 10.5px; }
+.ss-deps-none { color: var(--text-3); font-size: 10.5px; }
+.ss-dep-option { display: inline-flex; align-items: center; gap: 4px; }
+.ss-dep-option input { accent-color: var(--accent); }
+.ss-error {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--c-error) 10%, transparent);
+  color: var(--c-error);
+  font-size: 11.5px;
+}
+.ss-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.ss-actions button[disabled] { opacity: .55; cursor: default; }
+@media (max-width: 640px) {
+  .split-suggest-card { padding: 12px; }
+  .ss-actions { justify-content: stretch; }
+  .ss-actions button { flex: 1 1 0; }
+}

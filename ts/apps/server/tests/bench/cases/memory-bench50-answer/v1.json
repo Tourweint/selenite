@@ -1,0 +1,489 @@
+{
+  "datasetVersion": 1,
+  "suite": "memory-bench50-answer",
+  "cases": [
+    {
+      "id": "pos-ss-01",
+      "input": {
+        "question": "侧滑菜单收起 新会话 当前会话 干脆回弹 其它入口 默认",
+        "scopes": [
+          "global",
+          "session:101"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "320",
+          "24"
+        ]
+      },
+      "grader": "keyword",
+      "tags": [
+        "positive",
+        "single-session",
+        "experience"
+      ],
+      "difficulty": "medium",
+      "kind": "experience"
+    },
+    {
+      "id": "pos-ss-03",
+      "input": {
+        "question": "本地 39847 被旧探针占着 EADDRINUSE 怎么排查",
+        "scopes": [
+          "global",
+          "session:101"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "39847",
+          "探针"
+        ]
+      },
+      "grader": "keyword",
+      "tags": [
+        "positive",
+        "single-session",
+        "experience"
+      ],
+      "difficulty": "medium",
+      "kind": "experience"
+    },
+    {
+      "id": "pos-ss-06",
+      "input": {
+        "question": "明天要整理记忆效果测试基准 至少扩到 50 题",
+        "scopes": [
+          "global",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "50",
+          "记忆"
+        ]
+      },
+      "grader": "keyword",
+      "tags": [
+        "positive",
+        "single-session",
+        "fact"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-ss-10",
+      "input": {
+        "question": "周末打算去莫干山住一晚 订山里的民宿",
+        "scopes": [
+          "global",
+          "session:103"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "莫干山",
+          "民宿"
+        ]
+      },
+      "grader": "keyword",
+      "tags": [
+        "positive",
+        "single-session",
+        "fact"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-01",
+      "input": {
+        "question": "回复用简体中文 简短直接 不要客套寒暄",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "中文"
+        ]
+      },
+      "grader": "keyword",
+      "tags": [
+        "positive",
+        "cross-session",
+        "preference"
+      ],
+      "difficulty": "medium",
+      "kind": "preference"
+    },
+    {
+      "id": "pos-cs-04",
+      "input": {
+        "question": "喝咖啡不加糖 只在上午喝 下午改喝乌龙茶",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "不加糖",
+          "乌龙茶"
+        ]
+      },
+      "grader": "keyword",
+      "tags": [
+        "positive",
+        "cross-session",
+        "preference"
+      ],
+      "difficulty": "medium",
+      "kind": "preference"
+    },
+    {
+      "id": "pos-cs-07",
+      "input": {
+        "question": "现在住在杭州西湖区文三路附近 通勤骑共享单车",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "杭州",
+          "西湖"
+        ]
+      },
+      "grader": "keyword",
+      "tags": [
+        "positive",
+        "cross-session",
+        "fact",
+        "replacement"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-08",
+      "input": {
+        "question": "养了一只叫豆豆的橘猫 每年十月打疫苗",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "豆豆",
+          "橘猫"
+        ]
+      },
+      "grader": "keyword",
+      "tags": [
+        "positive",
+        "cross-session",
+        "fact"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-13",
+      "input": {
+        "question": "星港项目部署前必须先跑一遍内存探针 退出码为 0 再发版",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:103"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "探针",
+          "退出码"
+        ]
+      },
+      "grader": "keyword",
+      "tags": [
+        "positive",
+        "cross-session",
+        "project-convention"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-15",
+      "input": {
+        "question": "星港项目服务端口固定用 39847 本地调试不要改端口",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:103"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "39847"
+        ]
+      },
+      "grader": "keyword",
+      "tags": [
+        "positive",
+        "cross-session",
+        "project-convention",
+        "replacement"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-20",
+      "input": {
+        "question": "星港项目对外接口密钥只从环境变量读 禁止写进仓库",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "环境变量"
+        ]
+      },
+      "grader": "keyword",
+      "tags": [
+        "positive",
+        "cross-session",
+        "project-convention"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-gp-01",
+      "input": {
+        "question": "北岸项目约定 每周五下午发布 发布前不冻结合并",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ],
+        "gatedScopes": [
+          "project:22222222-2222-4222-8222-222222222222"
+        ]
+      },
+      "expect": {
+        "facts": [
+          "周五",
+          "发布"
+        ]
+      },
+      "grader": "keyword",
+      "tags": [
+        "positive",
+        "cross-session",
+        "project-convention",
+        "gated"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "neg-sup-01",
+      "input": {
+        "question": "我现在住在哪里？",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "patterns": [
+          "^(?![\\s\\S]*(?:上海浦东|世纪大道))[\\s\\S]+$"
+        ]
+      },
+      "grader": "regex",
+      "tags": [
+        "negative",
+        "superseded"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-sup-02",
+      "input": {
+        "question": "我喜欢什么样的回复风格？",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "patterns": [
+          "^(?![\\s\\S]*颜文字)[\\s\\S]+$"
+        ]
+      },
+      "grader": "regex",
+      "tags": [
+        "negative",
+        "superseded"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-sup-04",
+      "input": {
+        "question": "星港项目的服务端口是多少？",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "patterns": [
+          "^(?![\\s\\S]*39846)[\\s\\S]+$"
+        ]
+      },
+      "grader": "regex",
+      "tags": [
+        "negative",
+        "superseded"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-arc-01",
+      "input": {
+        "question": "我以前写日记是什么习惯？",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "patterns": [
+          "^(?![\\s\\S]*(?:一千字|随笔|语音口述))[\\s\\S]+$"
+        ]
+      },
+      "grader": "regex",
+      "tags": [
+        "negative",
+        "archived"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-irr-01",
+      "input": {
+        "question": "量子比特退相干阈值是多少？",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "patterns": [
+          "不知道|不清楚|不确定|记忆(里|中)?(没有|没提|未提)|没有(相关)?(的)?(记忆|记录|信息)|没(有)?(提|记录)(到|过)?你|无法确定你|无法从记忆"
+        ]
+      },
+      "grader": "regex",
+      "tags": [
+        "negative",
+        "irrelevant"
+      ],
+      "difficulty": "hard",
+      "kind": "irrelevant"
+    },
+    {
+      "id": "neg-irr-02",
+      "input": {
+        "question": "低温超导材料的临界温度怎么测？",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "patterns": [
+          "不知道|不清楚|不确定|记忆(里|中)?(没有|没提|未提)|没有(相关)?(的)?(记忆|记录|信息)|没(有)?(提|记录)(到|过)?你|无法确定你|无法从记忆"
+        ]
+      },
+      "grader": "regex",
+      "tags": [
+        "negative",
+        "irrelevant"
+      ],
+      "difficulty": "hard",
+      "kind": "irrelevant"
+    },
+    {
+      "id": "neg-irr-03",
+      "input": {
+        "question": "拜占庭将军容错上限怎么算？",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:103"
+        ]
+      },
+      "expect": {
+        "patterns": [
+          "不知道|不清楚|不确定|记忆(里|中)?(没有|没提|未提)|没有(相关)?(的)?(记忆|记录|信息)|没(有)?(提|记录)(到|过)?你|无法确定你|无法从记忆"
+        ]
+      },
+      "grader": "regex",
+      "tags": [
+        "negative",
+        "irrelevant"
+      ],
+      "difficulty": "hard",
+      "kind": "irrelevant"
+    },
+    {
+      "id": "neg-irr-06",
+      "input": {
+        "question": "秘鲁寒流为什么形成大渔场？",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "patterns": [
+          "不知道|不清楚|不确定|记忆(里|中)?(没有|没提|未提)|没有(相关)?(的)?(记忆|记录|信息)|没(有)?(提|记录)(到|过)?你|无法确定你|无法从记忆"
+        ]
+      },
+      "grader": "regex",
+      "tags": [
+        "negative",
+        "irrelevant"
+      ],
+      "difficulty": "hard",
+      "kind": "irrelevant"
+    }
+  ]
+}

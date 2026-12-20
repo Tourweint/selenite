@@ -13,6 +13,7 @@ import {
 	loadFlagOverrides,
 	mountFlags,
 	setFlag,
+	splitSuggestEnabled,
 	workerRuntime,
 	workerRuntimeAllows,
 } from "./flags.ts";
@@ -1079,4 +1080,14 @@ test("级联 disable：AGENT_TOOL_POLICY 存储 full（界面显示关）→ alr
 	} finally {
 		cleanupEnv([...CASCADE_KEYS, "AGENT_TOOL_POLICY"]);
 	}
+});
+
+test("SPLIT_SUGGEST_ENABLED：默认开；false/0/off 关；requires ORCHESTRATION_ENABLED 与 CHANCELLOR_ENABLED", () => {
+	assert.equal(splitSuggestEnabled({}), true);
+	assert.equal(splitSuggestEnabled({ SPLIT_SUGGEST_ENABLED: "true" }), true);
+	for (const value of ["false", "0", "off", "OFF", "False"]) {
+		assert.equal(splitSuggestEnabled({ SPLIT_SUGGEST_ENABLED: value }), false, value);
+	}
+	assert.equal(splitSuggestEnabled({ ORCHESTRATION_ENABLED: "false" }), false);
+	assert.equal(splitSuggestEnabled({ CHANCELLOR_ENABLED: "false" }), false);
 });

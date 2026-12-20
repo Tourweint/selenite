@@ -20,6 +20,17 @@ import {
 	RelayInvokeAbortFrameSchema,
 	TicketBillSchema,
 	TicketBillBriefSchema,
+	SplitSuggestionSchema,
+	SplitSuggestionItemSchema,
+	SplitSuggestionItemInputSchema,
+	SplitSuggestionStatusSchema,
+	SplitSuggestionTicketResultSchema,
+	SplitSuggestionResultSchema,
+	CreateSplitSuggestionRequestSchema,
+	CommitSplitSuggestionRequestSchema,
+	SplitSuggestionResponseSchema,
+	SplitSuggestionCommitResponseSchema,
+	SplitSuggestionCancelResponseSchema,
 	createSseDecoder,
 	encodeSseEvent,
 	type ChatEvent,
@@ -118,6 +129,17 @@ const SCHEMAS = {
 	RelayInvokeAbortFrameSchema,
 	TicketBillSchema,
 	TicketBillBriefSchema,
+	SplitSuggestionSchema,
+	SplitSuggestionItemSchema,
+	SplitSuggestionItemInputSchema,
+	SplitSuggestionStatusSchema,
+	SplitSuggestionTicketResultSchema,
+	SplitSuggestionResultSchema,
+	CreateSplitSuggestionRequestSchema,
+	CommitSplitSuggestionRequestSchema,
+	SplitSuggestionResponseSchema,
+	SplitSuggestionCommitResponseSchema,
+	SplitSuggestionCancelResponseSchema,
 };
 
 /** 步骤形状被两处引用（TranscriptStep / messages[].steps），抽出来免得改一处漏一处。 */
@@ -260,6 +282,71 @@ const MESSAGE_SHAPE = {
 		workMs: { kind: "optional", of: { kind: "number" } },
 		// 2026-11-17 消息时刻：assistant 的收尾时间（at 是请求开始）
 		endedAt: { kind: "optional", of: { kind: "number" } },
+	},
+};
+
+/** 阶段 2.7 自动拆解（2026-12-20）：建议 / 提交 / 响应形状。 */
+const SPLIT_SUGGESTION_ITEM_SHAPE = {
+
+	kind: "object",
+	fields: {
+		draftId: { kind: "string" },
+		title: { kind: "string" },
+		instruction: { kind: "string" },
+		doneWhen: { kind: "string" },
+		writes: { kind: "array", of: { kind: "string" } },
+		dependsOn: { kind: "array", of: { kind: "string" } },
+	},
+};
+const SPLIT_SUGGESTION_ITEM_INPUT_SHAPE = {
+
+	kind: "object",
+	fields: {
+		draftId: { kind: "string" },
+		title: { kind: "string" },
+		instruction: { kind: "string" },
+		doneWhen: { kind: "string" },
+		writes: { kind: "optional", of: { kind: "array", of: { kind: "string" } } },
+		dependsOn: { kind: "optional", of: { kind: "array", of: { kind: "string" } } },
+	},
+};
+const SPLIT_SUGGESTION_TICKET_SHAPE = {
+
+	kind: "object",
+	fields: {
+		draftId: { kind: "string" },
+		ticketId: { kind: "string" },
+		parentTicketId: { kind: "nullable", of: { kind: "string" } },
+		dependsOn: { kind: "array", of: { kind: "string" } },
+	},
+};
+const SPLIT_SUGGESTION_RESULT_SHAPE = {
+
+	kind: "object",
+	fields: {
+		parentTicketId: { kind: "nullable", of: { kind: "string" } },
+		tickets: { kind: "array", of: SPLIT_SUGGESTION_TICKET_SHAPE },
+	},
+};
+const SPLIT_SUGGESTION_SHAPE = {
+
+	kind: "object",
+	fields: {
+		suggestionId: { kind: "string" },
+		status: {
+			kind: "enum",
+			values: ["pending", "committed", "canceled", "expired", "failed"],
+		},
+		requirement: { kind: "string" },
+		projectId: { kind: "nullable", of: { kind: "string" } },
+		items: { kind: "array", of: SPLIT_SUGGESTION_ITEM_SHAPE },
+		risks: { kind: "array", of: { kind: "string" } },
+		estimatedConcurrency: { kind: "number" },
+		createdAt: { kind: "number" },
+		expiresAt: { kind: "number" },
+		committedAt: { kind: "nullable", of: { kind: "number" } },
+		result: { kind: "nullable", of: SPLIT_SUGGESTION_RESULT_SHAPE },
+		error: { kind: "nullable", of: { kind: "string" } },
 	},
 };
 
@@ -540,6 +627,57 @@ const EXPECTED: Record<string, unknown> = {
 				kind: "object",
 				fields: { message: { kind: "optional", of: { kind: "string" } } },
 			},
+		},
+	},
+	// 2026-12-20 阶段 2.7 自动拆解：建议 / 提交 / 响应契约
+	SplitSuggestionItemSchema: SPLIT_SUGGESTION_ITEM_SHAPE,
+	SplitSuggestionItemInputSchema: SPLIT_SUGGESTION_ITEM_INPUT_SHAPE,
+	SplitSuggestionStatusSchema: {
+		kind: "enum",
+		values: ["pending", "committed", "canceled", "expired", "failed"],
+	},
+	SplitSuggestionTicketResultSchema: SPLIT_SUGGESTION_TICKET_SHAPE,
+	SplitSuggestionResultSchema: SPLIT_SUGGESTION_RESULT_SHAPE,
+	SplitSuggestionSchema: SPLIT_SUGGESTION_SHAPE,
+	CreateSplitSuggestionRequestSchema: {
+		kind: "object",
+		fields: {
+			requirement: { kind: "string" },
+			project: { kind: "optional", of: { kind: "string" } },
+			draftId: { kind: "optional", of: { kind: "string" } },
+			executor: { kind: "optional", of: { kind: "string" } },
+			model: { kind: "optional", of: { kind: "string" } },
+			providerId: { kind: "optional", of: { kind: "string" } },
+		},
+	},
+	CommitSplitSuggestionRequestSchema: {
+		kind: "object",
+		fields: {
+			items: { kind: "array", of: SPLIT_SUGGESTION_ITEM_INPUT_SHAPE },
+		},
+	},
+	SplitSuggestionResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			suggestion: SPLIT_SUGGESTION_SHAPE,
+		},
+	},
+	SplitSuggestionCommitResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			status: { kind: "literal", value: "committed" },
+			parentTicketId: { kind: "nullable", of: { kind: "string" } },
+			tickets: { kind: "array", of: SPLIT_SUGGESTION_TICKET_SHAPE },
+			conversationId: { kind: "nullable", of: { kind: "string" } },
+		},
+	},
+	SplitSuggestionCancelResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			status: { kind: "literal", value: "canceled" },
 		},
 	},
 };

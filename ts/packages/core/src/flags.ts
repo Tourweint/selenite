@@ -437,6 +437,18 @@ export function taskBillEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 }
 
 /**
+ * 阶段 2.7 自动拆解回滚开关（2026-12-20）：
+ * `SPLIT_SUGGEST_ENABLED=false` / `0` / `off`（大小写不敏感）= 关；默认开。
+ * 纯 env 活读、不进 `plugins.json`；requires `ORCHESTRATION_ENABLED`（其自身 requires `CHANCELLOR_ENABLED`）。
+ * 关时：4 个新端点 404 `split_suggest_disabled`、policy 投影 false、不读写 `split_suggestions`。
+ */
+export function splitSuggestEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.SPLIT_SUGGEST_ENABLED ?? "").trim().toLowerCase();
+	if (raw === "false" || raw === "0" || raw === "off") return false;
+	return flagEnabled("ORCHESTRATION_ENABLED", env);
+}
+
+/**
  * 群头像回滚开关（2026-12-07 群聊头像与附件方案）：`GROUP_AVATAR_ENABLED=false`
  * → 投影不输出 avatar、PATCH 带 avatar 400；数据库里的值保留，重开即恢复。
  * `hot:true`，消费点每次请求现读。

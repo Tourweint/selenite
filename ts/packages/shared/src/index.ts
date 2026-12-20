@@ -2265,3 +2265,110 @@ export const TicketBillResponseSchema = z.object({
   bill: TicketBillSchema,
 });
 export type TicketBillResponse = z.infer<typeof TicketBillResponseSchema>;
+
+/* ── 阶段 2.7 自动拆解（半自动，2026-12-20）────────────────────────────
+ *
+ * 模型只给拆分建议（子任务 + 依赖 + 风险），人确认后才建票；不新增总管工具。
+ * 对外 id 一律 uuid v4（suggestionId / draftId）；不暴露内部自增 / 路径。
+ * 契约只有一份：服务端同样用这些 schema 校验请求，前端纯函数测试对齐。
+ */
+
+export const SplitSuggestionStatusSchema = z.enum([
+  "pending",
+  "committed",
+  "canceled",
+  "expired",
+  "failed",
+]);
+export type SplitSuggestionStatus = z.infer<typeof SplitSuggestionStatusSchema>;
+
+export const SplitSuggestionItemSchema = z.object({
+  /** 服务端分配的 uuid v4；提交时前端原样带回 */
+  draftId: z.string().uuid(),
+  title: z.string(),
+  instruction: z.string(),
+  doneWhen: z.string(),
+  /** 预计会写 / 改的文件路径或目录（可空数组） */
+  writes: z.array(z.string()),
+  /** 只能引用排在前面项的 draftId（提交顺序天然拓扑） */
+  dependsOn: z.array(z.string()),
+});
+export type SplitSuggestionItem = z.infer<typeof SplitSuggestionItemSchema>;
+
+export const SplitSuggestionItemInputSchema = z.object({
+  draftId: z.string().uuid(),
+  title: z.string(),
+  instruction: z.string(),
+  doneWhen: z.string(),
+  writes: z.array(z.string()).optional(),
+  dependsOn: z.array(z.string()).optional(),
+});
+export type SplitSuggestionItemInput = z.infer<typeof SplitSuggestionItemInputSchema>;
+
+export const SplitSuggestionTicketResultSchema = z.object({
+  draftId: z.string(),
+  ticketId: z.string(),
+  parentTicketId: z.string().nullable(),
+  dependsOn: z.array(z.string()),
+});
+export type SplitSuggestionTicketResult = z.infer<typeof SplitSuggestionTicketResultSchema>;
+
+export const SplitSuggestionResultSchema = z.object({
+  parentTicketId: z.string().nullable(),
+  tickets: z.array(SplitSuggestionTicketResultSchema),
+});
+export type SplitSuggestionResult = z.infer<typeof SplitSuggestionResultSchema>;
+
+export const SplitSuggestionSchema = z.object({
+  suggestionId: z.string().uuid(),
+  status: SplitSuggestionStatusSchema,
+  requirement: z.string(),
+  projectId: z.string().nullable(),
+  items: z.array(SplitSuggestionItemSchema),
+  risks: z.array(z.string()),
+  estimatedConcurrency: z.number().int(),
+  createdAt: z.number(),
+  expiresAt: z.number(),
+  committedAt: z.number().nullable(),
+  result: SplitSuggestionResultSchema.nullable(),
+  error: z.string().nullable(),
+});
+export type SplitSuggestion = z.infer<typeof SplitSuggestionSchema>;
+
+export const CreateSplitSuggestionRequestSchema = z.object({
+  requirement: z.string(),
+  project: z.string().optional(),
+  /** 前端草稿关联 id（可选，须为 uuid） */
+  draftId: z.string().uuid().optional(),
+  executor: z.string().optional(),
+  model: z.string().optional(),
+  providerId: z.string().optional(),
+});
+export type CreateSplitSuggestionRequest = z.infer<typeof CreateSplitSuggestionRequestSchema>;
+
+export const CommitSplitSuggestionRequestSchema = z.object({
+  /** 前端确认后的最终列表（可改字段、可勾选子集、可调依赖） */
+  items: z.array(SplitSuggestionItemInputSchema),
+});
+export type CommitSplitSuggestionRequest = z.infer<typeof CommitSplitSuggestionRequestSchema>;
+
+export const SplitSuggestionResponseSchema = z.object({
+  ok: z.literal(true),
+  suggestion: SplitSuggestionSchema,
+});
+export type SplitSuggestionResponse = z.infer<typeof SplitSuggestionResponseSchema>;
+
+export const SplitSuggestionCommitResponseSchema = z.object({
+  ok: z.literal(true),
+  status: z.literal("committed"),
+  parentTicketId: z.string().nullable(),
+  tickets: z.array(SplitSuggestionTicketResultSchema),
+  conversationId: z.string().nullable(),
+});
+export type SplitSuggestionCommitResponse = z.infer<typeof SplitSuggestionCommitResponseSchema>;
+
+export const SplitSuggestionCancelResponseSchema = z.object({
+  ok: z.literal(true),
+  status: z.literal("canceled"),
+});
+export type SplitSuggestionCancelResponse = z.infer<typeof SplitSuggestionCancelResponseSchema>;

@@ -1,6 +1,6 @@
 import { getPolicy } from "@lifediary/agent/agent/policy.ts";
 import { attachmentsEnabled, editResendEnabled, fileAttachmentsEnabled, groupAttachmentsEnabled } from "@lifediary/core/attachments";
-import { chatProjectLabelEnabled, chatKindTaskEnabled, taskExecutorPickerEnabled, flagCascadeEnabled, flagsUiEnabled, groupAvatarEnabled } from "@lifediary/core/flags";
+import { chatProjectLabelEnabled, chatKindTaskEnabled, taskExecutorPickerEnabled, flagCascadeEnabled, flagsUiEnabled, groupAvatarEnabled, splitSuggestEnabled } from "@lifediary/core/flags";
 import { chatMapEnabled } from "@lifediary/agent/agent/chat-map.ts";
 import { chatBranchEnabled } from "@lifediary/agent/agent/branch-copy.ts";
 
@@ -34,6 +34,8 @@ export function policyProjection() {
     chatKindTask: chatKindTaskEnabled(),
     // 新建任务选工人与模型（2026-12-08）：false = 不渲染执行器 chip、建单忽略 override。
     taskExecutorPicker: taskExecutorPickerEnabled(),
+    // 阶段 2.7 自动拆解（2026-12-20）：false = 隐藏「拆解」chip、4 个建议端点 404。
+    splitSuggest: splitSuggestEnabled(),
     // 前置连开 / 父项连带关的总闸（2026-11-25）：前端据此决定画不画「打开这些前置」/「确认关闭」。
     // AGENT_FLAGS_UI=false 时插件页整组不挂，这两个门也不该报 true（契约字段不能撒谎）。
     flagCascade: flagsUiEnabled() && flagCascadeEnabled(),

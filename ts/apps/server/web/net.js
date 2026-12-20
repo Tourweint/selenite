@@ -12,6 +12,7 @@ import { loadChats } from "./chats-list.js";
 import { KEY_TOKEN, el } from "./dom.js";
 import { syncPartnerDots } from "./partners-status.js";
 import { refreshProjectPill } from "./project-modal.js";
+import { parseRequestInit } from "./request-timeout.js";
 import { applyRoute, currentRoute, noteRouteChange } from "./route.js";
 import { state } from "./state.js";
 
@@ -88,20 +89,21 @@ function authHeaders(extra) {
   return headers;
 }
 
-/* 请求超时（2026-12-08）：此前是裸 fetch，服务没响应时 promise 永远挂着。
+/* 请求超时（2026-12-08，2026-12-20 加可选 timeoutMs）：此前是裸 fetch，服务没响应时 promise 永远挂着。
  * 首次 checkHealth 卡在启动链的 await 上 → 后面的 8 秒轮询根本没注册，
- * 左下角永久停在「连接中」。5 秒只覆盖「连上 + 拿到响应头」；流式响应的 body
- * 在响应头到齐后就交还给调用方，长连接不会被这次超时打断。 */
-const REQUEST_TIMEOUT_MS = 5000;
+ * 左下角永久停在「连接中」。缺省 5 秒只覆盖「连上 + 拿到响应头」；流式响应的 body
+ * 在响应头到齐后就交还给调用方，长连接不会被这次超时打断。
+ * 慢接口（拆解生成 30s / 确认建票）可在 init.timeoutMs 单独传，缺省仍 5000ms。 */
 
 async function request(path, init = {}) {
+  const { timeoutMs, fetchInit } = parseRequestInit(init);
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, REQUEST_TIMEOUT_MS);
-  const callerSignal = init.signal;
+  }, timeoutMs);
+  const callerSignal = fetchInit.signal;
   const relayAbort = () => controller.abort();
   if (callerSignal) {
     if (callerSignal.aborted) controller.abort();
@@ -109,11 +111,11 @@ async function request(path, init = {}) {
   }
   try {
     const response = await fetch(path, {
-      ...init,
+      ...fetchInit,
       signal: controller.signal,
       headers: authHeaders({
-        ...(init.body ? { "Content-Type": "application/json" } : {}),
-        ...(init.headers || {}),
+        ...(fetchInit.body ? { "Content-Type": "application/json" } : {}),
+        ...(fetchInit.headers || {}),
       }),
     });
     if (response.status === 403) {

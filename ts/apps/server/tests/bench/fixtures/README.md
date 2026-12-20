@@ -5,7 +5,7 @@
 
 当前状态（2026-12-06 P0.2 核对）：
 
-- 本目录仅保留本 README；P0.2 没有把输入文件搬进来。
+- 2026-12-06 P0.2 时本目录仅保留本 README；2026-12-20 阶段3.5 新增 `memory-bench50/seed-v1.json`（120 条全合成记忆夹具，运行时灌进临时 SQLite，不读真实 `.data`）。
 - MCP stdio fixture 仍在 `apps/server/scripts/fixtures/memory-bank-fixture.mjs`：
   探针与单测共用同一文件，`memory-mcp` suite 直接引用该路径，不复制。
 - 历史结果（`memory-effect-bench-20261205*.json`、`memory-mcp-bench-20261205.json`、

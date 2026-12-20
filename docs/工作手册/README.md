@@ -28,11 +28,12 @@
 - 内核语义 → `pnpm probe`（根入口；跑 durable + thinking 两条）
 - 正确性（真服务 + 真 HTTP）→ `pnpm --filter @lifediary/server probe --suite=http`；旧命令 `pnpm --filter @lifediary/server http` 等价。看全部 suite：`pnpm --filter @lifediary/server probe --list`
 - 效果（真模型）→ 先 `pnpm --filter @lifediary/server bench --suite=memory-recall --dry-run`；真跑 `pnpm --filter @lifediary/server bench --suite=memory-recall --conditions=v2 --runs=3`
+- 记忆效果基准 3.5 → `pnpm --filter @lifediary/server bench --suite=memory-bench50 [--dry-run]`（检索层 63 题，默认零模型调用）；`pnpm --filter @lifediary/server bench --suite=memory-bench50-answer --conditions=inject --runs=1 --seed=1 --out=<临时目录>`（生成层抽 20 题，真模型，key 仅经 env `LLM_API_KEY` 传入）
 - 界面 → `pnpm --filter @lifediary/server ui`（需 Chrome + `AGENT_TOKEN`）
 - 供应商 / 记忆四层 / 任务与手机 → `... providers` / `pnpm memtest` / `... tasks`·`... phone`
 - 全套单测 → `pnpm --filter @lifediary/server test`
 
-可用 bench suite：`memory-recall` / `memory-mcp` / `memory-catalog-ab` / `compaction-summary` / `qa-answer` / `tool-select` / `chat-vs-responses` / `coding-tasks`。
+可用 bench suite：`memory-recall` / `memory-mcp` / `memory-catalog-ab` / `compaction-summary` / `qa-answer` / `tool-select` / `chat-vs-responses` / `coding-tasks` / `memory-bench50`（检索层 63 题，默认不调模型）/ `memory-bench50-answer`（生成层抽 20 题，需真模型）。
 
 资产目录：正确性在 `ts/apps/server/tests/probes/`，效果在 `ts/apps/server/tests/bench/`，资产索引 `ts/apps/server/tests/matrix.json`。
 

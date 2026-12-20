@@ -217,6 +217,29 @@ async function send(text, images = [], files = []) {
       toast("先写清楚要办什么。");
       return;
     }
+    // 阶段 2.7 自动拆解（2026-12-20）：草稿态「拆解」chip 开（默认关）才走建议流；
+    // 关着 = 逐字节原行为（直走 submitDraftTask 建票）。
+    const splitOn =
+      state.draftTask.splitMode === true && state.capabilities.splitSuggest !== false;
+    if (splitOn) {
+      const { requestSplitSuggestion } = await import("./tasks-split.js");
+      const ok = await requestSplitSuggestion(requirement);
+      if (ok) {
+        el.input.value = "";
+        resize();
+        syncSendEnabled();
+        mainDrafts.clearIfMatches(draftKey, requirement);
+        mainDrafts.saveNow();
+      }
+      // 失败：原文留在 / 放回输入框（错误卡由 requestSplitSuggestion 显示），草稿不清。
+      if (!ok && state.draftTask) {
+        el.input.value = requirement;
+        resize();
+        syncSendEnabled();
+        mainDrafts.saveNow();
+      }
+      return;
+    }
     const { submitDraftTask } = await import("./tasks-create.js");
     const ok = await submitDraftTask(requirement);
     if (ok) mainDrafts.clearIfMatches(draftKey, requirement);

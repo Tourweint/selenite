@@ -306,6 +306,9 @@ async function loadCapabilities() {
     state.capabilities.chatKindTask = data.chatKindTask !== false;
     // 新建任务选工人与模型（2026-12-08）：false = 不渲染执行器 chip；缺字段按开
     state.capabilities.taskExecutorPicker = data.taskExecutorPicker !== false;
+    // 阶段 2.7 自动拆解（2026-12-20）：false = 不渲染「拆解」chip、草稿里的
+    // splitMode / splitSuggestionId 被忽略并清理（composer-send 直走原建单分支）。
+    state.capabilities.splitSuggest = data.splitSuggest !== false;
     window.dispatchEvent(new Event("capabilitieschange"));
     // 分支按钮（2026-11-25）：同一条能力投影，缺字段按开处理
     state.capabilities.chatBranch = data.chatBranch !== false;

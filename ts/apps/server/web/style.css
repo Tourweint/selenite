@@ -52,3 +52,5 @@
 @import url("./style-32-orchestration.css");
 /* 任务账单（2026-12-20）：详情四格账单卡 + 任务中心行短摘要。只新增 .tb-* / .tk2-session-bill。 */
 @import url("./style-33-task-bill.css");
+/* 阶段 2.7 自动拆解（2026-12-20）：只新增 .split-suggest-card / .ss-* 与拆解 chip 态。 */
+@import url("./style-34-split-suggest.css");

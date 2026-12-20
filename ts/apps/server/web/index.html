@@ -478,6 +478,13 @@
             <div class="composer-pop draft-executor-menu" id="draft-executor-menu" role="menu" hidden></div>
           </div>
 
+          <!-- 阶段 2.7 自动拆解（2026-12-20）：只在空白任务草稿态出现，默认关；
+               关着 = 原建票行为不变；开 = 发送后生成拆解建议卡，人确认才建票。 -->
+          <div class="composer-wrap" id="draft-split-chip" hidden>
+            <button class="composer-pill" id="draft-split-trigger" type="button"
+                    aria-pressed="false" aria-label="自动拆解成子任务建议">拆解</button>
+          </div>
+
           <!-- 模型快捷切换（2026-11-04 批次五）：每次打开现拉，一次只看一家供应商。
                2026-11-04 界面 v2：思考强度并入每行（原来独立的思考档 pill 已删）。
                2026-11-13 用户口径：pill 只显示模型名，供应商与思考档都收进 title / 菜单。
