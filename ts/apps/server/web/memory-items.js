@@ -97,9 +97,9 @@ function memoryItemMarkupA(item) {
       <button class="mem-a-icon" type="button" data-mem-supersede="${esc(item.id)}" title="标为过时" aria-label="标为过时">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/></svg>
       </button>
-      <button class="mem-a-icon" type="button" data-mem-forget="${esc(item.id)}" title="删除" aria-label="删除">
+      ${item.kind === "contract" ? "" : `<button class="mem-a-icon" type="button" data-mem-forget="${esc(item.id)}" title="删除" aria-label="删除">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-      </button>
+      </button>`}
     </div>
   </div>`;
 }
@@ -1048,4 +1048,37 @@ async function runMemoryConsolidateAll(gen, people) {
  * 原来这里还有一整页「设置 → 头像」（选对象 + 网格 + 上传 + 保存），
  * 2026-11-07 合并进人设弹窗后整页删除——头像不是独立设置项，是这个角色的一部分。 */
 
-export { applyMemoryProposalA, clearMemoryProposalCard, dismissMemoryProposalA, forgetMemoryItem, loadMemoryGroup, loadMemoryReviewState, loadMemoryVoid, memoryItemMarkupA, memoryProposalMarkupA, memorySupersededItemMarkupA, openMemoryConsolidateDialog, openMemoryItemFull, openMemorySplitDialog, refreshMemoryGroups, renderMemoryProposalCards, renderMemoryReviewState, restoreMemoryItem, runMemoryConsolidateA, supersedeMemoryItem };
+function memoryPromotionKindLabel(kind) {
+  return MEMORY_KIND_LABEL[String(kind || "")] || String(kind || "记忆");
+}
+
+/** 晋升建议一条（2026-12-20 3.1）：目标层高亮、源正文、确定性证据行、逐条确认/暂不。 */
+function memoryPromotionMarkupA(item) {
+  const content = String(item?.content || "");
+  const sourceLabel = memoryPromotionKindLabel(item?.sourceKind);
+  const targetLabel = memoryPromotionKindLabel(item?.targetKind);
+  const evidence = item?.evidence && typeof item.evidence === "object" ? item.evidence : {};
+  const parts = [];
+  if (evidence.taught) parts.push("你说过「记住」");
+  const recall = Number(evidence.recallCount) || 0;
+  const usage = Number(evidence.usageCount) || 0;
+  const mention = Number(evidence.mentionCount) || 0;
+  if (recall >= 3) parts.push(`被召回过 ${recall} 次`);
+  else if (usage >= 3) parts.push(`用过 ${usage} 次`);
+  if (mention >= 2) parts.push(`重复提及 ${mention} 次`);
+  const when = memoryShortDate(evidence.createdAt || item?.createdAt || "");
+  if (when) parts.push(`记于 ${when}`);
+  const long = content.length > 120 || content.includes("\n");
+  const preview = content.length > 120 ? `${content.slice(0, 120)}…` : content;
+  return `<div class="mem-prop" data-promo-id="${attr(String(item?.id || ""))}" data-promo-target="${attr(String(item?.targetKind || "contract"))}">
+    <div class="mem-prop-line"><span class="mem-prop-tag is-keep">${esc(`${sourceLabel} → ${targetLabel}`)}</span><span class="mem-prop-text">${esc(preview)}</span></div>
+    ${long ? `<details class="mem-prop-more"><summary>看全文</summary><div class="mem-prop-reason">${esc(content)}</div></details>` : ""}
+    <div class="mem-prop-reason">${esc(parts.join(" · "))}</div>
+    <div class="mem-prop-actions">
+      <button class="ghost mem-act" type="button" data-promo-confirm>确认晋升</button>
+      <button class="ghost mem-act" type="button" data-promo-reject>暂不</button>
+    </div>
+  </div>`;
+}
+
+export { applyMemoryProposalA, clearMemoryProposalCard, dismissMemoryProposalA, forgetMemoryItem, loadMemoryGroup, loadMemoryReviewState, loadMemoryVoid, memoryItemMarkupA, memoryPromotionMarkupA, memoryProposalMarkupA, memorySupersededItemMarkupA, openMemoryConsolidateDialog, openMemoryItemFull, openMemorySplitDialog, refreshMemoryGroups, renderMemoryProposalCards, renderMemoryReviewState, restoreMemoryItem, runMemoryConsolidateA, supersedeMemoryItem };

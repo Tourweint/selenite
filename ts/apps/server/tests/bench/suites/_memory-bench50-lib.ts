@@ -19,7 +19,9 @@ import {
   type Veracity,
 } from "@lifediary/memory";
 import {
+  appendMemoryRelevanceHint,
   memoryInjectDedupeEnabled,
+  memoryInjectKeywordGateEnabled,
   memoryInjectLimit,
   memoryInjectMaxChars,
   memoryInjectPrefMax,
@@ -177,6 +179,8 @@ export function buildFixtureContext(options: FixtureContextOptions): {
         text: options.query,
         scopes: options.scopes,
         ...(options.gatedScopes?.length ? { gatedScopes: options.gatedScopes } : {}),
+        // 2026-12-20：与产品 recallContext 同口径，自动注入默认走关键词闸门。
+        requireKeyword: memoryInjectKeywordGateEnabled(),
         limit: memoryInjectLimit(),
       },
       {
@@ -188,7 +192,11 @@ export function buildFixtureContext(options: FixtureContextOptions): {
       },
     );
     const latencyMs = performance.now() - startedAt;
-    return { text: built.text, records: built.records.map((record) => record.id), latencyMs };
+    return {
+      text: appendMemoryRelevanceHint(built.text),
+      records: built.records.map((record) => record.id),
+      latencyMs,
+    };
   } finally {
     store.close();
     try {

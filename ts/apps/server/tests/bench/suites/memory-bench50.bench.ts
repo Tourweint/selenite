@@ -9,9 +9,10 @@
  * - 夹具：`fixtures/memory-bench50/seed-v1.json`（全部合成，零真实用户数据）。
  * - 不调模型、不读 `.data`；setup 在 runner workDir 落临时 SQLite，每个 case 复制独立副本。
  * - 两种条件（都是检索层，不花钱）：
- *   - `inject`：自动注入路径同款（`recall()` 不带 `requireKeyword`）；
+ *   - `inject`：自动注入路径同款（2026-12-20 起默认也走 `requireKeyword=true`，与产品同口径）；
  *   - `recall-gate`：`recall` 工具路径同款（`requireKeyword=true`，2026-11-26 关键词闸门）。
- *   两者只差一个过滤开关，用来量化"无关问题误召回"的差距；报告 `envSnapshot` 记录条件参数。
+ *   两者默认都过关键词闸门；要求对比旧行为时显式设 `MEMORY_INJECT_KEYWORD_GATE=false` 对应的
+ *   `BENCH_RECALL_REQUIRE_KEYWORD=off` 即可。报告 `envSnapshot` 记录条件参数。
  * - 打分档 / 衰减 / 时钟与 `memory-recall` 同口径（v2 / 0.99 / PINNED_NOW）；会话绑定项目
  *   scope 走 ×1.2 boost（product 装配同款），其余挂载项目走 `gatedScopes`。
  */
@@ -33,7 +34,7 @@ const CONDITIONS: Condition[] = [
     env: {
       MEMORY_SCORE_PROFILE: "v2",
       MEMORY_DECAY_DAILY: "0.99",
-      BENCH_RECALL_REQUIRE_KEYWORD: "off",
+      BENCH_RECALL_REQUIRE_KEYWORD: "on",
     },
   },
   {

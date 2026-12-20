@@ -31,6 +31,18 @@ import {
 	SplitSuggestionResponseSchema,
 	SplitSuggestionCommitResponseSchema,
 	SplitSuggestionCancelResponseSchema,
+	TaskTemplateSourceSchema,
+	TaskTemplateStepInputSchema,
+	TaskTemplateStepSchema,
+	TaskTemplateSchema,
+	CreateTaskTemplateRequestSchema,
+	UpdateTaskTemplateRequestSchema,
+	ApplyTaskTemplateRequestSchema,
+	TaskTemplateResponseSchema,
+	TaskTemplateListResponseSchema,
+	TaskTemplateDeleteResponseSchema,
+	TaskTemplateApplyTicketSchema,
+	ApplyTaskTemplateResponseSchema,
 	createSseDecoder,
 	encodeSseEvent,
 	type ChatEvent,
@@ -140,6 +152,18 @@ const SCHEMAS = {
 	SplitSuggestionResponseSchema,
 	SplitSuggestionCommitResponseSchema,
 	SplitSuggestionCancelResponseSchema,
+	TaskTemplateSourceSchema,
+	TaskTemplateStepInputSchema,
+	TaskTemplateStepSchema,
+	TaskTemplateSchema,
+	CreateTaskTemplateRequestSchema,
+	UpdateTaskTemplateRequestSchema,
+	ApplyTaskTemplateRequestSchema,
+	TaskTemplateResponseSchema,
+	TaskTemplateListResponseSchema,
+	TaskTemplateDeleteResponseSchema,
+	TaskTemplateApplyTicketSchema,
+	ApplyTaskTemplateResponseSchema,
 };
 
 /** 步骤形状被两处引用（TranscriptStep / messages[].steps），抽出来免得改一处漏一处。 */
@@ -347,6 +371,58 @@ const SPLIT_SUGGESTION_SHAPE = {
 		committedAt: { kind: "nullable", of: { kind: "number" } },
 		result: { kind: "nullable", of: SPLIT_SUGGESTION_RESULT_SHAPE },
 		error: { kind: "nullable", of: { kind: "string" } },
+	},
+};
+
+
+const TASK_TEMPLATE_STEP_INPUT_SHAPE = {
+	kind: "object",
+	fields: {
+		ref: { kind: "string" },
+		title: { kind: "string" },
+		instruction: { kind: "string" },
+		doneWhen: { kind: "optional", of: { kind: "string" } },
+		writes: { kind: "optional", of: { kind: "array", of: { kind: "string" } } },
+		dependsOn: { kind: "optional", of: { kind: "array", of: { kind: "string" } } },
+	},
+};
+const TASK_TEMPLATE_STEP_SHAPE = {
+	kind: "object",
+	fields: {
+		stepId: { kind: "string" },
+		title: { kind: "string" },
+		instruction: { kind: "string" },
+		doneWhen: { kind: "string" },
+		writes: { kind: "array", of: { kind: "string" } },
+		dependsOn: { kind: "array", of: { kind: "string" } },
+	},
+};
+const TASK_TEMPLATE_SHAPE = {
+	kind: "object",
+	fields: {
+		templateId: { kind: "string" },
+		name: { kind: "string" },
+		description: { kind: "string" },
+		projectId: { kind: "nullable", of: { kind: "string" } },
+		executor: { kind: "optional", of: { kind: "string" } },
+		model: { kind: "optional", of: { kind: "string" } },
+		providerId: { kind: "optional", of: { kind: "string" } },
+		steps: { kind: "array", of: TASK_TEMPLATE_STEP_SHAPE },
+		source: {
+			kind: "enum",
+			values: ["manual", "draft", "orchestration", "suggestion"],
+		},
+		createdAt: { kind: "number" },
+		updatedAt: { kind: "number" },
+	},
+};
+const TASK_TEMPLATE_APPLY_TICKET_SHAPE = {
+	kind: "object",
+	fields: {
+		stepId: { kind: "string" },
+		ticketId: { kind: "string" },
+		parentTicketId: { kind: "nullable", of: { kind: "string" } },
+		dependsOn: { kind: "array", of: { kind: "string" } },
 	},
 };
 
@@ -678,6 +754,95 @@ const EXPECTED: Record<string, unknown> = {
 		fields: {
 			ok: { kind: "literal", value: true },
 			status: { kind: "literal", value: "canceled" },
+		},
+	},
+	// 2026-12-20 阶段 2.6 任务模板
+	TaskTemplateSourceSchema: {
+		kind: "enum",
+		values: ["manual", "draft", "orchestration", "suggestion"],
+	},
+	TaskTemplateStepInputSchema: TASK_TEMPLATE_STEP_INPUT_SHAPE,
+	TaskTemplateStepSchema: TASK_TEMPLATE_STEP_SHAPE,
+	TaskTemplateSchema: TASK_TEMPLATE_SHAPE,
+	CreateTaskTemplateRequestSchema: {
+		kind: "object",
+		fields: {
+			name: { kind: "string" },
+			description: { kind: "optional", of: { kind: "string" } },
+			project: { kind: "optional", of: { kind: "string" } },
+			executor: { kind: "optional", of: { kind: "string" } },
+			model: { kind: "optional", of: { kind: "string" } },
+			providerId: { kind: "optional", of: { kind: "string" } },
+			steps: { kind: "array", of: TASK_TEMPLATE_STEP_INPUT_SHAPE },
+			source: {
+				kind: "optional",
+				of: {
+					kind: "enum",
+					values: ["manual", "draft", "orchestration", "suggestion"],
+				},
+			},
+		},
+	},
+	UpdateTaskTemplateRequestSchema: {
+		kind: "object",
+		fields: {
+			name: { kind: "string" },
+			description: { kind: "optional", of: { kind: "string" } },
+			project: { kind: "optional", of: { kind: "string" } },
+			executor: { kind: "optional", of: { kind: "string" } },
+			model: { kind: "optional", of: { kind: "string" } },
+			providerId: { kind: "optional", of: { kind: "string" } },
+			steps: { kind: "array", of: TASK_TEMPLATE_STEP_INPUT_SHAPE },
+			source: {
+				kind: "optional",
+				of: {
+					kind: "enum",
+					values: ["manual", "draft", "orchestration", "suggestion"],
+				},
+			},
+		},
+	},
+	ApplyTaskTemplateRequestSchema: {
+		kind: "object",
+		fields: {
+			applicationId: { kind: "string" },
+			project: { kind: "optional", of: { kind: "string" } },
+			executor: { kind: "optional", of: { kind: "string" } },
+			model: { kind: "optional", of: { kind: "string" } },
+			providerId: { kind: "optional", of: { kind: "string" } },
+		},
+	},
+	TaskTemplateResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			template: TASK_TEMPLATE_SHAPE,
+		},
+	},
+	TaskTemplateListResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			templates: { kind: "array", of: TASK_TEMPLATE_SHAPE },
+		},
+	},
+	TaskTemplateDeleteResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			deleted: { kind: "literal", value: true },
+		},
+	},
+	TaskTemplateApplyTicketSchema: TASK_TEMPLATE_APPLY_TICKET_SHAPE,
+	ApplyTaskTemplateResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			templateId: { kind: "string" },
+			applicationId: { kind: "string" },
+			parentTicketId: { kind: "nullable", of: { kind: "string" } },
+			tickets: { kind: "array", of: TASK_TEMPLATE_APPLY_TICKET_SHAPE },
+			conversationId: { kind: "nullable", of: { kind: "string" } },
 		},
 	},
 };

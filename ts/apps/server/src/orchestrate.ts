@@ -564,6 +564,8 @@ export function prepareApprovalAggregate(
 export interface OrchestrationNode {
   ticketId: string;
   prompt: string;
+  /** 建票时间（ISO）；模板映射按它排子票顺序（2026-12-20 阶段 2.6）。 */
+  createdAt?: string;
   status: TicketStatus;
   parentTicketId?: string;
   groupId?: string;
@@ -605,6 +607,7 @@ export function buildOrchestrationView(
   const nodes: OrchestrationNode[] = all.map((t) => ({
     ticketId: t.id,
     prompt: t.prompt.slice(0, 200),
+    ...(t.created_at ? { createdAt: t.created_at } : {}),
     status: t.status,
     ...(t.parentTicketId ? { parentTicketId: t.parentTicketId } : {}),
     ...(t.groupId ? { groupId: t.groupId } : {}),

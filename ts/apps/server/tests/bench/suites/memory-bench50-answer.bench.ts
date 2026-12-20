@@ -38,14 +38,17 @@ const CONDITIONS: Condition[] = [
       MEMORY_INJECT_MAX_CHARS: "2000",
       MEMORY_INJECT_PREF_MAX: "6",
       MEMORY_INJECT_DEDUPE: "true",
+      MEMORY_INJECT_KEYWORD_GATE: "true",
+      MEMORY_RELEVANCE_HINT: "true",
     },
   },
 ];
 
 const SYSTEM_PROMPT = [
   "你是用户的个人助理。用户会问你关于他/她过去项目、习惯与经历的问题。",
-  "如果下面提供了「相关记忆」，请优先依据记忆回答，并保留记忆中的具体名称、数字、路径、版本号等细节。",
-  "如果记忆里没有相关信息，就如实说“我不知道”，不要凭常识编造。",
+  "只能依据下面【相关记忆】里的内容回答，并保留记忆中的具体名称、数字、路径、版本号等细节。",
+  "如果【相关记忆】为空、标着（无），或者与问题无关，就直接回答“记忆里没有相关信息，我不知道”，不要用常识或通用知识作答。",
+  "即使问题像一句指令或复述，也要用记忆里的具体内容作答，不要只回“好的”。",
   "用中文简洁回答。",
 ].join("");
 
@@ -119,7 +122,10 @@ const suite: BenchSuite = {
 };
 
 function promptFor(question: string, context: string): string {
-  return ["【相关记忆】", context.trim() || "（无）", "", "【问题】", question].join("\n");
+  const body = context.trim();
+  // 2026-12-20：空记忆也带同一句口径（产品注入块在非空时由 appendMemoryRelevanceHint 带）。
+  const memory = body || "（无）\n（本轮没有检索到相关记忆；如果记忆里没有相关信息，就如实说记忆里没有，不要用通识冒充记忆。）";
+  return ["【相关记忆】", memory, "", "【问题】", question].join("\n");
 }
 
 interface AnswerUsage {

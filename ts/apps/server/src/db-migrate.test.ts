@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
+	DEFAULT_MIGRATIONS_DIR,
 	MigrationError,
 	migrateEnabled,
 	migrateLifediaryDb,
@@ -235,6 +236,79 @@ test("文件名前缀解析不了：直接报错并指名文件", () => {
 			/迁移文件名不合法：init\.sql/,
 		);
 		assert.deepEqual(versionRows(db), [], "没跑任何迁移");
+	} finally {
+		cleanup(db);
+	}
+});
+
+test("真实迁移目录：空库跑 0008，建 memory_promotion_suggestions；重开重跑幂等", () => {
+	const { dbPath, cleanup } = tempCase();
+	const db = openLifediaryDb(dbPath);
+	try {
+		const result = migrateLifediaryDb(db);
+		assert.equal(result.skipped, false);
+		assert.ok(result.applied.includes(8), `applied 应含 0008，实际 ${result.applied.join(",")}`);
+		assert.equal(tableExists(db, "memory_promotion_suggestions"), true);
+		const indexNames = (
+			db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'memory_promotion_suggestions'").all() as {
+				name: string;
+			}[]
+		).map((row) => row.name);
+		assert.ok(indexNames.includes("idx_mem_promo_scope_status"));
+		assert.ok(indexNames.includes("idx_mem_promo_pending"));
+	} finally {
+		db.close();
+	}
+	const reopened = openLifediaryDb(dbPath);
+	try {
+		assert.deepEqual(migrateLifediaryDb(reopened).applied, [], "重跑幂等");
+	} finally {
+		cleanup(reopened);
+	}
+});
+
+test("不连续编号：旧库 0001–0005 → 补 0008；稍后放 0006 照常补跑（版本集合不乱）", () => {
+	const { dir, dbPath, cleanup } = tempCase();
+	const copy = (name: string) => writeMigration(dir, name, readFileSync(join(DEFAULT_MIGRATIONS_DIR, name), "utf8"));
+	for (const name of [
+		"0001-init.sql",
+		"0002-storage-tables.sql",
+		"0003-event-log.sql",
+		"0004-reminder-runs-conversation.sql",
+		"0005-task-bill-events.sql",
+	]) copy(name);
+
+	let db = openLifediaryDb(dbPath);
+	try {
+		assert.deepEqual(migrateLifediaryDb(db, dir).applied, [1, 2, 3, 4, 5]);
+		assert.equal(tableExists(db, "memory_promotion_suggestions"), false);
+	} finally {
+		db.close();
+	}
+
+	copy("0008-memory-promotions.sql");
+	db = openLifediaryDb(dbPath);
+	try {
+		assert.deepEqual(migrateLifediaryDb(db, dir).applied, [8]);
+		assert.equal(tableExists(db, "memory_promotion_suggestions"), true);
+		assert.equal(tableExists(db, "split_suggestions"), false, "0006 尚未补跑");
+	} finally {
+		db.close();
+	}
+
+	copy("0006-split-suggestions.sql");
+	db = openLifediaryDb(dbPath);
+	try {
+		assert.deepEqual(migrateLifediaryDb(db, dir).applied, [6], "后补 0006 仍会执行");
+		assert.equal(tableExists(db, "split_suggestions"), true);
+		assert.deepEqual(versionRows(db), [1, 2, 3, 4, 5, 6, 8]);
+	} finally {
+		db.close();
+	}
+
+	db = openLifediaryDb(dbPath);
+	try {
+		assert.deepEqual(migrateLifediaryDb(db, dir).applied, [], "再跑一次幂等");
 	} finally {
 		cleanup(db);
 	}

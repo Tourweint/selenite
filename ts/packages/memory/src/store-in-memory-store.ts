@@ -39,6 +39,9 @@ export class InMemoryStore implements MemoryStore {
 			quoteStart: record.quoteStart ?? null,
 			quoteEnd: record.quoteEnd ?? null,
 			archivedAt: record.archivedAt ?? null,
+			mentionCount: record.mentionCount ?? 0,
+			promotedFrom: record.promotedFrom ?? null,
+			promotionEvidence: record.promotionEvidence ?? null,
 		});
 	}
 

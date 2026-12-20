@@ -145,6 +145,9 @@ const COLUMNS = [
 	"quote_start",
 	"quote_end",
 	"archived_at",
+	"mention_count",
+	"promoted_from",
+	"promotion_evidence",
 ] as const;
 
 function rowToRecord(row: Record<string, unknown>): MemoryRecord {
@@ -173,6 +176,14 @@ function rowToRecord(row: Record<string, unknown>): MemoryRecord {
 		quoteEnd: row.quote_end === null || row.quote_end === undefined ? null : Number(row.quote_end),
 		archivedAt:
 			row.archived_at === null || row.archived_at === undefined ? null : String(row.archived_at),
+		mentionCount:
+			row.mention_count === null || row.mention_count === undefined ? 0 : Number(row.mention_count),
+		promotedFrom:
+			row.promoted_from === null || row.promoted_from === undefined ? null : String(row.promoted_from),
+		promotionEvidence:
+			row.promotion_evidence === null || row.promotion_evidence === undefined
+				? null
+				: String(row.promotion_evidence),
 	};
 }
 
@@ -212,7 +223,10 @@ CREATE TABLE IF NOT EXISTS memories (
 	quote            TEXT,
 	quote_start      INTEGER,
 	quote_end        INTEGER,
-	archived_at      TEXT
+	archived_at      TEXT,
+	mention_count    INTEGER NOT NULL DEFAULT 0,
+	promoted_from    TEXT,
+	promotion_evidence TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_memories_scope   ON memories(scope);
 CREATE INDEX IF NOT EXISTS idx_memories_created ON memories(created_at);

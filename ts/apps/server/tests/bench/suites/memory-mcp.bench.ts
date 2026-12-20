@@ -31,6 +31,11 @@ import {
 } from "../../../src/memory-bank.ts";
 import type { BenchCase, BenchSuite, CaseOutput, Condition, RunContext } from "../runners/types.ts";
 
+// 2026-12-20：拆包后 agent 侧记忆库能力走注入端口（setAgentMemoryBankPort），
+// 本 suite 不经过 index.ts，需要在加载后装上真实实现（同其它 memory-* 单测的写法）。
+const { installRealAgentRuntimePorts } = await import("../../../src/agent-runtime-port.test-support.ts");
+installRealAgentRuntimePorts();
+
 const HERE = import.meta.dirname;
 const DATASET = resolve(HERE, "../cases/memory-mcp/v1.json");
 const FIXTURE = resolve(HERE, "../../../scripts/fixtures/memory-bank-fixture.mjs");

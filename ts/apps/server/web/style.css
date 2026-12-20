@@ -54,3 +54,5 @@
 @import url("./style-33-task-bill.css");
 /* 阶段 2.7 自动拆解（2026-12-20）：只新增 .split-suggest-card / .ss-* 与拆解 chip 态。 */
 @import url("./style-34-split-suggest.css");
+/* 阶段 2.6 任务模板（2026-12-20）：模板 chip / 模板卡 / 管理弹层与编辑表单。 */
+@import url("./style-35-task-templates.css");

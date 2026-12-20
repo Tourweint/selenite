@@ -96,6 +96,12 @@ let keyCache: string | undefined;
 
 function readKey(): string {
   if (keyCache) return keyCache;
+  // 进程 env 优先（便于按次指向本地网关而不写 .env）；没有再回落 .env。
+  const fromEnv = process.env.MAGPIE_API_KEY?.trim();
+  if (fromEnv) {
+    keyCache = fromEnv;
+    return keyCache;
+  }
   const text = readFileSync(ENV_FILE, "utf8");
   const line = text.split(/\r?\n/).find((item) => item.startsWith("MAGPIE_API_KEY="));
   if (!line) throw new Error("MAGPIE_API_KEY not found in ts/apps/server/.env");

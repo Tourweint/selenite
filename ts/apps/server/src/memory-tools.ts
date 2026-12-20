@@ -21,6 +21,7 @@ import {
 import { projectsStore, type Project } from "@lifediary/agent/projects.ts";
 import { memoryRecallSkipInjectedEnabled, recallKeywordGateEnabled } from "@lifediary/core/flags";
 import { err, ok } from "@lifediary/tools";
+import { MEMORY_RELEVANCE_HINT, memoryRelevanceHintEnabled } from "@lifediary/agent/memory-inject.ts";
 import {
 	REMEMBER_MAX_CHARS,
 	renderPersonaAsk,
@@ -189,6 +190,17 @@ export function createRememberTool(deps: MemoryToolDeps): ToolRegistration {
 				),
 			}),
 			execute: async (args, api) => {
+				// 契约级记忆只能由人确认晋升产生（2026-12-20 3.1）；schema 枚举不含 contract，
+				// 这里再兜一层运行时输入，避免绕过 schema 直接写契约。
+				if ((args.kind as string | undefined) === "contract") {
+					return textToolResult(
+						err(
+							"contract_locked",
+							"契约级记忆只能由人在记忆页确认晋升产生，模型不能直接创建。",
+							"先记成 preference；主人确认后才会升为契约。",
+						),
+					);
+				}
 				// 单条正文上限（2026-12-05）：外部库与内置库两个槽位都先在这里拦。
 				// 超限明确报错，不截断后照写——截断会让工具回「已记住」而实际少了半条。
 				if (args.content.trim().length > REMEMBER_MAX_CHARS) {
@@ -494,6 +506,9 @@ export function createRecallTool(deps: MemoryToolDeps): ToolRegistration {
 					dropped.length > 0
 						? `\n（另有 ${dropped.length} 条已在当前上下文${datesText}）`
 						: "";
+				// 相关性口径提示（2026-12-20）：只在有结果时追加，空结果仍走旧文案；
+				// 不改工具描述 / 注册顺序（缓存前缀资产）。回滚 MEMORY_RELEVANCE_HINT=false。
+				const relevanceHint = memoryRelevanceHintEnabled() ? `\n${MEMORY_RELEVANCE_HINT}` : "";
 				const possibleDuplicates = hintsOn ? similarPairsOf(fresh) : [];
 				const suggestion =
 					possibleDuplicates.length > 0
@@ -512,7 +527,8 @@ export function createRecallTool(deps: MemoryToolDeps): ToolRegistration {
 								)
 								.join("\n") +
 							droppedTailNote +
-							(suggestion ? `\n${suggestion}` : ""),
+							(suggestion ? `\n${suggestion}` : "") +
+							relevanceHint,
 						...(hintsOn ? { items: fresh.map((hit) => hintItemOf(hit.record)) } : {}),
 						...(possibleDuplicates.length > 0 ? { possibleDuplicates, suggestion } : {}),
 					}),

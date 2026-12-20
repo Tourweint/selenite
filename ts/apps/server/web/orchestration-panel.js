@@ -18,6 +18,8 @@
 import { openConversation } from "./chat-open.js";
 import { el } from "./dom.js";
 import { request } from "./net.js";
+import { state } from "./state.js";
+import { openSaveTemplateFromOrchestration } from "./tasks-template.js";
 import {
   buildTicketTree,
   eventTimeline,
@@ -139,6 +141,19 @@ export function renderOrchestrationPanel(view, box = el.chats) {
       title.textContent = groupId || "未分组";
       title.title = groupId || "未分组";
       section.append(title);
+      // 阶段 2.6 任务模板（2026-12-20）：带编排组的票树可「存为模板」（开关关时不渲染）。
+      if (groupId && state.capabilities.taskTemplates !== false) {
+        const save = document.createElement("button");
+        save.type = "button";
+        save.className = "ghost tt-orch-save";
+        save.textContent = "存为模板";
+        save.setAttribute("aria-label", "把这次编排存为任务模板");
+        save.addEventListener("click", (event) => {
+          event.stopPropagation();
+          void openSaveTemplateFromOrchestration(groupId);
+        });
+        section.append(save);
+      }
       for (const node of buildTicketTree(groupNodes)) section.append(orchRow(node));
       body.append(section);
     }

@@ -309,6 +309,9 @@ async function loadCapabilities() {
     // 阶段 2.7 自动拆解（2026-12-20）：false = 不渲染「拆解」chip、草稿里的
     // splitMode / splitSuggestionId 被忽略并清理（composer-send 直走原建单分支）。
     state.capabilities.splitSuggest = data.splitSuggest !== false;
+    // 阶段 2.6 任务模板（2026-12-20）：false = 不渲染模板 chip / 管理入口、草稿里的
+    // templateId / templateApplicationId 被忽略并清理；缺字段按开。
+    state.capabilities.taskTemplates = data.taskTemplates !== false;
     window.dispatchEvent(new Event("capabilitieschange"));
     // 分支按钮（2026-11-25）：同一条能力投影，缺字段按开处理
     state.capabilities.chatBranch = data.chatBranch !== false;

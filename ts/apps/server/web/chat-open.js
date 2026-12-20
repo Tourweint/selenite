@@ -1040,6 +1040,35 @@ function setDraftTaskSplit(patch) {
   return true;
 }
 
+/**
+ * 阶段 2.6 任务模板（2026-12-20）：草稿里的模板 id / 套用幂等 id 落 localStorage。
+ * 传空字符串 = 删除该键（保持旧草稿形状不变）。
+ */
+function setDraftTaskTemplate(patch) {
+  const draft = state.draftTask;
+  if (!draft || !patch || typeof patch !== "object") return false;
+  if ("templateId" in patch) {
+    const id = typeof patch.templateId === "string" ? patch.templateId.trim() : "";
+    if (id) draft.templateId = id;
+    else delete draft.templateId;
+  }
+  if ("templateApplicationId" in patch) {
+    const id =
+      typeof patch.templateApplicationId === "string"
+        ? patch.templateApplicationId.trim()
+        : "";
+    if (id) draft.templateApplicationId = id;
+    else delete draft.templateApplicationId;
+  }
+  try {
+    localStorage.setItem(DRAFT_TASK_KEY, JSON.stringify(draft));
+  } catch {
+    /* 写不进去就只保留内存态 */
+  }
+  window.dispatchEvent(new Event("drafttaskchange"));
+  return true;
+}
+
 /** 空白任务页的标题前缀；项目名跟在后面，让用户看清建到哪。 */
 const DRAFT_TASK_TITLE = "新建任务";
 
@@ -1129,6 +1158,10 @@ function restoreDraftTask() {
   void import("./tasks-split.js")
     .then((module) => module.resumeDraftSplitSuggestion())
     .catch(() => undefined);
+  // 阶段 2.6：刷新后若草稿带 templateId，按服务端模板恢复（单步预填 / 多步模板卡）。
+  void import("./tasks-template.js")
+    .then((module) => module.resumeDraftTemplate())
+    .catch(() => undefined);
   return true;
 }
 
@@ -1173,4 +1206,4 @@ function startNewChat(kind = "chief") {
   el.input.focus();
 }
 
-export { CHAT_HISTORY_PAGE_SIZE, clearHistoryTop, discardDraftTask, jumpToAnchor, loadOlderMessages, openChat, openConversation, prependHistoryMessages, renderHistoryMessages, renderHistoryTop, renderTranscriptMessage, restoreDraftTask, setDraftTaskOverride, setDraftTaskSplit, setTaskTranscriptRenderer, startChatLiveWatch, startDraftTask, startNewChat, stopChatLiveWatch, stopLiveTurn, stopRunningWatch, syncChatLiveIndicator, watchRunningTurn };
+export { CHAT_HISTORY_PAGE_SIZE, clearHistoryTop, discardDraftTask, jumpToAnchor, loadOlderMessages, openChat, openConversation, prependHistoryMessages, renderHistoryMessages, renderHistoryTop, renderTranscriptMessage, restoreDraftTask, setDraftTaskOverride, setDraftTaskSplit, setDraftTaskTemplate, setTaskTranscriptRenderer, startChatLiveWatch, startDraftTask, startNewChat, stopChatLiveWatch, stopLiveTurn, stopRunningWatch, syncChatLiveIndicator, watchRunningTurn };

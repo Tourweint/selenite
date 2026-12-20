@@ -99,7 +99,15 @@ export type MemoryKind =
 	 * 读取走 `store.search({scopes, kinds:["impression"]})` 的结构化查询，
 	 * 单对象 20 条封顶由写入点（server 的 partner-living.ts）自己修剪。
 	 */
-	| "impression";
+	| "impression"
+	/**
+	 * 契约（2026-12-20 阶段3.1 记忆晋升）：用户确认过的规矩，每轮全文置顶注入。
+	 *
+	 * 只能由「偏好 → 契约」人工确认晋升产生（`source="promoted"`）；模型工具不可创建 /
+	 * 删改（只读可查）。不衰减、不合并、不进淘汰建议、不参与会话修剪。
+	 * 第一批只在 `global` scope 生效。
+	 */
+	| "contract";
 
 /**
  * 可信度来源。参考 mnemopi 的 veracity：
@@ -160,6 +168,12 @@ export interface MemoryRecord {
 	 * 长记录拆成原子后，原记录走 archived，不删除。
 	 */
 	archivedAt?: string | null;
+	/** 同 scope + 同 kind 规范化全等「重复提及」累计次数（2026-12-20 3.1 晋升证据）。 */
+	mentionCount?: number;
+	/** 晋升来源记忆 id（仅 source="promoted" 的契约/偏好有值）；不是晋升产生的为 null。 */
+	promotedFrom?: string | null;
+	/** 确认晋升时的证据快照 JSON（仅晋升产生的记录有值；不含对话原文）。 */
+	promotionEvidence?: string | null;
 }
 
 /**
@@ -281,6 +295,11 @@ export interface InjectOptions {
 	 * 空 / 不传 = 旧行为（逐字节）。
 	 */
 	boostScopes?: string[];
+	/**
+	 * 契约注入开关（2026-12-20 3.1）：`MEMORY_PROMOTION_ENABLED` 关时传 false，
+	 * 注入层跳过 `kind="contract"`（库中记录保留）。不传 / true = 正常渲染契约。
+	 */
+	promotionEnabled?: boolean;
 }
 
 export interface RememberInput {

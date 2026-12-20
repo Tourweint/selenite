@@ -167,7 +167,7 @@ export class WeightedRetriever implements Retriever {
 			// experience 同理（2026-11-10 批 17 §一）：经验不该过期。
 			const importance = Math.min(
 				1,
-				record.kind === "intention" || record.kind === "experience"
+				record.kind === "intention" || record.kind === "experience" || record.kind === "contract"
 					? record.importance
 					: decayedImportance(
 							record.importance,

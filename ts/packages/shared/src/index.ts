@@ -2372,3 +2372,123 @@ export const SplitSuggestionCancelResponseSchema = z.object({
   status: z.literal("canceled"),
 });
 export type SplitSuggestionCancelResponse = z.infer<typeof SplitSuggestionCancelResponseSchema>;
+
+/* ── 阶段 2.6 任务模板（2026-12-20）────────────────────────────────────
+ *
+ * 模板 = 票树预设结构（步骤 + 依赖 + 说明/完成标准/写入范围）+ 适用项目 + 执行器缺省。
+ * 对外 id 一律 uuid v4（templateId / stepId / applicationId）；不暴露内部路径 / 自增。
+ * 依赖只允许指向排在前面且已包含的步骤（天然无环，不做通用 DAG / DSL）。
+ * 契约只有一份：服务端与前端纯函数都用这些 schema 对齐。
+ */
+
+export const TaskTemplateSourceSchema = z.enum([
+  "manual",
+  "draft",
+  "orchestration",
+  "suggestion",
+]);
+export type TaskTemplateSource = z.infer<typeof TaskTemplateSourceSchema>;
+
+export const TaskTemplateStepInputSchema = z.object({
+  ref: z.string(),
+  title: z.string(),
+  instruction: z.string(),
+  doneWhen: z.string().optional(),
+  writes: z.array(z.string()).optional(),
+  dependsOn: z.array(z.string()).optional(),
+});
+export type TaskTemplateStepInput = z.infer<typeof TaskTemplateStepInputSchema>;
+
+export const TaskTemplateStepSchema = z.object({
+  stepId: z.string().uuid(),
+  title: z.string(),
+  instruction: z.string(),
+  doneWhen: z.string(),
+  writes: z.array(z.string()),
+  dependsOn: z.array(z.string()),
+});
+export type TaskTemplateStep = z.infer<typeof TaskTemplateStepSchema>;
+
+export const TaskTemplateSchema = z.object({
+  templateId: z.string().uuid(),
+  name: z.string(),
+  description: z.string(),
+  projectId: z.string().nullable(),
+  executor: z.string().optional(),
+  model: z.string().optional(),
+  providerId: z.string().optional(),
+  steps: z.array(TaskTemplateStepSchema),
+  source: TaskTemplateSourceSchema,
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export type TaskTemplate = z.infer<typeof TaskTemplateSchema>;
+
+export const CreateTaskTemplateRequestSchema = z.object({
+  name: z.string(),
+  description: z.string().optional(),
+  project: z.string().optional(),
+  executor: z.string().optional(),
+  model: z.string().optional(),
+  providerId: z.string().optional(),
+  steps: z.array(TaskTemplateStepInputSchema),
+  source: TaskTemplateSourceSchema.optional(),
+});
+export type CreateTaskTemplateRequest = z.infer<typeof CreateTaskTemplateRequestSchema>;
+
+export const UpdateTaskTemplateRequestSchema = z.object({
+  name: z.string(),
+  description: z.string().optional(),
+  project: z.string().optional(),
+  executor: z.string().optional(),
+  model: z.string().optional(),
+  providerId: z.string().optional(),
+  steps: z.array(TaskTemplateStepInputSchema),
+  source: TaskTemplateSourceSchema.optional(),
+});
+export type UpdateTaskTemplateRequest = z.infer<typeof UpdateTaskTemplateRequestSchema>;
+
+export const ApplyTaskTemplateRequestSchema = z.object({
+  applicationId: z.string().uuid(),
+  project: z.string().optional(),
+  executor: z.string().optional(),
+  model: z.string().optional(),
+  providerId: z.string().optional(),
+});
+export type ApplyTaskTemplateRequest = z.infer<typeof ApplyTaskTemplateRequestSchema>;
+
+export const TaskTemplateResponseSchema = z.object({
+  ok: z.literal(true),
+  template: TaskTemplateSchema,
+});
+export type TaskTemplateResponse = z.infer<typeof TaskTemplateResponseSchema>;
+
+export const TaskTemplateListResponseSchema = z.object({
+  ok: z.literal(true),
+  templates: z.array(TaskTemplateSchema),
+});
+export type TaskTemplateListResponse = z.infer<typeof TaskTemplateListResponseSchema>;
+
+export const TaskTemplateDeleteResponseSchema = z.object({
+  ok: z.literal(true),
+  deleted: z.literal(true),
+});
+export type TaskTemplateDeleteResponse = z.infer<typeof TaskTemplateDeleteResponseSchema>;
+
+export const TaskTemplateApplyTicketSchema = z.object({
+  stepId: z.string().uuid(),
+  ticketId: z.string(),
+  parentTicketId: z.string().nullable(),
+  dependsOn: z.array(z.string()),
+});
+export type TaskTemplateApplyTicket = z.infer<typeof TaskTemplateApplyTicketSchema>;
+
+export const ApplyTaskTemplateResponseSchema = z.object({
+  ok: z.literal(true),
+  templateId: z.string().uuid(),
+  applicationId: z.string().uuid(),
+  parentTicketId: z.string().nullable(),
+  tickets: z.array(TaskTemplateApplyTicketSchema),
+  conversationId: z.string().nullable(),
+});
+export type ApplyTaskTemplateResponse = z.infer<typeof ApplyTaskTemplateResponseSchema>;

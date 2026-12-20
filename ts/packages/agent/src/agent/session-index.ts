@@ -148,6 +148,10 @@ export interface MemoryView {
 	quote: string | null;
 	/** 归档时间；列表默认不返回已归档，老客户端忽略即可。 */
 	archivedAt: string | null;
+	/** 重复提及计数 / 晋升来源 / 晋升证据快照（2026-12-20 3.1）。 */
+	mentionCount?: number;
+	promotedFrom?: string | null;
+	promotionEvidence?: string | null;
 }
 
 export interface MemoryOverview {
@@ -184,6 +188,9 @@ function memoryView(record: MemoryRecord): MemoryView {
 		docId: record.docId ?? null,
 		quote: record.quote ?? null,
 		archivedAt: record.archivedAt ?? null,
+		mentionCount: record.mentionCount ?? 0,
+		promotedFrom: record.promotedFrom ?? null,
+		promotionEvidence: record.promotionEvidence ?? null,
 	};
 }
 

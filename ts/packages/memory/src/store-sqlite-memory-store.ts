@@ -43,6 +43,9 @@ export class SqliteMemoryStore implements MemoryStore {
 			["quote_start", "INTEGER"],
 			["quote_end", "INTEGER"],
 			["archived_at", "TEXT"],
+			["mention_count", "INTEGER NOT NULL DEFAULT 0"],
+			["promoted_from", "TEXT"],
+			["promotion_evidence", "TEXT"],
 		];
 		for (const [name, ddl] of additions) {
 			if (!names.has(name)) this.db.exec(`ALTER TABLE memories ADD COLUMN ${name} ${ddl}`);
@@ -97,7 +100,10 @@ export class SqliteMemoryStore implements MemoryStore {
 				   superseded_by=excluded.superseded_by, expires_at=excluded.expires_at,
 				   doc_id=excluded.doc_id, quote=excluded.quote,
 				   quote_start=excluded.quote_start, quote_end=excluded.quote_end,
-				   archived_at=excluded.archived_at`,
+				   archived_at=excluded.archived_at,
+				   mention_count=excluded.mention_count,
+				   promoted_from=excluded.promoted_from,
+				   promotion_evidence=excluded.promotion_evidence`,
 			)
 			.run(
 				record.id,
@@ -120,6 +126,9 @@ export class SqliteMemoryStore implements MemoryStore {
 				record.quoteStart ?? null,
 				record.quoteEnd ?? null,
 				record.archivedAt ?? null,
+				record.mentionCount ?? 0,
+				record.promotedFrom ?? null,
+				record.promotionEvidence ?? null,
 			);
 		// 镜像维护：put 一律 delete+insert（upsert 可能换了 content）
 		if (this.ftsEnabled) this.replaceFtsRow(record.id, content);
@@ -324,6 +333,9 @@ export class SqliteMemoryStore implements MemoryStore {
 			quoteStart: "quote_start",
 			quoteEnd: "quote_end",
 			archivedAt: "archived_at",
+			mentionCount: "mention_count",
+			promotedFrom: "promoted_from",
+			promotionEvidence: "promotion_evidence",
 		};
 
 		const sets: string[] = [];

@@ -28,6 +28,7 @@ import "./tasks-detail.js";
 import "./tasks-live.js";
 import { mountDraftExecutorChip } from "./tasks-executor-chip.js";
 import { mountDraftSplitChip } from "./tasks-split.js";
+import { mountDraftTemplateChip } from "./tasks-template.js";
 import "./net.js";
 import "./chats-list.js";
 import "./partners-status.js";
@@ -227,6 +228,7 @@ void (async () => {
   void loadCapabilities(); // 附件 / 编辑重发的开关投影（2026-11-08 4a）
   mountDraftExecutorChip(); // 新建任务选工人与模型 chip（2026-12-08；只在草稿态可见）
   mountDraftSplitChip(); // 阶段 2.7 自动拆解 chip（2026-12-20；默认关，只在草稿态可见）
+  mountDraftTemplateChip(); // 阶段 2.6 任务模板 chip（2026-12-20；只在草稿态可见）
   // 界面显隐注册表（2026-11-25）：首屏拉一次 flags，把注册表里的元素按开关铺上显隐。
   // 读不到按开（见 surfaces.js），不会因为一次抖动把侧栏藏空。
   void refreshSurfaces();

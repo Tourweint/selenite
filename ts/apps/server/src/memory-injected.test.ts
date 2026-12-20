@@ -19,6 +19,8 @@ process.env.AGENT_FLAGS_PATH = join(root, "agent-flags.json");
 process.env.MEMORY_ENABLED = "true";
 delete process.env.MEMORY_RECALL_SKIP_INJECTED;
 delete process.env.MEMORY_RECALL_KEYWORD_GATE;
+delete process.env.MEMORY_INJECT_KEYWORD_GATE;
+delete process.env.MEMORY_RELEVANCE_HINT;
 
 const { installRealAgentRuntimePorts } = await import("./agent-runtime-port.test-support.ts");
 installRealAgentRuntimePorts();
@@ -173,6 +175,36 @@ test("接线：注入过的条目 recall 不再返回；清掉后恢复；开关
 		assert.deepEqual(injectedMemoryRecordsOf(1), [], "关掉溯源时 records 恒空");
 	} finally {
 		delete process.env.MEMORY_INJECT_TRACE;
+		clearInjectedMemoryText(1);
+	}
+});
+
+test("自动注入：默认关键词闸门挡无关问题；相关性口径提示可回滚", async () => {
+	const { memoryRecallProvider, recallContext } = await import("@lifediary/agent/agent/assist.ts");
+	// 默认（闸门开）：无关问题不进注入；相关内容末尾带口径提示。
+	assert.equal(recallContext(1, "今天天气怎么样"), "", "无关问题不注入噪声记忆");
+	const matched = recallContext(1, "深夜 写代码");
+	assert.match(matched, /深夜写代码/);
+	assert.match(matched, /可能相关的记忆.*无关就忽略.*不要用通识冒充记忆/s);
+
+	// 回滚关键词闸门：无关问题回到旧行为（最近窗口噪声会进来）。
+	process.env.MEMORY_INJECT_KEYWORD_GATE = "false";
+	try {
+		assert.match(recallContext(1, "今天天气怎么样"), /深夜写代码/, "关掉闸门回到旧行为");
+	} finally {
+		delete process.env.MEMORY_INJECT_KEYWORD_GATE;
+	}
+
+	// 回滚提示文案：正文照旧但不带口径提示。
+	process.env.MEMORY_RELEVANCE_HINT = "false";
+	try {
+		const entry = memoryRecallProvider({ conversationId: 1, userText: "深夜 写代码" });
+		assert.ok(entry && !Array.isArray(entry));
+		assert.match(entry.text, /深夜写代码/);
+		assert.doesNotMatch(entry.text, /可能相关的记忆/, "关掉提示回到旧文案");
+	} finally {
+		delete process.env.MEMORY_RELEVANCE_HINT;
+		const { clearInjectedMemoryText } = await import("@lifediary/agent/memory-injected.ts");
 		clearInjectedMemoryText(1);
 	}
 });

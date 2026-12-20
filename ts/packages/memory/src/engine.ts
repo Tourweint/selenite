@@ -11,6 +11,7 @@ import {
 import { RECALL_BOOST } from "./decay.ts";
 import { HeuristicExtractor, type ExtractMessage, type Extractor } from "./extract.ts";
 import { dedupeRecallHits, directlyRelevant, touchRecall, WeightedRetriever, type Retriever, type ScoreProfile } from "./recall.ts";
+import { buildPromotionEvidencePayload, evaluatePromotionEvidence, type PromotionTargetKind } from "./promotion.ts";
 import type { MemoryStore } from "./store.ts";
 import {
 	scopeKey,
@@ -65,8 +66,19 @@ export interface MemoryEngineOptions {
 
 const DAY_MS = 86_400_000;
 
+export type PromoteResult =
+	| { ok: true; record: MemoryRecord; supersededSourceId: string }
+	| { ok: false; error: "not_found" | "not_eligible" | "write_failed" };
+
+export interface PromoteOptions {
+	confirmedAt?: Date;
+	confirmedBy?: string;
+	sourceIds?: string[];
+}
+
 /** 列表 / 分组排序：偏好 → 打算 → 事实 → 经验 → 人事物 → 经历 → 履历（2026-11-13 补 experience/work）。 */
 const KIND_RANK: Record<string, number> = {
+	contract: -1,
 	preference: 0,
 	intention: 1,
 	fact: 2,
@@ -276,6 +288,75 @@ export class MemoryEngine {
 	}
 
 	/**
+	 * 晋升一条记忆（2026-12-20 阶段3.1）：先校验源记录仍 active 且满足确定性证据，
+	 * 新建目标记录（source="promoted"，带 promotedFrom / promotionEvidence），再显式
+	 * supersede 源记录（保留演化链、不删旧行）。second 步失败时把刚建的目标归档补偿，
+	 * 不留下半写状态；可重试。不自动调用——必须由服务端在人工确认后触发。
+	 */
+	promote(recordId: string, targetKind: PromotionTargetKind = "contract", options: PromoteOptions = {}): PromoteResult {
+		const source = this.store.get(recordId);
+		if (!source) return { ok: false, error: "not_found" };
+		const evaluation = evaluatePromotionEvidence(source, { targetKind });
+		if (!evaluation.eligible) return { ok: false, error: "not_eligible" };
+		const at = options.confirmedAt ?? this.now();
+		const confirmedAt = at.toISOString();
+		const evidencePayload = buildPromotionEvidencePayload({
+			from: source.kind,
+			to: targetKind,
+			sourceId: source.id,
+			confirmedAt,
+			confirmedBy: options.confirmedBy ?? "user",
+			evidence: evaluation.evidence,
+			...(options.sourceIds ? { sourceIds: options.sourceIds } : {}),
+		});
+		const record: MemoryRecord = {
+			id: crypto.randomUUID(),
+			kind: targetKind,
+			scope: source.scope,
+			content: source.content,
+			importance: source.importance,
+			veracity: source.veracity,
+			source: "promoted",
+			createdAt: confirmedAt,
+			validUntil: null,
+			supersededBy: null,
+			recallCount: 0,
+			lastRecalledAt: null,
+			usageCount: 0,
+			lastUsedAt: null,
+			expiresAt: null,
+			archivedAt: null,
+			mentionCount: 0,
+			promotedFrom: source.id,
+			promotionEvidence: JSON.stringify(evidencePayload),
+		};
+		try {
+			this.store.put(record);
+		} catch {
+			return { ok: false, error: "write_failed" };
+		}
+		try {
+			if (!this.supersede(source.id, record.id)) throw new Error("supersede failed");
+		} catch {
+			// 补偿：新记录归档（不物理删），保留可查；源记录若已部分写入也尽量回滚。
+			try {
+				this.store.patch(record.id, { archivedAt: confirmedAt });
+			} catch {
+				/* 补偿失败只能留下归档外的行；调用方按失败回报，可人工清理 */
+			}
+			try {
+				if (this.store.get(source.id)?.supersededBy === record.id) {
+					this.store.patch(source.id, { supersededBy: null });
+				}
+			} catch {
+				/* 同上 */
+			}
+			return { ok: false, error: "write_failed" };
+		}
+		return { ok: true, record: this.store.get(record.id) ?? record, supersededSourceId: source.id };
+	}
+
+	/**
 	 * 每轮开头调用；命中即回写强化信息。
 	 *
 	 * `boostScopes`（2026-12-05 W4）：只点"会话绑定的项目" scope，命中记录分数 ×1.2；
@@ -297,7 +378,8 @@ export class MemoryEngine {
 			touchRecall(this.store, hit.record, at, {
 				...(this.decayDaily > 0 &&
 				hit.record.kind !== "intention" &&
-				hit.record.kind !== "experience"
+				hit.record.kind !== "experience" &&
+				hit.record.kind !== "contract"
 					? { decayDaily: this.decayDaily }
 					: {}),
 				reinforce: RECALL_BOOST,
@@ -356,8 +438,21 @@ export class MemoryEngine {
 		const recalled = this.recall(query, options.boostScopes);
 		// 召回后去重（2026-11-15 上下文预算批）：同一件事的多种说法只留分数最高的那条，
 		// 别让复读占掉名额。默认关（库层旧行为），server 装配处按开关传 true。
-		const hits = options.dedupe ? dedupeRecallHits(recalled) : recalled;
-		if (hits.length === 0) return { text: "", records: [] };
+		const dedupedHits = options.dedupe ? dedupeRecallHits(recalled) : recalled;
+		// 契约级记忆（2026-12-20 3.1）：每轮只取 active、scope 命中当前会话的 contract，
+		// 全文置顶注入（不吃 prefMax 压缩、不进普通 kinds 分组）。开关关时跳过；
+		// 无契约时下面的渲染顺序 / 文本与改动前逐字节一致。
+		const contracts =
+			options.promotionEnabled === false
+				? []
+				: this.store.search({
+						...(query.scopes.length ? { scopes: query.scopes } : {}),
+						kinds: ["contract"],
+						limit: 500,
+					});
+		// 契约只走置顶分组，不再按普通条目出现在「其它」里（避免同一轮出现两次）。
+		const hits = dedupedHits.filter((hit) => hit.record.kind !== "contract");
+		if (hits.length === 0 && contracts.length === 0) return { text: "", records: [] };
 
 		const preferences = hits.filter((hit) => hit.record.kind === "preference");
 		// 未过期的 intention 紧随偏好单独成组（2026-11-09 T4 §3）：
@@ -395,7 +490,7 @@ export class MemoryEngine {
 		const MIN_ENTRY_CHARS = 40;
 		// 还没渲染的条目数（跨分组），决定截断一条时要不要给后面预留最小可读额度。
 		let entriesLeft =
-			preferences.length + intentions.length + others.length + proactive.length;
+			contracts.length + preferences.length + intentions.length + others.length + proactive.length;
 		const pushLine = (line: string): boolean => {
 			if (used + line.length > maxChars) return false;
 			lines.push(line);
@@ -458,6 +553,13 @@ export class MemoryEngine {
 			return label ? `- [${label} · ${record.kind}] ${body}` : null;
 		};
 
+		if (contracts.length > 0) {
+			pushLine("【定下的规矩】");
+			for (const record of contracts) {
+				const body = flat(record.content);
+				if (!pushEntry(labeled(record, body) ?? `- ${body}`, record)) break;
+			}
+		}
 		if (preferences.length > 0) {
 			pushLine("【用户偏好】");
 			// 偏好单列上限（2026-12-06）：前 N 条全文，其余只留标题行。0 / 负数 =
@@ -549,7 +651,7 @@ export class MemoryEngine {
 				// append-only 台账、有自己的 200 条封顶——都不该被这条通用修剪静默删掉。
 				// impression（2026-11-15 批2）同待遇：它有自己的"单对象 20 条"封顶，
 				// 通用修剪若插手会破坏"跨档要有事件记录"的可追溯性。
-				protectKinds: ["preference", "intention", "experience", "work", "impression"],
+				protectKinds: ["contract", "preference", "intention", "experience", "work", "impression"],
 				protectReferenced: true,
 			});
 		}

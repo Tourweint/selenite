@@ -18,6 +18,7 @@ import { ticketActionButtons } from "./tasks-board.js";
 import { hideTasksState } from "./tasks-cards.js";
 import { SUBTASK_STATUS, TASK_STATUS, employeeText, relativeTime, stalenessHint, statusError, ticketStagesHtml } from "./tasks-model.js";
 import { billCardHtml } from "./task-bill-model.js";
+import { openSaveTemplateFromOrchestration } from "./tasks-template.js";
 
 async function showTicketDetail(ticketId) {
   hideTasksState();
@@ -177,6 +178,13 @@ function renderTicketDetail(data, fallbackId, bill = null) {
 
   // 任务就是会话（2026-12-10）：消息 / 进度 / 回话都在 `task-<票号>` 会话里，
   // 任务中心的会话行点击即打开。这里不再放「打开会话」按钮（用户口径：不要工单式的会话入口）。
+  // 阶段 2.6 任务模板（2026-12-20）：有子票的任务树可「存为模板」（开关关时不渲染）。
+  const templateSaveId = children.length > 0 && state.capabilities.taskTemplates !== false
+    ? String(ticket.id || fallbackId || "")
+    : "";
+  const templateButtonHtml = templateSaveId
+    ? `<button class="ghost" type="button" data-save-template="${esc(templateSaveId)}">存为模板</button>`
+    : "";
 
   // 计划附件（2026-11-09 §2.4）：默认只显示"现在到哪一步"，点开才展开全部 steps。
   // 没有 steps 就整块不出现；返工单在行尾带上轮次，避免"怎么又回到第一步"的困惑。
@@ -217,7 +225,7 @@ function renderTicketDetail(data, fallbackId, bill = null) {
       ${noteVisible ? `<p class="td-note" data-tone="${failTone ? "fail" : "ask"}">${esc(error)}</p>` : ""}
     </div>
     ${billCardHtml(bill)}
-    ${actionButtons ? `<div class="td-actions">${actionButtons}</div>` : ""}
+    ${actionButtons || templateButtonHtml ? `<div class="td-actions">${actionButtons}${templateButtonHtml}</div>` : ""}
     <section class="td-section">
       <h3>任务<span>${passed}/${total}</span></h3>
       <ul class="td-tasks">${taskRows}</ul>
@@ -225,6 +233,12 @@ function renderTicketDetail(data, fallbackId, bill = null) {
     ${childRows}
     ${deadLetterRows}
   `;
+  const templateSaveButton = el.tasksDetail.querySelector("[data-save-template]");
+  if (templateSaveButton) {
+    templateSaveButton.addEventListener("click", () => {
+      void openSaveTemplateFromOrchestration(templateSaveButton.getAttribute("data-save-template") || "");
+    });
+  }
 }
 
 export { renderTicketDetail, showTicketDetail };

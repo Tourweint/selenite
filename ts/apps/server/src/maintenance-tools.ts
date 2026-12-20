@@ -70,12 +70,22 @@ export function createMaintenanceTools(deps: MaintenanceToolDeps): ToolRegistrat
 			const id = String(args.id ?? "").trim();
 			if (!id) return textToolResult(err("bad_request", "id 不能为空。"));
 			const visible = visibleScopesOf(scopeOf(Number(api.conversationId)));
-			if (!recordInScope(memory, id, visible)) {
+			const target = recordInScope(memory, id, visible);
+			if (!target) {
 				return textToolResult(
 					err(
 						"memory_not_found",
 						`没有找到记忆「${id}」（或不在当前会话可见范围）。`,
 						"先用 memory_list 确认 id 和范围。",
+					),
+				);
+			}
+			if (target.kind === "contract") {
+				return textToolResult(
+					err(
+						"contract_locked",
+						"契约级记忆只能由人在记忆页作废 / 恢复，模型不能删除。",
+						"告诉主人去 设置 → 注入 → 记忆索引 里处理这条契约。",
 					),
 				);
 			}
@@ -115,12 +125,22 @@ export function createMaintenanceTools(deps: MaintenanceToolDeps): ToolRegistrat
 			const byId =
 				typeof args.byId === "string" && args.byId.trim() ? args.byId.trim() : null;
 			const visible = visibleScopesOf(scopeOf(Number(api.conversationId)));
-			if (!recordInScope(memory, id, visible)) {
+			const target = recordInScope(memory, id, visible);
+			if (!target) {
 				return textToolResult(
 					err(
 						"memory_not_found",
 						`没有找到记忆「${id}」（或不在当前会话可见范围）。`,
 						"先用 memory_list 确认 id 和范围。",
+					),
+				);
+			}
+			if (target.kind === "contract") {
+				return textToolResult(
+					err(
+						"contract_locked",
+						"契约级记忆只能由人在记忆页作废 / 恢复，模型不能标为过时。",
+						"告诉主人去 设置 → 注入 → 记忆索引 里处理这条契约。",
 					),
 				);
 			}

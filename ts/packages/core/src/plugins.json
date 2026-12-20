@@ -40,6 +40,7 @@
 				"MEMORY_NIGHTLY_SPLIT",
 				"MEMORY_PROACTIVE",
 				"MEMORY_SPLIT",
+				"MEMORY_PROMOTION_ENABLED",
 				"MEMORY_IMPORT",
 				"MEMORY_IMPORT_SOURCES",
 				"AGENT_VERIFIED_ANSWER",
@@ -1780,6 +1781,24 @@
 			"scene": "scene-memory"
 		},
 		{
+			"key": "MEMORY_PROMOTION_ENABLED",
+			"label": "记忆晋升（偏好→契约）",
+			"summary": "记忆页「晋升建议」卡：把反复出现 / 被召回 / 你明确教过的偏好，经你逐条确认后升为契约，每轮全文置顶注入；暂不也由你点，不自动晋升。关 = 晋升端点 404、建议卡隐藏、注入跳过已有契约（库中记录保留）。前置：记忆总闸。默认开，即时生效。",
+			"group": "memory",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"requires": [
+				"MEMORY_ENABLED"
+			],
+			"defaultValue": "true",
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-memory"
+		},
+		{
 			"key": "MEMORY_IMPORT",
 			"label": "记忆导入总闸",
 			"summary": "记忆导入的总开关：关 = 手工导入与来源导入端点全部 404。前置：记忆总闸。默认开，即时生效。",
@@ -2025,6 +2044,7 @@
 				"MEMORY_NIGHTLY_SPLIT",
 				"MEMORY_PROACTIVE",
 				"MEMORY_SPLIT",
+				"MEMORY_PROMOTION_ENABLED",
 				"MEMORY_IMPORT",
 				"MEMORY_IMPORT_SOURCES",
 				"AGENT_VERIFIED_ANSWER",

@@ -485,6 +485,14 @@
                     aria-pressed="false" aria-label="自动拆解成子任务建议">拆解</button>
           </div>
 
+          <!-- 阶段 2.6 任务模板（2026-12-20）：只在空白任务草稿态出现；点开列适用当前项目的模板，
+               单步 → 预填输入框；多步 → 线程位置模板卡确认后建票树。 -->
+          <div class="composer-wrap" id="draft-template-chip" hidden>
+            <button class="composer-pill" id="draft-template-trigger" type="button"
+                    aria-haspopup="menu" aria-expanded="false" aria-label="选择任务模板">模板</button>
+            <div class="composer-pop tt-menu" id="draft-template-menu" role="menu" hidden></div>
+          </div>
+
           <!-- 模型快捷切换（2026-11-04 批次五）：每次打开现拉，一次只看一家供应商。
                2026-11-04 界面 v2：思考强度并入每行（原来独立的思考档 pill 已删）。
                2026-11-13 用户口径：pill 只显示模型名，供应商与思考档都收进 title / 菜单。

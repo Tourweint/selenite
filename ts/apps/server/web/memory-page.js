@@ -11,14 +11,14 @@
 import { el } from "./dom.js";
 import { chevSvg } from "./icons.js";
 import { attr, esc } from "./markdown.js";
-import { applyMemoryProposalA, clearMemoryProposalCard, dismissMemoryProposalA, forgetMemoryItem, loadMemoryGroup, loadMemoryReviewState, loadMemoryVoid, memoryItemMarkupA, openMemoryConsolidateDialog, openMemoryItemFull, openMemorySplitDialog, restoreMemoryItem, supersedeMemoryItem } from "./memory-items.js";
+import { applyMemoryProposalA, clearMemoryProposalCard, dismissMemoryProposalA, forgetMemoryItem, loadMemoryGroup, loadMemoryReviewState, loadMemoryVoid, memoryItemMarkupA, memoryPromotionMarkupA, openMemoryConsolidateDialog, openMemoryItemFull, openMemorySplitDialog, refreshMemoryGroups, restoreMemoryItem, supersedeMemoryItem } from "./memory-items.js";
 import { request } from "./net.js";
 // 提醒沉淀（2026-11-19 批4）：入口动作与建议卡（采纳/忽略）走同一个轻模块。
 import { runReminderDistill } from "./reminder-distill.js";
 import { currentInjectTab, currentSettingsPage } from "./route.js";
 import { sectionMarkup } from "./settings-atoms.js";
 import { MEMORY_KIND_LABEL, MEMORY_KIND_ORDER, MEMORY_KIND_TIPS } from "./settings-memory.js";
-import { closeModal, openModal, toast } from "./ui-atoms.js";
+import { closeModal, openConfirm, openModal, toast } from "./ui-atoms.js";
 
 /* ── 记忆页 A 版（2026-11-13）──────────────────────────────
  * 大字概览 + 分类计数片（唯一筛选）+ 搜索 + 分组折叠 + 可恢复的整理状态。
@@ -181,6 +181,7 @@ function memorySourceLabel(source) {
   if (value === "imported" || value.startsWith("import:")) return "导入";
   if (value === "work") return "派单";
   if (value === "persona") return "长期库";
+  if (value === "promoted") return "晋升";
   if (value.startsWith("extract")) return "对话";
   return value || "—";
 }
@@ -281,6 +282,13 @@ function memorySettingsMarkup() {
             <span class="mem-a-count" id="mem-a-rem-count"></span>
           </div>
           <div class="mem-a-props-list" id="mem-a-rem-list"></div>
+        </div>
+        <div class="card mem-a-props" id="mem-a-promocard" hidden>
+          <div class="mem-a-props-head">
+            <span class="mem-a-props-title" data-tip="晋升建议 = 反复出现 / 被召回 / 你明确教过的偏好，经你逐条确认后升为契约（每轮全文置顶注入）。只建议，不自动晋升；必须逐条确认。">晋升建议</span>
+            <span class="mem-a-count" id="mem-a-promo-count"></span>
+          </div>
+          <div class="mem-a-props-list" id="mem-a-promo-list"></div>
         </div>
         <div class="mem-a-groups" id="mem-a-groups"><div class="set-hint">读取中…</div></div>
         <details class="mem-a-work" id="mem-a-void" hidden>
@@ -472,6 +480,16 @@ async function wireMemorySettings() {
     if (!text) return;
     void applyReminderAdviceRow(adopt ? "adopt" : "dismiss", text, gen);
   });
+  const promoList = document.getElementById("mem-a-promo-list");
+  promoList?.addEventListener("click", (event) => {
+    const confirm = event.target.closest?.("[data-promo-confirm]");
+    if (confirm) {
+      void confirmMemoryPromotion(confirm.closest(".mem-prop"), gen);
+      return;
+    }
+    const reject = event.target.closest?.("[data-promo-reject]");
+    if (reject) void rejectMemoryPromotion(reject.closest(".mem-prop"), gen);
+  });
   await Promise.all(builtinMemoryJobs(gen));
 }
 
@@ -484,7 +502,114 @@ function builtinMemoryJobs(gen) {
     loadMemoryDocuments(gen),
     loadMemoryReviewState(gen),
     loadMemoryReminderAdvice(gen),
+    loadMemoryPromotions(gen),
   ];
+}
+
+/* ── 记忆晋升建议（2026-12-20 阶段3.1）：偏好 → 契约，第一批只做 global ──
+ * 逐条确认 / 暂不，没有批量确认入口；确认走二次确认框，服务端才写库。 */
+async function loadMemoryPromotions(gen) {
+  const card = document.getElementById("mem-a-promocard");
+  const list = document.getElementById("mem-a-promo-list");
+  const count = document.getElementById("mem-a-promo-count");
+  if (!card || !list) return;
+  const scope = memoryPageState.scope;
+  if (scope !== "global") {
+    card.hidden = true;
+    list.replaceChildren();
+    if (count) count.textContent = "";
+    return;
+  }
+  try {
+    const response = await request(
+      `/api/v1/agent/memory/promotions?scope=${encodeURIComponent(scope)}`,
+      { cache: "no-store" },
+    );
+    if (!memoryPageAlive(gen) || memoryPageState.scope !== scope) return;
+    if (response.status === 404 || response.status === 400) {
+      card.hidden = true;
+      list.replaceChildren();
+      if (count) count.textContent = "";
+      return;
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.message || String(response.status));
+    const items = Array.isArray(data.items) ? data.items : [];
+    if (!items.length) {
+      card.hidden = true;
+      list.replaceChildren();
+      if (count) count.textContent = "";
+      return;
+    }
+    card.hidden = false;
+    if (count) count.textContent = `${items.length} 条`;
+    list.innerHTML = items.map((item) => memoryPromotionMarkupA(item)).join("");
+  } catch (error) {
+    if (!memoryPageAlive(gen) || error.message === "forbidden") return;
+    card.hidden = true;
+    list.replaceChildren();
+  }
+}
+
+async function confirmMemoryPromotion(card, gen) {
+  if (!card || card.classList.contains("is-done")) return;
+  const id = card.getAttribute("data-promo-id") || "";
+  const target = card.getAttribute("data-promo-target") || "contract";
+  if (!id) return;
+  if (target === "contract") {
+    const ok = await openConfirm({
+      title: "确认晋升为契约",
+      message: "把这条偏好升为契约？",
+      detail: "会作为你的规矩每轮置顶注入；不会删除原条目，可随时作废。",
+      confirmText: "确认晋升",
+    });
+    if (!ok) return;
+  }
+  const confirmButton = card.querySelector("[data-promo-confirm]");
+  const rejectButton = card.querySelector("[data-promo-reject]");
+  if (confirmButton) confirmButton.disabled = true;
+  if (rejectButton) rejectButton.disabled = true;
+  try {
+    const response = await request(
+      `/api/v1/agent/memory/promotions/${encodeURIComponent(id)}/confirm`,
+      { method: "POST" },
+    );
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.message || String(response.status));
+    card.classList.add("is-done");
+    const actions = card.querySelector(".mem-prop-actions");
+    if (actions) actions.innerHTML = `<span class="mem-prop-status">已晋升</span>`;
+    toast("已晋升：契约会每轮置顶注入");
+    await refreshMemoryGroups(gen);
+  } catch (error) {
+    if (error.message !== "forbidden") toast(`晋升失败：${error.message}`);
+    if (confirmButton) confirmButton.disabled = false;
+    if (rejectButton) rejectButton.disabled = false;
+    if (memoryPageAlive(gen)) void loadMemoryPromotions(gen);
+  }
+}
+
+async function rejectMemoryPromotion(card, gen) {
+  if (!card || card.classList.contains("is-done")) return;
+  const id = card.getAttribute("data-promo-id") || "";
+  if (!id) return;
+  try {
+    const response = await request(
+      `/api/v1/agent/memory/promotions/${encodeURIComponent(id)}/reject`,
+      { method: "POST" },
+    );
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.message || String(response.status));
+    card.remove();
+    const list = document.getElementById("mem-a-promo-list");
+    const cardEl = document.getElementById("mem-a-promocard");
+    const count = document.getElementById("mem-a-promo-count");
+    const remaining = list ? list.querySelectorAll(".mem-prop:not(.is-done)").length : 0;
+    if (count) count.textContent = remaining ? `${remaining} 条` : "";
+    if (remaining === 0 && cardEl) cardEl.hidden = true;
+  } catch (error) {
+    if (error.message !== "forbidden") toast(`操作失败：${error.message}`);
+  }
 }
 
 /* ── 提醒沉淀（2026-11-19 批4）──────────────────────────────
@@ -1058,6 +1183,7 @@ function switchMemoryScope(scope, gen) {
   void loadMemoryWork(gen);
   void loadMemoryDocuments(gen);
   void loadMemoryReviewState(gen);
+  void loadMemoryPromotions(gen);
 }
 
 async function loadMemorySummary(gen) {
