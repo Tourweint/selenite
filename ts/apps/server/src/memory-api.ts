@@ -1,6 +1,6 @@
 import type { Context, Hono } from "hono";
 import type { MemoryKind } from "@lifediary/memory";
-import { forgetMemory, memoryOverview, supersedeMemory } from "@lifediary/agent/agent/session.ts";
+import { forgetMemory, memoryOverview, restoreMemory, supersedeMemory } from "@lifediary/agent/agent/session.ts";
 import { memoryEngine } from "@lifediary/agent/agent/assist.ts";
 import {
 	applyProposal,
@@ -126,6 +126,8 @@ export function mountMemoryApi(app: Hono, deps: MemoryApiDeps): void {
 			return c.json({ error: "bad_request", message: "excludeKinds 里有认不出的记忆类型" }, 400);
 		}
 		const q = (c.req.query("q") ?? "").trim().slice(0, 200);
+		// 2026-12-20 纠错闭环：superseded=1 只列已作废行（记忆页「已作废」折叠块）。
+		const supersededOnly = c.req.query("superseded") === "1" || c.req.query("superseded") === "true";
 		const overview = memoryOverview({
 			...(scope ? { scope } : {}),
 			limit,
@@ -133,6 +135,7 @@ export function mountMemoryApi(app: Hono, deps: MemoryApiDeps): void {
 			...(q ? { q } : {}),
 			...(kinds ? { kinds } : {}),
 			...(excludeKinds ? { excludeKinds } : {}),
+			...(supersededOnly ? { supersededOnly: true } : {}),
 		});
 		// canConsolidate / canImport 是能力位（2026-11-08）：前端据此决定渲不渲染按钮。
 		// 纯增量字段，老客户端忽略即可；与 GET /agent/policy 的 attachments 同口径。
@@ -605,6 +608,19 @@ export function mountMemoryApi(app: Hono, deps: MemoryApiDeps): void {
 			return c.json({ error: "not_found", message: "记忆或替代者不存在" }, 404);
 		}
 		return c.json({ ok: true, superseded: id, byId });
+	});
+
+	// 2026-12-20 纠错闭环：恢复一条已作废的记忆（清 supersededBy，不删行）。
+	app.post("/api/v1/agent/memory/:id/restore", (c) => {
+		const id = c.req.param("id").trim();
+		if (!enabled()) {
+			return c.json({ error: "memory_disabled", message: "记忆未启用（MEMORY_ENABLED=false）" }, 404);
+		}
+		if (!id) return c.json({ error: "bad_request", message: "缺少记忆 id" }, 400);
+		if (!restoreMemory(id)) {
+			return c.json({ error: "not_found", message: "没有这条记忆" }, 404);
+		}
+		return c.json({ ok: true, restored: id });
 	});
 
 	// ── 记忆范围清单（2026-11-14）──────────────────────────────

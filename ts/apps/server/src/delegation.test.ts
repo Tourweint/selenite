@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createSseDecoder, encodeSseEvent, type ChatEvent } from "@lifediary/shared";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Store } from "@lifediary/chancellor/store";
+import type { Ticket } from "@lifediary/chancellor/types";
 import { formatMessageLine, formatProgressLine, formatReport } from "./delegation-delegation-kickoff.ts";
 import { startDelegation } from "./delegation-start-delegation.ts";
 import type { DelegationEvent, DelegationMirrorEntry, DelegationReport } from "./delegation-delegation-kickoff.ts";
@@ -770,4 +772,121 @@ test("续跑不带按单目录与权限（沿用原单快照）", async () => {
 	);
 	assert.equal(seen?.resumeTicketId, "T-old");
 	assert.equal(seen?.employeeProfile?.permission, undefined, "续跑不覆盖权限档");
+});
+
+
+test("终态钩子：canceled 子票也触发，依赖它的兄弟明确 failed（2026-12-20）", async () => {
+	const root = mkdtempSync(join(tmpdir(), "deleg-orch-cancel-"));
+	const workRoot = join(root, "runs");
+	const prevRoot = process.env.CHANCELLOR_WORK_ROOT;
+	const prevOrch = process.env.ORCHESTRATION_ENABLED;
+	process.env.CHANCELLOR_WORK_ROOT = workRoot;
+	process.env.ORCHESTRATION_ENABLED = "true";
+	try {
+		const now = new Date().toISOString();
+		const base = {
+			prompt: "测试",
+			status: "dispatching" as const,
+			created_at: now,
+			updated_at: now,
+			options: { dry: false, maxTasks: 1, workRoot },
+			employee: "pool" as const,
+			groupId: "g-del-cancel",
+		};
+		const a: Ticket = { ...base, id: "T-DEL-CANCEL-A" };
+		const b: Ticket = {
+			...base,
+			id: "T-DEL-CANCEL-B",
+			status: "received",
+			dependsOn: [a.id],
+			blockedReason: "deps",
+		};
+		const seed = new Store(workRoot);
+		seed.saveTicket(a);
+		seed.saveTicket(b);
+		seed.close();
+		const { outcome } = startDelegation(
+			{ conversationId: 61, domain: "", requirement: "A" },
+			{
+				run: (_request, options) => {
+					options.onEvent?.({ type: "ticket", ticketId: a.id, message: "已受理" });
+					return Promise.resolve(result({ ticketId: a.id, status: "aborted", line: "已停止" }));
+				},
+				emit: () => undefined,
+				report: () => undefined,
+				autoReport: false,
+				isCanceled: (id) => id === a.id,
+			},
+		);
+		await outcome;
+		const bOnDisk = JSON.parse(
+			readFileSync(join(workRoot, b.id, "ticket.json"), "utf8"),
+		) as Ticket;
+		assert.equal(bOnDisk.status, "failed", "取消不唤醒，但依赖兄弟要有明确终态");
+		assert.equal(bOnDisk.blockedReason, undefined);
+	} finally {
+		if (prevRoot === undefined) delete process.env.CHANCELLOR_WORK_ROOT;
+		else process.env.CHANCELLOR_WORK_ROOT = prevRoot;
+		if (prevOrch === undefined) delete process.env.ORCHESTRATION_ENABLED;
+		else process.env.ORCHESTRATION_ENABLED = prevOrch;
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("终态钩子：派单失败（fail 路径）也触发，依赖兄弟明确 failed（2026-12-20）", async () => {
+	const root = mkdtempSync(join(tmpdir(), "deleg-orch-fail-"));
+	const workRoot = join(root, "runs");
+	const prevRoot = process.env.CHANCELLOR_WORK_ROOT;
+	const prevOrch = process.env.ORCHESTRATION_ENABLED;
+	process.env.CHANCELLOR_WORK_ROOT = workRoot;
+	process.env.ORCHESTRATION_ENABLED = "true";
+	try {
+		const now = new Date().toISOString();
+		const base = {
+			prompt: "测试",
+			status: "dispatching" as const,
+			created_at: now,
+			updated_at: now,
+			options: { dry: false, maxTasks: 1, workRoot },
+			employee: "pool" as const,
+			groupId: "g-del-fail",
+		};
+		const a: Ticket = { ...base, id: "T-DEL-FAIL-A" };
+		const b: Ticket = {
+			...base,
+			id: "T-DEL-FAIL-B",
+			status: "received",
+			dependsOn: [a.id],
+			blockedReason: "deps",
+		};
+		const seed = new Store(workRoot);
+		seed.saveTicket(a);
+		seed.saveTicket(b);
+		seed.close();
+		const { outcome } = startDelegation(
+			{ conversationId: 62, domain: "", requirement: "A" },
+			{
+				run: (_request, options) => {
+					options.onEvent?.({ type: "ticket", ticketId: a.id, message: "已受理" });
+					return Promise.reject(new Error("executor exploded"));
+				},
+				emit: () => undefined,
+				report: () => undefined,
+				autoReport: false,
+			},
+		);
+		await assert.rejects(outcome);
+		await new Promise((resolve) => setImmediate(resolve));
+		const bOnDisk = JSON.parse(
+			readFileSync(join(workRoot, b.id, "ticket.json"), "utf8"),
+		) as Ticket;
+		assert.equal(bOnDisk.status, "failed");
+		assert.equal(bOnDisk.blockedReason, undefined);
+	} finally {
+		if (prevRoot === undefined) delete process.env.CHANCELLOR_WORK_ROOT;
+		else process.env.CHANCELLOR_WORK_ROOT = prevRoot;
+		if (prevOrch === undefined) delete process.env.ORCHESTRATION_ENABLED;
+		else process.env.ORCHESTRATION_ENABLED = prevOrch;
+		rmSync(root, { recursive: true, force: true });
+	}
 });

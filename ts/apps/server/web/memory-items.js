@@ -104,6 +104,102 @@ function memoryItemMarkupA(item) {
   </div>`;
 }
 
+/** 已作废行（2026-12-20 纠错闭环）：只读预览 + 「恢复」按钮；正文弱化显示。 */
+function memorySupersededItemMarkupA(item) {
+  const raw = String(item.content || "");
+  const filled = raw.split("\n").filter((line) => line.trim());
+  let head = filled[0] || "";
+  let contentDate = "";
+  if (item.kind === "episode") {
+    const match = /^(\d{4}-\d{2}-\d{2})：\s*/.exec(head);
+    if (match) {
+      contentDate = match[1];
+      head = head.slice(match[0].length);
+    }
+  }
+  const when = memoryShortDate(contentDate || item.createdAt);
+  const source = memorySourceLabel(item.source);
+  const hasMore = filled.length > 1 || raw.length > 120;
+  if (item.id) {
+    memoryItemFullText.delete(item.id);
+    memoryItemFullText.set(item.id, { content: raw, when, source });
+    while (memoryItemFullText.size > MEMORY_ITEM_FULL_LIMIT) {
+      memoryItemFullText.delete(memoryItemFullText.keys().next().value);
+    }
+  }
+  return `<div class="mem-a-item mem-a-item-void" data-memory-id="${esc(item.id)}">
+    <div class="mem-a-item-main">
+      <div class="mem-a-item-text">${esc(head)}</div>
+      <div class="mem-a-item-meta">${esc(when)} · ${esc(source)} · 已作废</div>
+    </div>
+    <div class="mem-a-item-actions">
+      ${hasMore ? `<button class="mem-a-icon" type="button" data-mem-view="${esc(item.id)}" title="看全文" aria-label="看全文">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1.8 12s3.7-7 10.2-7 10.2 7 10.2 7-3.7 7-10.2 7S1.8 12 1.8 12z"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>` : ""}
+      <button class="mem-a-icon" type="button" data-mem-restore="${esc(item.id)}" title="恢复" aria-label="恢复">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+      </button>
+    </div>
+  </div>`;
+}
+
+/** 已作废列表（2026-12-20）：按当前 scope 拉 `?superseded=1`；无作废行时折叠块收起。 */
+async function loadMemoryVoid(gen) {
+  const card = document.getElementById("mem-a-void");
+  const countEl = document.getElementById("mem-a-void-count");
+  const list = document.getElementById("mem-a-void-list");
+  if (!card || !countEl || !list) return;
+  const scope = memoryPageState.scope;
+  try {
+    const response = await request(
+      `/api/v1/agent/memory?scope=${encodeURIComponent(scope)}&superseded=1&limit=100`,
+      { cache: "no-store" },
+    );
+    if (!memoryPageAlive(gen) || memoryPageState.scope !== scope) return;
+    if (response.status === 404) {
+      card.hidden = true;
+      list.replaceChildren();
+      return;
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.message || String(response.status));
+    const items = Array.isArray(data.items) ? data.items : [];
+    const total = Number(data.total) || items.length;
+    countEl.textContent = String(total);
+    card.hidden = total === 0;
+    if (!items.length) {
+      list.replaceChildren();
+      return;
+    }
+    list.innerHTML = items.map((item) => memorySupersededItemMarkupA(item)).join("");
+  } catch (error) {
+    if (!memoryPageAlive(gen) || memoryPageState.scope !== scope || error.message === "forbidden") return;
+    card.hidden = true;
+    list.replaceChildren();
+  }
+}
+
+async function restoreMemoryItem(id, gen) {
+  if (!id) return;
+  const ok = await openConfirm({
+    title: "恢复记忆",
+    message: "恢复这条记忆？",
+    detail: "恢复后它会重新出现在列表里，并可能被重新想起。",
+    confirmText: "恢复",
+  });
+  if (!ok) return;
+  try {
+    const response = await request(`/api/v1/agent/memory/${encodeURIComponent(id)}/restore`, {
+      method: "POST",
+    });
+    if (!response.ok) throw new Error(String(response.status));
+    toast("已恢复");
+    await refreshMemoryGroups(gen);
+  } catch (error) {
+    if (error.message !== "forbidden") toast(`恢复失败：${error.message}`);
+  }
+}
+
 /** 「看全文」：行里只有预览，全文（含多行）走弹层；样式复用原文档案的 meta / body。 */
 function openMemoryItemFull(id) {
   const entry = memoryItemFullText.get(id);
@@ -172,6 +268,7 @@ async function refreshMemoryGroups(gen) {
     group.error = "";
   }
   await loadMemorySummary(gen);
+  await loadMemoryVoid(gen);
 }
 
 async function loadMemoryReviewState(gen) {
@@ -951,4 +1048,4 @@ async function runMemoryConsolidateAll(gen, people) {
  * 原来这里还有一整页「设置 → 头像」（选对象 + 网格 + 上传 + 保存），
  * 2026-11-07 合并进人设弹窗后整页删除——头像不是独立设置项，是这个角色的一部分。 */
 
-export { applyMemoryProposalA, clearMemoryProposalCard, dismissMemoryProposalA, forgetMemoryItem, loadMemoryGroup, loadMemoryReviewState, memoryItemMarkupA, memoryProposalMarkupA, openMemoryConsolidateDialog, openMemoryItemFull, openMemorySplitDialog, refreshMemoryGroups, renderMemoryProposalCards, renderMemoryReviewState, runMemoryConsolidateA, supersedeMemoryItem };
+export { applyMemoryProposalA, clearMemoryProposalCard, dismissMemoryProposalA, forgetMemoryItem, loadMemoryGroup, loadMemoryReviewState, loadMemoryVoid, memoryItemMarkupA, memoryProposalMarkupA, memorySupersededItemMarkupA, openMemoryConsolidateDialog, openMemoryItemFull, openMemorySplitDialog, refreshMemoryGroups, renderMemoryProposalCards, renderMemoryReviewState, restoreMemoryItem, runMemoryConsolidateA, supersedeMemoryItem };

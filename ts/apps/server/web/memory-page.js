@@ -11,7 +11,7 @@
 import { el } from "./dom.js";
 import { chevSvg } from "./icons.js";
 import { attr, esc } from "./markdown.js";
-import { applyMemoryProposalA, clearMemoryProposalCard, dismissMemoryProposalA, forgetMemoryItem, loadMemoryGroup, loadMemoryReviewState, memoryItemMarkupA, openMemoryConsolidateDialog, openMemoryItemFull, openMemorySplitDialog, supersedeMemoryItem } from "./memory-items.js";
+import { applyMemoryProposalA, clearMemoryProposalCard, dismissMemoryProposalA, forgetMemoryItem, loadMemoryGroup, loadMemoryReviewState, loadMemoryVoid, memoryItemMarkupA, openMemoryConsolidateDialog, openMemoryItemFull, openMemorySplitDialog, restoreMemoryItem, supersedeMemoryItem } from "./memory-items.js";
 import { request } from "./net.js";
 // 提醒沉淀（2026-11-19 批4）：入口动作与建议卡（采纳/忽略）走同一个轻模块。
 import { runReminderDistill } from "./reminder-distill.js";
@@ -283,6 +283,14 @@ function memorySettingsMarkup() {
           <div class="mem-a-props-list" id="mem-a-rem-list"></div>
         </div>
         <div class="mem-a-groups" id="mem-a-groups"><div class="set-hint">读取中…</div></div>
+        <details class="mem-a-work" id="mem-a-void" hidden>
+          <summary class="mem-a-work-head">
+            ${chevSvg("mem-a-chev mem-a-work-chev chev")}
+            <span class="mem-a-gtitle">已作废</span>
+            <span class="mem-a-gcount" id="mem-a-void-count">0</span>
+          </summary>
+          <div class="mem-a-work-body" id="mem-a-void-list"></div>
+        </details>
         <details class="mem-a-work" id="mem-a-work" hidden>
           <summary class="mem-a-work-head">
             ${chevSvg("mem-a-chev mem-a-work-chev chev")}
@@ -430,6 +438,16 @@ async function wireMemorySettings() {
     if (doc) void openMemoryDocument(doc.getAttribute("data-doc-id") || "");
   });
 
+  document.getElementById("mem-a-void-list")?.addEventListener("click", (event) => {
+    const view = event.target.closest?.("[data-mem-view]");
+    if (view) {
+      openMemoryItemFull(view.getAttribute("data-mem-view") || "");
+      return;
+    }
+    const restore = event.target.closest?.("[data-mem-restore]");
+    if (restore) void restoreMemoryItem(restore.getAttribute("data-mem-restore") || "", gen);
+  });
+
   const props = document.getElementById("mem-a-props");
   props?.addEventListener("click", (event) => {
     const apply = event.target.closest?.("[data-prop-apply]");
@@ -461,6 +479,7 @@ function builtinMemoryJobs(gen) {
   return [
     loadMemoryPeople(gen),
     loadMemorySummary(gen),
+    loadMemoryVoid(gen),
     loadMemoryWork(gen),
     loadMemoryDocuments(gen),
     loadMemoryReviewState(gen),
@@ -1035,6 +1054,7 @@ function switchMemoryScope(scope, gen) {
   renderMemoryPeople();
   renderMemoryChips();
   void loadMemorySummary(gen);
+  void loadMemoryVoid(gen);
   void loadMemoryWork(gen);
   void loadMemoryDocuments(gen);
   void loadMemoryReviewState(gen);
@@ -1316,4 +1336,4 @@ function renderMemoryGroupBody(kind) {
   body.innerHTML = memoryGroupBodyMarkup(memoryGroupOf(kind), kind);
 }
 
-export { MEMORY_A_DEFAULT_OPEN, MEMORY_A_PAGE_SIZE, loadMemoryDocuments, loadMemoryPeople, loadMemorySummary, memoryElapsedSeconds, memoryGroupBodyMarkup, memoryGroupOf, memoryPageAlive, memoryPageState, memorySettingsMarkup, memoryShortDate, memorySourceLabel, memoryStatusTime, openMemoryImportDialog, renderMemoryChips, renderMemoryGroupBody, renderMemoryGroups, renderMemoryPeople, startMemoryPolling, stopMemoryPolling, switchMemoryScope, updateMemoryControls, wireMemorySettings };
+export { MEMORY_A_DEFAULT_OPEN, MEMORY_A_PAGE_SIZE, loadMemoryDocuments, loadMemoryPeople, loadMemorySummary, loadMemoryVoid, memoryElapsedSeconds, memoryGroupBodyMarkup, memoryGroupOf, memoryPageAlive, memoryPageState, memorySettingsMarkup, memoryShortDate, memorySourceLabel, memoryStatusTime, openMemoryImportDialog, renderMemoryChips, renderMemoryGroupBody, renderMemoryGroups, renderMemoryPeople, startMemoryPolling, stopMemoryPolling, switchMemoryScope, updateMemoryControls, wireMemorySettings };

@@ -102,12 +102,24 @@ test("接线：注入过的条目 recall 不再返回；清掉后恢复；开关
 	});
 	const recall = tools.find((tool) => tool.name === "recall");
 	assert.ok(recall, "recall 应注册");
-	const run = async (query: string): Promise<{ count: number; message: string }> => {
+	const run = async (query: string): Promise<{
+		count: number;
+		message: string;
+		items?: Array<{ id: string; content: string }>;
+		alreadyInjected?: Array<{ id: string; content: string }>;
+	}> => {
 		const output = await recall.execute({ query, limit: 5 } as never, { conversationId: 1 } as never, {} as never);
 		const text = (output.output ?? [])
 			.map((item) => (item.type === "text" ? item.text : ""))
 			.join("");
-		const parsed = JSON.parse(text) as { data?: { count: number; message: string } };
+		const parsed = JSON.parse(text) as {
+			data?: {
+				count: number;
+				message: string;
+				items?: Array<{ id: string; content: string }>;
+				alreadyInjected?: Array<{ id: string; content: string }>;
+			};
+		};
 		return parsed.data ?? { count: -1, message: "" };
 	};
 
@@ -115,6 +127,7 @@ test("接线：注入过的条目 recall 不再返回；清掉后恢复；开关
 	const plain = await run("深夜 写代码");
 	assert.equal(plain.count, 1);
 	assert.match(plain.message, /深夜写代码/);
+	assert.equal(plain.items?.[0]?.id, memoryEngine.list({ scopes: ["global"], limit: 5 })[0]?.id, "recall 每条带 id");
 
 	// 2) provider 真渲染一次（走 recallContext + buildContext）：recall 只说"已在上下文"。
 	const entry = memoryRecallProvider({ conversationId: 1, userText: "深夜 写代码" });
@@ -129,6 +142,10 @@ test("接线：注入过的条目 recall 不再返回；清掉后恢复；开关
 	const skipped = await run("深夜 写代码");
 	assert.equal(skipped.count, 0);
 	assert.match(skipped.message, /已经在当前上下文里/);
+	assert.ok(
+		skipped.alreadyInjected?.some((item) => item.id === records[0]!.id && item.content.includes("深夜写代码")),
+		"全被剔除时也要带 alreadyInjected 的 id，模型才能一步纠正",
+	);
 	// 注入行没有日期；被剔除的条目要把记录日期带回结果（否则模型答不了「什么时候说的」）。
 	assert.match(skipped.message, /记录日期：\d{4}-\d{2}-\d{2}/);
 

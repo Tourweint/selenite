@@ -25,6 +25,7 @@ import {
 	prepareApprovalAggregate,
 	readyBlockedTickets,
 	resetSummarizingForTest,
+	resetWakingForTest,
 	shouldSummarize,
 	wakeRequest,
 	type OrchestrationRuntime,
@@ -525,6 +526,311 @@ test("汇总轮：汇总执行失败 → 不抛、不影响结算（写 error �
 		assert.ok(!raw.includes("SECRET_KEY"));
 		assert.ok(!raw.includes("敏感正文"));
 	} finally {
+		store.close();
+	}
+});
+
+
+// ---------------------------------------------------------------------------
+// 2026-12-20 阶段 2 缺陷批：P4 双闸 / P5 预算止损 / P6 取消级联
+// ---------------------------------------------------------------------------
+
+test("P4：双闸 running 计入带 dependsOn 的在跑票（唤醒后仍带依赖字段）", () => {
+	const workRoot = tempRoot();
+	const store = new Store(workRoot);
+	const prev = process.env.ORCH_MAX_PROCESSES;
+	try {
+		process.env.ORCH_MAX_PROCESSES = "1";
+		makeTicket(store, "P4-run-1", {
+			groupId: "gate-dep",
+			status: "dispatching",
+			dependsOn: ["root"],
+		});
+		makeTicket(store, "P4-ready-2", {
+			groupId: "gate-dep",
+			status: "received",
+			blockedReason: "queue",
+		});
+		assert.equal(decideAdmission(store, "gate-dep", "P4-ready-2"), "queue");
+		const snap = gateSnapshot(store, "gate-dep");
+		assert.equal(snap.running, 1);
+	} finally {
+		if (prev === undefined) delete process.env.ORCH_MAX_PROCESSES;
+		else process.env.ORCH_MAX_PROCESSES = prev;
+		store.close();
+	}
+});
+
+test("P4：同批就绪兄弟票按双闸排队，nextQueued FIFO 出队", () => {
+	resetWakingForTest();
+	const workRoot = tempRoot();
+	const store = new Store(workRoot);
+	const prev = process.env.ORCH_MAX_PROCESSES;
+	try {
+		process.env.ORCH_MAX_PROCESSES = "1";
+		makeTicket(store, "P4-P", { groupId: "gate-batch", status: "done", created_at: "2026-12-20T00:00:00Z" });
+		makeTicket(store, "P4-B", {
+			groupId: "gate-batch",
+			status: "received",
+			dependsOn: ["P4-P"],
+			blockedReason: "deps",
+			created_at: "2026-12-20T00:01:00Z",
+		});
+		makeTicket(store, "P4-C", {
+			groupId: "gate-batch",
+			status: "received",
+			dependsOn: ["P4-P"],
+			blockedReason: "deps",
+			created_at: "2026-12-20T00:02:00Z",
+		});
+		makeTicket(store, "P4-D", {
+			groupId: "gate-batch",
+			status: "received",
+			dependsOn: ["P4-P"],
+			blockedReason: "deps",
+			created_at: "2026-12-20T00:03:00Z",
+		});
+		const woken: string[] = [];
+		const pending = new Promise<{ ticketId: string; status: string; line: string }>(() => undefined);
+		const runtime: OrchestrationRuntime = {
+			workRoot,
+			run: async (req) => {
+				woken.push(String(req.wakeTicketId));
+				return pending;
+			},
+			log: () => undefined,
+		};
+		onTicketTerminal("P4-P", "done", runtime, true);
+		assert.deepEqual(woken, ["P4-B"], "并发上限 1 时只放行第一张");
+		const afterFirst = new Store(workRoot);
+		try {
+			assert.equal(readTicketOf(afterFirst, "P4-C")?.blockedReason, "queue");
+			assert.equal(readTicketOf(afterFirst, "P4-D")?.blockedReason, "queue");
+			const snap = gateSnapshot(afterFirst, "gate-batch");
+			assert.equal(snap.running, 1);
+			assert.equal(snap.queued, 2);
+			assert.equal(nextQueued(afterFirst, "gate-batch")?.id, "P4-C");
+		} finally {
+			afterFirst.close();
+		}
+
+		// 模拟 B 跑完（wakeTicket 已清阻塞标记并落 done）→ 队列头 C 出队，D 仍排队。
+		resetWakingForTest();
+		const b = readTicketOf(store, "P4-B")!;
+		delete b.blockedReason;
+		store.setTicketStatus(b, "done");
+		const woken2: string[] = [];
+		const pending2 = new Promise<{ ticketId: string; status: string; line: string }>(() => undefined);
+		const runtime2: OrchestrationRuntime = {
+			workRoot,
+			run: async (req) => {
+				woken2.push(String(req.wakeTicketId));
+				return pending2;
+			},
+			log: () => undefined,
+		};
+		onTicketTerminal("P4-B", "done", runtime2, true);
+		assert.deepEqual(woken2, ["P4-C"], "FIFO 出队最早排队的 C");
+		assert.equal(readTicketOf(store, "P4-D")?.blockedReason, "queue");
+	} finally {
+		resetWakingForTest();
+		if (prev === undefined) delete process.env.ORCH_MAX_PROCESSES;
+		else process.env.ORCH_MAX_PROCESSES = prev;
+		store.close();
+	}
+});
+
+function readTicketOf(store: Store, id: string): Ticket | null {
+	try {
+		return JSON.parse(fs.readFileSync(path.join(store.ticketDir(id), "ticket.json"), "utf8")) as Ticket;
+	} catch {
+		return null;
+	}
+}
+
+test("P5：超预算 pause 置预算标记且不调度新票，并通知宿主", () => {
+	summaryTestEnv("budget-pause");
+	resetWakingForTest();
+	const workRoot = tempRoot();
+	const store = new Store(workRoot);
+	try {
+		makeTicket(store, "P5-PAUSE-A", {
+			groupId: "budget-pause",
+			status: "done",
+			budgetJson: { maxTokens: 10, maxMinutes: 30, maxToolCalls: 200, onExceed: "pause" },
+			spentJson: { tokens: 20, minutes: 1, toolCalls: 1 },
+		});
+		makeTicket(store, "P5-PAUSE-B", {
+			groupId: "budget-pause",
+			status: "received",
+			dependsOn: ["P5-PAUSE-A"],
+			blockedReason: "deps",
+		});
+		const woken: string[] = [];
+		const notices: string[] = [];
+		const runtime: OrchestrationRuntime = {
+			workRoot,
+			run: async (req) => {
+				woken.push(String(req.wakeTicketId));
+				return { ticketId: String(req.wakeTicketId), status: "done", line: "" };
+			},
+			notifyBudget: (_ticket, action) => notices.push(action),
+		};
+		onTicketTerminal("P5-PAUSE-A", "done", runtime, true);
+		assert.deepEqual(woken, [], "pause 不调度新票");
+		assert.deepEqual(notices, ["pause"]);
+		assert.equal(readTicketOf(store, "P5-PAUSE-A")?.blockedReason, "budget");
+		assert.equal(readTicketOf(store, "P5-PAUSE-B")?.blockedReason, "deps");
+		const events = queryEvents({ scope: "ticket", scopeId: "P5-PAUSE-A", limit: 100 });
+		const budgetEvent = events.events.find(
+			(e) => e.kind === "state" && (e.data as Record<string, unknown> | null)?.phase === "budget",
+		);
+		assert.ok(budgetEvent);
+		assert.equal((budgetEvent?.data as Record<string, unknown>)?.action, "pause");
+	} finally {
+		resetWakingForTest();
+		store.close();
+	}
+});
+
+test("P5：超预算 degrade 跳过父汇总、依赖仍释放；escalate 上报不阻断", async () => {
+	summaryTestEnv("budget-degrade");
+	resetWakingForTest();
+	const workRoot = tempRoot();
+	const store = new Store(workRoot);
+	try {
+		makeTicket(store, "P5-DEG-P", { status: "done" });
+		makeTicket(store, "P5-DEG-C1", {
+			groupId: "budget-deg",
+			parentTicketId: "P5-DEG-P",
+			status: "done",
+			budgetJson: { maxTokens: 10, maxMinutes: 30, maxToolCalls: 200, onExceed: "degrade" },
+			spentJson: { tokens: 99, minutes: 1, toolCalls: 1 },
+		});
+		makeTicket(store, "P5-DEG-C2", {
+			groupId: "budget-deg",
+			parentTicketId: "P5-DEG-P",
+			status: "done",
+		});
+		makeTicket(store, "P5-DEG-D", {
+			groupId: "budget-deg",
+			status: "received",
+			dependsOn: ["P5-DEG-C1"],
+			blockedReason: "deps",
+		});
+		const woken: string[] = [];
+		const requests: ChancellorRequest[] = [];
+		const notices: string[] = [];
+		const pending = new Promise<{ ticketId: string; status: string; line: string }>(() => undefined);
+		const runtime: OrchestrationRuntime = {
+			workRoot,
+			run: async (req) => {
+				if (req.resumeTicketId) requests.push(req);
+				if (req.wakeTicketId) woken.push(req.wakeTicketId);
+				return pending;
+			},
+			notifyBudget: (_ticket, action) => notices.push(action),
+		};
+		onTicketTerminal("P5-DEG-C1", "done", runtime, true);
+		assert.deepEqual(woken, ["P5-DEG-D"], "degrade 仍释放依赖");
+		assert.equal(requests.length, 0, "degrade 跳过父票汇总轮");
+		assert.deepEqual(notices, ["degrade"]);
+		assert.equal(readTicketOf(store, "P5-DEG-C1")?.blockedReason, "budget_degraded");
+
+		// escalate：不阻断调度，通知上报
+		makeTicket(store, "P5-ESC-A", {
+			groupId: "budget-esc",
+			status: "done",
+			budgetJson: { maxTokens: 10, maxMinutes: 30, maxToolCalls: 200, onExceed: "escalate" },
+			spentJson: { tokens: 99, minutes: 1, toolCalls: 1 },
+		});
+		const escNotices: string[] = [];
+		const escRuntime: OrchestrationRuntime = {
+			workRoot,
+			run: async (req) => ({ ticketId: String(req.wakeTicketId ?? ""), status: "done", line: "" }),
+			notifyBudget: (_ticket, action) => escNotices.push(action),
+		};
+		onTicketTerminal("P5-ESC-A", "done", escRuntime, true);
+		assert.deepEqual(escNotices, ["escalate"]);
+		assert.equal(readTicketOf(store, "P5-ESC-A")?.blockedReason, undefined);
+	} finally {
+		resetWakingForTest();
+		store.close();
+	}
+});
+
+test("P6：failed 票让依赖它的兄弟明确 failed（递归，不永久阻塞）", () => {
+	resetWakingForTest();
+	const workRoot = tempRoot();
+	const store = new Store(workRoot);
+	try {
+		makeTicket(store, "P6-FAIL-A", { groupId: "dep-fail", status: "failed" });
+		makeTicket(store, "P6-FAIL-B", {
+			groupId: "dep-fail",
+			status: "received",
+			dependsOn: ["P6-FAIL-A"],
+			blockedReason: "deps",
+		});
+		makeTicket(store, "P6-FAIL-C", {
+			groupId: "dep-fail",
+			status: "received",
+			dependsOn: ["P6-FAIL-B"],
+			blockedReason: "deps",
+		});
+		const woken: string[] = [];
+		const runtime: OrchestrationRuntime = {
+			workRoot,
+			run: async (req) => {
+				woken.push(String(req.wakeTicketId));
+				return { ticketId: String(req.wakeTicketId), status: "done", line: "" };
+			},
+		};
+		onTicketTerminal("P6-FAIL-A", "failed", runtime, true);
+		assert.deepEqual(woken, [], "失败不唤醒");
+		const b = readTicketOf(store, "P6-FAIL-B");
+		const c = readTicketOf(store, "P6-FAIL-C");
+		assert.equal(b?.status, "failed");
+		assert.equal(b?.blockedReason, undefined);
+		assert.match(String(b?.error), /依赖未完成：P6-FAIL-A/);
+		assert.equal(c?.status, "failed");
+		assert.match(String(c?.error), /依赖未完成：P6-FAIL-B/);
+	} finally {
+		resetWakingForTest();
+		store.close();
+	}
+});
+
+test("P6：canceled 子票也触发父汇总（父票能收齐）", async () => {
+	summaryTestEnv("cancel-summary");
+	resetWakingForTest();
+	const workRoot = tempRoot();
+	const store = new Store(workRoot);
+	try {
+		makeTicket(store, "P6-SUM-P", { status: "done" });
+		makeTicket(store, "P6-SUM-C1", {
+			groupId: "cancel-sum",
+			parentTicketId: "P6-SUM-P",
+			status: "aborted",
+		});
+		makeTicket(store, "P6-SUM-C2", {
+			groupId: "cancel-sum",
+			parentTicketId: "P6-SUM-P",
+			status: "done",
+		});
+		const requests: ChancellorRequest[] = [];
+		const runtime: OrchestrationRuntime = {
+			workRoot,
+			run: async (req) => {
+				requests.push(req);
+				return { ticketId: String(req.resumeTicketId ?? ""), status: "done", line: "" };
+			},
+		};
+		onTicketTerminal("P6-SUM-C1", "canceled", runtime, true);
+		await flush();
+		assert.equal(requests.length, 1);
+		assert.equal(requests[0]?.resumeTicketId, "P6-SUM-P");
+	} finally {
+		resetWakingForTest();
 		store.close();
 	}
 });

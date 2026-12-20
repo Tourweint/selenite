@@ -38,6 +38,9 @@ export type EnabledFn = () => boolean;
 const TERMINAL = new Set<TicketStatus>(["done", "needs_you", "idle", "failed", "aborted"]);
 const DONE = new Set<TicketStatus>(["done"]);
 
+/** 进程内唤醒去重/占槽：同一张票不重复唤醒；wake 异步清盘期间也计入 running。 */
+const waking = new Set<string>();
+
 function isTerminal(t: Ticket): boolean {
   return TERMINAL.has(t.status);
 }
@@ -428,7 +431,45 @@ export function checkBudget(budget: TicketBudget, spent: TicketSpent): BudgetAct
   return over ? budget.onExceed : "none";
 }
 
-/** O2：双闸计数。running = 非终态且非阻塞的票；queued = blockedReason="queue"。 */
+export interface BudgetExceeded {
+  action: Exclude<BudgetAction, "none">;
+  budget: TicketBudget;
+  spent: TicketSpent;
+}
+
+/**
+ * O2（2026-12-20 缺陷修复）：读票面预算/消耗并判超限。
+ * 真实结算钩子 onTicketTerminal 用它在结算后执行 onExceed；坏数据按缺省/空容错。
+ */
+export function evaluateTicketBudget(ticket: Ticket): BudgetExceeded | null {
+  const budget = parseBudget(ticket.budgetJson);
+  if (!budget) return null;
+  const spent = parseSpent(ticket.spentJson);
+  const action = checkBudget(budget, spent);
+  if (action === "none") return null;
+  return { action, budget, spent };
+}
+
+/** 预算超限上报行（只含数字与枚举，不含正文；append 到终态汇报）。 */
+export function budgetNoticeLine(
+  action: Exclude<BudgetAction, "none">,
+  budget: TicketBudget,
+  spent: TicketSpent,
+): string {
+  return `【预算】超限（${action}）：tokens=${spent.tokens}/${budget.maxTokens}，minutes=${spent.minutes}/${budget.maxMinutes}，toolCalls=${spent.toolCalls}/${budget.maxToolCalls}`;
+}
+
+/**
+ * O2：在跑判定（2026-12-20 缺陷修复）。
+ * 非终态且未阻塞；正在 wake（waking 占槽）的票也算在跑——wake 异步清盘期间
+ * blockedReason 还在磁盘上，不先占槽会让同批/并发终态重复放行。
+ * 不再看 dependsOn：它是票的静态依赖字段，唤醒后仍在，不能当"没在跑"。
+ */
+function isRunningTicket(t: Ticket): boolean {
+  return !isTerminal(t) && (!t.blockedReason || waking.has(t.id));
+}
+
+/** O2：双闸计数。running = 非终态且未阻塞（或正在 wake）；queued = blockedReason="queue"。 */
 export interface GateSnapshot {
   running: number;
   queued: number;
@@ -437,9 +478,7 @@ export interface GateSnapshot {
 }
 export function gateSnapshot(store: Store, groupId: string): GateSnapshot {
   const all = groupTickets(store, groupId);
-  const running = all.filter(
-    (t) => !isTerminal(t) && !t.blockedReason && !t.dependsOn?.length,
-  ).length;
+  const running = all.filter(isRunningTicket).length;
   const queued = all.filter((t) => t.blockedReason === "queue").length;
   const limits = orchLimits();
   return { running, queued, ...limits };
@@ -455,13 +494,7 @@ export function decideAdmission(
   ticketId: string,
 ): "run" | "queue" {
   const all = groupTickets(store, groupId);
-  const running = all.filter(
-    (t) =>
-      t.id !== ticketId &&
-      !isTerminal(t) &&
-      !t.blockedReason &&
-      !t.dependsOn?.length,
-  ).length;
+  const running = all.filter((t) => t.id !== ticketId && isRunningTicket(t)).length;
   const { maxTickets, maxProcesses } = orchLimits();
   // 一张票 = 一个执行进程（pool worker 或 host worker 1:1），两闸同源取严者；
   // 两个 env 都真正生效，避免配了 maxProcesses 却不生效的配置谎言。
@@ -469,11 +502,18 @@ export function decideAdmission(
   return running < limit ? "run" : "queue";
 }
 
-/** O2：从 queue 里取 FIFO 的一张（created_at 升序）。 */
-export function nextQueued(store: Store, groupId: string): Ticket | null {
+/**
+ * O2：从 queue 里取 FIFO 的一张（created_at 升序）。
+ * exclude：本轮已处理集合（wake 异步清盘前同一张会被反复查到，出队循环用它跳过）。
+ */
+export function nextQueued(
+  store: Store,
+  groupId: string,
+  exclude?: ReadonlySet<string>,
+): Ticket | null {
   const all = groupTickets(store, groupId);
   const queued = all
-    .filter((t) => t.blockedReason === "queue")
+    .filter((t) => t.blockedReason === "queue" && !exclude?.has(t.id))
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
   return queued[0] ?? null;
 }
@@ -633,10 +673,17 @@ export interface OrchestrationRuntime {
   ) => Promise<{ ticketId: string; status: string; line: string }>;
   workRoot: string;
   log?: (line: string) => void;
+  /**
+   * O2 预算超限上报（2026-12-20）：由宿主接到终态汇报，让总管/用户看见；
+   * 不传 = 只落 state 事件（单测与旧调用方零改动）。
+   */
+  notifyBudget?: (
+    ticket: Ticket,
+    action: Exclude<BudgetAction, "none">,
+    budget: TicketBudget,
+    spent: TicketSpent,
+  ) => void;
 }
-
-/** 进程内唤醒去重：同一张票不重复唤醒（wake 结果回来后钩子会重入）。 */
-const waking = new Set<string>();
 
 /** 唤醒单张阻塞票（依赖满足 / 槽位空出），跑完后递归触发下一轮释放。 */
 export function wakeBlockedTicket(
@@ -668,10 +715,14 @@ export function wakeBlockedTicket(
 }
 
 /**
- * 单票进入终态后的编排钩子。放 settle 的 settled 守卫之后、canceled 早退之后调用——
- * canceled 的单不算 done，不参与依赖释放 / 父汇总。
+ * 单票进入终态后的编排钩子（2026-12-20 缺陷修复后：canceled/failed 也调用）。
  *
- * 顺序：先唤醒依赖已满足的兄弟票（O1/O2），再判父票是否收齐（O1 汇总）。
+ * 顺序：
+ * 1. 预算止损：读 budget/spent 跑 checkBudget；pause 置组暂停标记不调度新票，
+ *    degrade 跳过父汇总，escalate 上报；写 state phase=budget 并通知宿主；
+ * 2. 失败依赖传播：failed/aborted/canceled 的票让依赖它的未终态兄弟明确 failed；
+ * 3. 依赖释放 + 队列 FIFO 出队：pause 时不调度；双闸超限改 blockedReason=queue；
+ * 4. 父票收齐 → 汇总（pause/degrade 跳过）。
  * 全程 try/catch 包住，失败只 warn，绝不拖垮结算主流程。
  */
 export function onTicketTerminal(
@@ -686,30 +737,120 @@ export function onTicketTerminal(
     try {
       const ticket = readTicket(store, ticketId);
       if (!ticket?.groupId) return;
-      // cancelled / non-done 不触发依赖释放；depsSatisfied 只认 done。
-      const released = readyBlockedTickets(store, ticket.groupId);
-      for (const ready of released) {
-        const admission = decideAdmission(store, ticket.groupId, ready.id);
-        if (admission === "queue") {
-          ready.blockedReason = "queue";
-          store.saveTicket(ready);
-          emitOrchestrationState(ready.id, "queued", { group: ticket.groupId });
-          continue;
-        }
-        // 仍保留 deps 标记（chancellor wakeTicket 要求阻塞态），靠进程内 Set 去重，
-        // 防止 wake 结果回来后钩子重入造成无限唤醒。
-        store.saveTicket(ready);
-        emitOrchestrationState(ready.id, "deps_released", { group: ticket.groupId });
-        wakeBlockedTicket(ready.id, runtime, enabled);
+      const groupId = ticket.groupId;
+      const effectiveStatus = status === "canceled" ? "aborted" : status;
+      // canceled/failed 也把票面补到终态：父汇总（childrenOf 按状态判终态）与
+      // 依赖传播都读磁盘 ticket.json，不能停在 received/dispatching。
+      if (
+        (effectiveStatus === "failed" || effectiveStatus === "aborted") &&
+        !isTerminal(ticket)
+      ) {
+        delete ticket.blockedReason;
+        store.setTicketStatus(
+          ticket,
+          effectiveStatus as TicketStatus,
+          ticket.error ?? (status === "canceled" ? "已取消" : "未完成"),
+        );
       }
-      // 父票收齐 → 汇总标记（幂等：shouldSummarize 先写 event_log summarized 事件，
-      // 这里再叠一层进程内占位，EVENT_LOG=off 时也能挡住并发终态重复触发）。
-      if (ticket.parentTicketId) {
-        const already = (parentId: string): boolean => summaryMarked(parentId);
-        if (shouldSummarize(store, ticket.parentTicketId, already)) {
-          summarizing.add(ticket.parentTicketId);
-          runtime.log?.(`[orch] 父票收齐，触发汇总 ticket=${ticket.parentTicketId.slice(0, 12)}`);
-          runParentSummary(ticket.parentTicketId, runtime, enabled, store);
+
+      // 1) 预算止损（checkBudget 的真实执行方）
+      const exceeded = evaluateTicketBudget(ticket);
+      if (exceeded) {
+        const alreadyMarked =
+          ticket.blockedReason === "budget" || ticket.blockedReason === "budget_degraded";
+        if (!alreadyMarked) {
+          emitOrchestrationState(ticketId, "budget", {
+            action: exceeded.action,
+            tokens: exceeded.spent.tokens,
+            minutes: exceeded.spent.minutes,
+            toolCalls: exceeded.spent.toolCalls,
+            maxTokens: exceeded.budget.maxTokens,
+            maxMinutes: exceeded.budget.maxMinutes,
+            maxToolCalls: exceeded.budget.maxToolCalls,
+          });
+          if (exceeded.action === "pause" || exceeded.action === "degrade") {
+            ticket.blockedReason = exceeded.action === "pause" ? "budget" : "budget_degraded";
+            store.saveTicket(ticket);
+          }
+          try {
+            runtime.notifyBudget?.(
+              ticket,
+              exceeded.action,
+              exceeded.budget,
+              exceeded.spent,
+            );
+          } catch {
+            /* 上报钩子异常不影响结算 */
+          }
+        }
+      }
+      const before = groupTickets(store, groupId);
+      const paused = before.some((t) => t.blockedReason === "budget");
+      const degraded = before.some((t) => t.blockedReason === "budget_degraded");
+
+      // 2) 失败依赖传播（canceled/failed/aborted 不永久卡住兄弟）
+      let propagated: Ticket[] = [];
+      if (status === "canceled" || status === "failed" || status === "aborted") {
+        const failedIds = new Set<string>([ticketId]);
+        propagated = propagateFailedDependencies(store, groupId, failedIds);
+      }
+
+      // 3) 依赖释放 + 队列 FIFO 出队（pause 时不调度新票）
+      if (!paused) {
+        const all = groupTickets(store, groupId);
+        const depsReady = all
+          .filter((t) => t.blockedReason === "deps" && depsSatisfied(t, all))
+          .sort((a, b) => a.created_at.localeCompare(b.created_at));
+        const attempted = new Set<string>();
+        let depIndex = 0;
+        while (true) {
+          const depNext =
+            depIndex < depsReady.length && !attempted.has(depsReady[depIndex]!.id)
+              ? depsReady[depIndex]!
+              : null;
+          const queueNext = nextQueued(store, groupId, attempted);
+          let candidate: Ticket | null = null;
+          if (depNext && queueNext) {
+            candidate = queueNext.created_at < depNext.created_at ? queueNext : depNext;
+          } else {
+            candidate = queueNext ?? depNext;
+          }
+          if (!candidate) break;
+          attempted.add(candidate.id);
+          if (depNext && candidate.id === depNext.id) depIndex += 1;
+          if (!depsSatisfied(candidate, all)) continue;
+          const admission = decideAdmission(store, groupId, candidate.id);
+          if (admission === "queue") {
+            if (candidate.blockedReason !== "queue") {
+              candidate.blockedReason = "queue";
+              store.saveTicket(candidate);
+              emitOrchestrationState(candidate.id, "queued", { group: groupId });
+            }
+            continue;
+          }
+          // 仍保留 deps/queue 标记（chancellor wakeTicket 要求阻塞态），靠 waking 占槽 +
+          // 去重，防止同批 / 并发终态重入一起放行。
+          store.saveTicket(candidate);
+          emitOrchestrationState(candidate.id, "deps_released", { group: groupId });
+          wakeBlockedTicket(candidate.id, runtime, enabled);
+        }
+      }
+
+      // 4) 父票收齐 → 汇总（pause/degrade 不发起新模型轮）
+      if (!paused && !degraded) {
+        const parentIds = new Set<string>();
+        if (ticket.parentTicketId) parentIds.add(ticket.parentTicketId);
+        for (const child of propagated) {
+          if (child.parentTicketId) parentIds.add(child.parentTicketId);
+        }
+        for (const parentId of parentIds) {
+          if (shouldSummarize(store, parentId, summaryMarked)) {
+            summarizing.add(parentId);
+            runtime.log?.(
+              `[orch] 父票收齐，触发汇总 ticket=${parentId.slice(0, 12)}`,
+            );
+            runParentSummary(parentId, runtime, enabled, store);
+          }
         }
       }
     } finally {
@@ -719,6 +860,53 @@ export function onTicketTerminal(
     const detail = error instanceof Error ? error.message : String(error);
     runtime.log?.(`[orch] 终态钩子异常（不影响结算）: ${detail.slice(0, 160)}`);
   }
+}
+
+/**
+ * 失败依赖传播：把依赖 failed/aborted/canceled 票的未终态兄弟置 failed 终态，
+ * 递归到不动点。只处理 blockedReason=deps|queue 的等待票；不唤醒、不启动。
+ */
+function propagateFailedDependencies(
+  store: Store,
+  groupId: string,
+  failedIds: Set<string>,
+): Ticket[] {
+  const changed: Ticket[] = [];
+  let progressed = true;
+  while (progressed) {
+    progressed = false;
+    const all = groupTickets(store, groupId);
+    const byId = new Map(all.map((t) => [t.id, t]));
+    for (const ticket of all) {
+      if (isTerminal(ticket)) continue;
+      if (ticket.blockedReason !== "deps" && ticket.blockedReason !== "queue") continue;
+      const deps = ticket.dependsOn ?? [];
+      if (deps.length === 0) continue;
+      let badDep: string | null = null;
+      for (const depId of deps) {
+        if (failedIds.has(depId)) {
+          badDep = depId;
+          break;
+        }
+        const dep = byId.get(depId);
+        if (dep && (dep.status === "failed" || dep.status === "aborted")) {
+          badDep = depId;
+          break;
+        }
+      }
+      if (!badDep) continue;
+      delete ticket.blockedReason;
+      store.setTicketStatus(ticket, "failed", `依赖未完成：${badDep}`);
+      emitOrchestrationState(ticket.id, "blocked", {
+        reason: "deps_failed",
+        dep: badDep,
+      });
+      failedIds.add(ticket.id);
+      changed.push(ticket);
+      progressed = true;
+    }
+  }
+  return changed;
 }
 
 function readTicket(store: Store, ticketId: string): Ticket | null {
@@ -748,6 +936,11 @@ function summaryMarked(parentId: string): boolean {
 /** 测试用：清掉进程内汇总占位（生产不调用）。 */
 export function resetSummarizingForTest(): void {
   summarizing.clear();
+}
+
+/** 测试用：清掉进程内唤醒占槽（生产不调用）。 */
+export function resetWakingForTest(): void {
+  waking.clear();
 }
 
 /** 默认开关：chancellor 侧读裸 env（和 config.ts 同风格）。 */

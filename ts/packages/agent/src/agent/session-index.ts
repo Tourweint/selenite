@@ -195,6 +195,8 @@ export function memoryOverview(
 		q?: string;
 		kinds?: MemoryKind[];
 		excludeKinds?: MemoryKind[];
+		/** 2026-12-20 纠错闭环：只列已作废行（记忆页「已作废」折叠块）。 */
+		supersededOnly?: boolean;
 	} = {},
 ): MemoryOverview {
 	const empty = {
@@ -220,6 +222,7 @@ export function memoryOverview(
 			...(options.kinds?.length ? { kinds: options.kinds } : {}),
 			...(options.excludeKinds?.length ? { excludeKinds: options.excludeKinds } : {}),
 			...(q ? { q } : {}),
+			...(options.supersededOnly ? { supersededOnly: true } : {}),
 			offset,
 			limit,
 		});
@@ -252,6 +255,10 @@ export function forgetMemory(id: string): boolean {
 
 export function supersedeMemory(id: string, byId?: string | null): boolean {
 	return Boolean(memoryEngine?.supersede(id, byId ?? null));
+}
+
+export function restoreMemory(id: string): boolean {
+	return Boolean(memoryEngine?.restore(id));
 }
 
 type HarnessHandle = Awaited<ReturnType<typeof getHarness>>;

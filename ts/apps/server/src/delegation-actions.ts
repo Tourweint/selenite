@@ -139,10 +139,26 @@ export function cancelTicketAction(
 					const order = cancellationOrder(found.store, ticketId);
 					// order 末项是父票自己（本函数继续按既有路径取消它）；只停后代。
 					for (const childId of order.slice(0, -1)) {
+						const childTicket = readTicketJson(found.store.workRoot, childId);
+						// 2026-12-20 缺陷修复：子票也要落作废位（此前只 abort 不 cancelTicket），
+						// 否则子票 settle 仍按未作废搬运结果，重试/续跑也拦不住。
+						store.cancelTicket(
+							childId,
+							childTicket ? internalConversationId(childTicket, childId, store) : null,
+						);
+						// 未终态的后代（含未启动的 deps/queue 票）直接置 aborted 终态：
+						// 它们没有 settle 可等，停在 received 会让父汇总与依赖兄弟永久卡住。
+						if (
+							childTicket &&
+							!TERMINAL_TICKET_STATUS.has(String(childTicket.status ?? ""))
+						) {
+							delete childTicket.blockedReason;
+							found.store.setTicketStatus(childTicket, "aborted", "已取消（级联）");
+						}
 						if (abortTicket(childId)) {
 							emitOrchestrationState(childId, "canceled", { cascade: true });
 						} else {
-							abortWorkerTicket(found.ticket.employee, childId);
+							abortWorkerTicket(childTicket?.employee ?? found.ticket.employee, childId);
 						}
 					}
 				} catch (error) {

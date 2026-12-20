@@ -42,6 +42,8 @@ export interface SearchFilter {
 	since?: string;
 	/** 是否返回已被取代的记录。默认 false —— 历史链要能查，但不该污染召回 */
 	includeSuperseded?: boolean;
+	/** 只返回已被取代的记录（2026-12-20 记忆页「已作废」折叠块）；优先于 includeSuperseded。 */
+	supersededOnly?: boolean;
 	/**
 	 * 是否返回已归档（2026-11-16 原子化：长记录拆开后原记录 archived）。
 	 * 默认 false = 召回与默认列表都看不到；原文去 `memory_documents` 看。

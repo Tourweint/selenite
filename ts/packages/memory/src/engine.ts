@@ -264,6 +264,18 @@ export class MemoryEngine {
 	}
 
 	/**
+	 * 恢复一条被标为过时的记忆（2026-12-20 纠错闭环）：把 `supersededBy` 清回 null。
+	 * 不删记录、不改正文；记录不存在返回 null，已 active 幂等返回记录。
+	 */
+	restore(id: string): MemoryRecord | null {
+		const record = this.store.get(id);
+		if (!record) return null;
+		if (record.supersededBy === null) return record;
+		this.store.patch(id, { supersededBy: null });
+		return this.store.get(id) ?? null;
+	}
+
+	/**
 	 * 每轮开头调用；命中即回写强化信息。
 	 *
 	 * `boostScopes`（2026-12-05 W4）：只点"会话绑定的项目" scope，命中记录分数 ×1.2；
@@ -625,6 +637,7 @@ export class MemoryEngine {
 			offset?: number;
 			limit?: number;
 			includeSuperseded?: boolean;
+			supersededOnly?: boolean;
 		} = {},
 	): { items: MemoryRecord[]; total: number } {
 		this.demoteExpiredIntentions(options.scopes ?? [], this.now());
@@ -634,6 +647,7 @@ export class MemoryEngine {
 			...(options.kinds?.length ? { kinds: options.kinds } : {}),
 			...(options.excludeKinds?.length ? { excludeKinds: options.excludeKinds } : {}),
 			...(q ? { contains: q } : {}),
+			...(options.supersededOnly ? { supersededOnly: true } : {}),
 			includeSuperseded: options.includeSuperseded ?? false,
 		};
 		const total = this.store.countMatching(filter);

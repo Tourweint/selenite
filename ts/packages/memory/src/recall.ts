@@ -271,6 +271,18 @@ export interface DedupeOptions {
 	similarity?: number;
 }
 
+export interface SimilarMemoryMatch {
+	record: MemoryRecord;
+	similarity: number;
+}
+
+export interface SimilarMemoryOptions {
+	/** Jaccard 阈值（0..1），默认 0.5（只出建议不合并，比注入去重宽一些）。 */
+	threshold?: number;
+	/** 最多回几条，默认 3。 */
+	limit?: number;
+}
+
 /** 文本的字符二元组集合（中文按字符天然适用，英文按字符也可用）。 */
 function bigrams(text: string): Set<string> {
 	const set = new Set<string>();
@@ -322,6 +334,54 @@ export function dedupeRecallHits(hits: RecallHit[], options: DedupeOptions = {})
 		kept.push(hit);
 	}
 	return kept;
+}
+
+/**
+ * 确定性相似记忆扫描（2026-12-20 纠错闭环）：只用于**建议**，不改库、不合并。
+ *
+ * 口径比注入去重更克制也更窄：必须**同 scope + 同 kind**，且候选仍 active、未归档；
+ * 相似度 = 规范化全等 / 包含（短串 ≥4 字）/ 字符二元组 Jaccard >= threshold（默认 0.5）。
+ * 仅作为 `remember` / `recall` 的“可能重复/矛盾，可用 memory_supersede 下线旧条”线索，
+ * 是否执行仍由模型或人显式决定（D18）。
+ */
+export function findSimilarMemories(
+	target: Pick<MemoryRecord, "kind" | "scope" | "content"> & { id?: string },
+	candidates: readonly MemoryRecord[],
+	options: SimilarMemoryOptions = {},
+): SimilarMemoryMatch[] {
+	const threshold = Number.isFinite(options.threshold)
+		? Math.min(1, Math.max(0, options.threshold as number))
+		: 0.5;
+	const limit = Math.max(1, Math.floor(options.limit ?? 3));
+	const a = normalizeContent(target.content);
+	if (!a) return [];
+	const aGrams = bigrams(a);
+	const matches: SimilarMemoryMatch[] = [];
+	for (const record of candidates) {
+		if (target.id && record.id === target.id) continue;
+		if (record.kind !== target.kind || record.scope !== target.scope) continue;
+		if (record.supersededBy !== null || record.archivedAt) continue;
+		const b = normalizeContent(record.content);
+		if (!b) continue;
+		let similarity = 0;
+		if (a === b) {
+			similarity = 1;
+		} else {
+			const [shorter, longer] = a.length <= b.length ? [a, b] : [b, a];
+			if (longer.length / shorter.length > DEDUPE_MAX_LENGTH_RATIO) continue;
+			if (shorter.length >= 4 && longer.includes(shorter)) {
+				similarity = 0.9;
+			} else {
+				similarity = jaccard(aGrams, bigrams(b));
+			}
+		}
+		if (similarity >= threshold) matches.push({ record, similarity });
+	}
+	matches.sort((left, right) => {
+		if (right.similarity !== left.similarity) return right.similarity - left.similarity;
+		return left.record.createdAt < right.record.createdAt ? 1 : -1;
+	});
+	return matches.slice(0, limit);
 }
 
 export interface TouchOptions {

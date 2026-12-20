@@ -36,7 +36,7 @@ import { flagEnabled } from "@lifediary/core/flags";
 import { appendTaskWork } from "./task-work-log.ts";
 import { emitEvent } from "./event-log.ts";
 import { recordTaskBillEvent, recordTaskBillSettle } from "./task-bill.ts";
-import { onTicketTerminal } from "./orchestrate.ts";
+import { budgetNoticeLine, onTicketTerminal } from "./orchestrate.ts";
 
 export function startDelegation(
 	kick: DelegationKickoff,
@@ -249,6 +249,41 @@ export function startDelegation(
 		}
 	};
 
+	/**
+	 * E 批 O1/O3 终态钩子（2026-12-20 缺陷修复）：settle / fail 共用；canceled / failed
+	 * 也调用（父汇总能收齐、失败依赖能传播）。预算超限时把上报行带回来附进终态汇报。
+	 */
+	const emitTerminalHook = (tid: string, status: string): string => {
+		let notice = "";
+		if (!flagEnabled("ORCHESTRATION_ENABLED") || !tid) return notice;
+		try {
+			onTicketTerminal(
+				tid,
+				status,
+				{
+					run: (request, options) => {
+						const launched = runtime.run(request, options);
+						return launched.then((r) => ({
+							ticketId: r.ticketId,
+							status: r.status,
+							line: r.line,
+						}));
+					},
+					workRoot: chancellorWorkRoot(),
+					log: (line) => runtime.log?.(line),
+					notifyBudget: (_ticket, action, budget, spent) => {
+						notice = budgetNoticeLine(action, budget, spent);
+					},
+				},
+				true,
+			);
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : String(error);
+			runtime.log?.(`[orch] 终态钩子异常（不影响结算）: ${detail.slice(0, 200)}`);
+		}
+		return notice;
+	};
+
 	const settle = (result: TicketResult): void => {
 		if (settled) return;
 		settled = true;
@@ -273,29 +308,13 @@ export function startDelegation(
 			actor: "system",
 			data: { status: result.status, done, total, canceled },
 		});
-		// E 批 O1/O3：编排终态钩子——依赖释放 / 父票汇总 / 双闸排队唤醒。
-		// 挂在 settled 守卫之后；canceled 的单不算 done，不参与依赖释放，因此在
-		// canceled 早退之前用 canceled 变量把住（不传运行状态给钩子）。
-		// 全程只 warn、不抛；开关关着时 onTicketTerminal 内部直接返回旧行为。
-		if (flagEnabled("ORCHESTRATION_ENABLED") && !canceled) {
-			try {
-				onTicketTerminal(ticketId, result.status, {
-					run: (request, options) => {
-						const launched = runtime.run(request, options);
-						return launched.then((r) => ({
-							ticketId: r.ticketId,
-							status: r.status,
-							line: r.line,
-						}));
-					},
-					workRoot: chancellorWorkRoot(),
-					log: (line) => runtime.log?.(line),
-				}, flagEnabled("ORCHESTRATION_ENABLED"));
-			} catch (error) {
-				const detail = error instanceof Error ? error.message : String(error);
-				runtime.log?.(`[orch] 终态钩子异常（不影响结算）: ${detail.slice(0, 200)}`);
-			}
-		}
+		// E 批 O1/O3：编排终态钩子——预算止损 / 失败依赖传播 / 依赖释放 / 父票汇总 / 双闸排队唤醒。
+		// 挂在 settled 守卫之后；canceled 也调用（传 "canceled"），由钩子把依赖它的兄弟
+		// 置明确 failed 终态并让父汇总收齐；全程只 warn、不抛；开关关着时直接返回旧行为。
+		const budgetNotice = emitTerminalHook(
+			ticketId,
+			canceled ? "canceled" : result.status,
+		);
 		const workStatus: WorkStatus | null = canceled
 			? "canceled"
 			: result.status === "done" || result.status === "failed" || result.status === "aborted"
@@ -344,7 +363,10 @@ export function startDelegation(
 			takeover = streak.suggestTakeover && takeoverHintEnabled();
 		}
 		const report = formatReport(result, kick.domain, { takeover });
-		const reportBody = (result.line || report.text).slice(0, 20_000);
+		const rawReportBody = (result.line || report.text).slice(0, 20_000);
+		const reportBody = budgetNotice
+			? `${rawReportBody}\n${budgetNotice}`
+			: rawReportBody;
 		// 2026-12-10 收敛：提问结束本轮的单，settle 只更新执行状态（ticket → needs_you），
 		// 不再造"汇报"消息、不再挂 attention、不再唤醒——问题已经作为 agent.message
 		// 由 escalation 路由唤醒过总管；再做一份就是同一条事实的第二次投影。
@@ -400,7 +422,9 @@ export function startDelegation(
 				messageId: reusedReport.messageId,
 				messageKind: "report",
 				// 唤醒提示词直接用工人原话；与旧路径一样截 20k，别让一条超长汇报顶爆上下文。
-				body: reusedReport.body.slice(0, 20_000),
+				body: budgetNotice
+					? `${reusedReport.body.slice(0, 20_000)}\n${budgetNotice}`
+					: reusedReport.body.slice(0, 20_000),
 				agent: reusedReport,
 				alreadyDelivered: true,
 			};
@@ -506,6 +530,8 @@ export function startDelegation(
 			actor: "system",
 			data: { status: canceled ? "canceled" : "failed", done, total, canceled },
 		});
+		// 派单失败也触发编排终态钩子（2026-12-20）：失败依赖传播 / 父汇总收齐。
+		emitTerminalHook(ticketId, canceled ? "canceled" : "failed");
 		if (runtime.recordWork && ticketId) {
 			try {
 				runtime.recordWork({

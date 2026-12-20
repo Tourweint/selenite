@@ -6,7 +6,7 @@
  */
 import { Type } from "typebox";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
-import { scopeKey, type MemoryEngine, type MemoryKind, type MemoryScope } from "@lifediary/memory";
+import { findSimilarMemories, scopeKey, type MemoryEngine, type MemoryKind, type MemoryRecord, type MemoryScope } from "@lifediary/memory";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
 import { pruneSessionMemory } from "@lifediary/agent/memory-prune.ts";
 import { dropInjectedHits, injectedMemoryTextOf } from "@lifediary/agent/memory-injected.ts";
@@ -31,6 +31,84 @@ import {
 import { textToolResult } from "./tool-handler-common.ts";
 
 const MEMORY_KINDS: MemoryKind[] = ["fact", "episode", "preference", "entity", "intention"];
+
+/**
+ * 纠错闭环回滚开关（2026-12-20）：`MEMORY_CORRECTION_HINTS`。
+ *
+ * 默认**开**：remember / recall 返回条目 id 与确定性相似建议（只建议，不自动改库）。
+ * `false` / `0` / `off` = 关（回到旧返回形状，不返回 id / items / 建议）。
+ * 内部边界开关：直接读 env，不进 plugins.json（照 MEMORY_INJECT_TRACE 写法）。
+ */
+export function memoryCorrectionHintsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const value = (env.MEMORY_CORRECTION_HINTS ?? "").trim().toLowerCase();
+	return value !== "false" && value !== "0" && value !== "off";
+}
+
+/** 建议/结构化返回里的正文上限：模型在 recall 的 message 里已看到全文，这里只做映射。 */
+const CORRECTION_HINT_CONTENT_CHARS = 500;
+
+type SimilarHintItem = {
+	id: string;
+	kind: MemoryKind;
+	content: string;
+	createdAt: string;
+};
+
+function clipHintContent(content: string): string {
+	return content.length <= CORRECTION_HINT_CONTENT_CHARS
+		? content
+		: `${content.slice(0, CORRECTION_HINT_CONTENT_CHARS - 1)}…`;
+}
+
+function hintItemOf(record: MemoryRecord): SimilarHintItem {
+	return {
+		id: record.id,
+		kind: record.kind,
+		content: clipHintContent(record.content),
+		createdAt: record.createdAt,
+	};
+}
+
+/** 确定性相似记忆（同 scope + 同 kind）——只用于建议，绝不自动改库（D18）。 */
+function similarHintsOf(engine: MemoryEngine, record: MemoryRecord, limit = 3): SimilarHintItem[] {
+	if (typeof engine.browse !== "function" || !record.id || !record.scope || !record.kind) return [];
+	try {
+		const rows = engine.browse({
+			scopes: [record.scope],
+			kinds: [record.kind],
+			limit: 200,
+		}).items;
+		return findSimilarMemories(record, rows, { threshold: 0.5, limit }).map((match) =>
+			hintItemOf(match.record),
+		);
+	} catch {
+		return [];
+	}
+}
+
+function similarPairsOf(
+	hits: ReadonlyArray<{ record: MemoryRecord }>,
+): Array<{ keepId: string; dropId: string; similarity: number }> {
+	const records = hits.map((hit) => hit.record).filter((record) => typeof record.id === "string" && record.id);
+	const pairs: Array<{ keepId: string; dropId: string; similarity: number }> = [];
+	const seen = new Set<string>();
+	for (const record of records) {
+		for (const match of findSimilarMemories(record, records, { threshold: 0.5, limit: 5 })) {
+			const other = match.record;
+			const key = [record.id, other.id].sort().join("\u0000");
+			if (seen.has(key)) continue;
+			seen.add(key);
+			const keep = record.createdAt >= other.createdAt ? record : other;
+			const drop = keep.id === record.id ? other : record;
+			pairs.push({
+				keepId: keep.id,
+				dropId: drop.id,
+				similarity: Math.round(match.similarity * 100) / 100,
+			});
+		}
+	}
+	return pairs.slice(0, 5);
+}
 
 export interface MemoryToolDeps {
 	memory: MemoryEngine | null;
@@ -244,7 +322,21 @@ export function createRememberTool(deps: MemoryToolDeps): ToolRegistration {
 				// 写入路径末尾同样按 cap 修剪（只记条数，见 memory-prune.ts）。
 				const pruned = pruneSessionMemory(engine);
 				if (pruned > 0) console.log(`[memory] 会话记忆修剪 -${pruned} 条`);
-				return textToolResult(ok({ message: `已记住：${record.content}` }));
+				// 2026-12-20 纠错闭环：回新建 id，并对同 scope+同 kind 的高相似旧条出建议（不自动改）。
+				const hintsOn = memoryCorrectionHintsEnabled();
+				const similar = hintsOn ? similarHintsOf(engine, record) : [];
+				const suggestion =
+					similar.length > 0
+						? `发现 ${similar.length} 条同范围同类型的相似旧记忆（id：${similar.map((item) => item.id).join("、")}）。` +
+							`如果这次是对它的纠正或替代，调用 memory_supersede({id: 旧id, byId: "${record.id}"}) 把旧条标为过时（不会删除）。`
+						: "";
+				return textToolResult(
+					ok({
+						message: `已记住：${record.content}` + (suggestion ? `\n${suggestion}` : ""),
+						...(hintsOn && record.id ? { id: record.id } : {}),
+						...(similar.length > 0 ? { similar, suggestion } : {}),
+					}),
+				);
 			},
 		})
 	return rememberTool;
@@ -382,6 +474,8 @@ export function createRecallTool(deps: MemoryToolDeps): ToolRegistration {
 					droppedDates.length > 0
 						? `，记录日期：${[...new Set(droppedDates)].join("、")}`
 						: "";
+				// 2026-12-20 纠错闭环：只加结构化返回（id / 相似建议），message 保持旧文案。
+				const hintsOn = memoryCorrectionHintsEnabled();
 				if (fresh.length === 0) {
 					return textToolResult(
 						ok({
@@ -390,6 +484,9 @@ export function createRecallTool(deps: MemoryToolDeps): ToolRegistration {
 								hits.length > 0
 									? `相关记忆已经在当前上下文里（${dropped.length} 条${datesText}），不重复列出；不要换个说法重试。`
 									: "没有找到相关记忆。",
+							...(hintsOn && dropped.length > 0
+								? { alreadyInjected: dropped.map((hit) => hintItemOf(hit.record)) }
+								: {}),
 						}),
 					);
 				}
@@ -397,18 +494,27 @@ export function createRecallTool(deps: MemoryToolDeps): ToolRegistration {
 					dropped.length > 0
 						? `\n（另有 ${dropped.length} 条已在当前上下文${datesText}）`
 						: "";
+				const possibleDuplicates = hintsOn ? similarPairsOf(fresh) : [];
+				const suggestion =
+					possibleDuplicates.length > 0
+						? `发现 ${possibleDuplicates.length} 对同范围同类型的相似/可能矛盾记忆；` +
+							`若旧的那条已过时，调用 memory_supersede({id: 旧id, byId: 新id}) 把旧条标为过时（不会删除）。`
+						: "";
 				return textToolResult(
 					ok({
 						count: fresh.length,
-						// 正文只走 message（与迁移前逐字节一致）；不把 record 原样塞进 data，
-						// 那里带 scope / id 等内部字段，模型不需要。
+						// 正文只走 message（与迁移前逐字节一致）；2026-12-20 起为纠错闭环另带 items（id 等）。
 						message:
 							fresh
 								.map(
 									(hit) =>
 										`- [${hit.record.kind}] ${hit.record.content}（${hit.record.createdAt.slice(0, 10)}）`,
 								)
-								.join("\n") + droppedTailNote,
+								.join("\n") +
+							droppedTailNote +
+							(suggestion ? `\n${suggestion}` : ""),
+						...(hintsOn ? { items: fresh.map((hit) => hintItemOf(hit.record)) } : {}),
+						...(possibleDuplicates.length > 0 ? { possibleDuplicates, suggestion } : {}),
 					}),
 				);
 			},

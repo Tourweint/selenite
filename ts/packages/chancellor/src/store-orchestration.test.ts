@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import { intake } from "./intake.ts";
 import { Store } from "./store.ts";
+import { addBillUsage, computeSpent, emptyRoundUsage } from "./spent.ts";
 import type { Ticket } from "./types.ts";
 
 /** 仿 intake.test.ts 的 tempRoot：每次一份临时 runs/，finally close，不碰 live 库。 */
@@ -215,3 +216,49 @@ test("P2/最近模式：recentOrchestrationTicketIds 过滤无痕迹、倒序、
 		store.close();
 	}
 });
+
+
+test("O2（2026-12-20）：spent 口径——minutes 用时间戳区间不重复累加；usage 优先、无 usage 回落工具事件", () => {
+	const created = "2026-12-20T00:00:00.000Z";
+	const base = created_at_ticket(created);
+	const t0 = Date.parse(created);
+
+	// 第一轮：10 分钟后结算，真实 usage 500 token / 2 次工具调用
+	const round1 = emptyRoundUsage();
+	addBillUsage(round1, { kind: "usage", input: 300, output: 150, cacheRead: 40, cacheWrite: 10 });
+	addBillUsage(round1, { kind: "tool" });
+	addBillUsage(round1, { kind: "tool" });
+	const s1 = computeSpent(base, round1, 99, t0 + 10 * 60_000);
+	assert.equal(s1.tokens, 500);
+	assert.equal(s1.toolCalls, 2);
+	assert.equal(s1.minutes, 10);
+
+	// 第二轮（续跑）：再过 15 分钟（总 25 分钟），minutes 不得变成 10+25=35
+	const round2 = emptyRoundUsage();
+	addBillUsage(round2, { kind: "usage", input: 100, output: 20 });
+	const ticket2 = { ...base, spentJson: s1 };
+	const s2 = computeSpent(ticket2, round2, 99, t0 + 25 * 60_000);
+	assert.equal(s2.tokens, 620);
+	assert.equal(s2.toolCalls, 2);
+	assert.equal(s2.minutes, 25, "minutes 用 created_at→now 区间，不重复累加");
+
+	// 没有 usage 回传（外部 CLI）：回落工具事件数近似
+	const fallbackRound = emptyRoundUsage();
+	const ticket3 = { ...base, spentJson: s2 };
+	const s3 = computeSpent(ticket3, fallbackRound, 4, t0 + 25 * 60_000);
+	assert.equal(s3.tokens, 620 + 4);
+	assert.equal(s3.toolCalls, 2 + 4);
+	assert.equal(s3.minutes, 25);
+});
+
+function created_at_ticket(created_at: string): Ticket {
+	return {
+		id: "T-SPENT",
+		prompt: "测试",
+		status: "done",
+		created_at,
+		updated_at: created_at,
+		options: { dry: false, maxTasks: 1, workRoot: "/tmp/runs" },
+		employee: "pool",
+	};
+}

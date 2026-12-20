@@ -26,6 +26,7 @@ import {
 import { classifyRun, decideOutcome, runReason } from "./stage.ts";
 import { runScheduledTasks, runSingleTask } from "./scheduler.ts";
 import { readJson, readText, Store, writeJson, type TicketProgress } from "./store.ts";
+import { addBillUsage, computeSpent, emptyRoundUsage, type RoundUsage } from "./spent.ts";
 import { BUILTIN_EMPLOYEE_KINDS } from "./types.ts";
 import type {
   ChancellorEvent,
@@ -289,6 +290,7 @@ export async function runChancellor(
     return { ticketId: ticket.id, status: "idle", line, tasks: [] };
   }
   const ticketDir = store.ticketDir(ticket.id);
+  const roundUsage = emptyRoundUsage();
 
   /** 一轮 = 拆单 → 执行 → 收口（2026-11-19 起没有验收 / 返工）。 */
   const runRound = async (roundRequirement: string): Promise<TicketResult> => {
@@ -408,8 +410,12 @@ export async function runChancellor(
       // 工人回话（2026-12-08 P2-A）：池 / host 的 reply 消息原样上送，宿主决定落点。
       onAgentMessage: (agentMessage) =>
         emit({ type: "agent_message", ticketId: ticket.id, agentMessage }),
-      // 任务账单（2026-12-20）：池 / host 的用量与工具调用原样上送，宿主落库。
-      onBill: (bill) => emit({ type: "bill", ticketId: ticket.id, bill }),
+      // 任务账单（2026-12-20）：池 / host 的用量与工具调用原样上送，宿主落库；
+      // 同时在本轮累加，供 finishRuns 写正确的 spentJson（真实 usage 优先）。
+      onBill: (bill) => {
+        addBillUsage(roundUsage, bill);
+        emit({ type: "bill", ticketId: ticket.id, bill });
+      },
       // 流式步骤（2026-11-23）：只进任务事件 / 任务中心，不拼进任何模型上下文。
       onStep: (seq, slug, step: CliStepEvent) =>
         emit({
@@ -429,6 +435,7 @@ export async function runChancellor(
       runs: scheduled.runs,
       emitFor,
       signal,
+      roundUsage,
     });
   };
 
@@ -463,6 +470,8 @@ interface FinishRunsContext {
     extra?: { seq?: number; slug?: string; message?: string; total?: number },
   ) => void;
   signal?: AbortSignal;
+  /** E 批 O2（2026-12-20）：本轮 bill 累加（真实 token / 工具调用）；缺省回落工具事件近似。 */
+  roundUsage?: RoundUsage;
 }
 
 /**
@@ -470,7 +479,7 @@ interface FinishRunsContext {
  * 任务终态只认执行事实（classifyRun），不再有验收 / 返工 / 裁判 / 目标核对。
  */
 async function finishRuns(ctx: FinishRunsContext): Promise<TicketResult> {
-  const { ticket, store, taskRows, runs, emitFor, signal } = ctx;
+  const { ticket, store, taskRows, runs, emitFor, signal, roundUsage } = ctx;
   // 失败分类（2026-11-22 M3）：每个 run 都填一份，供任务中心 / 后续重试看。
   // 成功执行是 unknown（"unknown" 兼作「没认出发败因」），不新增对外状态。
   for (const run of runs) run.failureClass = classifyRunFailure(run);
@@ -585,25 +594,17 @@ async function finishRuns(ctx: FinishRunsContext): Promise<TicketResult> {
   }
 
   ticket.stage = stage;
-  // E 批 O2：真实结算路径累加 spentJson（token / 时长 / 工具调用数）。
+  // E 批 O2：真实结算路径写 spentJson（token / 时长 / 工具调用数）。
   // 开关关着时完全跳过——不读也不写新列，逐字节回到改动前。
+  // 2026-12-20 缺陷修复：minutes 用时间戳区间直接算（不每轮累加）；tokens 优先用
+  // 执行器 bill.usage 的真实值，没有 usage 的路径才回落工具事件数近似。
   if (orchestrationEnabled() && (ticket.groupId || ticket.dependsOn || ticket.budgetJson)) {
     const merged = mergeToolStats(
       runs
         .map((run) => run.toolStats)
         .filter((stats): stats is ToolStats => stats !== undefined),
     );
-    const previous = ticket.spentJson ?? { tokens: 0, minutes: 0, toolCalls: 0 };
-    const minutes = Math.round(
-      (Date.now() - new Date(ticket.created_at).getTime()) / 60_000,
-    );
-    ticket.spentJson = {
-      // 真实 token 口径尚未接入 chancellor（员工上报无 usage 字段）；这里用工具事件数
-      // 作保守近似，并在预算判断时明确是近似值——不假装是精确 token。
-      tokens: previous.tokens + merged.total,
-      minutes: previous.minutes + Math.max(0, minutes),
-      toolCalls: previous.toolCalls + merged.total,
-    };
+    ticket.spentJson = computeSpent(ticket, roundUsage ?? emptyRoundUsage(), merged.total);
     // 超预算只记事件（emitEvent 在 apps 层，这里只落到数据 + 汇报行），动作由宿主钩子执行。
     // 见 orchestrate.checkBudget / onTicketTerminal。
     if (ticket.budgetJson) {
@@ -1089,10 +1090,6 @@ async function wakeTicket(
   if (ticket.blockedReason !== "deps" && ticket.blockedReason !== "queue") {
     throw new Error(`这张单不在阻塞态，不能唤醒：${wakeTicketId}（${ticket.blockedReason ?? "无阻塞"}）`);
   }
-  // 清掉阻塞标记并落盘：唤醒后这张票就是正常的一轮，观察面板不再显示阻塞。
-  delete ticket.blockedReason;
-  store.saveTicket(ticket);
-  startInflight(ticketDir, ticket.id);
 
   const kind = workerKindOf(ticket.employee, ticket.options.customEmployee) ?? EMPLOYEE;
   if (kind === "mcp") assertMcpConfigured();
@@ -1112,6 +1109,38 @@ async function wakeTicket(
     emit({ type, ticketId: ticket.id, ...extra });
   };
   emitFor("ticket", { message: "依赖就绪，开始拆单" });
+  const roundUsage = emptyRoundUsage();
+
+  // 全局并发闸（2026-12-20 缺陷修复）：wake 也是执行入口，与新派 / 续跑共用同一道
+  // TicketAdmissionGate；此前漏了这一步，唤醒路径能绕过 CHANCELLOR_MAX_ACTIVE_TICKETS。
+  const admission = await acquireAdmission({
+    priority: req.priority ?? 5,
+    ...(signal ? { signal } : {}),
+    onWait: (info) =>
+      emitFor("ticket", { message: `排队中：前面 ${Math.max(0, info.position - 1)} 单` }),
+  });
+  if (!admission.granted) {
+    delete ticket.blockedReason;
+    if (admission.reason === "queue_full") {
+      ticket.stage = "failed";
+      store.setTicketStatus(ticket, "failed", "排队已满，稍后再试");
+      const line = "排队已满，稍后再试";
+      emitFor("finished", { message: line });
+      store.close();
+      return { ticketId: ticket.id, status: "failed", line, tasks: [] };
+    }
+    ticket.stage = "aborted";
+    store.setTicketStatus(ticket, "aborted", "已停止");
+    const line = renderAbortedLine(0);
+    emitFor("finished", { message: line });
+    store.close();
+    return { ticketId: ticket.id, status: "aborted", line, tasks: [] };
+  }
+  // 拿到全局名额后才清阻塞标记并记进行中：等待准入期间票仍保持阻塞态，
+  // 不会被观察面板/组内双闸误当成在跑。
+  delete ticket.blockedReason;
+  store.saveTicket(ticket);
+  startInflight(ticketDir, ticket.id);
 
   try {
     store.setTicketStatus(ticket, "planning");
@@ -1171,8 +1200,11 @@ async function wakeTicket(
       // 工人回话（2026-12-08 P2-A）：与主路径同一份透传。
       onAgentMessage: (agentMessage) =>
         emit({ type: "agent_message", ticketId: ticket.id, agentMessage }),
-      // 任务账单（2026-12-20）：与主路径同一份透传。
-      onBill: (bill) => emit({ type: "bill", ticketId: ticket.id, bill }),
+      // 任务账单（2026-12-20）：与主路径同一份透传 + 本轮累加。
+      onBill: (bill) => {
+        addBillUsage(roundUsage, bill);
+        emit({ type: "bill", ticketId: ticket.id, bill });
+      },
       onStep: (seq, slug, step: CliStepEvent) =>
         emit({ type: "step", ticketId: ticket.id, seq, slug, message: stepLineOf(step), step }),
     });
@@ -1183,6 +1215,7 @@ async function wakeTicket(
       runs: scheduled.runs,
       emitFor,
       signal,
+      roundUsage,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -1196,6 +1229,7 @@ async function wakeTicket(
     emitFor("finished", { message: line });
     return { ticketId: ticket.id, status: "failed", line, tasks: [] };
   } finally {
+    admission.release();
     store.close();
   }
 }
@@ -1327,6 +1361,7 @@ async function resumeTicket(
     return { ticketId: ticket.id, status: "aborted", line, tasks: [] };
   }
 
+  const roundUsage = emptyRoundUsage();
   try {
   // 重派就是丢了上一段上下文：模型和人都得知道，不许静默（方案 §一.1）。
   if (resumeDecision.notice) emitFor("ticket", { message: resumeDecision.notice });
@@ -1365,8 +1400,11 @@ async function resumeTicket(
       // 续跑的单也能发回消息（2026-12-08 P2-A）。
       onAgentMessage: (agentMessage) =>
         emit({ type: "agent_message", ticketId: ticket.id, agentMessage }),
-      // 续跑同样透传任务账单事件（2026-12-20）。
-      onBill: (bill) => emit({ type: "bill", ticketId: ticket.id, bill }),
+      // 续跑同样透传任务账单事件（2026-12-20）+ 本轮累加。
+      onBill: (bill) => {
+        addBillUsage(roundUsage, bill);
+        emit({ type: "bill", ticketId: ticket.id, bill });
+      },
       // 续跑也要能看到过程（2026-11-23 流式事件）。
       onStep: (seq, slug, step: CliStepEvent) =>
         emit({
@@ -1426,6 +1464,7 @@ async function resumeTicket(
         runs,
         emitFor,
         signal,
+        roundUsage,
       }),
       resumeDecision.notice,
     );

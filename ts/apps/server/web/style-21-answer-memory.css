@@ -367,6 +367,8 @@
   display: flex; align-items: flex-start; gap: 14px;
   padding: 10px 14px;
 }
+/* 已作废行（2026-12-20 纠错闭环）：正文弱化，可恢复 */
+.mem-a-item-void .mem-a-item-text { color: var(--text-3); }
 .mem-a-item + .mem-a-item { border-top: 1px solid var(--divider); }
 .mem-a-item-main { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; }
 /* 列表里只露两行预览，长文不在行内展开；全文走条目上的「看全文」弹层 */

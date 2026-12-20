@@ -25,6 +25,7 @@ import {
 	SqliteMemoryStore,
 	decayedImportance,
 	dedupeRecallHits,
+	findSimilarMemories,
 	experienceExtractionEnabled,
 	extractionPrompt,
 	groundedInUserText,
@@ -2171,6 +2172,62 @@ CREATE TABLE memories (
 	assert(emptyDetailed.text === "" && emptyDetailed.records.length === 0, "空库 detailed 返回空文本与空 records");
 
 	console.log("✓ 注入可溯源：records 只含真注入 / 预算截断不算 / prefMax 标题行算 / 顺序=渲染顺序");
+}
+
+// ── 25. 记忆纠错闭环（2026-12-20 阶段3.2）──────────────────
+// restore 清 supersededBy / browse supersededOnly / findSimilarMemories 只出建议。
+{
+	const at = new Date("2026-12-20T00:00:00.000Z");
+	for (const [label, store] of [
+		["内存", new InMemoryStore()],
+		["SQLite", new SqliteMemoryStore(":memory:")],
+	] as const) {
+		const engine = new MemoryEngine({ store, now: () => at });
+		const old = engine.remember({ kind: "preference", scope: { type: "global" }, content: "用户喜欢喝咖啡，早上一定要来一杯" });
+		const fresh = engine.remember({ kind: "preference", scope: { type: "global" }, content: "用户不喜欢喝咖啡，早上只喝茶" });
+		const other = engine.remember({ kind: "fact", scope: { type: "global" }, content: "用户住在上海" });
+
+		// browse(supersededOnly) 只回作废行，counts 仍按活跃口径。
+		engine.supersede(old.id, fresh.id);
+		const active = engine.browse({ scopes: ["global"] });
+		const voidPage = engine.browse({ scopes: ["global"], supersededOnly: true });
+		assert(active.total === 2 && !active.items.some((row) => row.id === old.id), `${label}：默认列表不含作废行`);
+		assert(voidPage.total === 1 && voidPage.items.length === 1 && voidPage.items[0]!.id === old.id, `${label}：supersededOnly 只回作废行`);
+		const counts = engine.counts({ scopes: ["global"] });
+		assert(counts.all === 2 && counts.superseded === 1, `${label}：counts 仍按活跃口径 + 作废计数`);
+
+		// restore 清 supersededBy、可重新召回、幂等、不存在回 null。
+		const restored = engine.restore(old.id);
+		assert(restored?.supersededBy === null, `${label}：restore 清掉 supersededBy`);
+		assert(engine.restore(old.id)?.supersededBy === null, `${label}：已 active 的 restore 幂等`);
+		assert(engine.restore("不存在的-id") === null, `${label}：restore 不存在返回 null`);
+		const recalled = engine.recall({ text: "喝咖啡", scopes: ["global"], limit: 10 });
+		assert(recalled.some((hit) => hit.record.id === old.id), `${label}：restore 后可重新召回`);
+		assert(engine.browse({ scopes: ["global"], supersededOnly: true }).total === 0, `${label}：恢复后不再列在作废行`);
+
+		// findSimilarMemories：同 scope 同 kind 高相似命中；跨 scope / 跨 kind / 已作废 / 低相似不命中。
+		const a = engine.remember({ kind: "preference", scope: { type: "global" }, content: "用户偏好汇报先给结论" });
+		const b = engine.remember({ kind: "preference", scope: { type: "global" }, content: "用户偏好汇报先给结论，不要铺垫" });
+		const low = engine.remember({ kind: "preference", scope: { type: "global" }, content: "用户喜欢周末去爬山" });
+		const differentKind = engine.remember({ kind: "fact", scope: { type: "global" }, content: "用户偏好汇报先给结论" });
+		const differentScope = engine.remember({ kind: "preference", scope: { type: "session", id: "s-1" }, content: "用户偏好汇报先给结论" });
+		const candidates = engine.list({ scopes: ["global", "session:s-1"], limit: 50 });
+		const matches = findSimilarMemories(a, candidates);
+		assert(matches.some((match) => match.record.id === b.id), `${label}：同 scope 同 kind 包含关系命中`);
+		assert(!matches.some((match) => match.record.id === low.id), `${label}：低相似不命中`);
+		assert(!matches.some((match) => match.record.id === differentKind.id), `${label}：跨 kind 不命中`);
+		assert(!matches.some((match) => match.record.id === differentScope.id), `${label}：跨 scope 不命中`);
+		engine.supersede(b.id, null);
+		assert(
+			!findSimilarMemories(a, engine.list({ scopes: ["global"], includeSuperseded: true, limit: 50 })).some(
+				(match) => match.record.id === b.id,
+			),
+			`${label}：已作废候选不参与建议`,
+		);
+		assert(other.id, `${label}：夹具记录 id 正常`);
+		store.close();
+	}
+	console.log("✓ 记忆纠错闭环：restore / supersededOnly / 相似建议只出线索不自动改库");
 }
 
 console.log("✓ 记忆框架自测通过");

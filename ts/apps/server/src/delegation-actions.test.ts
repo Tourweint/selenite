@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import type { Ticket } from "@lifediary/chancellor/types";
+import { Store } from "@lifediary/chancellor/store";
 import { cancelTicketAction, forwardWorkerMessageAction } from "./delegation-actions.ts";
 import { deadLetterStore } from "./delegation-jobs.ts";
 import { DelegationReceipts } from "./delegation-receipts.ts";
@@ -134,4 +135,59 @@ test("插话：外部 CLI 票说清没有注入口", async () => {
 	assert.equal(result.status, 400);
 	assert.equal(result.body.error, "worker_not_running");
 	assert.equal(result.body.message, "外部 CLI 打手没有注入口");
+});
+
+
+test("取消级联：后代真正作废（cancelTicket）且未终态子票置 aborted", () => {
+	const workRoot = join(root, "runs-cascade");
+	const prevOrch = process.env.ORCHESTRATION_ENABLED;
+	process.env.ORCHESTRATION_ENABLED = "true";
+	const parent = makeTicket("T-cascade-P", "pool");
+	const child = {
+		...makeTicket("T-cascade-C", "pool"),
+		parentTicketId: parent.id,
+		groupId: "g-cascade",
+		status: "received" as const,
+		dependsOn: [parent.id],
+		blockedReason: "deps",
+	};
+	const grandchild = {
+		...makeTicket("T-cascade-G", "pool"),
+		parentTicketId: child.id,
+		groupId: "g-cascade",
+		status: "dispatching" as const,
+	};
+	writeTicket(workRoot, parent);
+	writeTicket(workRoot, child);
+	writeTicket(workRoot, grandchild);
+	// childrenOf 走 sqlite 索引，把三张票也写进 Store 索引。
+	const seed = new Store(workRoot);
+	seed.saveTicket(parent);
+	seed.saveTicket(child);
+	seed.saveTicket(grandchild);
+	seed.close();
+	const receipts = new DelegationReceipts(join(root, "receipts-cascade.sqlite"));
+	const controller = new AbortController();
+	registerTicketAbort(child.id, controller);
+	try {
+		const result = cancelTicketAction(receipts, workRoot, parent.id);
+		assert.equal(result.status, 200);
+		assert.equal(receipts.isCanceled(parent.id), true);
+		assert.equal(receipts.isCanceled(child.id), true, "子票必须落作废位");
+		assert.equal(receipts.isCanceled(grandchild.id), true, "孙票也必须落作废位");
+		assert.equal(controller.signal.aborted, true);
+		const childOnDisk = JSON.parse(
+			readFileSync(join(workRoot, child.id, "ticket.json"), "utf8"),
+		) as Ticket;
+		const grandOnDisk = JSON.parse(
+			readFileSync(join(workRoot, grandchild.id, "ticket.json"), "utf8"),
+		) as Ticket;
+		assert.equal(childOnDisk.status, "aborted");
+		assert.equal(childOnDisk.blockedReason, undefined);
+		assert.equal(grandOnDisk.status, "aborted");
+	} finally {
+		if (prevOrch === undefined) delete process.env.ORCHESTRATION_ENABLED;
+		else process.env.ORCHESTRATION_ENABLED = prevOrch;
+		receipts.close();
+	}
 });

@@ -207,7 +207,9 @@ export class SqliteMemoryStore implements MemoryStore {
 			where.push(`length(${p}content) <= ?`);
 			params.push(filter.maxChars);
 		}
-		if (!filter.includeSuperseded) {
+		if (filter.supersededOnly) {
+			where.push(`${p}superseded_by IS NOT NULL`);
+		} else if (!filter.includeSuperseded) {
 			where.push(`${p}superseded_by IS NULL`);
 		}
 		if (!filter.includeArchived) {

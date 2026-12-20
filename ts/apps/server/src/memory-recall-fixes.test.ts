@@ -231,3 +231,76 @@ test("remember：外部记忆库槽位同样先过长度上限", async () => {
 	assert.equal(result.error?.code, "content_too_long");
 	assert.equal(wrote, false, "超限时不应调用外部库写入");
 });
+
+test("remember / recall：返回条目 id；相似旧记忆只出建议，不自动改库（2026-12-20 纠错闭环）", async () => {
+	const store = new InMemoryStore();
+	const engine = new MemoryEngine({ store });
+
+	const first = await runTool(
+		"remember",
+		{ content: "用户喜欢喝咖啡", kind: "preference" },
+		engine,
+	);
+	assert.equal(first.ok, true);
+	assert.equal(typeof first.data?.id, "string", "remember 应返回新建条目 id");
+	const firstId = String(first.data?.id);
+	assert.equal(first.data?.similar, undefined, "第一条没有相似旧条，不带建议");
+	assert.equal(store.get(firstId)?.content, "用户喜欢喝咖啡");
+
+	const second = await runTool(
+		"remember",
+		{ content: "用户不喜欢喝咖啡", kind: "preference" },
+		engine,
+	);
+	assert.equal(second.ok, true);
+	assert.equal(typeof second.data?.id, "string");
+	const secondId = String(second.data?.id);
+	const similar = second.data?.similar as Array<{ id: string; content: string }> | undefined;
+	assert.ok(Array.isArray(similar) && similar.some((item) => item.id === firstId), "应带出相似旧条 id");
+	assert.match(String(second.data?.suggestion ?? ""), /memory_supersede/, "建议里应指明用 memory_supersede");
+	assert.match(String(second.data?.message ?? ""), /memory_supersede/, "message 末尾也应带一步纠正提示");
+	// D18：只建议，不自动 supersede / 删除。
+	assert.equal(store.get(firstId)?.supersededBy, null, "旧条不得被自动标过时");
+	assert.equal(store.get(secondId)?.supersededBy, null, "新条保持 active");
+	assert.equal(store.count(), 2, "两条都还在库里");
+
+	const recalled = await runTool("recall", { query: "喝咖啡", limit: 5 }, engine);
+	assert.equal(recalled.ok, true);
+	const items = recalled.data?.items as Array<{ id: string; kind: string; content: string }> | undefined;
+	assert.ok(Array.isArray(items) && items.length >= 2, "recall 应返回 items（每条带 id）");
+	assert.ok(items!.some((item) => item.id === firstId) && items!.some((item) => item.id === secondId));
+	const dups = recalled.data?.possibleDuplicates as
+		| Array<{ keepId: string; dropId: string; similarity: number }>
+		| undefined;
+	assert.ok(Array.isArray(dups) && dups.length >= 1, "recall 应给出同范围同类型的相似对建议");
+	assert.ok(dups!.some((pair) => pair.keepId === secondId && pair.dropId === firstId), "建议应保留更新的那条");
+	assert.equal(store.get(firstId)?.supersededBy, null, "recall 建议不改库");
+});
+
+test("MEMORY_CORRECTION_HINTS=false：remember / recall 回旧返回形状", async () => {
+	const store = new InMemoryStore();
+	const engine = new MemoryEngine({ store });
+	const one = await runTool("remember", { content: "用户喜欢喝咖啡", kind: "preference" }, engine);
+	assert.equal(one.ok, true);
+	const before = engine.list({ scopes: ["global"], limit: 10 });
+	assert.ok(before.length === 1);
+
+	process.env.MEMORY_CORRECTION_HINTS = "false";
+	try {
+		const second = await runTool(
+			"remember",
+			{ content: "用户不喜欢喝咖啡", kind: "preference" },
+			engine,
+		);
+		assert.equal(second.ok, true);
+		assert.equal("id" in (second.data ?? {}), false, "关开关后 remember 不返回 id");
+		assert.equal("similar" in (second.data ?? {}), false, "关开关后 remember 不返回相似建议");
+
+		const recalled = await runTool("recall", { query: "喝咖啡", limit: 5 }, engine);
+		assert.equal(recalled.ok, true);
+		assert.equal("items" in (recalled.data ?? {}), false, "关开关后 recall 不返回 items");
+		assert.equal("possibleDuplicates" in (recalled.data ?? {}), false);
+	} finally {
+		delete process.env.MEMORY_CORRECTION_HINTS;
+	}
+});
