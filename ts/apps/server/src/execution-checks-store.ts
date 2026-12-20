@@ -14,7 +14,7 @@ import type { ExecutionCheck } from "@lifediary/shared";
 import { executionChecksRawEnabled } from "@lifediary/core/flags";
 import { getStorageDb } from "./storage-tables.ts";
 
-export type ExecutionSubjectType = "ticket" | "goal";
+export type ExecutionSubjectType = "ticket" | "goal" | "milestone";
 export type VerificationStatus =
 	| "running"
 	| "passed"

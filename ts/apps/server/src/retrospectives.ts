@@ -37,6 +37,7 @@ import { emitEvent, queryEvents } from "./event-log.ts";
 import { getStorageDb } from "./storage-tables.ts";
 import { buildTicketBill } from "./task-bill.ts";
 import { latestVerification, listVerificationResults } from "./execution-checks-store.ts";
+import { getMilestoneRow, listMilestoneLinkRows } from "./milestones-store.ts";
 import { normalizeTaskTemplateInput } from "./task-templates.ts";
 import {
 	getRetrospective,
@@ -509,7 +510,10 @@ function readReportArtifacts(store: Store, ticketId: string): string[] {
 	}
 }
 
-function collectChecks(tickets: readonly Ticket[]): RetrospectiveEvidence["checks"] {
+function collectChecks(
+	tickets: readonly Ticket[],
+	milestoneId?: string,
+): RetrospectiveEvidence["checks"] {
 	const empty = { available: false, passed: 0, failed: 0, timeout: 0, skipped: 0 };
 	if (!executionChecksRawEnabled()) return empty;
 	try {
@@ -521,8 +525,15 @@ function collectChecks(tickets: readonly Ticket[]): RetrospectiveEvidence["check
 			.get() as { name?: string } | undefined;
 		if (!table?.name) return empty;
 		const out = { ...empty, available: true };
-		for (const ticket of tickets) {
-			const latest = latestVerification("ticket", ticket.id);
+		const subjects: Array<{
+			subjectType: "ticket" | "milestone";
+			subjectId: string;
+		}> = tickets.map((ticket) => ({ subjectType: "ticket" as const, subjectId: ticket.id }));
+		if (milestoneId) {
+			subjects.push({ subjectType: "milestone", subjectId: milestoneId });
+		}
+		for (const subject of subjects) {
+			const latest = latestVerification(subject.subjectType, subject.subjectId);
 			if (!latest) continue;
 			for (const row of listVerificationResults(latest.id)) {
 				if (row.status === "passed") out.passed += 1;
@@ -713,6 +724,73 @@ export function buildEvidencePack(
 			);
 			tickets = groups.flatMap((group) => group.children);
 			projectId = desired === "global" ? null : desired;
+		} else if (input.subjectType === "milestone") {
+			let milestoneProjectId: string | null = null;
+			try {
+				milestoneProjectId = getMilestoneRow(input.subjectId)?.projectId ?? null;
+			} catch {
+				milestoneProjectId = null;
+			}
+			if (!projectId) projectId = milestoneProjectId;
+			let links: ReturnType<typeof listMilestoneLinkRows> = [];
+			try {
+				links = listMilestoneLinkRows(input.subjectId);
+			} catch {
+				links = [];
+			}
+			const seen = new Set<string>();
+			let inferredProjectId: string | null = null;
+			const noteProject = (ticket: Ticket | null): void => {
+				if (inferredProjectId || !ticket) return;
+				const found = projectIdOfTicket(ticket);
+				if (found) inferredProjectId = found;
+			};
+			const addTicket = (ticket: Ticket | null): void => {
+				if (!ticket) return;
+				noteProject(ticket);
+				if (seen.has(ticket.id)) return;
+				seen.add(ticket.id);
+				tickets.push(ticket);
+			};
+			const readTicket = (ticketId: string): Ticket | null =>
+				readJson<Ticket>(path.join(store.ticketDir(ticketId), "ticket.json"));
+			for (const link of links) {
+				if (link.role === "root") {
+					if (link.ticketId) {
+						let children: Ticket[] = [];
+						try {
+							children = store.childrenOf(link.ticketId);
+						} catch {
+							children = [];
+						}
+						if (children.length > 0) {
+							noteProject(readTicket(link.ticketId));
+							for (const child of children) addTicket(child);
+						} else {
+							addTicket(readTicket(link.ticketId));
+						}
+					}
+					if (link.groupId) {
+						try {
+							for (const member of store.ticketsInGroup(link.groupId)) addTicket(member);
+						} catch {
+							/* 读不到组按无成员 */
+						}
+					}
+				} else if (link.role === "member") {
+					if (link.ticketId) addTicket(readTicket(link.ticketId));
+				} else if (link.role === "group") {
+					if (link.groupId) {
+						try {
+							for (const member of store.ticketsInGroup(link.groupId)) addTicket(member);
+						} catch {
+							/* 读不到组按无成员 */
+						}
+					}
+					if (link.ticketId) addTicket(readTicket(link.ticketId));
+				}
+			}
+			if (!projectId) projectId = inferredProjectId ?? projectIdOfTicket(tickets[0]);
 		}
 
 		const noEvidenceCount = tickets.filter((child) => {
@@ -798,7 +876,7 @@ export function buildEvidencePack(
 				durationsMs: { p50, total: totalDuration },
 			},
 			bill: collectBill(store, tickets),
-			checks: collectChecks(tickets),
+			checks: collectChecks(tickets, input.subjectType === "milestone" ? input.subjectId : undefined),
 			failures,
 			artifacts,
 			eventCounts,

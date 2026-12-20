@@ -154,6 +154,8 @@ import { mountOrchestrationSuggestApi } from "./orchestration-suggest-api.ts";
 import { mountTaskTemplateApi } from "./task-template-api.ts";
 // 阶段 4.3 复盘与改进端点（2026-12-20）：挂在同一道 /api/v1/* 鉴权之内。
 import { mountRetrospectiveApi } from "./retrospectives-api.ts";
+// 阶段 4.1 目标与里程碑端点（2026-12-20）：挂在同一道 /api/v1/* 鉴权之内。
+import { mountMilestonesApi } from "./milestones-api.ts";
 // 提问超时（2026-12-02）：到点结算 ask_user pending 并向会话续跑一轮；审批超时不在此列。
 import { installAskUserTimeoutHandler, startAskUserTimeoutWatcher } from "@lifediary/agent/ask-user-timeout.ts";
 import { continueConversation } from "@lifediary/agent/agent/session-transcript.ts";
@@ -449,6 +451,8 @@ mountOrchestrationSuggestApi(app);
 mountTaskTemplateApi(app);
 // 阶段 4.3 复盘与改进 7 端点（2026-12-20）：开关关时各回 404 retrospective_disabled。
 mountRetrospectiveApi(app);
+// 阶段 4.1 目标与里程碑（2026-12-20）：开关关时各回 404 milestones_disabled。
+mountMilestonesApi(app);
 // 阶段 2.3 可选验收人手动触发（2026-12-20）：挂在同一道 /api/v1/* 鉴权之内；开关关 404。
 mountAcceptanceCheckApi(app);
 

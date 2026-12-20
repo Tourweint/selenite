@@ -2688,3 +2688,119 @@ export const DismissRetrospectiveResponseSchema = z.object({
   status: z.literal("dismissed"),
 });
 export type DismissRetrospectiveResponse = z.infer<typeof DismissRetrospectiveResponseSchema>;
+
+/* ── 阶段 4.1 目标与里程碑（2026-12-20）─────────────────────────────────
+ *
+ * 里程碑归属执事（partner_id），用目标正文归一化哈希检测漂移，不复制目标正文；
+ * 验收标准复用 4.2 的 ExecutionCheck（subject_type=milestone），不另建表。
+ * 对外 id 一律 uuid v4；票号保持既有格式。
+ */
+export const MilestoneStatusSchema = z.enum(["planned", "active", "paused", "done", "archived"]);
+export type MilestoneStatus = z.infer<typeof MilestoneStatusSchema>;
+
+export const MilestoneTicketRoleSchema = z.enum(["root", "member", "group"]);
+export type MilestoneTicketRole = z.infer<typeof MilestoneTicketRoleSchema>;
+
+export const MilestoneChangeKindSchema = z.enum([
+  "created",
+  "updated",
+  "reordered",
+  "status_changed",
+  "ticket_linked",
+  "ticket_unlinked",
+  "archived",
+  "reopened",
+  "goal_reanchored",
+]);
+export type MilestoneChangeKind = z.infer<typeof MilestoneChangeKindSchema>;
+
+export const MilestoneChangeActorSchema = z.enum(["user", "system", "confirmed_suggestion"]);
+export type MilestoneChangeActor = z.infer<typeof MilestoneChangeActorSchema>;
+
+export const MilestoneTicketLinkSchema = z.object({
+  linkId: z.string().uuid(),
+  ticketId: z.string().nullable(),
+  groupId: z.string().nullable(),
+  role: MilestoneTicketRoleSchema,
+  linkSource: z.enum(["manual", "suggested_confirmed"]),
+  available: z.boolean(),
+  createdAt: z.number(),
+});
+export type MilestoneTicketLink = z.infer<typeof MilestoneTicketLinkSchema>;
+
+export const MilestoneChangeSchema = z.object({
+  changeId: z.string().uuid(),
+  milestoneId: z.string().uuid(),
+  changeKind: MilestoneChangeKindSchema,
+  actorKind: MilestoneChangeActorSchema,
+  source: z.enum(["api", "goal_mode", "suggestion"]),
+  before: z.record(z.unknown()).nullable(),
+  after: z.record(z.unknown()).nullable(),
+  reason: z.string().nullable(),
+  createdAt: z.number(),
+});
+export type MilestoneChange = z.infer<typeof MilestoneChangeSchema>;
+
+export const MilestoneSchema = z.object({
+  milestoneId: z.string().uuid(),
+  partnerId: z.string(),
+  title: z.string(),
+  description: z.string(),
+  status: MilestoneStatusSchema,
+  sortOrder: z.number().int().nonnegative(),
+  projectId: z.string().nullable(),
+  goalStale: z.boolean(),
+  checks: z.array(ExecutionCheckSchema).optional(),
+  linkedTickets: z.array(MilestoneTicketLinkSchema),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+  completedAt: z.number().nullable(),
+});
+export type Milestone = z.infer<typeof MilestoneSchema>;
+
+export const CreateMilestoneRequestSchema = z.object({
+  title: z.string(),
+  description: z.string().optional(),
+  project: z.string().optional(),
+  sortOrder: z.number().int().min(0).max(1_000_000).optional(),
+  checks: z.array(ExecutionCheckSchema).optional(),
+});
+export type CreateMilestoneRequest = z.infer<typeof CreateMilestoneRequestSchema>;
+
+export const UpdateMilestoneRequestSchema = z.object({
+  title: z.string().optional(),
+  description: z.string().optional(),
+  project: z.string().nullable().optional(),
+  sortOrder: z.number().int().min(0).max(1_000_000).optional(),
+  checks: z.array(ExecutionCheckSchema).optional(),
+  reason: z.string().max(200).optional(),
+});
+export type UpdateMilestoneRequest = z.infer<typeof UpdateMilestoneRequestSchema>;
+
+export const MilestoneStatusActionSchema = z.enum([
+  "activate",
+  "pause",
+  "resume",
+  "complete",
+  "reopen",
+  "archive",
+]);
+export type MilestoneStatusAction = z.infer<typeof MilestoneStatusActionSchema>;
+
+export const MilestoneStatusActionRequestSchema = z.object({
+  action: MilestoneStatusActionSchema,
+  reason: z.string().max(200).optional(),
+});
+export type MilestoneStatusActionRequest = z.infer<typeof MilestoneStatusActionRequestSchema>;
+
+export const MilestoneTicketLinkRequestSchema = z.object({
+  ticketId: z.string().optional(),
+  groupId: z.string().optional(),
+  role: MilestoneTicketRoleSchema.optional(),
+});
+export type MilestoneTicketLinkRequest = z.infer<typeof MilestoneTicketLinkRequestSchema>;
+
+export const ReanchorMilestoneRequestSchema = z.object({
+  reason: z.string().max(200).optional(),
+});
+export type ReanchorMilestoneRequest = z.infer<typeof ReanchorMilestoneRequestSchema>;

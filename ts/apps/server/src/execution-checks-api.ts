@@ -1,7 +1,7 @@
 /**
  * 阶段 4.2：可执行验收证据只读端点（2026-12-20）。
  *
- * GET /api/v1/agent/execution-checks?subject=ticket|goal&id=<id>
+ * GET /api/v1/agent/execution-checks?subject=ticket|goal|milestone&id=<id>
  * 挂在 /api/v1/* 同一道鉴权之内（失败 403 空体）。
  * 开关 `EXECUTION_CHECKS` 关 → 404 `execution_checks_disabled`。
  * 只回最近 20 次尝试与 `CheckEvidenceLine` 字段投影：不存/不回 stdout/stderr 正文、
@@ -21,7 +21,7 @@ const UUID_RE =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const TICKET_ID_RE = /^t-\d{8}-\d{6}-[a-z0-9]{4}$/;
 
-function validSubjectId(subject: "ticket" | "goal", id: string): boolean {
+function validSubjectId(subject: "ticket" | "goal" | "milestone", id: string): boolean {
 	if (!id || id.length > 128) return false;
 	if (UUID_RE.test(id)) return true;
 	return subject === "ticket" && TICKET_ID_RE.test(id);
@@ -51,8 +51,8 @@ export function mountExecutionChecksApi(app: Hono): void {
 			return c.json({ ok: false, error: "execution_checks_disabled" }, 404);
 		}
 		const subject = (c.req.query("subject") ?? "").trim();
-		if (subject !== "ticket" && subject !== "goal") {
-			return c.json({ error: "bad_request", message: "subject 必须是 ticket / goal" }, 400);
+		if (subject !== "ticket" && subject !== "goal" && subject !== "milestone") {
+			return c.json({ error: "bad_request", message: "subject 必须是 ticket / goal / milestone" }, 400);
 		}
 		const id = (c.req.query("id") ?? "").trim();
 		if (!validSubjectId(subject, id)) {

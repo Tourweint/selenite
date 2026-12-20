@@ -104,7 +104,7 @@ const state = {
   pendingFiles: [],
   // 能力投影（GET /agent/policy 的 attachments / fileAttachments / editResend / approvalMode / chatMap / chatBranch / chatProjectLabel）：
   // 关着时入口不渲染；审批形态决定审批卡显示倒计时还是「等待处理」
-  capabilities: { attachments: true, fileAttachments: true, editResend: true, approvalMode: "async", chatMap: true, chatBranch: true, chatProjectLabel: true, groupAvatar: true, groupAttachments: true, chatKindTask: true, taskExecutorPicker: true, splitSuggest: true, taskTemplates: true, acceptanceInspector: false, retrospective: true },
+  capabilities: { attachments: true, fileAttachments: true, editResend: true, approvalMode: "async", chatMap: true, chatBranch: true, chatProjectLabel: true, groupAvatar: true, groupAttachments: true, chatKindTask: true, taskExecutorPicker: true, splitSuggest: true, taskTemplates: true, acceptanceInspector: false, retrospective: true, milestones: false },
   chats: [],
   // 已归档会话计数（GET /agent/chats 的 archived）；会话列表本身不返回它们
   archived: 0,

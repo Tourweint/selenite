@@ -62,6 +62,19 @@ import {
 	ConfirmRetrospectiveSuggestionResponseSchema,
 	RejectRetrospectiveSuggestionResponseSchema,
 	DismissRetrospectiveResponseSchema,
+	MilestoneStatusSchema,
+	MilestoneTicketRoleSchema,
+	MilestoneChangeKindSchema,
+	MilestoneChangeActorSchema,
+	MilestoneTicketLinkSchema,
+	MilestoneChangeSchema,
+	MilestoneSchema,
+	CreateMilestoneRequestSchema,
+	UpdateMilestoneRequestSchema,
+	MilestoneStatusActionSchema,
+	MilestoneStatusActionRequestSchema,
+	MilestoneTicketLinkRequestSchema,
+	ReanchorMilestoneRequestSchema,
 	createSseDecoder,
 	encodeSseEvent,
 	type ChatEvent,
@@ -201,6 +214,19 @@ const SCHEMAS = {
 	ConfirmRetrospectiveSuggestionResponseSchema,
 	RejectRetrospectiveSuggestionResponseSchema,
 	DismissRetrospectiveResponseSchema,
+	MilestoneStatusSchema,
+	MilestoneTicketRoleSchema,
+	MilestoneChangeKindSchema,
+	MilestoneChangeActorSchema,
+	MilestoneTicketLinkSchema,
+	MilestoneChangeSchema,
+	MilestoneSchema,
+	CreateMilestoneRequestSchema,
+	UpdateMilestoneRequestSchema,
+	MilestoneStatusActionSchema,
+	MilestoneStatusActionRequestSchema,
+	MilestoneTicketLinkRequestSchema,
+	ReanchorMilestoneRequestSchema,
 };
 
 /** 步骤形状被两处引用（TranscriptStep / messages[].steps），抽出来免得改一处漏一处。 */
@@ -585,6 +611,73 @@ const RETRO_SUGGESTION_SHAPE = {
 		createdAt: { kind: "number" },
 		decidedAt: { kind: "nullable", of: { kind: "number" } },
 		result: { kind: "nullable", of: RETRO_RESULT_SHAPE },
+	},
+};
+const MILESTONE_LINK_SHAPE = {
+	kind: "object",
+	fields: {
+		linkId: { kind: "string" },
+		ticketId: { kind: "nullable", of: { kind: "string" } },
+		groupId: { kind: "nullable", of: { kind: "string" } },
+		role: { kind: "enum", values: ["root", "member", "group"] },
+		linkSource: { kind: "enum", values: ["manual", "suggested_confirmed"] },
+		available: { kind: "boolean" },
+		createdAt: { kind: "number" },
+	},
+};
+const MILESTONE_CHANGE_SHAPE = {
+	kind: "object",
+	fields: {
+		changeId: { kind: "string" },
+		milestoneId: { kind: "string" },
+		changeKind: {
+			kind: "enum",
+			values: [
+				"created",
+				"updated",
+				"reordered",
+				"status_changed",
+				"ticket_linked",
+				"ticket_unlinked",
+				"archived",
+				"reopened",
+				"goal_reanchored",
+			],
+		},
+		actorKind: { kind: "enum", values: ["user", "system", "confirmed_suggestion"] },
+		source: { kind: "enum", values: ["api", "goal_mode", "suggestion"] },
+		before: { kind: "nullable", of: { kind: "record", of: { kind: "ZodUnknown" } } },
+		after: { kind: "nullable", of: { kind: "record", of: { kind: "ZodUnknown" } } },
+		reason: { kind: "nullable", of: { kind: "string" } },
+		createdAt: { kind: "number" },
+	},
+};
+const MILESTONE_SHAPE = {
+	kind: "object",
+	fields: {
+		milestoneId: { kind: "string" },
+		partnerId: { kind: "string" },
+		title: { kind: "string" },
+		description: { kind: "string" },
+		status: { kind: "enum", values: ["planned", "active", "paused", "done", "archived"] },
+		sortOrder: { kind: "number" },
+		projectId: { kind: "nullable", of: { kind: "string" } },
+		goalStale: { kind: "boolean" },
+		checks: { kind: "optional", of: { kind: "array", of: EXECUTION_CHECK_SHAPE } },
+		linkedTickets: { kind: "array", of: MILESTONE_LINK_SHAPE },
+		createdAt: { kind: "number" },
+		updatedAt: { kind: "number" },
+		completedAt: { kind: "nullable", of: { kind: "number" } },
+	},
+};
+const CREATE_MILESTONE_REQUEST_SHAPE = {
+	kind: "object",
+	fields: {
+		title: { kind: "string" },
+		description: { kind: "optional", of: { kind: "string" } },
+		project: { kind: "optional", of: { kind: "string" } },
+		sortOrder: { kind: "optional", of: { kind: "number" } },
+		checks: { kind: "optional", of: { kind: "array", of: EXECUTION_CHECK_SHAPE } },
 	},
 };
 const RETRO_SHAPE = {
@@ -1113,6 +1206,73 @@ const EXPECTED: Record<string, unknown> = {
 			ok: { kind: "literal", value: true },
 			retrospectiveId: { kind: "string" },
 			status: { kind: "literal", value: "dismissed" },
+		},
+	},
+	// 2026-12-20 阶段 4.1 目标与里程碑
+	MilestoneStatusSchema: {
+		kind: "enum",
+		values: ["planned", "active", "paused", "done", "archived"],
+	},
+	MilestoneTicketRoleSchema: { kind: "enum", values: ["root", "member", "group"] },
+	MilestoneChangeKindSchema: {
+		kind: "enum",
+		values: [
+			"created",
+			"updated",
+			"reordered",
+			"status_changed",
+			"ticket_linked",
+			"ticket_unlinked",
+			"archived",
+			"reopened",
+			"goal_reanchored",
+		],
+	},
+	MilestoneChangeActorSchema: {
+		kind: "enum",
+		values: ["user", "system", "confirmed_suggestion"],
+	},
+	MilestoneTicketLinkSchema: MILESTONE_LINK_SHAPE,
+	MilestoneChangeSchema: MILESTONE_CHANGE_SHAPE,
+	MilestoneSchema: MILESTONE_SHAPE,
+	CreateMilestoneRequestSchema: CREATE_MILESTONE_REQUEST_SHAPE,
+	UpdateMilestoneRequestSchema: {
+		kind: "object",
+		fields: {
+			title: { kind: "optional", of: { kind: "string" } },
+			description: { kind: "optional", of: { kind: "string" } },
+			project: { kind: "optional", of: { kind: "nullable", of: { kind: "string" } } },
+			sortOrder: { kind: "optional", of: { kind: "number" } },
+			checks: { kind: "optional", of: { kind: "array", of: EXECUTION_CHECK_SHAPE } },
+			reason: { kind: "optional", of: { kind: "string" } },
+		},
+	},
+	MilestoneStatusActionSchema: {
+		kind: "enum",
+		values: ["activate", "pause", "resume", "complete", "reopen", "archive"],
+	},
+	MilestoneStatusActionRequestSchema: {
+		kind: "object",
+		fields: {
+			action: {
+				kind: "enum",
+				values: ["activate", "pause", "resume", "complete", "reopen", "archive"],
+			},
+			reason: { kind: "optional", of: { kind: "string" } },
+		},
+	},
+	MilestoneTicketLinkRequestSchema: {
+		kind: "object",
+		fields: {
+			ticketId: { kind: "optional", of: { kind: "string" } },
+			groupId: { kind: "optional", of: { kind: "string" } },
+			role: { kind: "optional", of: { kind: "enum", values: ["root", "member", "group"] } },
+		},
+	},
+	ReanchorMilestoneRequestSchema: {
+		kind: "object",
+		fields: {
+			reason: { kind: "optional", of: { kind: "string" } },
 		},
 	},
 };

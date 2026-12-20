@@ -21,6 +21,7 @@ import { billCardHtml } from "./task-bill-model.js";
 import { acceptanceCardHtml, acceptanceErrorText, acceptanceRunButtonText } from "./task-acceptance-check.js";
 import { openSaveTemplateFromOrchestration } from "./tasks-template.js";
 import { openRetrospectiveForGroup } from "./retrospectives.js";
+import { mountTicketMilestones } from "./milestones.js";
 
 async function showTicketDetail(ticketId) {
   hideTasksState();
@@ -250,6 +251,7 @@ function renderTicketDetail(data, fallbackId, bill = null) {
     </section>
     ${childRows}
     ${deadLetterRows}
+    <div data-ticket-milestones-slot></div>
   `;
   const templateSaveButton = el.tasksDetail.querySelector("[data-save-template]");
   if (templateSaveButton) {
@@ -271,6 +273,14 @@ function renderTicketDetail(data, fallbackId, bill = null) {
     runAcceptanceButton.addEventListener("click", () => {
       void runAcceptanceCheckFromDetail(runAcceptanceButton, detailTicketId);
     });
+  }
+  const milestoneSlot = el.tasksDetail.querySelector("[data-ticket-milestones-slot]");
+  if (milestoneSlot) {
+    mountTicketMilestones(
+      milestoneSlot,
+      detailTicketId,
+      String(ticket.groupId || data.groupId || ""),
+    );
   }
 }
 

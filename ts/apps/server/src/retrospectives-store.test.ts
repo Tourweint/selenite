@@ -126,7 +126,8 @@ test("迁移 0010：建表且可重入；老库从 0009 升到 0010 可开", () 
 	const oldDb2 = openLifediaryDb(oldDbPath);
 	try {
 		const upgraded = migrateLifediaryDb(oldDb2, DEFAULT_MIGRATIONS_DIR);
-		assert.deepEqual(upgraded.applied, [10]);
+		// 2026-12-20 阶段 4.1 新增 0011-milestones.sql：从 0009 升到最新会补跑 10 与 11。
+		assert.deepEqual(upgraded.applied, [10, 11]);
 		const hasTableAfter = oldDb2
 			.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='retrospectives'")
 			.get() as { name?: string } | undefined;

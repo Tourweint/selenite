@@ -21,6 +21,9 @@ import { el } from "./dom.js";
 import { closeGroupSettingsDrawer, groupSettingsOpen } from "./groups-settings.js";
 // 目标模式（2026-11-25）：目标弹层里的状态行与动作按钮；服务端 GOAL_MODE 关着时整段不出
 import { goalActionFor, goalStatusText, postGoalAction } from "./goal-status.js";
+// 阶段 4.1 目标与里程碑（2026-12-20）：目标弹层里的里程碑折叠区（能力开且已有目标才渲染）
+import { milestoneSectionVisible } from "./milestone-view.js";
+import { mountMilestonePanel } from "./milestones.js";
 import { closeModelMenu } from "./hover-tip.js";
 import { esc } from "./markdown.js";
 import { request } from "./net.js";
@@ -149,6 +152,7 @@ async function openGoalDialog(initialGoal) {
                   placeholder="例：这个月把日记 v2 的提醒链路跑通，先不碰其他需求。"></textarea>
       </div>
       <p class="modal-hint" id="goal-status" hidden></p>
+      <div id="goal-milestones"></div>
       <p class="modal-hint" id="goal-hint"></p>
       <div class="modal-actions">
         <button class="ghost" type="button" data-modal-cancel>取消</button>
@@ -191,6 +195,14 @@ async function openGoalDialog(initialGoal) {
       }
     });
     input.value = current || draft;
+    const milestonesBox = body.querySelector("#goal-milestones");
+    if (milestonesBox) {
+      if (milestoneSectionVisible(state.capabilities, current)) {
+        mountMilestonePanel(milestonesBox, { partnerId: target });
+      } else {
+        milestonesBox.hidden = true;
+      }
+    }
     body.querySelector("[data-modal-cancel]")?.addEventListener("click", closeModal);
 
     const submit = async (goal) => {
@@ -316,6 +328,8 @@ async function loadCapabilities() {
     state.capabilities.acceptanceInspector = data.acceptanceInspector === true;
     // 阶段 4.3 复盘与改进（2026-12-20）：false = 隐藏复盘入口；缺字段按开。
     state.capabilities.retrospective = data.retrospective !== false;
+    // 阶段 4.1 目标与里程碑（2026-12-20）：只有服务端显式 true 才渲染里程碑区（默认关）。
+    state.capabilities.milestones = data.milestones === true;
     window.dispatchEvent(new Event("capabilitieschange"));
     // 分支按钮（2026-11-25）：同一条能力投影，缺字段按开处理
     state.capabilities.chatBranch = data.chatBranch !== false;

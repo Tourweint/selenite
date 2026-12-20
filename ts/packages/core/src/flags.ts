@@ -449,6 +449,19 @@ export function goalExecutionChecksEnabled(env: NodeJS.ProcessEnv = process.env)
 	return flagEnabled("GOAL_MODE", env);
 }
 
+/**
+ * 阶段 4.1 目标与里程碑回滚开关（2026-12-20）：
+ * `MILESTONES_ENABLED` 默认开；`false` / `0` / `off`（大小写不敏感）= 关。
+ * 纯 env 活读、不进 `plugins.json`。有效开关 = `MILESTONES_ENABLED` ∧ `GOAL_MODE` ∧
+ * `COMPANIONS_ENABLED`（里程碑只服务目标模式；目标模式默认关，所以不会在未开目标模式时冒出功能）。
+ * 关时全部里程碑端点 404 `milestones_disabled`、不读写三张新表、policy 投影 false。
+ */
+export function milestonesEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.MILESTONES_ENABLED ?? "").trim().toLowerCase();
+	if (raw === "false" || raw === "0" || raw === "off") return false;
+	return flagEnabled("GOAL_MODE", env) && flagEnabled("COMPANIONS_ENABLED", env);
+}
+
 /** `EXECUTION_CHECK_REWORK_MAX`（0–3，缺省 1；非法回落 1）。 */
 export function executionCheckReworkMax(env: NodeJS.ProcessEnv = process.env): number {
 	const text = (env.EXECUTION_CHECK_REWORK_MAX ?? "").trim();
