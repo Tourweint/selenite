@@ -75,6 +75,10 @@ test("requires 图：父键都存在且不成环（含多父 / 嵌套）", () =>
 	assert.deepEqual(byKey.get("AGENT_COMPACT_TRIGGER_PERCENT")?.requires, ["AGENT_COMPACT_ENABLED"]);
 	// 压缩摘要检索（2026-12-05 P1）：归档父闸关着时没有可查的库，工具不该上架。
 	assert.deepEqual(byKey.get("COMPACTION_RECALL_ENABLED")?.requires, ["COMPACTION_ARCHIVE_ENABLED"]);
+	// 压缩摘要三开关（2026-12-20 D1 效果复核负收益）：默认关，需要时在设置里手动开。
+	for (const key of ["COMPACTION_ARCHIVE_ENABLED", "COMPACTION_RECALL_ENABLED", "CONSTRAINT_LEDGER_ENABLED"]) {
+		assert.equal(byKey.get(key)?.defaultValue, "false", `${key} 默认关`);
+	}
 	// 真实依赖补边（2026-11-25，recon §4.1 G1–G8 + 隐形父 MEMORY_IMPORT 登记）。
 	assert.deepEqual(byKey.get("CHAT_CACHE_STATS")?.requires, ["CHAT_CONTEXT_INSPECT"]);
 	assert.deepEqual(byKey.get("SKILL_ADVICE")?.requires, ["SKILLS_ADMIN"]);

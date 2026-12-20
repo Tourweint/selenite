@@ -894,14 +894,14 @@
 		{
 			"key": "COMPACTION_ARCHIVE_ENABLED",
 			"label": "压缩摘要归档",
-			"summary": "每次上下文压缩产生的摘要，另存一份到本机归档库（.data/compaction-archive.sqlite，COMPACTION_ARCHIVE_DB_PATH 可改落点），供以后按会话回看；关 = 只停止写入，已有归档不受影响，主对话照跑。默认开，即时生效。",
+			"summary": "每次上下文压缩产生的摘要，另存一份到本机归档库（.data/compaction-archive.sqlite，COMPACTION_ARCHIVE_DB_PATH 可改落点），供以后按会话回看；关 = 只停止写入，已有归档不受影响，主对话照跑。默认关，需要时在设置里手动开，即时生效。",
 			"group": "ui",
 			"type": "boolean",
 			"values": [
 				"true",
 				"false"
 			],
-			"defaultValue": "true",
+			"defaultValue": "false",
 			"hot": true,
 			"freq": "偶尔",
 			"scene": "scene-ui"
@@ -909,14 +909,14 @@
 		{
 			"key": "COMPACTION_RECALL_ENABLED",
 			"label": "压缩摘要检索",
-			"summary": "给模型一个只读工具 history_recall：在当前会话已被压缩掉的历史摘要里按关键词找细节（文件路径、报错原文）；查不到会回最近几条。关 = 工具不上架，重启生效。依赖「压缩摘要归档」总闸。默认开。",
+			"summary": "给模型一个只读工具 history_recall：在当前会话已被压缩掉的历史摘要里按关键词找细节（文件路径、报错原文）；查不到会回最近几条。关 = 工具不上架，重启生效。依赖「压缩摘要归档」总闸。默认关，需要时在设置里手动开。",
 			"group": "ui",
 			"type": "boolean",
 			"values": [
 				"true",
 				"false"
 			],
-			"defaultValue": "true",
+			"defaultValue": "false",
 			"hot": false,
 			"requires": [
 				"COMPACTION_ARCHIVE_ENABLED"
@@ -927,14 +927,14 @@
 		{
 			"key": "CONSTRAINT_LEDGER_ENABLED",
 			"label": "压缩摘要硬约束账本",
-			"summary": "每次压缩后从摘要的「Constraints & Preferences」段抽出端口、路径、禁止项、偏好，按会话单独记账并按 key 去重更新（每会话最多 12 条 active）；关 = 不抽不注入，已有账本保留，主对话照跑。依赖「压缩摘要归档」总闸。默认开，即时生效。",
+			"summary": "每次压缩后从摘要的「Constraints & Preferences」段抽出端口、路径、禁止项、偏好，按会话单独记账并按 key 去重更新（每会话最多 12 条 active）；关 = 不抽不注入，已有账本保留，主对话照跑。依赖「压缩摘要归档」总闸。默认关，需要时在设置里手动开，即时生效。",
 			"group": "ui",
 			"type": "boolean",
 			"values": [
 				"true",
 				"false"
 			],
-			"defaultValue": "true",
+			"defaultValue": "false",
 			"hot": true,
 			"requires": [
 				"COMPACTION_ARCHIVE_ENABLED"

@@ -29,6 +29,7 @@ import {
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { contextWindowOf } from "./worker-context-window.ts";
 import { WORKER_TOOL_NAMES, effectiveWorkerTools } from "./worker-tools-source.ts";
 import { pathBlockReason } from "./work-task-profile.ts";
 import {
@@ -608,7 +609,7 @@ function buildModels(): {
     reasoning: false,
     input: ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: 131_072,
+    contextWindow: contextWindowOf(modelId),
     maxTokens: 4096,
   };
 

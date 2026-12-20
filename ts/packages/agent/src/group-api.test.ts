@@ -64,6 +64,165 @@ function seedGroup(): string {
 	}
 }
 
+function seedOverflowGroup(memberCount = GROUP_MEMBER_MAX + 2): { groupId: string; memberIds: string[] } {
+	// 绕过建群校验直接落库，模拟上限调小后遗留的超员群。
+	const store = new PartnersStore(
+		process.env.PARTNERS_DB_PATH,
+		process.env.PARTNER_HOMES_ROOT,
+	);
+	try {
+		const members = Array.from({ length: memberCount }, (_, index) =>
+			store.create(`超员执事${index + 1}`),
+		);
+		const memberIds = members.map((member) => member.id);
+		const group = store.createGroup({
+			name: "超员群",
+			memberIds,
+			responderKind: "member",
+			responderPartnerId: memberIds[0]!,
+		});
+		return { groupId: group.id, memberIds };
+	} finally {
+		store.close();
+	}
+}
+
+test("PATCH 超员群：改名不因当前人数被拦，减员后仍超员也放行", async () => {
+	const app = appWithGroups();
+	const { groupId, memberIds } = seedOverflowGroup(GROUP_MEMBER_MAX + 2);
+	const store = partnersStore();
+	assert.equal(store.getGroup(groupId)!.members.length, GROUP_MEMBER_MAX + 2);
+
+	const renamed = await app.request(`/api/v1/groups/${groupId}`, {
+		method: "PATCH",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ name: "改过名的超员群" }),
+	});
+	assert.equal(renamed.status, 200, "超员群改名不该被 400 锁死");
+	const renamedBody = await jsonOf<{ group: { name: string } }>(renamed);
+	assert.equal(renamedBody.group.name, "改过名的超员群");
+
+	const trimmed = await app.request(`/api/v1/groups/${groupId}`, {
+		method: "PATCH",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ removeMemberIds: [memberIds.at(-1)!] }),
+	});
+	assert.equal(trimmed.status, 200, "超员群删 1 人放行（减完仍超员）");
+	const trimmedBody = await jsonOf<{ group: { members: unknown[] } }>(trimmed);
+	assert.equal(trimmedBody.group.members.length, GROUP_MEMBER_MAX + 1);
+	assert.equal(store.getGroup(groupId)!.members.length, GROUP_MEMBER_MAX + 1);
+});
+
+test("PATCH 超员群再添人：400 且不落库", async () => {
+	const app = appWithGroups();
+	const { groupId } = seedOverflowGroup();
+	const store = partnersStore();
+	const newcomer = store.create("新来的执事");
+
+	const response = await app.request(`/api/v1/groups/${groupId}`, {
+		method: "PATCH",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ addMemberIds: [newcomer.id] }),
+	});
+	assert.equal(response.status, 400);
+	const body = await jsonOf<{ error: string; message: string }>(response);
+	assert.equal(body.error, "bad_request");
+	assert.match(body.message, new RegExp(`成员要 ${GROUP_MEMBER_MIN}–${GROUP_MEMBER_MAX} 名执事`));
+	const after = store.getGroup(groupId)!;
+	assert.equal(after.members.length, GROUP_MEMBER_MAX + 2, "被拒的新成员没落库");
+	assert.ok(!after.members.some((member) => member.partnerId === newcomer.id));
+});
+
+test("PATCH remove+add 同一个 id：按落库结果 2→1 被 400 且不落库", async () => {
+	const app = appWithGroups();
+	const store = partnersStore();
+	const first = store.create("互换执事甲");
+	const second = store.create("互换执事乙");
+	const group = store.createGroup({
+		name: "互换群",
+		memberIds: [first.id, second.id],
+		responderKind: "member",
+		responderPartnerId: first.id,
+	});
+
+	const response = await app.request(`/api/v1/groups/${group.id}`, {
+		method: "PATCH",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ removeMemberIds: [first.id], addMemberIds: [first.id] }),
+	});
+	assert.equal(response.status, 400, "原本已是成员的 id 被 remove 后不会因 add 复活，改后只剩 1 人");
+	const body = await jsonOf<{ error: string; message: string }>(response);
+	assert.equal(body.error, "bad_request");
+	assert.match(body.message, new RegExp(`成员要 ${GROUP_MEMBER_MIN}–${GROUP_MEMBER_MAX} 名执事`));
+	const after = store.getGroup(group.id)!;
+	assert.deepEqual(
+		after.members.map((member) => member.partnerId).sort(),
+		[first.id, second.id].sort(),
+		"被拒后成员不变（两人都在）",
+	);
+});
+
+test("PATCH 20 人群 remove A + add [A, 新 C]：按落库结果 20 人放行（C 进 A 出）", async () => {
+	const app = appWithGroups();
+	const store = partnersStore();
+	const members = Array.from({ length: GROUP_MEMBER_MAX }, (_, index) =>
+		store.create(`满员执事${index + 1}`),
+	);
+	const newcomer = store.create("替换进群的新执事");
+	const leaving = members[0]!;
+	const group = store.createGroup({
+		name: "满员换人群",
+		memberIds: members.map((member) => member.id),
+		responderKind: "member",
+		responderPartnerId: members[1]!.id,
+	});
+
+	const response = await app.request(`/api/v1/groups/${group.id}`, {
+		method: "PATCH",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ removeMemberIds: [leaving.id], addMemberIds: [leaving.id, newcomer.id] }),
+	});
+	assert.equal(response.status, 200, "A 原本在群里不会被 add 复活，实际 19 + C = 20");
+	const body = await jsonOf<{ group: { members: Array<{ partnerId: string }> } }>(response);
+	assert.equal(body.group.members.length, GROUP_MEMBER_MAX);
+	const finalIds = store.getGroup(group.id)!.members.map((member) => member.partnerId);
+	assert.equal(finalIds.length, GROUP_MEMBER_MAX);
+	assert.ok(finalIds.includes(newcomer.id), "新 C 进群");
+	assert.ok(!finalIds.includes(leaving.id), "A 出群");
+});
+
+test("PATCH 历史 0 人群（直接落库）：0→1 被 400，0→2 放行", async () => {
+	const app = appWithGroups();
+	const store = partnersStore();
+	const first = store.create("零群执事甲");
+	const second = store.create("零群执事乙");
+	const group = store.createGroup({
+		name: "历史空群",
+		memberIds: [],
+		responderKind: "everyone",
+		responderPartnerId: null,
+	});
+	assert.equal(store.getGroup(group.id)!.members.length, 0);
+
+	const toOne = await app.request(`/api/v1/groups/${group.id}`, {
+		method: "PATCH",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ addMemberIds: [first.id] }),
+	});
+	assert.equal(toOne.status, 400, "0→1 仍在往低于下限的方向走");
+	const oneBody = await jsonOf<{ message: string }>(toOne);
+	assert.match(oneBody.message, new RegExp(`成员要 ${GROUP_MEMBER_MIN}–${GROUP_MEMBER_MAX} 名执事`));
+	assert.equal(store.getGroup(group.id)!.members.length, 0, "被拒后仍是 0 人");
+
+	const toTwo = await app.request(`/api/v1/groups/${group.id}`, {
+		method: "PATCH",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ addMemberIds: [first.id, second.id] }),
+	});
+	assert.equal(toTwo.status, 200, "0→2 一步回到下限内放行");
+	assert.equal(store.getGroup(group.id)!.members.length, 2);
+});
+
 test("PATCH 加成员：到上限成功，第 21 位被拒（上限来自 shared）", async () => {
 	const app = appWithGroups();
 	const groupId = seedGroup();
