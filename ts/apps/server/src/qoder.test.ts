@@ -20,6 +20,7 @@ import {
 	type QoderCall,
 } from "@lifediary/chancellor/employee/qoder";
 import { profileEnv, resolveProfile } from "@lifediary/chancellor/config";
+import type { CliStepEvent } from "@lifediary/chancellor/employee/steps";
 
 function call(prompt: string, tools: "none" | "all" = "all") {
 	return {
@@ -151,12 +152,16 @@ test("Qoder employee：settings 下传权限档；旧配置没权限档 = full",
 			upstream: "",
 			dir,
 		};
-		await employee.run({ ...base, settings: { permission: "read" as const } });
+		const steps: CliStepEvent[] = [];
+		const onStep = (step: CliStepEvent) => steps.push(step);
+		await employee.run({ ...base, settings: { permission: "read" as const }, onStep });
 		assert.equal(calls[0].permission, "read");
 		assert.equal(calls[0].tools, "all");
+		assert.equal(calls[0].onStep, onStep, "task.onStep 必须传进适配器调用");
 
 		await employee.run(base);
 		assert.equal(calls[1].permission, "full");
+		assert.equal(calls[1].onStep, undefined, "没有 onStep 时保持旧调用形状");
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

@@ -163,6 +163,9 @@ export function runCliProcess(call: CliProcessCall): Promise<CliProcessResult> {
     let timedOut = false;
     let aborted = false;
     let settled = false;
+    /** 落文件模式的增量尾读：定时器 + 已喂给 onLine 的字节偏移。 */
+    let filePoller: NodeJS.Timeout | null = null;
+    let fileBytesFed = 0;
     /** 逐行回调的半行缓冲；只在给了 onLine 时使用。 */
     let lineBuffer = "";
     const feedLine = (line: string): void => {
@@ -220,6 +223,10 @@ export function runCliProcess(call: CliProcessCall): Promise<CliProcessResult> {
       if (settled) return;
       settled = true;
       if (forceTimer) clearTimeout(forceTimer);
+      if (filePoller) {
+        clearInterval(filePoller);
+        filePoller = null;
+      }
       clearRunTimers();
       resolve(result);
     };
@@ -287,6 +294,36 @@ export function runCliProcess(call: CliProcessCall): Promise<CliProcessResult> {
       if (!activityMode || primaryTimer === null) return;
       primaryTimer.refresh();
     };
+
+    /**
+     * 落文件模式的增量尾读（2026-12-17 豆包流式）：进程还活着时按固定间隔
+     * 读新字节，只把完整的行喂给 onLine；进程退出时再补喂剩余半行。
+     * 只读字节里的完整行再按 utf8 解码，避免多字节字符被截断成坏字符。
+     */
+    const feedNewFileBytes = (completeLinesOnly: boolean): void => {
+      if (!call.stdoutFile || !call.onLine) return;
+      let buffer: Buffer;
+      try {
+        buffer = fs.readFileSync(call.stdoutFile);
+      } catch {
+        return;
+      }
+      if (buffer.length <= fileBytesFed) return;
+      let end = buffer.length;
+      if (completeLinesOnly) {
+        const newline = buffer.lastIndexOf(0x0a, buffer.length - 1);
+        if (newline < fileBytesFed) return;
+        end = newline + 1;
+      }
+      if (end <= fileBytesFed) return;
+      const chunk = buffer.subarray(fileBytesFed, end).toString("utf8");
+      fileBytesFed = end;
+      feedChunk(chunk);
+      bumpActivity();
+    };
+    if (call.stdoutFile && call.onLine) {
+      filePoller = setInterval(() => feedNewFileBytes(true), 120);
+    }
 
     if (activityMode) {
       const idleLimitMs = call.idleTimeoutMs ?? 0;
@@ -356,15 +393,19 @@ export function runCliProcess(call: CliProcessCall): Promise<CliProcessResult> {
     child.on("close", (code) => {
       clearRunTimers();
       call.signal?.removeEventListener("abort", onAbort);
-      // stdout 落文件的路径：进程关完再读，避免读到写了一半的内容。
+      // stdout 落文件的路径：进程关完再读全文用于判定；增量尾读已喂过的部分不重发。
+      if (filePoller) {
+        clearInterval(filePoller);
+        filePoller = null;
+      }
       if (call.stdoutFile) {
         try {
           stdout = fs.readFileSync(call.stdoutFile, "utf8");
         } catch {
           stdout = "";
         }
-        // 落文件模式没有实时管道：退出后按行补发一次，事件语义与管道模式一致。
-        feedChunk(stdout);
+        // 落文件模式：先补发增量尾读尚未喂到的字节（含末尾没有换行的半行），再 flush。
+        feedNewFileBytes(false);
       }
       flushLines();
 

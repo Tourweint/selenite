@@ -325,7 +325,7 @@ async function loadRoster() {
   syncChiefAvatar();
   syncPartnerDots();
   // 花名册晚于一页历史到达时，别的模块（工人来信的头像）也要补画一次。
-  // 用轻事件而不是反向 import：task-thread 与 chat-open 已经互相引用，别再加环。
+  // 用轻事件而不是反向 import：chat-open 与会话渲染模块已经互相引用，别再加环。
   window.dispatchEvent(new Event("lifediary:roster"));
   // 名册晚于会话加载时，把执事表头补成名字（canonical 与 side 都要）：
   // side 的首帧可能先用占位「执事」拼了「执事 · 标题」，这里用标题尾巴重建。

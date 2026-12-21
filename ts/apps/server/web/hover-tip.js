@@ -29,7 +29,51 @@ const TIP_SHOW_DELAY_MS = 450;
 // 指针按下后这段时间内的 focusin 算「点出来的焦点」，不弹提示（键盘 Tab 不会先有 pointerdown）。
 // 2026-11-17 用户反馈：点击时小黑块会冒出来闪一下——点按钮会聚焦，focusin 分支把它当键盘聚焦了。
 const POINTER_FOCUS_GUARD_MS = 600;
-const hoverTipState = { timer: 0, anchor: null, x: null, y: null, pointerDownAt: 0, pressedAnchor: null, nativeShown: false };
+// 2026-12-16：滚动容差。嵌套容器滚动事件里只有锚点自身矩形真的漂移超过 1px 才收提示，
+// 无关容器（如聊天流式自动滚底）滚动时保留 450ms 计时器，不再误杀全站悬停。
+const TIP_RECT_MOVE_TOLERANCE = 1;
+const hoverTipState = {
+  timer: 0,
+  anchor: null,
+  pendingAnchor: null,
+  anchorRect: null,
+  pendingRect: null,
+  x: null,
+  y: null,
+  pointerDownAt: 0,
+  pressedAnchor: null,
+  nativeShown: false,
+};
+
+/** 量一个提示目标当前的矩形快照；滚动时拿它和快照比位移。 */
+function rectSnapshot(target) {
+  if (!target || typeof target.getBoundingClientRect !== "function") return null;
+  const box = target.getBoundingClientRect();
+  if (!box) return null;
+  const left = Number(box.left);
+  const top = Number(box.top);
+  const right = Number(box.right);
+  const bottom = Number(box.bottom);
+  return {
+    left,
+    top,
+    right: Number.isFinite(right) ? right : left + (Number(box.width) || 0),
+    bottom: Number.isFinite(bottom) ? bottom : top + (Number(box.height) || 0),
+  };
+}
+
+/** 快照相对当前矩形是否实际移动（超过 ~1px 容差）。 */
+function rectMoved(before, after) {
+  if (!before || !after) return false;
+  for (const key of ["left", "top", "right", "bottom"]) {
+    const a = Number(before[key]);
+    const b = Number(after[key]);
+    if (Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) > TIP_RECT_MOVE_TOLERANCE) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /* 主对话页整页退役悬停提示（2026-11-26 用户拍板）：对话页的工具灰块在流式期间每帧
  * 重渲染，胶囊弹出后锚点节点被替换摘掉，浏览器不再从脱链节点发 mouseout，
@@ -124,14 +168,25 @@ function watchTitleAttribute() {
   });
 }
 
-function hideHoverTip() {
+function hideHoverTip(options = {}) {
   clearTimeout(hoverTipState.timer);
   hoverTipState.timer = 0;
   hoverTipState.anchor = null;
+  hoverTipState.pendingAnchor = null;
+  hoverTipState.anchorRect = null;
+  hoverTipState.pendingRect = null;
   hoverTipState.x = null;
   hoverTipState.y = null;
+  // pressedAnchor 不随手清（点完指针还在原处，轻挪不能立刻又冒提示）；
+  // 路由收起（hashchange）或锚点已经脱链时它没意义了，这时才清，别带到后续页面。
+  if (
+    options?.clearPressed ||
+    (hoverTipState.pressedAnchor && hoverTipState.pressedAnchor.isConnected === false)
+  ) {
+    hoverTipState.pressedAnchor = null;
+  }
   stopAnchorWatch();
-  // 原生提示还开着就收壳那枚（2026-11-19 批1）；scroll/resize 高频收口也走这里
+  // 原生提示还开着就收壳那枚（2026-11-19 批1）
   if (hoverTipState.nativeShown) {
     hoverTipState.nativeShown = false;
     shellHideTip();
@@ -160,7 +215,7 @@ function stopAnchorWatch() {
   anchorWatcher = null;
 }
 
-/** 让壳收提示：火后不理，失败不打扰（探测过的壳才会走到这）。 */
+/** 让壳收提示：火后不理，失败不打扰（原生路径、启动清理与离开收口共用；桥不在/老壳无此能力都静默）。 */
 function shellHideTip() {
   const bridge = window.mygo;
   if (typeof bridge?.call !== "function") return;
@@ -192,17 +247,42 @@ function shellShowTip(target, text) {
   }
 }
 
+/** 450ms 等待期间原锚点被轮询/重绘换掉时，按最后鼠标落点重新解析当前 [data-tip]。
+ *  坐标不可用、无命中、落在退役页（tipSuppressed）或 elementFromPoint 异常都静默返回 null。 */
+function hoverTipTargetAtPointer() {
+  const { x, y } = hoverTipState;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  if (typeof document.elementFromPoint !== "function") return null;
+  try {
+    const hit = document.elementFromPoint(x, y);
+    const target = hit?.closest?.("[data-tip]") || null;
+    if (!target || target.isConnected === false || tipSuppressed(target)) return null;
+    return target;
+  } catch {
+    return null;
+  }
+}
+
 function showHoverTip(target) {
+  clearTimeout(hoverTipState.timer);
+  hoverTipState.timer = 0;
+  hoverTipState.pendingAnchor = null;
+  hoverTipState.pendingRect = null;
   if (!target) return;
-  // 定时器等待的 450ms 里节点可能被重渲染摘掉；用脱链节点量出来的是 0,0，
-  // 提示就会飘到屏幕左上角——直接不出。
-  if (target.isConnected === false) return;
+  // 定时器等待的 450ms 里节点可能被重渲染摘掉：用脱链节点量出来的是 0,0，
+  // 提示就会飘到屏幕左上角。先按最后鼠标落点找当前节点；找不到就静默不出，不报错。
+  if (target.isConnected === false) {
+    target = hoverTipTargetAtPointer();
+    if (!target) return;
+  }
+  if (tipSuppressed(target)) return;
   const text = target.getAttribute("data-tip");
   if (!text) return;
   // 展开态轨道整体 pointer-events:none；键盘 Tab 进来时也别弹一个看不见的提示
   const rail = target.closest(".side-rail");
   if (rail && getComputedStyle(rail).pointerEvents === "none") return;
   hoverTipState.anchor = target;
+  hoverTipState.anchorRect = rectSnapshot(target);
   // 从这枚提示挂上到收起的这段时间盯住锚点是否被重渲染摘掉（见 startAnchorWatch）
   startAnchorWatch();
   // 原生弹出层（2026-11-19 批1）：壳里画 flyout，页面不再建 DOM 小黑签。
@@ -266,14 +346,20 @@ document.addEventListener("mouseover", (event) => {
   hoverTipState.x = event.clientX;
   hoverTipState.y = event.clientY;
   // 点过的元素，指针离开前不再弹：点击的目的是操作，不是读解释。
-  // 否则点完鼠标还停在原处，轻微挪动会重新起 450ms 计时，提示又自己冒出来。
-  if (hoverTipState.pressedAnchor) {
+  // 只压制按下点对应的那个锚点自身；它子树里带自己 data-tip 的子控件照常弹。
+  if (hoverTipState.pressedAnchor === target) {
     clearTimeout(hoverTipState.timer);
     hoverTipState.timer = 0;
+    hoverTipState.pendingAnchor = null;
+    hoverTipState.pendingRect = null;
     return;
   }
-  if (target === hoverTipState.anchor) return;
+  // 同一锚点内部挪到子节点（或已显示的锚点）只更新落点，不重置 450ms 计时；
+  // 否则在宽行/卡片里移一下鼠标，等待时间会被无限续命。
+  if (target === hoverTipState.pendingAnchor || target === hoverTipState.anchor) return;
   clearTimeout(hoverTipState.timer);
+  hoverTipState.pendingAnchor = target;
+  hoverTipState.pendingRect = rectSnapshot(target);
   hoverTipState.timer = setTimeout(() => showHoverTip(target), TIP_SHOW_DELAY_MS);
 });
 document.addEventListener("mouseout", (event) => {
@@ -313,16 +399,68 @@ document.addEventListener("focusin", (event) => {
   }
 });
 document.addEventListener("focusout", hideHoverTip);
-// 点了就走：别让提示压在刚打开的弹层/新页面上面；滚动/缩放时锚点已经不对了，直接收
+// 点了就走：别让提示压在刚打开的弹层/新页面上面；缩放时直接收（滚动见下，按锚点位移判断）
 document.addEventListener("click", hideHoverTip);
 window.addEventListener("resize", hideHoverTip);
-window.addEventListener("scroll", hideHoverTip, true);
+/* 滚动（捕获）不再一律收提示：聊天流式自动贴底等无关嵌套滚动每帧都来，
+ * 以前一滚就清掉 450ms 计时器，鼠标不动就不会再起 mouseover，全站悬停都不弹。
+ * 现在只看当前锚点/待显示目标的矩形快照：脱链或真的移动超过 1px 才收。 */
+function onHoverTipScroll() {
+  const tracked = [];
+  if (hoverTipState.pendingAnchor) tracked.push([hoverTipState.pendingAnchor, hoverTipState.pendingRect]);
+  if (hoverTipState.anchor) tracked.push([hoverTipState.anchor, hoverTipState.anchorRect]);
+  for (const [target, snapshot] of tracked) {
+    if (target.isConnected === false) {
+      hideHoverTip();
+      return;
+    }
+    if (rectMoved(snapshot, rectSnapshot(target))) {
+      hideHoverTip();
+      return;
+    }
+  }
+}
+window.addEventListener("scroll", onHoverTipScroll, true);
 // 切走窗口 / 最小化（2026-12-02）：壳的原生浮签不抢焦点、不会自己收，页面补一手；
 // 否则 Alt+Tab 后那枚黑卡会留在桌面上。
 window.addEventListener("blur", hideHoverTip);
+// 路由收起：页面换了，刚点过的锚点不再代表后续页面的悬停状态（仅 hash 变化时清，不影响点完原地轻挪）。
+window.addEventListener("hashchange", () => hideHoverTip({ clearPressed: true }));
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) hideHoverTip();
 });
+/* 刷新/卸载时补收壳原生浮签（2026-12-16 追加）：壳的 tipWin 是非焦点 flyout，
+ * 不随页面刷新自己消失；旧页没有离开收口时，F5 后壳里的浮签会留在屏幕上。
+ * 新页启动先收一次残留；旧页 pagehide/beforeunload 再无条件收一次（不依赖 nativeShown，
+ * 防止异常时页面状态与壳不一致）。普通浏览器没有 window.mygo，全程静默跳过。 */
+let startupNativeTipCleaned = false;
+function clearStaleNativeTip() {
+  if (startupNativeTipCleaned) return;
+  if (typeof window.mygo?.call !== "function") return;
+  startupNativeTipCleaned = true;
+  shellHideTip();
+}
+clearStaleNativeTip();
+window.addEventListener("pageshow", onHoverTipPageShow);
+window.addEventListener("load", clearStaleNativeTip);
+document.addEventListener("DOMContentLoaded", clearStaleNativeTip);
+let pageLeaveTipCleaned = false;
+function onHoverTipPageShow() {
+  pageLeaveTipCleaned = false;
+  clearStaleNativeTip();
+}
+function onHoverTipPageLeave() {
+  if (pageLeaveTipCleaned) return;
+  pageLeaveTipCleaned = true;
+  if (typeof window.mygo?.call === "function") {
+    // 下面 hideHoverTip 看到 nativeShown=false 就不会再发一次，避免 pagehide/beforeunload 重复
+    hoverTipState.nativeShown = false;
+    shellHideTip();
+  }
+  hideHoverTip();
+}
+window.addEventListener("pagehide", onHoverTipPageLeave);
+window.addEventListener("beforeunload", onHoverTipPageLeave);
 
 /**
  * 模型目录投影。

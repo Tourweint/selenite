@@ -88,6 +88,8 @@ export type DelegationEvent =
 			context: string;
 			options?: string[];
 			urgency: "low" | "normal" | "high";
+			/** 2026-12-15 档 1：工人执行会话里这条 question 的 messageId（旧上报缺省）。 */
+			messageId?: string;
 			/**
 			 * 2026-12-10 收敛：true = worker 发完提问已结束本轮（池 / host 运行时），
 			 * 答复要续跑会话而不是插话。缺省 / false = 旧形态（worker 挂起等答复）。
@@ -188,18 +190,6 @@ export interface DelegationReport {
 	 * 旧调用方 / 没有异步写入时缺省 = 视为已交付。
 	 */
 	delivery?: Promise<boolean>;
-}
-
-export interface DelegationMirrorEntry {
-	kind: "notice" | "report" | "message";
-	text: string;
-	/**
-	 * 新消息路径（2026-12-08 P1）：专线条目写成 `{kind,data}`（`kind` 如
-	 * `agent.message`），`text` 仍作为人读投影 / 旧路径文本。缺省 = 旧行为
-	 * （`pi.assistant` 文本条目）。
-	 */
-	entryKind?: string;
-	data?: Record<string, unknown>;
 }
 
 // ── 派活纪律提示词（原 delegation-delegation-kickoff.ts） ──────────

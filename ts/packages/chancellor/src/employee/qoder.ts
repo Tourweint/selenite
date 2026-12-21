@@ -22,6 +22,12 @@ import {
 } from "./cli.ts";
 import type { Employee, EmployeeOutcome, EmployeeTask } from "./index.ts";
 import { buildResumePrompt, readTaskPrompt } from "./task-prompt.ts";
+import type { CliStepEvent } from "./steps.ts";
+import {
+	createToolCallState,
+	parseClaudeStyleStepLine,
+	type ToolCallState,
+} from "./claude-stream.ts";
 
 /**
  * Qoder 国际版 / Qoder CN 两个适配器（2026-11-03，方案 §5.6）。
@@ -65,6 +71,11 @@ export interface QoderCall {
    */
   bin?: string;
   signal?: AbortSignal;
+  /**
+   * 流式事件（2026-12-17）：给回调时 `-o stream-json` 并按行映射 Claude 风格
+   * tool_use / tool_result；不给保持旧的 `-o json`。
+   */
+  onStep?: (step: CliStepEvent) => void;
 }
 
 export interface QoderInvocation {
@@ -132,13 +143,21 @@ export function buildQoderInvocation(
     // 纯问答不需要写权限，固定 dont_ask；worker 按派单权限档走（2026-11-23）。
     call.tools === "none" ? "dont_ask" : qoderPermissionMode(call.permission ?? "full"),
     "-o",
-    "json",
+    call.onStep ? "stream-json" : "json",
   );
   if (call.tools === "none") args.push("--tools", "");
   if (model) args.push("-m", model);
   // 防跑飞：写任务 40 轮，纯问答 6 轮（方案 §5.6）。
   args.push("--max-turns", String(call.tools === "all" ? 40 : 6));
   return { args, stdin: longPrompt ? call.prompt : null };
+}
+
+/** 流式步骤行（Claude 风格 stream-json）：tool_use 发 run，tool_result 收束同 id。 */
+export function parseQoderStepLine(
+  line: string,
+  state: ToolCallState = createToolCallState(),
+): CliStepEvent[] {
+  return parseClaudeStyleStepLine(line, state);
 }
 
 /** Qoder 国际版。 */
@@ -179,6 +198,8 @@ async function runQoderWith(
     });
   }
   const invocation = buildQoderInvocation(call, model);
+  const onStep = call.onStep;
+  const stepState = createToolCallState();
   const result = await runCliProcess({
     label,
     command: bin,
@@ -191,6 +212,13 @@ async function runQoderWith(
     idleTimeoutMs: WORKER_IDLE_TIMEOUT_MS,
     maxTimeoutMs: WORKER_MAX_TIMEOUT_MS,
     signal: call.signal,
+    ...(onStep
+      ? {
+          onLine: (line: string) => {
+            for (const step of parseQoderStepLine(line, stepState)) onStep(step);
+          },
+        }
+      : {}),
   });
   return toQoderResult(result);
 }
@@ -231,6 +259,7 @@ export function createQoderEmployee(
       permission: profile.permission ?? "full",
       ...(profile.bin ? { bin: profile.bin } : {}),
       ...(sessionId ? { resumeSessionId: sessionId } : {}),
+      ...(task.onStep ? { onStep: task.onStep } : {}),
       signal,
     });
     return {

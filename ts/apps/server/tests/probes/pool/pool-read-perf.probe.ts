@@ -27,7 +27,7 @@ import {
 	seedTicket,
 	type FixtureEntry,
 } from "../../../src/pool-read.test-support.ts";
-import { projectTaskTranscript } from "../../../src/host-transcript.ts";
+import { readTaskTranscript } from "../../../src/host-transcript.ts";
 
 const ROUNDS = 110;
 const RUNS = 20;
@@ -93,11 +93,10 @@ async function main(): Promise<void> {
 		});
 
 		const project = () =>
-			projectTaskTranscript({
+			readTaskTranscript({
 				workRoot,
 				ticketId,
 				poolDbDir,
-				displayMessages: [],
 				limit: 0,
 			});
 

@@ -39,11 +39,15 @@ export type TaskStoreRouteReason =
 	| "no_pool_index"
 	/** 同一张票里既有 host 又有 pool（或夹着 main）：没有一份完整事实。 */
 	| "mixed_store"
-	/** 全部 task 都在主 Harness 执行：执行会话就是展示会话，投影不适用。 */
-	| "main_store";
+	/** 只有外部运行时（`session_id`）：无宿主执行 transcript，读主库合成记录。 */
+	| "external_only";
 
 export type TaskStoreRoute =
-	| { ok: true; store: "host" | "pool"; sessions: LocatedTaskSession[] }
+	| { ok: true; store: "main" | "host" | "pool"; sessions: LocatedTaskSession[] }
+	/** 外部运行时：读主库 `task-<id>` 合成记录。 */
+	| { ok: true; store: "external"; sessions: [] }
+	/** 无 `session.json` 的极老票：回退读主库旧展示会话（只读兼容）。 */
+	| { ok: true; store: "legacy_display"; sessions: [] }
 	| { ok: false; reason: TaskStoreRouteReason };
 
 interface SessionRecord {
@@ -95,6 +99,9 @@ export function locateTaskSessions(workRoot: string, ticketId: string): TaskStor
 		const mains: LocatedTaskSession[] = [];
 		const seenHost = new Set<number>();
 		const seenPool = new Set<string>();
+		let sawSession = false;
+		let sawExternal = false;
+		let sawNonExternalSession = false;
 
 		const pushPool = (conversationId: number, poolIndex: number, dir: string): void => {
 			const key = `${poolIndex}:${conversationId}`;
@@ -113,6 +120,7 @@ export function locateTaskSessions(workRoot: string, ticketId: string): TaskStor
 				}
 				continue;
 			}
+			sawSession = true;
 			let record: SessionRecord;
 			try {
 				record = JSON.parse(fs.readFileSync(sessionFile, "utf8")) as SessionRecord;
@@ -122,8 +130,11 @@ export function locateTaskSessions(workRoot: string, ticketId: string): TaskStor
 			if (record === null || typeof record !== "object" || Array.isArray(record)) {
 				return { ok: false, reason: "bad_session" };
 			}
-			if (externalSessionId(record)) return { ok: false, reason: "external_session" };
-
+			if (externalSessionId(record)) {
+				sawExternal = true;
+				continue;
+			}
+			sawNonExternalSession = true;
 			const hint = sessionStoreHint(record);
 			if (hint.kind === "foreign") return { ok: false, reason: "foreign_store" };
 
@@ -166,11 +177,17 @@ export function locateTaskSessions(workRoot: string, ticketId: string): TaskStor
 			return { ok: false, reason: "bad_session" };
 		}
 
+		if (sawExternal && sawNonExternalSession) return { ok: false, reason: "mixed_store" };
 		const stores = (hosts.length > 0 ? 1 : 0) + (pools.length > 0 ? 1 : 0) + (mains.length > 0 ? 1 : 0);
 		if (stores > 1) return { ok: false, reason: "mixed_store" };
-		if (mains.length > 0) return { ok: false, reason: "main_store" };
+		if (sawExternal) return { ok: true, store: "external", sessions: [] };
+		if (mains.length > 0) return { ok: true, store: "main", sessions: mains };
 		if (hosts.length > 0) return { ok: true, store: "host", sessions: hosts };
 		if (pools.length > 0) return { ok: true, store: "pool", sessions: pools };
+		if (!sawSession && dirs.length > 0) {
+			// 极老票：没有 `session.json`，主库可能仍留着旧 `task-<id>` 展示会话。
+			return { ok: true, store: "legacy_display", sessions: [] };
+		}
 		return { ok: false, reason: "no_task_session" };
 	} finally {
 		found.store.close();

@@ -18,10 +18,9 @@ import {
 } from "./delegation-receipts.ts";
 import { chancellorWorkRoot, emitDelegation } from "./delegation-delegation-kickoff.ts";
 import { startDelegation } from "./delegation-start-delegation.ts";
+import { scheduleTaskTitle } from "./task-title.ts";
 import type { DelegationEvent } from "./delegation-delegation-kickoff.ts";
 import { currentAuthority } from "./delegation-authority.ts";
-// 任务专线双写（2026-11-08 扫尾批 8g）：远程单在本机受理/运行，任务详情同样有一条专线。
-import { taskConversationMirror } from "./task-conversation.ts";
 import { projectsStore, resolveDelegationProject, type ProjectRef } from "@lifediary/agent/projects.ts";
 import { RelayInvokeError, type RelayClient } from "./relay-client.ts";
 import { chancellorRuntimeEnabled } from "@lifediary/core";
@@ -491,9 +490,9 @@ export function createMatrixChannels(): MatrixChannels {
 					// 锚点会话里也发事件（本机任务中心可见）；不写锚点汇报——
 					// 汇报经 status 轮询回发起端（方案 §四阶段二）。
 					emit: emitDelegation,
-					// 本机受理的远程单同样有任务详情，双写走同一条专线（2026-11-08 扫尾批 8g）。
-					mirror: taskConversationMirror,
 					autoReport: false,
+					// 远端单落到本机同样自动生成任务标题（2026-12-17）。
+					generateTitle: scheduleTaskTitle,
 					log: (line) => console.warn(line),
 				},
 			);

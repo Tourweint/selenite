@@ -98,46 +98,6 @@
 .td-step-list { margin: 8px 0 0; padding-left: 22px; line-height: 1.7; color: var(--text-2); }
 .td-step-list li { margin: 2px 0; }
 .td-card .tk-bar { margin-top: 12px; height: 4px; }
-.td-note {
-  margin: 12px 0 0; padding: 8px 10px;
-  border-radius: var(--r-sm);
-  font-size: 12px; line-height: 1.6;
-}
-.td-note[data-tone="fail"] {
-  background: color-mix(in srgb, var(--c-error) 10%, transparent);
-  color: var(--c-error);
-}
-.td-note[data-tone="ask"] {
-  background: color-mix(in srgb, var(--c-tertiary) 13%, transparent);
-  color: color-mix(in srgb, var(--c-tertiary) 76%, var(--text));
-}
-/* 外部运行时终态合成（2026-12-12）：只一行浅色注记，不铺消息列表 */
-.td-synth-note { color: var(--text-3); }
-
-.td-section { display: flex; flex-direction: column; gap: 8px; }
-.td-section h3 {
-  margin: 0; padding: 0 4px;
-  font-size: 12px; font-weight: var(--fw-emphasis-sm); color: var(--text-2);
-}
-.td-section h3 span { margin-left: 6px; font-weight: 400; color: var(--text-3); font-variant-numeric: tabular-nums; }
-.td-tasks { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
-.td-task {
-  display: flex; align-items: center; gap: 10px;
-  padding: 9px 12px;
-  border: 1px solid var(--card-border); border-radius: var(--r-md);
-  background: var(--surface-low);
-  transition: background-color .18s ease, border-color .18s ease;
-}
-.td-seq {
-  flex: none; width: 22px;
-  font-family: var(--mono); font-size: 11px; color: var(--text-3);
-}
-.td-task-title {
-  flex: 1; min-width: 0;
-  font-size: 12.5px; color: var(--text);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.td-task .tk-chip { flex: none; }
 .td-child {
   display: flex; align-items: center; gap: 8px;
   padding: 9px 12px;

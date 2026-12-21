@@ -137,7 +137,7 @@ test("⑤ isError 且有 spillPath → 输出尾 hint 含路径；成功不 hint
 function deps(overrides: {
 	projection?: 1 | 0 | null;
 	domain?: string | null;
-	kind?: "chief" | "worker" | null;
+	kind?: "chief" | "worker" | "task" | null;
 }): ProjectionDeps {
 	const partnerId = overrides.projection === undefined && overrides.domain === undefined ? null : "p-1";
 	return {
@@ -173,114 +173,90 @@ async function decide(d: ProjectionDeps, env?: string, workerEnv?: string): Prom
 	}
 }
 
-test("⑦ 主人/聊天会话（无 partner、kind=chief）→ 默认不开", async () => {
-	assert.equal(await decide(deps({ kind: "chief" })), false);
-	assert.equal(await decide(deps({ domain: null, projection: null, kind: "chief" })), false, "无 domain 聊天执事默认不开");
-});
-
-test("⑧ 默认只管打手：worker 按 workerDefault，带 domain 执事不再默认开", async () => {
-	assert.equal(await decide(deps({ kind: "worker" })), true, "workerDefault 缺省 = 开");
-	assert.equal(await decide(deps({ kind: "worker" }), undefined, "false"), false, "workerDefault=false → 关");
-	assert.equal(
-		await decide(deps({ domain: "todo", projection: null, kind: "chief" })),
-		false,
-		"执事会话（带 domain）无显式设置 → 不开（2026-11-16 收窄）",
-	);
-	assert.equal(
-		await decide(deps({ domain: "todo", projection: 1, kind: "chief" })),
-		true,
-		"执事要整理就在个人页显式开（三态 =1）",
-	);
-});
-
-test("⑨ 执事三态压过默认：0 强制关、1 聊天执事也开", async () => {
-	assert.equal(await decide(deps({ domain: "todo", projection: 0 })), false);
+test("⑦ TOOL_PROJECTION 缺省开：任何 partner 三态 / 会话 kind 都返回 true", async () => {
+	assert.equal(await decide(deps({ kind: "chief" })), true);
+	assert.equal(await decide(deps({ kind: "worker" })), true);
+	assert.equal(await decide(deps({ kind: "task" })), true);
+	assert.equal(await decide(deps({ domain: null, projection: null, kind: "chief" })), true);
+	assert.equal(await decide(deps({ domain: "todo", projection: 0, kind: "chief" })), true);
 	assert.equal(await decide(deps({ domain: null, projection: 1, kind: "chief" })), true);
 });
 
-test("⑩ TOOL_PROJECTION=false → 一律关；包装器关时逐字节透传", async () => {
-	assert.equal(await decide(deps({ kind: "worker" }), "false"), false);
-	assert.equal(await decide(deps({ domain: "todo" }), "false"), false);
-	assert.equal(await decide(deps({ domain: "todo", projection: 1 }), "false"), false, "总闸关 = 显式开也关");
-	assert.equal(await decide(deps({ kind: "worker" }), "false", "true"), false);
-
-	setProjectionDeps(deps({ projection: 0 }));
-	const inner = shellResult({ exitCode: 1 });
-	const wrapped = wrapShellTool({
-		name: "bash",
-		description: "d",
-		parameters: {} as never,
-		execute: async () => inner,
-	});
-	const passthrough = wrapped.execute({ command: "grep x f" } as never, {} as never, undefined as never);
-	return passthrough.then((result) => {
-		assert.equal(result, inner, "关 = 原引用透传，逐字节不变");
-	});
-});
-
-test("包装器开时：结果投影 + 抛错加标记", async () => {
-	setProjectionDeps(deps({ kind: "worker" }));
-	const failing = shellResult({ exitCode: 1 });
-	const wrapped = wrapShellTool({
-		name: "bash",
-		description: "d",
-		parameters: {} as never,
-		execute: async () => failing,
-	});
-const projectionApi = { conversationId: 7 } as never;
-const projected = await wrapped.execute({ command: "grep x f" } as never, projectionApi, undefined as never);
-	assert.equal((projected as typeof failing).isError, false);
-
-	const throwing = wrapShellTool({
-		name: "bash",
-		description: "d",
-		parameters: {} as never,
-		execute: async () => {
-			throw new Error("Command timed out after 5 seconds");
-		},
-	});
-	await assert.rejects(
-		() => throwing.execute({ command: "sleep" } as never, projectionApi, undefined as never),
-		ABORT_PATTERN as never,
-	);
-});
-
-// ── ⑪~⑭：打手默认开关 TOOL_PROJECTION_WORKER（2026-11-16） ──────────
-
-test("⑪ 打手开关关（workerDefault=false）→ worker 会话不开", async () => {
-	assert.equal(await decide(deps({ kind: "worker" }), undefined, "false"), false);
+test("⑧ 三态与打手默认不再参与判定（2026-12-17 恒开）；TOOL_PROJECTION_WORKER 函数保留但无效", async () => {
+	assert.equal(await decide(deps({ kind: "worker" }), undefined, "false"), true, "workerEnv=false 也投影");
+	assert.equal(await decide(deps({ domain: "todo", projection: 0, kind: "chief" })), true, "三态=0 不再关");
+	assert.equal(await decide(deps({ domain: "todo", projection: 0, kind: "worker" })), true);
+	assert.equal(await decide(deps({ domain: "todo", projection: null, kind: "worker" })), true);
+	assert.equal(await decide(deps({ domain: null, projection: null, kind: null })), true);
 	assert.equal(toolProjectionWorkerEnabled({ TOOL_PROJECTION_WORKER: "false" }), false);
-	assert.equal(toolProjectionWorkerEnabled({ TOOL_PROJECTION_WORKER: "0" }), false, "0 也算关");
-	assert.equal(toolProjectionWorkerEnabled({}), true, "缺省 = 开");
+	assert.equal(toolProjectionWorkerEnabled({ TOOL_PROJECTION_WORKER: "0" }), false);
+	assert.equal(toolProjectionWorkerEnabled({}), true);
 });
 
-test("⑫ 同场景下执事三态 =1 → 开（三态压过打手默认）", async () => {
-	assert.equal(
-		await decide(deps({ domain: "todo", projection: 1, kind: "worker" }), undefined, "false"),
-		true,
-	);
-	assert.equal(
-		await decide(deps({ domain: "todo", projection: 0, kind: "worker" }), undefined, "true"),
-		false,
-		"三态 =0 也压过打手默认开",
-	);
-});
-
-test("⑬ env 总闸 TOOL_PROJECTION=false → 打手默认开 / 关都一律不开", async () => {
+test("⑨ TOOL_PROJECTION=false → 一律关（含三态 1 / workerDefault true）；包装器关时逐字节透传", async () => {
+	assert.equal(await decide(deps({ kind: "worker" }), "false"), false);
 	assert.equal(await decide(deps({ kind: "worker" }), "false", "true"), false);
-	assert.equal(await decide(deps({ kind: "worker" }), "false", "false"), false);
-	assert.equal(await decide(deps({ domain: "todo", projection: 1, kind: "worker" }), "false", "true"), false);
+	assert.equal(await decide(deps({ domain: "todo", projection: 1 }), "false"), false, "总闸关 = 三态 1 也关");
+	assert.equal(await decide(deps({ domain: "todo", projection: 1, kind: "task" }), "false"), false);
+
+	const prev = process.env.TOOL_PROJECTION;
+	process.env.TOOL_PROJECTION = "false";
+	try {
+		setProjectionDeps(deps({ projection: 1, kind: "worker" }));
+		const inner = shellResult({ exitCode: 1 });
+		const wrapped = wrapShellTool({
+			name: "bash",
+			description: "d",
+			parameters: {} as never,
+			execute: async () => inner,
+		});
+		const result = await wrapped.execute({ command: "grep x f" } as never, {} as never, undefined as never);
+		assert.equal(result, inner, "关 = 原引用透传，逐字节不变");
+	} finally {
+		if (prev === undefined) delete process.env.TOOL_PROJECTION;
+		else process.env.TOOL_PROJECTION = prev;
+	}
 });
 
-test("⑭ workerDefault=true（默认）→ 行为与改动前一致", async () => {
-	assert.equal(await decide(deps({ kind: "worker" }), undefined, "true"), true);
-	assert.equal(await decide(deps({ kind: "worker" })), true, "不设 env 也是开（默认值不变）");
-	assert.equal(await decide(deps({ kind: "chief" })), false, "打手默认不越界影响主人会话");
-	assert.equal(
-		await decide(deps({ domain: "todo", kind: "chief" }), undefined, "false"),
-		false,
-		"执事会话与打手开关无关：没显式设置就不开",
-	);
+test("包装器开时：结果投影 + 抛错加标记（任何会话，2026-12-17 恒开）", async () => {
+	const prev = process.env.TOOL_PROJECTION;
+	delete process.env.TOOL_PROJECTION;
+	try {
+		setProjectionDeps(deps({ kind: "chief" }));
+		const failing = shellResult({ exitCode: 1 });
+		const wrapped = wrapShellTool({
+			name: "bash",
+			description: "d",
+			parameters: {} as never,
+			execute: async () => failing,
+		});
+		const projectionApi = { conversationId: 7 } as never;
+		const projected = await wrapped.execute({ command: "grep x f" } as never, projectionApi, undefined as never);
+		assert.equal((projected as typeof failing).isError, false);
+
+		const throwing = wrapShellTool({
+			name: "bash",
+			description: "d",
+			parameters: {} as never,
+			execute: async () => {
+				throw new Error("Command timed out after 5 seconds");
+			},
+		});
+		await assert.rejects(
+			() => throwing.execute({ command: "sleep" } as never, projectionApi, undefined as never),
+			ABORT_PATTERN as never,
+		);
+	} finally {
+		if (prev === undefined) delete process.env.TOOL_PROJECTION;
+		else process.env.TOOL_PROJECTION = prev;
+	}
+});
+
+test("⑩ 旧三态 / worker 默认 / chatKind 全部不再影响结果（恒开语义）", async () => {
+	assert.equal(await decide(deps({ domain: "todo", projection: 0 }), undefined, "true"), true);
+	assert.equal(await decide(deps({ domain: "todo", projection: 1 }), undefined, "false"), true);
+	assert.equal(await decide(deps({ kind: "chief" }), undefined, "false"), true);
+	assert.equal(await decide(deps({ kind: "task" }), undefined, "false"), true);
 });
 
 test("未装配依赖（setProjectionDeps 之前）→ 判定恒 false，全透传", async () => {

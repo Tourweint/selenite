@@ -2,7 +2,7 @@
  * pool 读穿 Batch 3/4：真实 `.data` 旧 pool 票只读对照。
  *
  * 只读口径：
- * - pool 库用产品同一条只读路径（`projectTaskTranscript`，SQLite read-only）；
+ * - pool 库用产品同一条只读路径（`readTaskTranscript`，SQLite read-only）；
  * - 主库 `agent.sqlite` **先复制到临时目录**再挂 `/messages`，绝不让服务端打开 / 迁移
  *   真实 `.data`；所有 app 模块都在 env 指向临时副本之后才动态 import；
  * - 对照前后对真实 `pool-<n>.sqlite` / `-wal` 做 sha256，断言不变（`-shm` 允许变）。
@@ -148,7 +148,7 @@ async function main(): Promise<void> {
 
 	const isolated = isolateRealData();
 	const {
-		projectTaskTranscript,
+		readTaskTranscript,
 		resetHostTranscriptWarningsForTest,
 		toTaskSessionMessages,
 	} = await import("../../../src/host-transcript.ts");
@@ -162,14 +162,13 @@ async function main(): Promise<void> {
 
 		const directResults = new Map<
 			string,
-			Awaited<ReturnType<typeof projectTaskTranscript>>
+			Awaited<ReturnType<typeof readTaskTranscript>>
 		>();
 		for (const ticket of tickets) {
-			const result = await projectTaskTranscript({
+			const result = await readTaskTranscript({
 				workRoot: WORK_ROOT,
 				ticketId: ticket.ticketId,
 				poolDbDir: POOL_DB_DIR,
-				displayMessages: [],
 				limit: 0,
 			});
 			assert.ok(

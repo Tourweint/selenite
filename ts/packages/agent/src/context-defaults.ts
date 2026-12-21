@@ -24,7 +24,12 @@ import {
   userProfileProvider,
   verificationIronLawProvider,
 } from "./agent/lifecycle-injections.ts";
-import { buildPartnerTurnContext, splitContractSections } from "./agent/partner-context.ts";
+import {
+  PARTNER_CONTRACT_FIELD_KEYS,
+  buildPartnerTurnContext,
+  splitContractSections,
+  type PartnerTurnContext,
+} from "./agent/partner-context.ts";
 import { chancellorEnabled, PERSONA, memoryEngine, skillStore } from "./agent/assist.ts";
 import { getAgentDelegationPort } from "./agent-delegation-port.ts";
 import { type WorkerConfigRuntime } from "./delegation-vocab.ts";
@@ -38,6 +43,7 @@ import {
 import { partnerToolsEnabled } from "./partner-tools.ts";
 import { buildTaskProfileSections } from "./agent-delegation-port.ts";
 import { poolToolCatalog } from "./agent-delegation-port.ts";
+import { workerContextDisabled } from "./agent-delegation-port.ts";
 import { workerToolsPayload } from "./agent-delegation-port.ts";
 
 export type ContextDefaultKind = "chief" | "partner" | "worker" | "dispatch";
@@ -55,14 +61,6 @@ export interface ContextDefaultPayload extends ContextInspectPayload {
   role: ContextDefaultRole;
   roles: ContextDefaultRole[];
 }
-
-/** 岗位契约四节 → 默认页的稳定 key。节名来自 CONTRACT.md 的固定二级标题。 */
-const CONTRACT_FIELD_KEYS: Record<string, string> = {
-  职责范围: "partner_contract_scope",
-  决策分级: "partner_contract_decision",
-  验收标准: "partner_contract_acceptance",
-  汇报对象: "partner_contract_report",
-};
 
 const BASE_ROLES: ContextDefaultRole[] = [
   { id: "chief", label: "总管", kind: "chief", chatKind: "chief" },
@@ -231,6 +229,30 @@ function pushField(
   else pushRawField(sections, key, "");
 }
 
+/**
+ * 默认页的执事固定段（2026-12-18 固定段进系统提示词）：与真实系统段同口径——
+ * 岗位契约四节 / 当前目标 / 纪律各节用 `pushField` 包 `<key>`，空节保留 0 字槽位
+ * （真实系统段无内容时整段省略）。字段数据来自 `buildPartnerTurnContext`（固定段字段恒填）。
+ */
+function pushPartnerFixedFields(
+  sections: Array<{ key: string; text: string }>,
+  turn: PartnerTurnContext,
+): void {
+  const contractSections = splitContractSections(turn.contract ?? "");
+  for (const name of PARTNER_CONTRACT_SECTIONS) {
+    const body = contractSections.get(name)?.trim() ?? "";
+    pushField(
+      sections,
+      PARTNER_CONTRACT_FIELD_KEYS[name] ?? "partner_contract",
+      body ? `## ${name}\n${body}` : "",
+    );
+  }
+  pushField(sections, "partner_goal", turn.goal);
+  for (const field of turn.disciplineFields) {
+    pushField(sections, field.id, field.text);
+  }
+}
+
 /** 技能索引的“人”：执事用真实 id，主对话（含总管）回落 chief。 */
 function skillPartnerOfRole(role: ContextDefaultRole): string | null {
   if (!COMPANIONS_ENABLED) return null;
@@ -277,22 +299,8 @@ function buildDefaultSections(
 
     // 按 PartnerTurnContext 的真实字段拆开，不把一段大文本随便切开：
     // 岗位契约四节（CONTRACT.md 固定二级标题）/ 当前目标 / 纪律各自成行。
-    // 空节也保留为 0 字槽位：默认页要能看见“缺了什么”，而不是整行消失。
-    const contractSections = splitContractSections(turn.contract ?? "");
-    for (const name of PARTNER_CONTRACT_SECTIONS) {
-      const body = contractSections.get(name)?.trim() ?? "";
-      pushRawField(
-        sections,
-        CONTRACT_FIELD_KEYS[name] ?? "partner_contract",
-        body ? `## ${name}\n${body}` : "",
-      );
-    }
-    pushRawField(sections, "partner_goal", turn.goal);
-    // 纪律按固定块逐节成字段（2026-11-16 续）：默认页不再合成一个
-    // `partner_discipline` 大块，否则人看不出是哪一条效果差、也没法单独改。
-    for (const field of turn.disciplineFields) {
-      pushRawField(sections, field.id, field.text);
-    }
+    // 2026-12-18 起与真实系统段一致，带 `<key>` 包装；空节也保留为 0 字槽位。
+    pushPartnerFixedFields(sections, turn);
     // 学习 / 主动性也要有槽位：内容再短（甚至 0 字）也按顺序显示，
     // 不再因为“有内容才 push”把它们藏掉。
     pushRawField(sections, "partner_learning", turn.learning);
@@ -303,6 +311,21 @@ function buildDefaultSections(
     // 开工前问清只给总管；执事没有这个字段，不造 0 字槽位（避免把“不适用”误读成“空”）。
     if (role.kind === "chief") {
       pushField(sections, "clarify_contract", providerText(clarifyContractProvider, baseCtx));
+      // 总管同样适用岗位契约 / 当前目标 / 纪律固定段（2026-12-18）；
+      // 执事库没有 chief 行时保持 0 字槽位，不伪造内容。
+      if (COMPANIONS_ENABLED) {
+        try {
+          if (partnersStore().get(CHIEF_PARTNER_ID)) {
+            const turn = buildPartnerTurnContext(CHIEF_PARTNER_ID, 0, {
+              persona: { currentWork: false, workHistory: false },
+              living: null,
+            });
+            pushPartnerFixedFields(sections, turn);
+          }
+        } catch {
+          // 执事库读不出来：总管默认页仍可读，固定段留 0 字槽位
+        }
+      }
     }
   }
 
@@ -378,10 +401,14 @@ function buildDispatchSections(runtime: WorkerConfigRuntime): Array<{ key: strin
     taskDir: "<任务目录>",
     workDir: "<工作目录>",
     writes: [],
+    // 2026-12-17 九段可编辑：预览按角色所属 runtime 读各自的段覆盖。
+    runtime,
   });
   const byKey = new Map<string, string>(
     taskSections.map((section) => [section.key, section.text]),
   );
+  // 2026-12-17 段开关：被关的段（含 project_memory / upstream 的 0 字槽位）预览也消失。
+  const disabled = new Set(workerContextDisabled(process.env, runtime));
   // 固定顺序；project_memory / upstream 即使预览里没有内容也保留 0 字槽位，
   // 用户才知道“这两段存在、只是这单没有”。
   const order = [
@@ -396,7 +423,11 @@ function buildDispatchSections(runtime: WorkerConfigRuntime): Array<{ key: strin
     "boundary",
   ];
   return order
-    .filter((key) => byKey.has(key) || key === "project_memory" || key === "upstream")
+    .filter(
+      (key) =>
+        !disabled.has(key) &&
+        (byKey.has(key) || key === "project_memory" || key === "upstream"),
+    )
     .map((key) => {
       // persona 只展示可编辑的正文；「## 你是谁」标题与冲突说明是固定的代码包装，
       // 不塞进 text——否则用户在上下文页保存会把包装写回 worker-persona.md。
@@ -405,7 +436,7 @@ function buildDispatchSections(runtime: WorkerConfigRuntime): Array<{ key: strin
     });
 }
 
-/** 派活工人实际可用的五件（按对应 runtime 的 worker-tools 勾选过滤；escalate 恒开）。 */
+/** 派活工人实际可用的五件（按对应 runtime 的 worker-tools 勾选过滤；escalate 按该档有效开关）。 */
 function dispatchTools(runtime: WorkerConfigRuntime): ToolRegistration[] {
   try {
     const payload = workerToolsPayload(process.env, runtime);

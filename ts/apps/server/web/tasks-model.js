@@ -2,27 +2,9 @@
  * 任务单状态表 / 轮询节奏 / 展示文案
  *
  * 2026-11-13 从 web/app.js（25,467 行单文件）按职责拆出；正文是原文搬运，未改写行为。
- * 2026-12-12 P2 拆任务中心：列表页专用的加载/空/失败图标与状态错误对象删除；
- * 票面状态表、阶段条、验收项、执行器展示名仍由执行抽屉与今日回顾复用。
+ * 2026-12-15 档 4：随旧任务页 / 工作视图删除，退役无调用方的阶段条、验收项、
+ * 打手固定表、旧排序与陈旧提示等旧导出；只留当前侧栏 / 任务中心 / 编排视图用到的表。
  */
-
-import { chevSvg } from "./icons.js";
-import { esc } from "./markdown.js";
-
-/* ── 任务中心（2026-11-04） ────────────────────────────────
- * 只读看板。数据：GET /api/v1/tickets（列表）与 GET /api/v1/tickets/:id（详情）。
- * 列按「在等谁」分；界面词只有 助理 / 负责人 / 执行者 / 任务单 / 待你处理。
- * 主视图只留「要管的」：done 收进底部的「已完结」折叠区，
- * 不再与进行中的列抢位置（K1，2026-11-05）。
- * L3（2026-11-05）起粒度是「一张卡 = 一条来源对话」：卡头是对话，卡身是这条对话
- * 派出去的每次活（一行一单），子单收在那一行内部；三列喂的是对话卡的聚合灯。
- * 这一版不做改派、不做手动停止，也没有悬浮面板。 */
-
-const TASK_COLUMNS = [
-  { id: "ask", label: "待你处理", lamp: "ask" },
-  { id: "fail", label: "出错", lamp: "fail" },
-  { id: "run", label: "进行中", lamp: "run" },
-];
 
 /** [文案, 语气]；语气决定颜色，文案只用人话 */
 const TASK_STATUS = {
@@ -39,77 +21,12 @@ const TASK_STATUS = {
   canceled: ["已作废", "idle"],
 };
 
-const SUBTASK_STATUS = {
-  pending: ["待开始", "idle"],
-  running: ["进行中", "run"],
-  reported: ["已报告", "run"],
-  passed: ["已通过", "done"],
-  failed: ["未通过", "fail"],
-  blocked: ["受阻", "ask"],
-  waiting: ["等待中", "ask"],
-  dropped: ["已移除", "idle"],
-};
-
-/**
- * 任务阶段条（2026-11-10 批 18 §1.1；2026-11-19 删掉验收层，去掉「验收」段）：
- * 受理 → 规划 → 执行 → 结束。只用 ticket.status 推导；终态失败 / 中止 / 作废
- * **不猜**走到哪一步（返回 -1，只把各阶段画成暗色，真实状态由状态片说）。
- */
-const TICKET_STAGES = ["受理", "规划", "执行", "结束"];
-const TICKET_STAGE_OF_STATUS = {
-  received: 0,
-  planning: 1,
-  planned: 1,
-  dispatching: 2,
-  idle: 2,
-  needs_you: 2,
-  done: 3,
-};
-
-function ticketStageIndex(status) {
-  const index = TICKET_STAGE_OF_STATUS[String(status || "")];
-  return Number.isInteger(index) ? index : -1;
-}
-
-function ticketStagesHtml(status) {
-  const index = ticketStageIndex(status);
-  const nodes = TICKET_STAGES.map((label, i) => {
-    const stateOf = i < index ? "done" : i === index ? "now" : "todo";
-    return `<li class="td-stage-node" data-state="${stateOf}">${esc(label)}</li>`;
-  }).join("");
-  return `<div class="td-stages-wrap">
-      <ol class="td-stages"${index >= 0 ? ` data-stage="${index}"` : ' data-stage="none"'}>${nodes}</ol>
-    </div>`;
-}
-
-/**
- * 验收项 / 核对项（2026-12-12）：`delegate.steps` 是父给的可核对动作与验收项，
- * 不是执行步骤，也没有逐步状态。这里只逐条列出内容，进度由任务（tasks）的
- * passed 数单独展示；老票没有 steps 时返回空串，整块不渲染。
- */
-function checklistHtml(steps) {
-  const items = Array.isArray(steps)
-    ? steps.map((step) => String(step ?? "").trim()).filter(Boolean)
-    : [];
-  if (items.length === 0) return "";
-  return `<details class="td-steps">
-          <summary>
-            ${chevSvg("td-step-chev chev")}
-            <span class="td-step-label">验收项 / 核对项</span>
-            <span class="td-step-count">${items.length} 项</span>
-          </summary>
-          <ul class="td-step-list">
-            ${items.map((item) => `<li>${esc(item)}</li>`).join("")}
-          </ul>
-        </details>`;
-}
-
 /** 雇员对外只说「执行者」，类型作为后缀（L3 补齐 qoder 国际/国内、原生、总管） */
 const EMPLOYEE_LABEL = {
   "pi-durable": "本机执行者",
   qoder: "Qoder",
-  "qoder-intl": "Qoder 国际",
-  "qoder-cn": "Qoder 国内",
+  "qoder-intl": "Qoder",
+  "qoder-cn": "QoderCN",
   codebuddy: "CodeBuddy",
   "claude-code": "Claude Code",
   codex: "Codex",
@@ -117,7 +34,7 @@ const EMPLOYEE_LABEL = {
   doubao: "豆包 CLI",
   // 2026-12-09 一次性外部 CLI：展示名与执行器注册表一致。
   copilot: "Copilot CLI",
-  pi: "PI Coding Agent",
+  pi: "Pi",
   amp: "Amp CLI",
   qwen: "Qwen Code",
   kimi: "Kimi Code",
@@ -129,25 +46,6 @@ const EMPLOYEE_LABEL = {
   host: "进程内运行时",
   manager: "总管",
 };
-
-/** 外部打手区固定卡（2026-11-16 补三档 CLI；2026-11-23 加豆包）：id 就是 ticket.employee 的字面值 */
-const TASK_HITTERS = [
-  { id: "codebuddy", label: "CodeBuddy" },
-  { id: "qoder-intl", label: "Qoder 国际" },
-  { id: "qoder-cn", label: "Qoder 国内" },
-  { id: "claude-code", label: "Claude Code" },
-  { id: "codex", label: "Codex" },
-  { id: "opencode", label: "OpenCode" },
-  { id: "doubao", label: "豆包 CLI" },
-  // 2026-12-09 一次性三档（不是 ACP）
-  { id: "copilot", label: "Copilot CLI" },
-  { id: "pi", label: "PI Coding Agent" },
-  { id: "amp", label: "Amp CLI" },
-  { id: "qwen", label: "Qwen Code" },
-  { id: "kimi", label: "Kimi Code" },
-  { id: "minimax", label: "MiniMax Code" },
-  { id: "phone", label: "手机" },
-];
 
 /**
  * 侧栏徽标口径：还在流程里的单（received/planning/planned/idle/dispatching/
@@ -175,20 +73,6 @@ const PHASE_STATUS = {
   aborted: "aborted",
 };
 
-/** 「按状态」排序：先处理需要人的，再看跑着的，最后是完成的（done/aborted 只在折叠区里参与排序） */
-const STATUS_ORDER = [
-  "needs_you",
-  "failed",
-  "aborted",
-  "idle",
-  "reviewing",
-  "dispatching",
-  "planning",
-  "received",
-  "planned",
-  "done",
-];
-
 const TASKS_POLL_MS = 20000;
 const BADGE_POLL_MS = 60000;
 
@@ -208,32 +92,12 @@ function employeeText(kind, worker = null) {
   return EMPLOYEE_LABEL[kind] || String(kind);
 }
 
-function relativeTime(iso) {
-  if (!iso) return "";
-  const stamp = new Date(iso).getTime();
-  if (!Number.isFinite(stamp)) return "";
-  const minutes = Math.floor((Date.now() - stamp) / 60000);
-  if (minutes < 1) return "刚刚";
-  if (minutes < 60) return `${minutes} 分钟前`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} 小时前`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days} 天前`;
-  return new Date(iso).toLocaleDateString("zh-CN");
-}
-
-/* ── 陈旧提示（批 31 痕迹蒸发）────────────────────────────
- * 执行中的单超过 24 小时没动静，时间后面补一句「（很久没动静）」。
- * 这是文案不是状态：只改变人看到什么，不改变机器判什么——状态机不降级、不通知。
- * 终态卡（done/failed/aborted/canceled）与 needs_you（等人 ≠ 陈旧）一律不加。 */
-const STALE_TICKET_MS = 24 * 60 * 60 * 1000;
-const STALE_TICKET_HINT = "（很久没动静）";
-function stalenessHint(status, iso) {
-  const done_ = ["done", "canceled", "failed", "aborted", "needs_you"];
-  if (done_.indexOf(status) !== -1) return "";
-  const stamp = new Date(iso).getTime();
-  if (!Number.isFinite(stamp)) return "";
-  return Date.now() - stamp > STALE_TICKET_MS ? STALE_TICKET_HINT : "";
-}
-
-export { BADGE_POLL_MS, EMPLOYEE_LABEL, PHASE_STATUS, STALE_TICKET_HINT, STALE_TICKET_MS, STATUS_ORDER, SUBTASK_STATUS, TASKS_POLL_MS, TASK_BADGE_STATUSES, TASK_COLUMNS, TASK_HITTERS, TASK_STATUS, TICKET_STAGES, TICKET_STAGE_OF_STATUS, checklistHtml, employeeText, relativeTime, stalenessHint, ticketStageIndex, ticketStagesHtml };
+export {
+  BADGE_POLL_MS,
+  EMPLOYEE_LABEL,
+  PHASE_STATUS,
+  TASKS_POLL_MS,
+  TASK_BADGE_STATUSES,
+  TASK_STATUS,
+  employeeText,
+};

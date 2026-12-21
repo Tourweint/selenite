@@ -2,7 +2,7 @@
  * pool 读穿 Batch 2：`GET /agent/chat/task-<票号>/messages` 的端点接线。
  *
  * 真挂 Hono + 真 Harness + 临时 SQLite（不碰 live `.data`）：验的是路由把
- * `projectTaskTranscript` 按票分发接上了，而不是只测纯函数。用 faux 模型，
+ * `readTaskTranscript` 按票分发接上了，而不是只测纯函数。用 faux 模型，
  * 零上游调用。
  */
 
@@ -43,13 +43,13 @@ process.env.CHANCELLOR_WORK_ROOT = workRoot;
 process.env.WORKER_POOL_DB_DIR = poolDbDir;
 process.env.TASK_SESSION_POOL_READ = "on";
 delete process.env.TASK_SESSION_UNIFY;
+// 本文件覆盖读穿投影的端点契约（2026-12-15 档 4 后只读投影固定启用，不再合并旧镜像）。
 
 const { installRealAgentDelegationPort } = await import("../agent-delegation-port.test-support.ts");
 installRealAgentDelegationPort();
 
 const { Hono } = await import("hono");
 const { mountAgentChatReadApi } = await import("../agent-chat-api.ts");
-const { ensureTaskConversation, appendTaskEvent } = await import("../task-conversation.ts");
 const { messagesOf } = await import("../delegation-jobs.ts");
 const lifecycle = await import("@lifediary/agent/agent/lifecycle.ts");
 
@@ -250,7 +250,7 @@ test("GET /messages?limit=50：无展示会话也 200，工具步骤与总管来
 	assert.ok(final.steps?.some((step) => step.name === "bash" && step.ok));
 });
 
-test("GET /messages：report agent.message 只出现一次；分页 / sinceSeq 仍走旧镜像", async () => {
+test("GET /messages：report agent.message 只出现一次；分页 / sinceSeq 走同一只读投影", async () => {
 	const ticketId = "t-20261212-000000-pool-api-b";
 	const ids = await seedPoolDb(join(poolDbDir, "pool-1.sqlite"), [
 		[
@@ -269,15 +269,6 @@ test("GET /messages：report agent.message 只出现一次；分页 / sinceSeq �
 		{ dir: "01-task", session: { conversationId: ids[0]!, poolIndex: 1, store: "pool" } },
 	]);
 
-	const chat = await ensureTaskConversation(ticketId);
-	assert.ok(chat, "夹具应能建展示会话");
-	await appendTaskEvent(ticketId, {
-		kind: "report",
-		text: "镜像版报告",
-		entryKind: "agent.message",
-		data: { ...reportMessage("m-report", "镜像版报告", 2100), direction: "out" },
-	});
-
 	const app = makeApp();
 	const response = await app.request(`/api/v1/agent/chat/task-${ticketId}/messages?limit=50`);
 	assert.equal(response.status, 200);
@@ -288,38 +279,37 @@ test("GET /messages：report agent.message 只出现一次；分页 / sinceSeq �
 		"同 messageId 只一条",
 	);
 	assert.equal(
-		payload.messages.filter((message) => message.text === "镜像版报告").length,
+		payload.messages.filter((message) => message.text === "exec 版报告").length,
 		1,
-		"镜像正文取代执行侧，只出现一次",
+		"report 来自 pool 执行 transcript，只出现一次",
 	);
-	assert.equal(payload.messages.some((message) => message.text === "exec 版报告"), false);
 
 	// 任务详情（`messagesOf`）：同一份投影，report 只一次；`[续行]` 不冒充主人。
 	const detail = await messagesOf(ticketId, workRoot);
-	assert.equal(detail.filter((message) => message.body === "镜像版报告").length, 1);
+	assert.equal(detail.filter((message) => message.body === "exec 版报告").length, 1);
 	assert.equal(detail.some((message) => message.body.includes("[续行]")), false);
 	assert.equal(
 		detail.some((message) => message.fromKind === "human" && message.body.includes("续行")),
 		false,
 	);
 
-	// 分页：旧镜像路径，不投影 pool 会话（展示会话里没有「收尾」）。
+	// 分页参数对只读投影不适用：按非分页尾部返回同一份 pool transcript。
 	const paged = await app.request(`/api/v1/agent/chat/task-${ticketId}/messages?page=1&limit=10`);
 	assert.equal(paged.status, 200);
 	const pagePayload = (await paged.json()) as MessagesPayload;
-	assert.equal(typeof pagePayload.hasMore, "boolean");
-	assert.equal(pagePayload.messages.some((message) => message.text === "收尾"), false);
+	assert.equal(pagePayload.hasMore, undefined);
+	assert.ok(pagePayload.messages.some((message) => message.text === "收尾"));
 
-	// sinceSeq 补帧：同样走旧路径，响应形状不变。
+	// sinceSeq 补帧对只读执行库不适用：直接返回同一份消息，不带 events。
 	const since = await app.request(`/api/v1/agent/chat/task-${ticketId}/messages?sinceSeq=0`);
 	assert.equal(since.status, 200);
 	const sincePayload = (await since.json()) as MessagesPayload;
 	assert.equal(sincePayload.conversationId, `task-${ticketId}`);
-	assert.equal(sincePayload.messages.some((message) => message.text === "收尾"), false);
-	assert.ok(Array.isArray(sincePayload.events), "sinceSeq 响应仍带 events");
+	assert.ok(sincePayload.messages.some((message) => message.text === "收尾"));
+	assert.equal(sincePayload.events, undefined);
 });
 
-test("TASK_SESSION_POOL_READ=off / TASK_SESSION_UNIFY=off：行为回到旧镜像，pool 票无展示会话仍 404", async () => {
+test("TASK_SESSION_POOL_READ=off / TASK_SESSION_UNIFY=off：pool 票返回 pool_read_disabled 404；恢复 200", async () => {
 	const ticketId = "t-20261212-000000-pool-api-c";
 	const ids = await seedPoolDb(join(poolDbDir, "pool-2.sqlite"), [
 		[{ kind: "assistant", text: "只在 pool", at: 1000 }],
@@ -335,12 +325,12 @@ test("TASK_SESSION_POOL_READ=off / TASK_SESSION_UNIFY=off：行为回到旧镜�
 		process.env.TASK_SESSION_POOL_READ = "off";
 		delete process.env.TASK_SESSION_UNIFY;
 		const off = await app.request(`/api/v1/agent/chat/task-${ticketId}/messages?limit=50`);
-		assert.equal(off.status, 404, "pool 开关关 = 旧行为（无展示会话 404）");
+		assert.equal(off.status, 404, "pool 开关关 = pool_read_disabled 404");
 
 		process.env.TASK_SESSION_POOL_READ = "on";
 		process.env.TASK_SESSION_UNIFY = "off";
 		const unifyOff = await app.request(`/api/v1/agent/chat/task-${ticketId}/messages?limit=50`);
-		assert.equal(unifyOff.status, 404, "总开关 off 优先");
+		assert.equal(unifyOff.status, 404, "总开关 off 优先 → pool_read_disabled 404");
 
 		process.env.TASK_SESSION_POOL_READ = "on";
 		delete process.env.TASK_SESSION_UNIFY;

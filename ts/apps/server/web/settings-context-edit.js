@@ -168,7 +168,8 @@ function resolveTarget({ key, text, roleId, partnerId }) {
 			partnerId,
 			title: "当前目标",
 			note: "留空 = 清除；写了他每轮都记得。",
-			value: stripPrefix(text, "【当前目标】"),
+			// 2026-12-18 起默认预览按真实系统段包了 <partner_goal>…</partner_goal>。
+			value: stripPrefix(unwrapTag(text, "partner_goal"), "【当前目标】"),
 		};
 	}
 	if (key.startsWith("partner_contract_") && partnerId) {
@@ -189,7 +190,8 @@ function resolveTarget({ key, text, roleId, partnerId }) {
 			note: "只改这一条；清空 = 这一条不注入。其他纪律节保持原样。",
 			disciplineTitle,
 			needsLoad: true,
-			fallback: stripPrefix(text, `【${disciplineTitle}】`),
+			// 默认预览按系统段包了 <partner_xxx>…</partner_xxx>，先剥标签再剥【标题】。
+			fallback: stripPrefix(unwrapTag(text, key), `【${disciplineTitle}】`),
 		};
 	}
 	return null;

@@ -1,11 +1,10 @@
 /**
- * pool 读穿 Batch 2：`projectTaskTranscript` 的按票分发 / 合并 / 降级。
+ * pool 读穿 Batch 2 / 2026-12-15 档 4：`readTaskTranscript` 的 pool 分发 / 合并 / 降级。
  *
  * 覆盖：
- * - 多 pool、多 task 按 at 合并；pool transcript 与主库 `agent.message` 镜像合并；
- * - 同一 messageId 跨库只留一条、镜像正文取代执行侧、入站 request/answer 副本过滤；
- * - `[来源]` 归一化成总管来信，`[续行]` / `[插话]` 不出现；
- * - pool 开关关 / 总开关关 / main_store / 混合 / 外部 / 未知 / 部分缺失 / 库打开失败；
+ * - 多 pool、多 task 按 at 合并；不再合并旧展示镜像；
+ * - `[来源]` 归一化成总管来信，`[续行]` 隐藏、`[插话]` 保留；
+ * - pool 开关关 / 总开关关 / 混合 / 外部 / 未知 / 部分缺失 / 库打开失败；
  * - 整体超时。
  *
  * 全部用临时目录，不碰真实 `.data`。
@@ -22,7 +21,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { createModels } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@lifediary/shared";
 import {
-	projectTaskTranscript,
+	readTaskTranscript,
 	resetHostTranscriptWarningsForTest,
 	toTaskSessionMessages,
 } from "../host-transcript.ts";
@@ -224,7 +223,7 @@ const POOL_ON = {
 	TASK_SESSION_POOL_READ_TIMEOUT_MS: undefined,
 };
 
-test("project pool：多 pool / 多 task 合并、镜像去重、内部前缀归一化", async () => {
+test("project pool：多 pool / 多 task 合并、不合并旧镜像、内部前缀归一化", async () => {
 	await withTempDir(async (dir) => {
 		const poolDir = join(dir, "worker-pool");
 		mkdirSync(poolDir, { recursive: true });
@@ -260,85 +259,28 @@ test("project pool：多 pool / 多 task 合并、镜像去重、内部前缀归
 			{ dir: "03-task", session: { conversationId: pool1[0], poolIndex: 1, store: "pool" } },
 		]);
 
-		const display = [
-			// 与执行侧同 id：正文用镜像，位置留在执行侧。
-			{
-				role: "assistant" as const,
-				text: "A 报告",
-				at: 3500,
-				agent: agentMessage("m-report", "report", "A 报告", 3500),
-			},
-			// 同一 id 的重复镜像只取第一条。
-			{
-				role: "assistant" as const,
-				text: "A 报告（重复）",
-				at: 3600,
-				agent: agentMessage("m-report", "report", "A 报告（重复）", 3600),
-			},
-			// 入站 request / answer 副本：正文已由执行侧 pi.user 承载。
-			{
-				role: "user" as const,
-				text: "修登录",
-				at: 900,
-				agent: agentMessage("m-request", "request", "修登录", 900, {
-					kind: "chief",
-					id: "chief",
-					name: "总管",
-				}),
-			},
-			{
-				role: "user" as const,
-				text: "按 A 继续",
-				at: 4100,
-				agent: agentMessage("m-answer", "answer", "按 A 继续", 4100, {
-					kind: "chief",
-					id: "chief",
-					name: "总管",
-				}),
-			},
-			// 非 agent.message 的展示条目（主人回话）不并入。
-			{ role: "user" as const, text: "主人回话", at: 4200 },
-		];
-
 		await withEnv(POOL_ON, async () => {
-			const result = await projectTaskTranscript({
+			const result = await readTaskTranscript({
 				workRoot,
 				ticketId,
 				poolDbDir: poolDir,
-				displayMessages: display,
 				limit: 50,
 			});
 			assert.ok(result.ok);
+			assert.equal(result.store, "pool");
 			assert.equal(result.tasks, 3);
 			assert.deepEqual(
 				result.messages.map((message) => message.text),
-				["修登录", "任务 2 开始", "C 完成", "B 完成", "A 报告", "A 完成"],
-			);
-			assert.deepEqual(
-				result.messages.map((message) => message.at),
-				[1000, 2000, 2500, 3000, 3400, 4000],
+				["修登录", "任务 2 开始", "[插话]\n换一条路", "C 完成", "B 完成", "exec 版报告", "A 完成"],
 			);
 			assert.equal(result.messages[0]!.author?.kind, "chief");
 			assert.equal(result.messages[0]!.author?.name, "总管");
 			assert.equal(
-				result.messages.filter((message) => message.agent?.messageId === "m-report").length,
-				1,
-				"同 messageId 只一条",
-			);
-			assert.equal(
-				result.messages.some((message) => message.agent?.messageId === "m-request"),
-				false,
-				"入站 request 镜像不并入",
-			);
-			assert.equal(
-				result.messages.some((message) => message.agent?.messageId === "m-answer"),
-				false,
-				"入站 answer 镜像不并入",
+				result.messages.filter((message) => message.text.includes("[续行]")).length,
+				0,
+				"[续行] 隐藏",
 			);
 			assert.equal(result.messages.some((message) => message.text.includes("[来源]")), false);
-			assert.equal(result.messages.some((message) => message.text.includes("[续行]")), false);
-			assert.equal(result.messages.some((message) => message.text.includes("[插话]")), false);
-			assert.equal(result.messages.some((message) => message.text === "主人回话"), false);
 
 			const detail = toTaskSessionMessages(result.messages, 200);
 			assert.deepEqual(
@@ -346,9 +288,10 @@ test("project pool：多 pool / 多 task 合并、镜像去重、内部前缀归
 				[
 					["in", "chief", "修登录"],
 					["out", "human", "任务 2 开始"],
+					["out", "human", "[插话]\n换一条路"],
 					["in", "worker", "C 完成"],
 					["in", "worker", "B 完成"],
-					["in", "worker", "A 报告"],
+					["in", "worker", "exec 版报告"],
 					["in", "worker", "A 完成"],
 				],
 			);
@@ -356,7 +299,7 @@ test("project pool：多 pool / 多 task 合并、镜像去重、内部前缀归
 	});
 });
 
-test("project pool：pool 开关关 / 总开关关 / main_store / 混合 / 外部 / 未知 / 部分缺失都回退", async () => {
+test("project pool：pool 开关关 / 总开关关 / 混合 / 外部 / 未知 / 部分缺失都给出原因码", async () => {
 	await withTempDir(async (dir) => {
 		const poolDir = join(dir, "worker-pool");
 		mkdirSync(poolDir, { recursive: true });
@@ -370,12 +313,12 @@ test("project pool：pool 开关关 / 总开关关 / main_store / 混合 / 外�
 			{ dir: "01-task", session: { conversationId: ids[0], poolIndex: 0 } },
 		]);
 
-		// TASK_SESSION_POOL_READ=off：pool 票不投影，行为与 Batch 1 前一致。
+		// TASK_SESSION_POOL_READ=off：pool 票不读池库 → pool_read_disabled。
 		await withEnv(
 			{ TASK_SESSION_POOL_READ: "off", TASK_SESSION_UNIFY: "host-main" },
 			async () => {
 				assert.deepEqual(
-					await projectTaskTranscript({ workRoot, ticketId: poolTicket, poolDbDir: poolDir, displayMessages: [] }),
+					await readTaskTranscript({ workRoot, ticketId: poolTicket, poolDbDir: poolDir }),
 					{ ok: false, reason: "pool_read_disabled", tasks: 1 },
 				);
 			},
@@ -384,15 +327,11 @@ test("project pool：pool 开关关 / 总开关关 / main_store / 混合 / 外�
 		// 总开关 off 优先于 pool on。
 		await withEnv({ TASK_SESSION_POOL_READ: "on", TASK_SESSION_UNIFY: "off" }, async () => {
 			assert.deepEqual(
-				await projectTaskTranscript({ workRoot, ticketId: poolTicket, poolDbDir: poolDir, displayMessages: [] }),
-				{ ok: false, reason: "switch_off", tasks: 0 },
+				await readTaskTranscript({ workRoot, ticketId: poolTicket, poolDbDir: poolDir }),
+				{ ok: false, reason: "pool_read_disabled", tasks: 1 },
 			);
 		});
 
-		const mainTicket = "t-20261212-000000-pool-display-c";
-		seedTicket(workRoot, mainTicket, [
-			{ dir: "01-task", session: { conversationId: 7, store: "main" } },
-		]);
 		const mixedTicket = "t-20261212-000000-pool-display-d";
 		seedTicket(workRoot, mixedTicket, [
 			{ dir: "01-task", session: { conversationId: 8, store: "host" } },
@@ -414,24 +353,21 @@ test("project pool：pool 开关关 / 总开关关 / main_store / 混合 / 外�
 
 		await withEnv(POOL_ON, async () => {
 			assert.deepEqual(
-				await projectTaskTranscript({ workRoot, ticketId: mainTicket, poolDbDir: poolDir, displayMessages: [] }),
-				{ ok: false, reason: "main_store", tasks: 0 },
-			);
-			assert.deepEqual(
-				await projectTaskTranscript({ workRoot, ticketId: mixedTicket, poolDbDir: poolDir, displayMessages: [] }),
+				await readTaskTranscript({ workRoot, ticketId: mixedTicket, poolDbDir: poolDir }),
 				{ ok: false, reason: "mixed_store", tasks: 0 },
 			);
 			assert.deepEqual(
-				await projectTaskTranscript({ workRoot, ticketId: externalTicket, poolDbDir: poolDir, displayMessages: [] }),
-				{ ok: false, reason: "external_session", tasks: 0 },
-			);
-			assert.deepEqual(
-				await projectTaskTranscript({ workRoot, ticketId: legacyTicket, poolDbDir: poolDir, displayMessages: [] }),
+				await readTaskTranscript({ workRoot, ticketId: legacyTicket, poolDbDir: poolDir }),
 				{ ok: false, reason: "unknown_store", tasks: 0 },
 			);
 			assert.deepEqual(
-				await projectTaskTranscript({ workRoot, ticketId: partialTicket, poolDbDir: poolDir, displayMessages: [] }),
+				await readTaskTranscript({ workRoot, ticketId: partialTicket, poolDbDir: poolDir }),
 				{ ok: false, reason: "partial_session", tasks: 0 },
+			);
+			// external 读主库合成记录；主库没有 task-<id> 会话 → conversation_missing。
+			assert.deepEqual(
+				await readTaskTranscript({ workRoot, ticketId: externalTicket, poolDbDir: poolDir }),
+				{ ok: false, reason: "conversation_missing", tasks: 0 },
 			);
 		});
 
@@ -443,7 +379,7 @@ test("project pool：pool 开关关 / 总开关关 / main_store / 混合 / 外�
 		]);
 		await withEnv(POOL_ON, async () => {
 			assert.deepEqual(
-				await projectTaskTranscript({ workRoot, ticketId: brokenTicket, poolDbDir: poolDir, displayMessages: [] }),
+				await readTaskTranscript({ workRoot, ticketId: brokenTicket, poolDbDir: poolDir }),
 				{ ok: false, reason: "open_failed", tasks: 1 },
 			);
 		});
@@ -466,11 +402,10 @@ test("project pool：整体超时回退，不等待慢读", async () => {
 		await withEnv(
 			{ ...POOL_ON, TASK_SESSION_POOL_READ_TIMEOUT_MS: "10" },
 			async () => {
-				const result = await projectTaskTranscript({
+				const result = await readTaskTranscript({
 					workRoot,
 					ticketId,
 					poolDbDir: poolDir,
-					displayMessages: [],
 					deps: {
 						openStorage: async (dbPath) => {
 							await new Promise((resolve) => setTimeout(resolve, 80));

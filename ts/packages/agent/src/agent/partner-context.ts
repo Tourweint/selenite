@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PartnerPersonaModule } from "@lifediary/shared";
+import { flagEnabled } from "@lifediary/core";
 import { listManagers } from "@lifediary/chancellor/manager/registry";
 import { Store } from "@lifediary/chancellor/store";
 import type { Ticket } from "@lifediary/chancellor/types";
@@ -42,14 +43,16 @@ import { buildProactivitySection } from "../partner-proactive.ts";
  *   2. **岗位契约**：读 CONTRACT.md 磁盘当前值 —— 改契约计数 +1，
  *      下一轮读到新的，当场不变身（2026-11-15 版本快照退役后的口径）。
  *   3. **当前在办**：派活单 / 待审批 / 最近一单，**全部现查现拼、零新存储**。
- *      每次请求都重新算，不写进 transcript（system 消息，与记忆注入同一条通道）。
+ *      每次请求都重新算，不写进 transcript（2026-12-18 起固定段进系统提示词，
+ *      动态段仍走请求尾部 user 注入，与记忆注入同一条通道）。
  *
  * 回滚：`PARTNER_CONTRACT=false` 只关第 2 段；第 3 段是纯装配，没有独立开关
  * （关掉执事能力时整个 hook 不跑）。
  *
  * 人格模块开关（2026-11-14 批1）：第 2 段（契约）/ 目标 / 纪律 / 履历摘要 / 在办
  * 各是一个子开关（`contract` / `goal` / `discipline` / `workHistory` / `currentWork`），
- * 关 = 这一段不进本轮 system。**主人数据红线永不裁**：`discipline` 关掉时只留红线段；
+ * 关 = 这一段不进本轮提示词（固定段在系统段或 `partner_context` 尾部均不出现）。
+ * **主人数据红线永不裁**：`discipline` 关掉时只留红线段；
  * SOUL（身份节）与 remember / preference 通道不在这套开关里。`PARTNER_PERSONA_MODULES=false`
  * 时全部按旧行为（谁都不裁）。
  */
@@ -68,6 +71,15 @@ export const BRIEF_CARD_RULES = [
 	"- 就地编辑：同一件事有更新，改原来那条，不要新开一条。",
 	"- 只在「今天第一次打开」或「离开三小时以上回来」时出现；永不抢屏（不弹窗、不打断）。",
 ].join("\n");
+
+/**
+ * 回滚开关（2026-12-18）：默认开；`PARTNER_FIXED_SECTIONS_SYSTEM=false/0/off`
+ * → 岗位契约四节 / 当前目标 / 纪律各块回到 `partner_context` 尾部注入，
+ * 不渲染 `LIFECYCLE_SECTIONS` 新增的系统段（旧行为逐字节一致）。
+ */
+export function partnerFixedSectionsSystemEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return flagEnabled("PARTNER_FIXED_SECTIONS_SYSTEM", env);
+}
 
 /** 回滚开关：默认开；`BRIEF_CARD_RULES=false` → 纪律段回到改动前（逐字节一致）。 */
 export function briefCardRulesEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -119,6 +131,14 @@ export function ownerDataDisciplineEnabled(env: NodeJS.ProcessEnv = process.env)
 }
 
 // ── 岗位契约 ─────────────────────────────────────────────
+
+/** 岗位契约四节 → 系统段 / 默认页稳定 key（2026-12-18 固定段进系统提示词）。 */
+export const PARTNER_CONTRACT_FIELD_KEYS: Record<string, string> = {
+	职责范围: "partner_contract_scope",
+	决策分级: "partner_contract_decision",
+	验收标准: "partner_contract_acceptance",
+	汇报对象: "partner_contract_report",
+};
 
 /**
  * 把契约正文按固定四节切开。**只认四个二级标题**（`## 职责范围` …），
@@ -227,6 +247,12 @@ export interface PartnerContextDeps {
 	 * 读印象库 / 家目录文件。传 `null` = 明确"没有活内容"（等价空）。
 	 */
 	living?: LivingSections | null;
+	/**
+	 * 固定段已进系统提示词（2026-12-18）：true 时仅影响 `buildPartnerTurnContext().text`——
+	 * 只拼动态段（在办 / 履历 / 学习 / 主动性 / 印象 / 心情 / 心里话）；字段仍照旧填（预览 / 测试用）。
+	 * 默认 false = 旧行为（固定段与动态段一起拼进尾部消息）。
+	 */
+	fixedInSystem?: boolean;
 }
 
 function readTicketJson(runsDir: string, ticketId: string): Ticket | null {
@@ -590,6 +616,42 @@ function disciplineBlocks(
 	return merged;
 }
 
+/**
+ * 系统提示词里的固定段 key → 文本（2026-12-18 固定段进系统提示词）。
+ *
+ * 顺序固定：岗位契约四节 → 当前目标 → 纪律各块。沿用 `partnerContextProviders` 的同一套
+ * 模块开关口径（`personaModulesEnabled()` + `effectivePersonaModules(partner)`）与
+ * `disciplineBlocks` 的覆盖 / 回滚语义（不在这里重复实现）；无内容的 key 省略。
+ */
+export function partnerFixedSystemBlocks(
+	partnerId: string,
+	store: PartnersStore = partnersStore(),
+): Map<string, string> {
+	const blocks = new Map<string, string>();
+	const partner = store.get(partnerId);
+	const personaModules = partner && personaModulesEnabled() ? effectivePersonaModules(partner) : null;
+	const personaOn = (id: PartnerPersonaModule): boolean =>
+		personaModules === null || personaModules[id] === true;
+
+	if (personaOn("contract") && partnerContractEnabled()) {
+		const sections = splitContractSections(store.readContractFromHome(partnerId) ?? "");
+		for (const name of PARTNER_CONTRACT_SECTIONS) {
+			const body = sections.get(name)?.trim();
+			if (!body) continue;
+			const key = PARTNER_CONTRACT_FIELD_KEYS[name];
+			if (key) blocks.set(key, `## ${name}\n${body}`);
+		}
+	}
+	if (personaOn("goal")) {
+		const goal = buildPartnerGoalSection(partnerId, store);
+		if (goal) blocks.set("partner_goal", goal);
+	}
+	for (const block of disciplineBlocks(partnerId, personaOn("discipline"), store)) {
+		blocks.set(block.id, block.text);
+	}
+	return blocks;
+}
+
 export function buildPartnerDisciplineSection(partnerId: string, store?: PartnersStore): string {
 	return disciplineBlocks(partnerId, true, store)
 		.map((block) => block.text)
@@ -758,6 +820,20 @@ export interface PartnerTurnContext {
  * **没有第二条注入通道**。批 27 起各段带 id 过 `collectInjections`（排序 + 去重），
  * 再按改造前的顺序拼回同一段文本——内容与位置逐字节不变。
  */
+/** 固定段 id（2026-12-18 移入系统提示词；`fixedInSystem` 时从尾部消息 text 排除）。 */
+const FIXED_PARTNER_ENTRY_IDS = new Set([
+	"partner_contract",
+	"partner_goal",
+	"partner_verification",
+	"partner_ruling",
+	"partner_work_silence",
+	"partner_grounding",
+	"partner_artifact_handoff",
+	"partner_owner_data",
+	"partner_brief_card",
+	"partner_attention",
+]);
+
 export function buildPartnerTurnContext(
 	partnerId: string,
 	conversationId: number,
@@ -779,7 +855,10 @@ export function buildPartnerTurnContext(
 		.filter((field) => Boolean(field.text))
 		.map((field) => field.text)
 		.join("\n\n");
-	const text = entries.map((item) => item.text).join("\n\n");
+	const textEntries = deps.fixedInSystem
+		? entries.filter((item) => !FIXED_PARTNER_ENTRY_IDS.has(item.id))
+		: entries;
+	const text = textEntries.map((item) => item.text).join("\n\n");
 	return {
 		soul,
 		contract: byId.get("partner_contract") ?? null,

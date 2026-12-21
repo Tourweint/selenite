@@ -20,9 +20,16 @@ import { actionWordOf, bodyTextOf, rowPartsOf } from "./agent-message-model.js";
 import { paintAvatar } from "./avatar.js";
 import { el } from "./dom.js";
 import { updateHomeMode } from "./shell.js";
-import { state } from "./state.js";
-import { taskInjectedSummary } from "./task-thread-parse.js";
 import { openModal } from "./ui-atoms.js";
+
+/** 整页「内部注入」折叠行的标题与条数（2026-12-15 从 task-thread-parse.js 迁入本文件）。 */
+function taskInjectedSummary(injected) {
+	const source = String(injected ?? "").trim();
+	if (!source) return { title: "", count: 0 };
+	const heading = /^##\s*([^（(\n]+)[（(]/.exec(source);
+	const count = source.split("\n").filter((line) => /^\s*-\s*\[/.test(line)).length;
+	return { title: (heading?.[1] || "内部注入").trim(), count };
+}
 
 const ARROW_IN = '<path d="M17 7 7 17"/><path d="M17 17H7V7"/>';
 const ARROW_OUT = '<path d="M7 17 17 7"/><path d="M7 7h10v10"/>';
@@ -105,7 +112,8 @@ export function normalizeAgentThreadHeads(container) {
  * A 版与旧行为的差别只有落点：从「助手块内、`.msg-foot` 之前」改到「正文 `.body` 内」。
  * 回滚开关（前端）：`localStorage["lifediary.outboundInBody"] = "0"` 回到旧落点。
  * 幂等：已经嵌在助手块里的行直接跳过，所以每条改 DOM 的路径都可以重复调用。
- * 任务专线由 task-thread.js 单独渲染（来信/汇报行下面挂工作块），不改结构。 */
+ * 2026-12-15：任务会话并入通用 `chat-open` 链后回答就是普通 `.msg.assistant`，
+ * 旧 `.task-worker-view` 特判随工作视图一起删除；出站行照普通助手块归位。 */
 function outboundRowsIntoBody() {
 	try {
 		return globalThis.localStorage?.getItem("lifediary.outboundInBody") !== "0";
@@ -115,13 +123,23 @@ function outboundRowsIntoBody() {
 	}
 }
 
+function lastBodyOf(assistant) {
+	return [...assistant.querySelectorAll(":scope > .body, :scope > .flow > .body")].at(-1) || null;
+}
+
 export function nestOutboundRows(container) {
 	if (!container) return;
-	if (String(state.conversationId || "").startsWith("task-")) return;
 	const intoBody = outboundRowsIntoBody();
 	for (const row of container.querySelectorAll('.agent-msg[data-direction="out"]')) {
-		// 已归位（父级就在助手块里）：重复跑不再动它。
-		if (row.parentElement?.closest(".msg.assistant")) continue;
+		const owner = row.parentElement?.closest(".msg.assistant") || null;
+		if (owner) {
+			// 已归位：不重复插入。A 版下若助手块后来又长出正文段（任务工作视图先建壳、
+			// 后铺正文），把行挪到新的最后一段；回滚形态（助手块内旧落点）保持不动。
+			if (!intoBody) continue;
+			const body = lastBodyOf(owner);
+			if (body && row.parentElement !== body) body.append(row);
+			continue;
+		}
 		let assistant = null;
 		for (let node = row.previousElementSibling; node; node = node.previousElementSibling) {
 			if (node.classList.contains("msg") && node.classList.contains("assistant")) {
@@ -139,7 +157,8 @@ export function nestOutboundRows(container) {
 				// 更早的就是回合边界，不往更早的回复里塞。
 				const at = Number(row.dataset.at || 0);
 				const nodeAt = Number(node.dataset.at || 0);
-				if (!(at > 0 && nodeAt > 0 && nodeAt > at)) break;
+				if (at > 0 && nodeAt > 0 && nodeAt > at) continue;
+				break;
 			}
 			// .msg.notice / .msg.stopped / .msg.error 等通知类节点不是边界，继续往前找。
 		}
@@ -149,9 +168,7 @@ export function nestOutboundRows(container) {
 		const foot = [...assistant.children].find((child) => child.classList.contains("msg-foot"));
 		// A 版（2026-12-12）：并进最后一段正文。历史回读里一段话可能在 `.flow > .body`
 		// （中间说过的话）或助手块的直接子 `.body`（收尾回答），取文档顺序的最后一段。
-		const body = intoBody
-			? [...assistant.querySelectorAll(":scope > .body, :scope > .flow > .body")].at(-1)
-			: null;
+		const body = intoBody ? lastBodyOf(assistant) : null;
 		if (body) body.append(row);
 		// 空回复只有 steps（没有 `.body`）：回退旧落点，仍然属于这条回复。
 		else if (foot) assistant.insertBefore(row, foot);
@@ -161,7 +178,7 @@ export function nestOutboundRows(container) {
 
 /* ── 行渲染 ───────────────────────────────────────────────── */
 
-/** 旧调用方（chat-thread / task-thread 的前缀分支）没有信封：按旧 payload 合成同形的一条。 */
+/** 旧调用方（chat-thread 的前缀分支）没有信封：按旧 payload 合成同形的一条。 */
 function agentOfLegacyPayload(payload, body) {
 	const fromWorker = payload.role === "worker";
 	const at = Number(payload.at);
@@ -385,7 +402,7 @@ export function renderAgentMessageRow(host, payload = {}) {
 	return { root: wrap, avatar: avatarEl, body: text, created: true };
 }
 
-/** 兼容旧调用名（chat-thread.js / task-thread.js 的既有 import 不断）。 */
+/** 兼容旧调用名（chat-thread.js 的既有 import 不断）。 */
 export { renderAgentMessageRow as renderAgentMessage };
 
 /** 整页：头像 + 方向徽章 + 名字 / 执行器 + 时间 + 全文；注入段默认折叠。 */

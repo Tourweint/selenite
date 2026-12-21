@@ -152,6 +152,7 @@ import { mountCompanions } from "./companion-api.ts";
 import { mountGroups } from "@lifediary/agent/group-api.ts";
 // 搜索配置（2026-11-07，2026-11-12 多供应商）：设置页配搜索源 + 连接测试。
 import { mountSearch } from "./search-api.ts";
+import { mountFeedApi } from "./feed-api.ts";
 import { COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
 import { ensurePartnerSession } from "@lifediary/agent/partner-runtime.ts";
@@ -274,7 +275,6 @@ import { executorLine } from "./executor-config.ts";
 import { forwardWorkerMessageAction, projectHasInFlightTickets } from "./delegation-actions.ts";
 import { buildTaskProfileSections } from "./pool/task-profile.ts";
 import { poolToolCatalog } from "./pool/pool-tools.ts";
-import { mirrorTaskNotice, taskConversationMirror } from "./task-conversation.ts";
 import { readWorkerPersona } from "./worker-persona.ts";
 import { setAgentApprovalPort } from "@lifediary/agent/agent-approval-port.ts";
 import { setAgentMemoryBankPort } from "@lifediary/agent/agent-memory-bank-port.ts";
@@ -419,6 +419,10 @@ mountGroups(app);
 
 // 搜索配置：模型工具 web_search 与设置页搜索源共用这层（未配源时工具返回引导错误）。
 mountSearch(app);
+
+// 个人动态（推荐流，2026-12-17 E-2）：挂 /api/v1/* 鉴权之内；FEED_ENABLED=false 时
+// handler 返回 404 feed_disabled（仍挂载以便运行期活读 env），不打开 feed.sqlite。
+mountFeedApi(app);
 
 // 审批答复（2026-11-04 批次二）：待批列表 + 幂等答复。开关关着时列表恒为空。
 mountApprovalApi(app);

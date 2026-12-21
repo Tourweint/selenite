@@ -452,8 +452,9 @@ async function runMemberTurn(
  * 语气不污染靠这一条（lobehub 投影思路）。
  *
  * 岗位契约 / 当前在办（2026-11-08 员工人格化刀一 E1/E5）**不在这里拼**：
- * 成员轮与专线轮走的是同一条 harness + 同一个扩展，`agent/lifecycle.ts` 的
- * beforeRequest 会按会话认执事、把两段以 system 消息注入。两处都拼会重复两遍。
+ * 成员轮与专线轮走的是同一条 harness + 同一个扩展，由 lifecycle 按会话认执事注入
+ * （2026-12-18：固定段进 `LIFECYCLE_SECTIONS` 系统段，动态段经 `partner_context`
+ * 尾部 user 消息注入，本轮第一次模型请求）。两处都拼会重复两遍。
  * 这里保持"群语境"本身的形状（谁在场、群里说了什么、怎么回话）。
  */
 function buildMemberInput(

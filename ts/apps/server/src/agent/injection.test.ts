@@ -24,6 +24,9 @@ process.env.AGENT_SKILLS_DIR = join(root, "skills");
 process.env.AGENT_SKILLS_STATE_PATH = join(root, "skills-state.json");
 // 2026-11-16 worker 人设每轮现读：指到临时目录，不碰真实 .data/worker-persona.md
 process.env.WORKER_PERSONA_PATH = join(root, "worker-persona.md");
+process.env.CHANCELLOR_WORK_ROOT = join(root, "runs");
+// 2026-12-18 插件开关也落临时目录，不读仓库 `.data/agent-flags.json`。
+process.env.AGENT_FLAGS_PATH = join(root, "agent-flags.json");
 delete process.env.AGENT_INJECTION_GUARD;
 
 const SKILL_NAME = "probe-skill";
@@ -63,6 +66,7 @@ const {
 	clarifyContractProvider,
 	currentProjectLiveProvider,
 	currentProjectProvider,
+	partnerContextProvider,
 	personaProvider,
 	recoverNoteProvider,
 	skillSlashProvider,
@@ -267,6 +271,20 @@ test("B: section 顺序快照（位置 = 数组下标，改序打掉提示词缓
 			"user_profile",
 			"verification_iron_law",
 			"clarify_contract",
+			// 2026-12-18 执事固定段进系统提示词（契约四节 → 当前目标 → 纪律各块）。
+			"partner_contract_scope",
+			"partner_contract_decision",
+			"partner_contract_acceptance",
+			"partner_contract_report",
+			"partner_goal",
+			"partner_verification",
+			"partner_ruling",
+			"partner_work_silence",
+			"partner_grounding",
+			"partner_artifact_handoff",
+			"partner_owner_data",
+			"partner_brief_card",
+			"partner_attention",
 			"injection_guard",
 			"current_project",
 			// 2026-11-22 记忆外挂源批：一生库目录（固定前缀段；未配置 = 零字节）。
@@ -346,6 +364,162 @@ test("C: partner-context —— 各段 text 拼回改造前那一段（顺序不
 		assert.ok(!(context.text ?? "").includes("【材料安全】"), "防线已合并进 lifecycle 系统段");
 	} finally {
 		store.close();
+	}
+});
+
+// ── 执事固定段进系统提示词（2026-12-18）────────────────────
+
+const FIXED_SYSTEM_KEYS = [
+	"partner_contract_scope",
+	"partner_contract_decision",
+	"partner_contract_acceptance",
+	"partner_contract_report",
+	"partner_goal",
+	"partner_verification",
+	"partner_ruling",
+	"partner_work_silence",
+	"partner_grounding",
+	"partner_artifact_handoff",
+	"partner_owner_data",
+	"partner_brief_card",
+	"partner_attention",
+] as const;
+
+function sectionInputOf(conversationId: number) {
+	// 每次模拟一轮 prepare：同一个 input 对象被 13 个 section 共用（WeakMap 缓存按它生效）。
+	return {
+		conversationId: String(conversationId),
+		read: { snapshot: async () => ({ byInternal: {} }) },
+	};
+}
+
+test("固定段进系统提示词：契约四节 / 目标 / 纪律各块按 key 渲染；chief 不重复验证铁律；无 partner 不渲染", async () => {
+	const previous = process.env.PARTNER_FIXED_SECTIONS_SYSTEM;
+	delete process.env.PARTNER_FIXED_SECTIONS_SYSTEM;
+	try {
+		const store = partnersStore();
+		const partner = store.create("系统段执事", { soulSeed: "你是系统段执事。" });
+		store.linkSession({
+			partnerId: partner.id,
+			role: "canonical",
+			routeKey: "canonical",
+			sessionId: 801,
+		});
+		store.bumpContract(
+			partner.id,
+			[
+				"## 职责范围",
+				"负责系统段。",
+				"",
+				"## 决策分级",
+				"自己定。",
+				"",
+				"## 验收标准",
+				"探针全绿。",
+				"",
+				"## 汇报对象",
+				"向总管汇报。",
+			].join("\n"),
+		);
+		store.setCurrentGoal(partner.id, "把固定段搬进系统提示词");
+
+		const byKey = new Map(LIFECYCLE_SECTIONS.map((section) => [section.key, section]));
+		const render = (key: string, input: object) =>
+			byKey.get(key)!.render(input as never, {} as never);
+
+		const partnerInput = sectionInputOf(801);
+		assert.equal(await render("partner_contract_scope", partnerInput), "## 职责范围\n负责系统段。");
+		assert.equal(await render("partner_contract_decision", partnerInput), "## 决策分级\n自己定。");
+		assert.equal(await render("partner_contract_acceptance", partnerInput), "## 验收标准\n探针全绿。");
+		assert.equal(await render("partner_contract_report", partnerInput), "## 汇报对象\n向总管汇报。");
+		assert.equal(await render("partner_goal", partnerInput), "【当前目标】把固定段搬进系统提示词");
+		assert.match((await render("partner_verification", partnerInput)) ?? "", /^【验证铁律】/);
+		assert.match((await render("partner_ruling", partnerInput)) ?? "", /^【裁决纪律】/);
+		assert.match((await render("partner_work_silence", partnerInput)) ?? "", /^【干活期间】/);
+		assert.match((await render("partner_grounding", partnerInput)) ?? "", /^【答案接地】/);
+		assert.match((await render("partner_artifact_handoff", partnerInput)) ?? "", /^【产物交接】/);
+		assert.match((await render("partner_owner_data", partnerInput)) ?? "", /^【主人数据红线】/);
+		assert.match((await render("partner_brief_card", partnerInput)) ?? "", /^【汇报卡】/);
+		assert.match((await render("partner_attention", partnerInput)) ?? "", /^【提问纪律】/);
+
+		// chief：契约 / 目标 / 其余纪律块都有；验证铁律由 verification_iron_law 注，
+		// `partner_verification` 不渲染（不重复）；汇报卡不给总管。
+		store.ensureChief("你是总管。");
+		store.bumpContract("chief", "## 职责范围\n统筹全局。");
+		store.setCurrentGoal("chief", "看住全盘");
+		store.linkSession({
+			partnerId: "chief",
+			role: "canonical",
+			routeKey: "canonical",
+			sessionId: 802,
+		});
+		const chiefInput = sectionInputOf(802);
+		assert.equal(await render("partner_contract_scope", chiefInput), "## 职责范围\n统筹全局。");
+		assert.equal(await render("partner_contract_decision", chiefInput), undefined, "chief 空节省略");
+		assert.equal(await render("partner_goal", chiefInput), "【当前目标】看住全盘");
+		assert.match((await render("partner_ruling", chiefInput)) ?? "", /^【裁决纪律】/);
+		assert.match((await render("partner_owner_data", chiefInput)) ?? "", /^【主人数据红线】/);
+		assert.equal(await render("partner_verification", chiefInput), undefined, "chief 不重复验证铁律");
+		assert.equal(
+			await render("verification_iron_law", chiefInput),
+			VERIFICATION_IRON_LAW,
+			"chief 的铁律仍由 lifecycle 段注",
+		);
+		assert.equal(await render("partner_brief_card", chiefInput), undefined, "汇报卡不给总管");
+
+		// 无 partner 会话：这些段全不渲染。
+		const unlinkedInput = sectionInputOf(803);
+		for (const key of FIXED_SYSTEM_KEYS) {
+			assert.equal(await render(key, unlinkedInput), undefined, `${key} 无 partner 不渲染`);
+		}
+	} finally {
+		if (previous === undefined) delete process.env.PARTNER_FIXED_SECTIONS_SYSTEM;
+		else process.env.PARTNER_FIXED_SECTIONS_SYSTEM = previous;
+	}
+});
+
+test("回滚开关 PARTNER_FIXED_SECTIONS_SYSTEM=false：新增系统段全不渲染，固定段回到 partner_context 尾部", async () => {
+	const previous = process.env.PARTNER_FIXED_SECTIONS_SYSTEM;
+	process.env.PARTNER_FIXED_SECTIONS_SYSTEM = "false";
+	try {
+		const store = partnersStore();
+		const partner = store.create("回滚执事", { soulSeed: "你是回滚执事。" });
+		store.linkSession({
+			partnerId: partner.id,
+			role: "canonical",
+			routeKey: "canonical",
+			sessionId: 811,
+		});
+		store.bumpContract(partner.id, "## 职责范围\n回滚也要看契约。");
+		store.setCurrentGoal(partner.id, "回滚目标");
+
+		const byKey = new Map(LIFECYCLE_SECTIONS.map((section) => [section.key, section]));
+		const sectionInput = sectionInputOf(811);
+		for (const key of FIXED_SYSTEM_KEYS) {
+			assert.equal(
+				await byKey.get(key)!.render(sectionInput as never, {} as never),
+				undefined,
+				`flag 关：${key} 不渲染`,
+			);
+		}
+
+		const ctx: InjectionContext = { conversationId: 811, partnerId: partner.id, turn: 1 };
+		const off = partnerContextProvider(ctx);
+		const offText = Array.isArray(off) ? off.map((item) => item.text).join("\n\n") : off?.text ?? "";
+		assert.match(offText, /【岗位契约】/);
+		assert.match(offText, /【当前目标】回滚目标/);
+		assert.match(offText, /【验证铁律】/);
+
+		// 默认（开关开）：固定段不在 partner_context 里（无动态段时可能整条 undefined）。
+		delete process.env.PARTNER_FIXED_SECTIONS_SYSTEM;
+		const on = partnerContextProvider(ctx);
+		const onText = Array.isArray(on) ? on.map((item) => item.text).join("\n\n") : on?.text ?? "";
+		assert.ok(!onText.includes("【岗位契约】"), "flag 开：尾部消息不含固定段");
+		assert.ok(!onText.includes("【当前目标】"));
+		assert.ok(!onText.includes("【验证铁律】"));
+	} finally {
+		if (previous === undefined) delete process.env.PARTNER_FIXED_SECTIONS_SYSTEM;
+		else process.env.PARTNER_FIXED_SECTIONS_SYSTEM = previous;
 	}
 });
 

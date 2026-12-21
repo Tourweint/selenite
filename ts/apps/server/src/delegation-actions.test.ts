@@ -22,7 +22,6 @@ import {
 	resetEscalationState,
 	type EscalationRoutingDeps,
 } from "./escalation.ts";
-import { setTaskConversationEnsurerForTest } from "./task-conversation.ts";
 import type { DelegationRuntime } from "./delegation-delegation-kickoff.ts";
 import { mountOrchestrationApi } from "./orchestration-api.ts";
 import { deadLetterStore } from "./delegation-jobs.ts";
@@ -419,7 +418,6 @@ function escalationDepsForTest(): {
 		},
 		resumeWorker: () => Promise.resolve({ ok: true }),
 		writeAgentMessage: () => Promise.resolve(true),
-		mirrorTaskConversation: () => undefined,
 		log: () => undefined,
 	};
 	return { deps, calls };
@@ -443,15 +441,6 @@ test("任务线程答复工人提问：续跑接住后清活跃上报，report �
 	const workRoot = join(root, "runs-reply-question");
 	const ticket: Ticket = { ...makeTicket("T-reply-question", "pool"), status: "needs_you" };
 	writeTicket(workRoot, ticket);
-
-	// 专线替身：submitTaskReply 只要求一个能 submit 的会话。
-	setTaskConversationEnsurerForTest(async (ticketId) =>
-		({
-			internalId: 900001,
-			externalId: `task-${ticketId}`,
-			conversation: { submit: async () => ({}) },
-		}) as never,
-	);
 
 	const { deps, calls } = escalationDepsForTest();
 	// 工人先提一个问：活跃上报登记。
@@ -483,28 +472,24 @@ test("任务线程答复工人提问：续跑接住后清活跃上报，report �
 		autoReport: true,
 	};
 
-	try {
-		const result = await continueTaskReplyAction(workRoot, ticket.id, "用 A。", runtime);
-		assert.equal(result.status, 202);
-		assert.equal(
-			activeEscalationOf(ticket.id),
-			null,
-			"答复送达且续跑接住后，这张单的活跃上报必须清掉",
-		);
+	const result = await continueTaskReplyAction(workRoot, ticket.id, "用 A。", runtime);
+	assert.equal(result.status, 202);
+	assert.equal(
+		activeEscalationOf(ticket.id),
+		null,
+		"答复送达且续跑接住后，这张单的活跃上报必须清掉",
+	);
 
-		// settle 在微任务里跑：让汇报 / 唤醒路径落地。
-		await new Promise<void>((resolve) => setImmediate(resolve));
-		assert.equal(
-			reported.length,
-			1,
-			"questionPending 已清，report 不再被吞掉，正常唤醒/写回",
-		);
+	// settle 在微任务里跑：让汇报 / 唤醒路径落地。
+	await new Promise<void>((resolve) => setImmediate(resolve));
+	assert.equal(
+		reported.length,
+		1,
+		"questionPending 已清，report 不再被吞掉，正常唤醒/写回",
+	);
 
-		// 新的提问不被拒：还能进代答轮，没有「已有一条上报在等答复」的回投。
-		onEscalationEvent(escalationEventFor(ticket.id, "esc-2", "再问一个？"), 42, deps);
-		assert.equal(calls.wake, 2, "第二次提问照常唤醒代答轮");
-		assert.equal(calls.forward.length, 0, "没有被当成重复上报拒掉");
-	} finally {
-		setTaskConversationEnsurerForTest(null);
-	}
+	// 新的提问不被拒：还能进代答轮，没有「已有一条上报在等答复」的回投。
+	onEscalationEvent(escalationEventFor(ticket.id, "esc-2", "再问一个？"), 42, deps);
+	assert.equal(calls.wake, 2, "第二次提问照常唤醒代答轮");
+	assert.equal(calls.forward.length, 0, "没有被当成重复上报拒掉");
 });

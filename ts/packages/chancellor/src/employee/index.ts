@@ -4,6 +4,7 @@ import type {
   EmployeeKind,
   EmployeeProfile,
   ProjectRootRef,
+  RunInputAuthor,
   WorkerEscalation,
   WorkerKind,
 } from "../types.ts";
@@ -31,6 +32,10 @@ export type { EmployeeKind } from "../types.ts";
 
 export interface EmployeeTask {
   instruction: string;
+  /** 新派首条输入的作者（2026-12-15 档 1）；缺省 = 旧「总管」文案。 */
+  inputAuthor?: RunInputAuthor;
+  /** 续跑输入（resume）的作者；缺省 = 旧「总管回话」文案。 */
+  resumeAuthor?: RunInputAuthor;
   doneWhen: string;
   /** 前置任务的结果，已拼好的文本（可能为空）。 */
   upstream: string;
@@ -220,6 +225,7 @@ export {
   CODEBUDDY_CAPABILITIES,
   createCodeBuddyEmployee,
   isCodeBuddySuccess,
+  parseCodeBuddyStepLine,
   parseCodeBuddyStdout,
   runCodeBuddy,
   type CodeBuddyCall,
@@ -279,14 +285,18 @@ export {
 export {
   buildDoubaoInvocation,
   createDoubaoEmployee,
+  createDoubaoStreamContext,
   DOUBAO_CAPABILITIES,
   doubaoPermissionMode,
   doubaoStepEvents,
   interpretDoubao,
+  parseDoubaoStepLine,
   parseDoubaoStdout,
   runDoubao,
+  trackDoubaoStreamStep,
   type DoubaoCall,
   type DoubaoInvocation,
+  type DoubaoStreamContext,
   type ParsedDoubaoToolCall,
   type ParsedDoubaoStdout,
 } from "./doubao.ts";
@@ -295,6 +305,7 @@ export {
   COPILOT_CAPABILITIES,
   copilotPermissionArgs,
   createCopilotEmployee,
+  parseCopilotStepLine,
   parseCopilotStdout,
   runCopilot,
   type CopilotCall,
@@ -304,6 +315,7 @@ export {
 export {
   buildPiInvocation,
   createPiEmployee,
+  parsePiStepLine,
   parsePiStdout,
   PI_CAPABILITIES,
   PI_EDIT_TOOLS,
@@ -318,6 +330,8 @@ export {
   buildAmpInvocation,
   createAmpEmployee,
   lastTextBlock,
+  parseAmpStepLine,
+  parseAmpStreamStdout,
   parseAmpStdout,
   runAmp,
   stripAnsi,
@@ -341,12 +355,23 @@ export {
   buildQoderInvocation,
   createQoderCnEmployee,
   createQoderIntlEmployee,
+  parseQoderStepLine,
   QODER_CAPABILITIES,
   resolveQoderBinary,
   runQoderCn,
   runQoderIntl,
   type QoderInvocation,
 } from "./qoder.ts";
+export {
+  claudeStyleItemsOf,
+  createToolCallState,
+  parseClaudeStyleStepLine,
+  toolFinishEvents,
+  toolInputDetail,
+  toolStartEvents,
+  type ClaudeStyleItem,
+  type ToolCallState,
+} from "./claude-stream.ts";
 export {
   assertPhoneConfigured,
   createPhoneEmployee,

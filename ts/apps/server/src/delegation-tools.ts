@@ -18,7 +18,7 @@ import {
 	normalizeDelegationSteps,
 } from "./delegation-delegation-kickoff.ts";
 import { planProfilePermission, startDelegation } from "./delegation-start-delegation.ts";
-import type { DelegationMirrorEntry, DelegationReport } from "./delegation-delegation-kickoff.ts";
+import type { DelegationReport } from "./delegation-delegation-kickoff.ts";
 import {
 	appendDelegationProjectMemory,
 	delegationProjectMemoryText,
@@ -79,6 +79,7 @@ import {
 } from "./tool-handler-common.ts";
 import { flagEnabled } from "@lifediary/core";
 import { cycleIfCreate, defaultBudget } from "./orchestrate.ts";
+import { scheduleTaskTitle } from "./task-title.ts";
 import { readJson, Store } from "@lifediary/chancellor/store";
 import path from "node:path";
 
@@ -88,7 +89,6 @@ export interface DelegationToolDeps {
 	reportDelegation?: (conversationId: number, report: DelegationReport) => void;
 	/** 2026-12-10 收敛：settle 时判断这张单是否在等上报答复（问题已单独唤醒过）。 */
 	hasActiveEscalation?: (ticketId: string) => boolean;
-	mirrorDelegation?: (ticketId: string, entry: DelegationMirrorEntry) => void;
 	receipts?: DelegationReceipts | null;
 	delegateRun?: typeof runChancellor;
 	/** createTools 作用域里的闭包状态（续跑 / 项目沿用）由装配层持有并传入。 */
@@ -994,9 +994,6 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 						...(deps.hasActiveEscalation
 							? { hasActiveEscalation: deps.hasActiveEscalation }
 							: {}),
-						// 双写（8g）：进度 / REPORT / 留言同步进这张单的专线会话。
-						// 不传 = 旧行为（探针/单测不碰 durable）。
-						...(deps.mirrorDelegation ? { mirror: deps.mirrorDelegation } : {}),
 						// Agent 消息写入缝（2026-12-08 P1）：出站消息写进发送方会话。
 						// 开关关着时 startDelegation 根本不调用；写入失败只告警、不挡派单。
 						writeMessage: (input) =>
@@ -1010,6 +1007,8 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 						// 终态结算落一条 work 履历到发起执事 scope（刀二 E2）；中间态 / 无执事
 						// / 写失败都在 work-record.ts 与 delegation.ts 内部兜住，不挡派单。
 						recordWork: recordWorkSettlement,
+						// 派新单后异步生成任务标题（2026-12-17）：一次杂活模型调用，不挡派单。
+						generateTitle: scheduleTaskTitle,
 						// 续跑授权重验（批 19 §六）：受理档位取回执，现在档位取运行时策略。
 						authorityAtAccept: (id) =>
 							receiptsOf(deps).lookupByTicket(id)?.authority?.level ?? null,

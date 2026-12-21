@@ -8,9 +8,9 @@
  * 创建即加载；只取最终回答，不支持会话续跑。
  *
  * 2026-12-09：版式对齐插件页 / 工具页——340px 左目录 + 右详情，左列分组
- * 「运行时 / 外部 CLI / 未加载·可添加」，底部「本机 CLI 体检」入口。
- * 进程外（pool）与进程内（host）运行时合并成左目录一条「派活工人」，
- * 右详情用 segmented 切两档；两档的模型 / 头像各自独立保存（载荷仍按 profiles 分开发）。
+ * 「运行时 / 外部 CLI / 未加载·可添加」，底部两个入口。
+ * 进程外（pool）与进程内（host）运行时是左目录两条独立条目，右详情只画选中的那一档；
+ * 两档的模型 / 头像各自独立保存（载荷仍按 profiles 分开发；2026-12-17 拆开）。
  *
  * 「执行器」这个词太硬——它就是一个普通工人，界面统一说「默认派给谁」；
  * 解释性文字不常驻，全收进标签的 data-tip（全局 hover-tip 小黑块）。
@@ -23,11 +23,11 @@
  * 数据：`GET/PUT /api/v1/agent/executor`（落 `.data/executor.json`，见 executor-config.ts）；
  * 加载 / 移除 / 自定义 CRUD 走独立端点（load / unload / custom），扫描走 doctor。
  *
- * 页面结构（2026-12-09）：
- *   ① 页头：标题「派活」+ 默认派给谁下拉 + 自动保存状态 + 高级 / 自定义 CLI
+ * 页面结构（2026-12-09；2026-12-17 收口）：
+ *   ① 页头：标题「派活」+ 默认派给谁下拉 + 自动保存状态
  *   ② 左目录：搜索 + 全部 / 已加载 / 未加载 + 运行时 / 外部 CLI / 未加载·可添加
- *   ③ 右详情：运行时（两档摘要 + 模型 / 权限 / 并发 / 边界）、外部 CLI、未加载项、体检
- *   ④ 左列底部「本机 CLI 体检」：右详情显示扫描按钮与结果列表
+ *   ③ 右详情：选中的运行时一档 + 模型 / 权限 / 并发、外部 CLI、未加载项、体检
+ *   ④ 左列底部「本机 CLI 体检」「添加自定义 CLI」两个入口
  *   没有保存按钮（2026-11-26 用户口径）：改了就自动存——权限 / 默认派给谁立即提交，
  *   模型 / 命令路径停手 450ms 提交；下一次派活生效（续跑沿用原单快照）。
  */
@@ -43,8 +43,7 @@ import {
 import { request } from "./net.js";
 import { mountSegmented, syncSegmented } from "./settings-atoms.js";
 import { closeModal, openConfirm, openModal, toast } from "./ui-atoms.js";
-import { paintAvatar } from "./avatar.js";
-import { openAvatarPanel } from "./partner-editor.js";
+import { iconForKind } from "./tasks-executor-chip.js";
 
 const PERMISSION_LABEL = {
   read: "只读",
@@ -79,13 +78,11 @@ const scanResults = new Map();
 let lastDoctorReport = null;
 /**
  * 左目录状态（2026-12-09）：筛选 / 搜索只在客户端过滤，不落盘、不新增端点。
- * activeEntry = { type: "runtime" } | { type: "cli" | "unloaded", id } | { type: "doctor" }；
- * runtimeTab 只决定右详情正在看哪一档，不等于「默认派给谁」。
+ * activeEntry = { type: "runtime", id: "pool" | "host" } | { type: "cli" | "unloaded", id } | { type: "doctor" }。
  */
 let listFilter = "all";
 let listQuery = "";
-let activeEntry = { type: "runtime" };
-let runtimeTab = "pool";
+let activeEntry = { type: "runtime", id: "pool" };
 
 export function executorSectionMarkup() {
   // 2026-12-09 A 版：页内标题与左栏分区名一致（「派活」），下面整页是左目录 + 右详情。
@@ -94,7 +91,6 @@ export function executorSectionMarkup() {
     <div class="set-sec-head executor-page-head">
       <div class="executor-page-heading">
         <h2 class="set-sec-title executor-page-title">派活</h2>
-        <div class="executor-page-sub">默认交给谁、各 CLI 的模型与权限</div>
         <div class="row-hint executor-page-hint" id="executor-hint" hidden>读取中…</div>
       </div>
       <div class="executor-head-actions">
@@ -113,22 +109,6 @@ export function executorSectionMarkup() {
           </div>
         </div>
         <span class="executor-save-status" id="executor-save-status" hidden></span>
-        <button class="ghost executor-advanced-toggle" id="executor-advanced-toggle" type="button"
-                aria-expanded="false" aria-controls="executor-advanced"
-                data-tip="自定义命令模板 / 输出解析这类高级配置。普通场景直接用左列的「未加载 / 可添加」，或在对话里让总管安排。">高级 / 自定义 CLI${chevSvg("chev")}</button>
-      </div>
-    </div>
-
-    <!-- 2026-12-05 页面收口：技术表单入口收进「高级」，默认收起。 -->
-    <div class="card executor-advanced" id="executor-advanced" hidden>
-      <div class="row">
-        <div class="row-main">
-          <div class="row-label" data-tip="用通用模板添加一个本机 CLI：命令 + 参数 + 输出解析；创建后立即加载。只取最终回答，不支持会话续跑。">自定义 CLI</div>
-        </div>
-        <div class="row-control">
-          <button class="ghost executor-add-custom" id="executor-add-custom" type="button" disabled
-                  data-tip="用通用模板添加一个本机 CLI：命令 + 参数 + 输出解析；创建后立即加载。">+ 添加 CLI</button>
-        </div>
       </div>
     </div>
 
@@ -152,7 +132,6 @@ export function executorSectionMarkup() {
               ${chevSvg("chev flag-list-chev")}
               运行时
               <span class="executor-group-count" id="executor-runtime-count">1</span>
-              <span class="executor-group-note">双运行时合并</span>
             </button>
             <div class="flag-list-body"><div class="flag-list-inner" id="executor-runtime-list"></div></div>
           </div>
@@ -180,7 +159,15 @@ export function executorSectionMarkup() {
           <span class="executor-doctor-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg></span>
           <span class="executor-doctor-main">
             <span class="executor-doctor-title">本机 CLI 体检</span>
-            <span class="executor-doctor-sub" id="executor-doctor-summary">扫描本机已安装的 CLI</span>
+          </span>
+          ${chevSvg("chev")}
+        </button>
+        <button class="executor-doctor-entry" id="executor-add-custom" type="button" disabled
+                aria-label="添加自定义 CLI"
+                data-tip="用通用模板添加一个本机 CLI：命令 + 参数 + 输出解析；创建后立即加载。">
+          <span class="executor-doctor-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>
+          <span class="executor-doctor-main">
+            <span class="executor-doctor-title">添加自定义 CLI</span>
           </span>
           ${chevSvg("chev")}
         </button>
@@ -209,11 +196,10 @@ export async function wireExecutorSettings() {
   poolCatalog = null;
   poolCatalogPending = false;
 
-  // 每次进页左目录回到「全部 / 无搜索 / 运行时」；右详情由 paint 按当前默认落到具体条目。
+  // 每次进页左目录回到「全部 / 无搜索 / 运行时进程外」；右详情由 paint 按当前默认落到具体条目。
   listFilter = "all";
   listQuery = "";
-  activeEntry = { type: "runtime" };
-  runtimeTab = "pool";
+  activeEntry = { type: "runtime", id: "pool" };
   let selectionReady = false;
   let pageEnabled = true;
   const groupCollapsed = { runtime: false, external: false, unloaded: false };
@@ -235,8 +221,6 @@ export async function wireExecutorSettings() {
   const listEmpty = document.getElementById("executor-list-empty");
   const doctorEntry = document.getElementById("executor-doctor-entry");
   const addCustomButton = document.getElementById("executor-add-custom");
-  const advancedToggle = document.getElementById("executor-advanced-toggle");
-  const advancedPanel = document.getElementById("executor-advanced");
   const root = profiles?.closest(".set-sec") || document;
 
   // 本机 CLI 体检独立于「默认派给谁」，先接上（2026-11-27）。
@@ -251,7 +235,18 @@ export async function wireExecutorSettings() {
 
   const kindOf = (id) => current?.kinds?.find((kind) => kind.id === id) || null;
   const runtimeKind = (id) => kindOf(id);
-  const runtimeAllowed = (id) => runtimeKind(id)?.selectable === true;
+
+  /** 本页统一图标节点：头像（EXECUTOR_AVATAR 开启且已配）优先，否则品牌 / 线条图标。
+   *  自定义项没有品牌映射，按「custom」取内联线条图标。 */
+  const executorIconNode = (id, kind) => {
+    const iconId = kind?.origin === "custom" ? "custom" : id;
+    const avatar = avatarEnabled ? String(current?.profiles?.[id]?.avatar || "") : "";
+    return iconForKind(iconId, avatar);
+  };
+
+  const paintExecutorIcon = (host, id, kind) => {
+    if (host) host.replaceChildren(executorIconNode(id, kind));
+  };
 
   /** 默认按钮 / 下拉里的显示名：两个运行时合并成「派活工人 · 进程外 / 进程内」。 */
   const setKindButton = (employee) => {
@@ -263,10 +258,8 @@ export async function wireExecutorSettings() {
 
   const paintHeaderAvatar = () => {
     if (!kindAva) return;
-    kindAva.hidden = !avatarEnabled;
     const id = select.dataset.value || current?.employee || "";
-    const kind = kindOf(id);
-    paintAvatar(kindAva, current?.profiles?.[id]?.avatar || "", executorAvatarText(id, kind?.label || id));
+    paintExecutorIcon(kindAva, id, kindOf(id));
   };
 
   /** 上一次 paint / 切详情挂在 body 下的模型面板：收回到原盒并摘掉孤儿。 */
@@ -287,46 +280,25 @@ export async function wireExecutorSettings() {
   const rowAvatarMarkup = (id, extraClass = "") =>
     `<span class="executor-list-ava${extraClass ? ` ${extraClass}` : ""}" data-executor-row-ava="${attr(id)}"></span>`;
 
-  const permissionSummary = (kind, profile) => {
-    const options = permissionOptionsOf(kind);
-    if (options) {
-      const hit = options.find((option) => option.value === profile?.permission);
-      return hit?.label || "";
-    }
-    if (kind.origin === "custom") return "自定义";
-    if (kind.id === "pool" || kind.id === "host") return "";
-    if (isAcpKind(kind)) return "ACP";
-    if (kind.permissions === null) return "跟随";
-    return "全权";
-  };
-
-  const runtimeRowMarkup = () => {
-    const employee = current?.employee || "pool";
-    const defaultTier = employee === "pool" || employee === "host" ? employee : "";
-    const defaultTag = defaultTier
-      ? `<span class="flag-tag accent">默认 · ${runtimeTierLabel(defaultTier)}</span>`
-      : "";
-    return `<button class="flag-list-row executor-list-row${activeEntry.type === "runtime" ? " is-selected" : ""}"
-              type="button" data-executor-select="runtime">
-      ${rowAvatarMarkup(defaultTier || "pool", "executor-list-ava-runtime")}
+  const runtimeRowMarkup = (tier) => {
+    const isDefault = current?.employee === tier;
+    const unavailable = tier === "host" && runtimeKind("host")?.selectable !== true;
+    const tags = `${isDefault ? '<span class="flag-tag accent">默认</span>' : ""}${
+      unavailable ? '<span class="flag-tag core">未启用</span>' : ""
+    }`;
+    const selected = activeEntry.type === "runtime" && activeEntry.id === tier;
+    return `<button class="flag-list-row executor-list-row${selected ? " is-selected" : ""}"
+              type="button" data-executor-select="runtime" data-executor-id="${attr(tier)}">
+      ${rowAvatarMarkup(tier)}
       <span class="executor-list-main">
-        <span class="executor-list-name">派活工人${defaultTag}</span>
-        <span class="executor-list-sub">进程外 + 进程内 · 配置各自独立</span>
+        <span class="executor-list-name">${esc(runtimeFullLabel(tier))}${tags}</span>
       </span>
       <span class="executor-list-tail"><span class="dot ok"></span></span>
     </button>`;
   };
 
   const externalRowMarkup = (kind) => {
-    const profile = current?.profiles?.[kind.id] || {};
     const isDefault = current?.employee === kind.id;
-    const model = String(profile.model || "").trim();
-    const acp = isAcpKind(kind);
-    const hint = acp
-      ? "ACP · 模型跟随 CLI 设置"
-      : String(kind.modelHint || "").split("；")[0].trim();
-    const sub = model || hint || "留空跟随 CLI 配置";
-    const perm = permissionSummary(kind, profile);
     const tags = `${isDefault ? '<span class="flag-tag accent">默认</span>' : ""}${
       kind.origin === "custom" ? '<span class="flag-tag core">自定义</span>' : ""
     }`;
@@ -336,17 +308,13 @@ export async function wireExecutorSettings() {
       ${rowAvatarMarkup(kind.id)}
       <span class="executor-list-main">
         <span class="executor-list-name">${esc(kind.label)}${tags}</span>
-        <span class="executor-list-sub" title="${attr(sub)}">${esc(sub)}</span>
       </span>
-      <span class="executor-list-tail"><span class="dot ok"></span>${
-        perm ? `<span class="flag-tag">${esc(perm)}</span>` : ""
-      }</span>
+      <span class="executor-list-tail"><span class="dot ok"></span></span>
     </button>`;
   };
 
   const unloadedRowMarkup = (kind) => {
     const scan = scanMetaOf(kind.id);
-    const isCustom = kind.origin === "custom";
     const needsPath = kind.requiresBin === true && scan.state === "missing";
     return `<button class="flag-list-row executor-list-row${
       activeEntry.type === "unloaded" && activeEntry.id === kind.id ? " is-selected" : ""
@@ -354,20 +322,15 @@ export async function wireExecutorSettings() {
       ${rowAvatarMarkup(kind.id, "executor-list-ava-unloaded")}
       <span class="executor-list-main">
         <span class="executor-list-name">${esc(kind.label)}</span>
-        <span class="executor-list-sub"><span>${isCustom ? "自定义" : "内置"} · </span><span
-          class="executor-scan-badge ${scan.cls}" data-scan-for="${attr(kind.id)}"${
-            scan.title ? ` title="${attr(scan.title)}"` : ""
-          }>${esc(scanBadgeText(scan))}</span></span>
       </span>
-      <span class="executor-row-add${needsPath ? " is-warn" : ""}">${needsPath ? "填路径" : "添加"}</span>
+      <span class="executor-row-add${needsPath ? " is-warn" : ""}" data-load-executor="${attr(kind.id)}">${needsPath ? "填路径" : "添加"}</span>
     </button>`;
   };
 
   const paintRowAvatars = () => {
     for (const host of listScroll?.querySelectorAll("[data-executor-row-ava]") || []) {
       const id = host.getAttribute("data-executor-row-ava") || "";
-      const kind = kindOf(id);
-      paintAvatar(host, current?.profiles?.[id]?.avatar || "", executorAvatarText(id, kind?.label || id));
+      paintExecutorIcon(host, id, kindOf(id));
     }
   };
 
@@ -388,9 +351,12 @@ export async function wireExecutorSettings() {
     const unloaded = kinds.filter(
       (kind) => kind.loaded !== true && kind.origin !== "deployment" && kind.origin !== "runtime",
     );
-    const runtimeHit =
-      listFilter !== "unloaded" &&
-      matches("派活工人 运行时 pool host 进程外 进程内 双运行时", current.employee);
+    const runtimeTiers =
+      listFilter === "unloaded"
+        ? []
+        : ["pool", "host"].filter((tier) =>
+            matches(runtimeFullLabel(tier), runtimeTierLabel(tier), tier, "运行时"),
+          );
     const externalHit =
       listFilter === "unloaded"
         ? []
@@ -404,16 +370,16 @@ export async function wireExecutorSettings() {
             matches(kind.label, kind.id, scanMetaOf(kind.id).text, current.profiles?.[kind.id]?.bin),
           );
 
-    if (runtimeGroup) runtimeGroup.hidden = !runtimeHit;
+    if (runtimeGroup) runtimeGroup.hidden = runtimeTiers.length === 0;
     if (loadedGroup) loadedGroup.hidden = externalHit.length === 0;
     if (unloadedCard) unloadedCard.hidden = unloadedHit.length === 0;
-    if (runtimeList) runtimeList.innerHTML = runtimeHit ? runtimeRowMarkup() : "";
+    if (runtimeList) runtimeList.innerHTML = runtimeTiers.map(runtimeRowMarkup).join("");
     if (externalList) externalList.innerHTML = externalHit.map(externalRowMarkup).join("");
     if (unloadedList) unloadedList.innerHTML = unloadedHit.map(unloadedRowMarkup).join("");
-    if (runtimeCount) runtimeCount.textContent = runtimeHit ? "1" : "0";
+    if (runtimeCount) runtimeCount.textContent = String(runtimeTiers.length);
     if (externalCount) externalCount.textContent = String(externalHit.length);
     if (unloadedCount) unloadedCount.textContent = String(unloadedHit.length);
-    if (listEmpty) listEmpty.hidden = runtimeHit || externalHit.length > 0 || unloadedHit.length > 0;
+    if (listEmpty) listEmpty.hidden = runtimeTiers.length > 0 || externalHit.length > 0 || unloadedHit.length > 0;
 
     // 搜索 / 筛选时无视收起；清空后回到用户记住的收起态。
     const forceOpen = Boolean(query) || listFilter !== "all";
@@ -542,58 +508,29 @@ export async function wireExecutorSettings() {
     }
   }
 
-  /** 头像保存（2026-12-08）：只发 avatar 一个字段，服务端浅合并，不冲掉 model / permission。 */
-  const saveExecutorAvatar = async (button, id, next) => {
-    const value = typeof next === "string" && next ? next : null;
-    try {
-      const response = await request("/api/v1/agent/executor", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ profiles: { [id]: { avatar: value } } }),
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        setSaveStatus(body.message || `头像没存成：HTTP ${response.status}`, true);
-        return;
-      }
-      current = body;
-      paintAvatar(button, body.profiles?.[id]?.avatar || "", executorAvatarText(id, kindOf(id)?.label));
-      paintHeaderAvatar();
-      paintRowAvatars();
-      setSaveStatus("已保存");
-    } catch (error) {
-      if (error.message !== "forbidden") setSaveStatus("头像没存成，稍后再试", true);
-    }
-  };
-
-  const openExecutorAvatar = (button, id) => {
-    openAvatarPanel({
-      anchor: button,
-      current: String(current?.profiles?.[id]?.avatar || ""),
-      onPick: (next) => void saveExecutorAvatar(button, id, next),
-    });
-  };
-
   const defaultEntry = () => {
     const employee = current?.employee || "";
-    if (employee === "pool" || employee === "host") return { type: "runtime" };
+    if (employee === "pool" || employee === "host") return { type: "runtime", id: employee };
     const kind = kindOf(employee);
     if (kind && kind.loaded === true && kind.origin !== "runtime" && kind.origin !== "deployment") {
       return { type: "cli", id: employee };
     }
-    return { type: "runtime" };
+    return { type: "runtime", id: "pool" };
   };
 
   const ensureActiveEntry = () => {
     if (!current) return activeEntry;
     if (!selectionReady) {
       selectionReady = true;
-      if (current.employee === "host") runtimeTab = "host";
-      else if (current.employee === "pool") runtimeTab = "pool";
       activeEntry = defaultEntry();
     }
     if (current.locked) return { type: "locked" };
-    if (activeEntry.type === "runtime" || activeEntry.type === "doctor") return activeEntry;
+    if (activeEntry.type === "runtime") {
+      if (activeEntry.id === "pool" || activeEntry.id === "host") return activeEntry;
+      activeEntry = { type: "runtime", id: "pool" };
+      return activeEntry;
+    }
+    if (activeEntry.type === "doctor") return activeEntry;
     const kind = activeEntry.id ? kindOf(activeEntry.id) : null;
     if (activeEntry.type === "cli") {
       if (kind && kind.loaded === true && kind.origin !== "runtime" && kind.origin !== "deployment") {
@@ -619,16 +556,12 @@ export async function wireExecutorSettings() {
     }
     const entry = ensureActiveEntry();
     if (entry.type === "runtime") {
-      const employeeKind = kindOf(current.employee);
+      const tier = entry.id === "host" ? "host" : "pool";
       profiles.innerHTML = runtimeDetailMarkup({
-        pool: runtimeKind("pool"),
-        host: runtimeKind("host"),
-        profiles: current.profiles || {},
+        tier,
+        kind: runtimeKind(tier),
+        profile: current.profiles?.[tier] || {},
         employee: current.employee || "",
-        activeRuntime: runtimeTab,
-        employeeLabel: employeeKind
-          ? executorDisplayName(employeeKind)
-          : current.employee || "",
         enabled: current.enabled !== false,
       });
     } else if (entry.type === "cli") {
@@ -659,15 +592,15 @@ export async function wireExecutorSettings() {
         input.dataset.providerId = current.profiles?.[kind]?.providerId || "";
       }
     }
-    // 2026-12-08 头像：详情 hero 的大圆头像，点开预设 / 本地面板。
-    for (const button of profiles.querySelectorAll("[data-executor-ava]")) {
-      const id = button.getAttribute("data-executor-ava") || "";
-      const label = kindOf(id)?.label || id;
-      paintAvatar(button, current.profiles?.[id]?.avatar || "", executorAvatarText(id, label));
-      button.addEventListener("click", () => {
-        if (!avatarEnabled) return;
-        openExecutorAvatar(button, id);
-      });
+    // 详情 hero 的大图标：本页只展示，不改头像（换头像统一在注入的人设里）。
+    for (const host of profiles.querySelectorAll("[data-executor-ava]")) {
+      const id = host.getAttribute("data-executor-ava") || "";
+      paintExecutorIcon(host, id, kindOf(id));
+    }
+    // 未加载详情的 hero 图标不可点：只画品牌 / 线条图标。
+    for (const host of profiles.querySelectorAll("[data-executor-hero-icon]")) {
+      const id = host.getAttribute("data-executor-hero-icon") || "";
+      paintExecutorIcon(host, id, kindOf(id));
     }
     for (const seg of profiles.querySelectorAll(".segmented")) mountSegmented(seg);
     if (entry.type === "doctor") {
@@ -675,7 +608,7 @@ export async function wireExecutorSettings() {
       else {
         const list = document.getElementById("executor-doctor-list");
         if (list) {
-          list.innerHTML = `<div class="executor-doctor-empty set-hint">点「扫描本机」逐个跑一次 --version；不调模型、不耗额度、不写配置。</div>`;
+          list.innerHTML = `<div class="executor-doctor-empty set-hint">尚未扫描</div>`;
         }
       }
     }
@@ -889,7 +822,7 @@ export async function wireExecutorSettings() {
       );
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
-      activeEntry = { type: "runtime" };
+      activeEntry = { type: "runtime", id: "pool" };
       paint(data);
       setSaveStatus("已删除");
     } catch (error) {
@@ -1072,11 +1005,10 @@ export async function wireExecutorSettings() {
      host 即使 WORKER_RUNTIME 没开也恒为 true，选中后服务端自动写 both；
      左目录 / 详情仍按 `loaded` 展示，两者不要混用。 */
   const canBeDefault = (kind) => kind.defaultable === true;
-  /* ── 右详情的单入单出（2026-12-14；胶囊切换的统一口径见 content-swap.js）──
+  /* ── 右详情的单入单出（2026-12-14；切换统一口径见 content-swap.js）──
      左目录的选中态当场换；右详情淡出 → 重画并回顶 → 淡入。
      右栏自己滚（scrollHost），回顶发生在不可见时。 */
-  const viewKey = () =>
-    `${activeEntry.type}:${activeEntry.id || ""}${activeEntry.type === "runtime" ? `:${runtimeTab}` : ""}`;
+  const viewKey = () => `${activeEntry.type}:${activeEntry.id || ""}`;
 
   const repaintDetail = () => {
     const scrollHost = profiles.parentElement;
@@ -1097,11 +1029,10 @@ export async function wireExecutorSettings() {
 
   const applyDefaultChoice = (kind) => {
     const before = viewKey();
-    setKindButton(kind);
+    setKindButton(kind.id);
     if (current) current.employee = kind.id;
     if (kind.id === "pool" || kind.id === "host") {
-      runtimeTab = kind.id;
-      activeEntry = { type: "runtime" };
+      activeEntry = { type: "runtime", id: kind.id };
     } else {
       activeEntry = { type: "cli", id: kind.id };
     }
@@ -1131,7 +1062,7 @@ export async function wireExecutorSettings() {
       const name = document.createElement("span");
       name.className = "model-name";
       name.textContent = executorDisplayName(kind);
-      item.append(name);
+      item.append(executorIconNode(kind.id, kind), name);
       item.addEventListener("click", () => {
         for (const other of menu.querySelectorAll(".model-item")) {
           other.setAttribute("aria-checked", String(other === item));
@@ -1171,37 +1102,11 @@ export async function wireExecutorSettings() {
 
   /* ── 页内事件委派（卡片每次重画，不逐节点挂）──────────────── */
 
-  const switchRuntimeTab = (next) => {
-    if (next !== "pool" && next !== "host") return;
-    if (next === runtimeTab) return; // 重复点当前档
-    const scrollHost = profiles.parentElement;
-    if (!scrollHost) {
-      syncProfileDraft("pool");
-      syncProfileDraft("host");
-      runtimeTab = next;
-      renderDetail();
-      return;
-    }
-    // 胶囊就在被淡的右详情里：不必提前拨（看不见），重画时按 runtimeTab 自己落位。
-    swapFade({
-      content: scrollHost,
-      swap: () => {
-        // 两档的输入都在 DOM 里：先把即时输入回写内存，再整块重画，
-        // 让「当前档高亮 / 摘要 / 运行边界」跟着新档走，同时不丢另一档的草稿。
-        syncProfileDraft("pool");
-        syncProfileDraft("host");
-        runtimeTab = next;
-        renderDetail();
-      },
-    });
-  };
-
   const setDefaultRuntime = (id) => {
     if (id !== "pool" && id !== "host") return;
     setKindButton(id);
     if (current) current.employee = id;
-    runtimeTab = id;
-    activeEntry = { type: "runtime" };
+    activeEntry = { type: "runtime", id };
     scheduleSave({ immediate: true });
     renderList();
     renderDetail();
@@ -1210,13 +1115,27 @@ export async function wireExecutorSettings() {
   root.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
+    // 行内「添加」先于行选择：否则点添加会被外层 data-executor-select 吞掉，只变成选中行。
+    const load = target.closest("[data-load-executor]");
+    if (load) {
+      void addExecutor(load.getAttribute("data-load-executor") || "");
+      return;
+    }
     const row = target.closest("[data-executor-select]");
     if (row) {
       // 执行器右栏语义是“切条目回顶”：回顶放在不可见时做（repaintDetail）。
       const type = row.getAttribute("data-executor-select") || "";
-      if (type === "doctor" || type === "runtime") {
-        if (activeEntry.type === type) return; // 重复点当前条目
-        activeEntry = { type };
+      if (type === "runtime") {
+        const id = row.getAttribute("data-executor-id") || "";
+        if (id !== "pool" && id !== "host") return;
+        if (activeEntry.type === "runtime" && activeEntry.id === id) return;
+        // 两档的输入不一定同时都在 DOM 里；先回写草稿再切，切换不丢输入。
+        syncProfileDraft("pool");
+        syncProfileDraft("host");
+        activeEntry = { type: "runtime", id };
+      } else if (type === "doctor") {
+        if (activeEntry.type === "doctor") return;
+        activeEntry = { type: "doctor" };
       } else if (type === "cli" || type === "unloaded") {
         const id = row.getAttribute("data-executor-id") || "";
         if (activeEntry.type === type && activeEntry.id === id) return;
@@ -1224,11 +1143,6 @@ export async function wireExecutorSettings() {
       }
       renderList();
       repaintDetail();
-      return;
-    }
-    const runtimeTabButton = target.closest("[data-runtime-tab]");
-    if (runtimeTabButton) {
-      switchRuntimeTab(runtimeTabButton.getAttribute("data-runtime-tab") || "");
       return;
     }
     const filterButton = target.closest("[data-executor-filter]");
@@ -1264,11 +1178,6 @@ export async function wireExecutorSettings() {
     }
     if (target.closest("#executor-doctor-run")) {
       void scanScope("all");
-      return;
-    }
-    const load = target.closest("[data-load-executor]");
-    if (load) {
-      void addExecutor(load.getAttribute("data-load-executor") || "");
       return;
     }
     const unload = target.closest("[data-unload]");
@@ -1343,14 +1252,6 @@ export async function wireExecutorSettings() {
       syncProfileDraft(event.target.dataset.model || event.target.dataset.bin || "");
       scheduleSave({ immediate: true });
     }
-  });
-
-  // 「高级 / 自定义 CLI」展开状态只活在这一次进页的 DOM 里：默认收起，刷新/重进自然复位。
-  advancedToggle?.addEventListener("click", () => {
-    if (!advancedPanel) return;
-    const open = advancedPanel.hidden;
-    advancedPanel.hidden = !open;
-    advancedToggle.setAttribute("aria-expanded", String(open));
   });
 
   addCustomButton?.addEventListener("click", () => openCustomEditor(null));
@@ -1840,13 +1741,6 @@ function executorDisplayName(kind) {
   return kind.label || kind.id;
 }
 
-/** 无头像时的首字：两个运行时用短名「外 / 内」，其余取显示名首字。 */
-function executorAvatarText(id, label) {
-  if (id === "pool") return "外";
-  if (id === "host") return "内";
-  return label || id || "?";
-}
-
 /** ACP 档：看 modelHint 的固定前缀，别拿 note 里是否有「ACP」猜（「不是 ACP」也会命中）。 */
 function isAcpKind(kind) {
   return typeof kind?.modelHint === "string" && kind.modelHint.startsWith("ACP");
@@ -1861,18 +1755,10 @@ function permissionOptionsOf(kind) {
       : null;
 }
 
-/** 详情 hero 的大头像；EXECUTOR_AVATAR=false 时只留一个不可点的首字圆。 */
-function executorHeroAvatarMarkup(id, label) {
-  if (!avatarEnabled) {
-    return `<span class="executor-hero-ava-wrap">
-      <span class="executor-hero-ava" data-executor-ava="${attr(id)}" aria-hidden="true"></span>
-    </span>`;
-  }
+/** 详情 hero 的大图标；本页只展示，不改头像。 */
+function executorHeroAvatarMarkup(id) {
   return `<span class="executor-hero-ava-wrap">
-    <button class="executor-hero-ava" type="button" data-executor-ava="${attr(id)}"
-            aria-label="更换${attr(label)}的头像"
-            data-tip="点头像换图：预设或本地图片；用于新建任务选择器与任务空态"></button>
-    <span class="executor-hero-edit" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></span>
+    <span class="executor-hero-ava" data-executor-ava="${attr(id)}" aria-hidden="true"></span>
   </span>`;
 }
 
@@ -1917,25 +1803,25 @@ function executorFixedPermissionText(kind, isCustom) {
   return "固定全权";
 }
 
-function executorNoteMarkup(title, text) {
-  if (!text) return "";
-  return `<div class="executor-note">
-    <b>${esc(title)}</b>
-    <p>${esc(text)}</p>
+const EXECUTOR_MODE_LABELS = { acp: "ACP", stream: "实时输出 CLI", oneshot: "仅结果 CLI" };
+
+/** 外部 CLI / 自定义的接入方式文案：ACP / 实时输出 CLI / 仅结果 CLI。 */
+function modeLabelOf(mode) {
+  return EXECUTOR_MODE_LABELS[mode] || "";
+}
+
+/** 接入只读行：仅外部 CLI / 自定义 kinds 带 mode（后端按真实协议算）。 */
+function executorModeRowMarkup(kind) {
+  const label = modeLabelOf(kind?.mode);
+  if (!label) return "";
+  return `<div class="executor-form-row">
+    <div class="executor-form-label">接入</div>
+    <div class="executor-form-ctrl"><span class="executor-form-note">${esc(label)}</span></div>
   </div>`;
 }
 
-/** 运行时两档中的一档（hero / 摘要 / 元信息 / 表单都画出来，另一档 hidden）。 */
-function runtimePaneMarkup({
-  tier,
-  kind,
-  profile,
-  profiles,
-  employee,
-  activeRuntime,
-  employeeLabel,
-  enabled,
-}) {
+/** 运行时两档中的一档：右详情只画当前选中的这一档。 */
+function runtimePaneMarkup({ tier, kind, profile, employee, enabled }) {
   const safeKind =
     kind ||
     {
@@ -1946,109 +1832,41 @@ function runtimePaneMarkup({
       selectable: tier === "pool",
     };
   const isHost = tier === "host";
-  const isActive = activeRuntime === tier;
-  const defaultTier = employee === "pool" || employee === "host" ? employee : "";
-  const isDefault = defaultTier === tier;
+  const isDefault = employee === tier;
   const unavailable = isHost && safeKind.selectable !== true;
-  const defaultTag = isDefault
-    ? `<span class="flag-tag accent">当前默认 · ${runtimeTierLabel(tier)}</span>`
-    : defaultTier
-      ? `<span class="flag-tag core">默认：${runtimeTierLabel(defaultTier)}</span>`
-      : `<span class="flag-tag core">默认：${esc(employeeLabel || "未设置")}</span>`;
   const envKey = isHost ? "WORKER_HOST_SIZE" : "WORKER_POOL_SIZE";
   const permissionText = isHost ? "本机策略管" : "进程外白名单管";
 
-  const snap = (whichTier, whichProfile) => {
-    const whichIsDefault = defaultTier === whichTier;
-    const whichActive = activeRuntime === whichTier;
-    const model = String(whichProfile?.model || "").trim() || "跟随默认模型";
-    return `<div class="executor-rt-card${whichActive ? " is-on" : ""}">
-      <div class="executor-rt-head"><span class="dot${whichActive ? " accent" : ""}"></span>${runtimeTierLabel(whichTier)}${
-        whichIsDefault ? '<span class="flag-tag accent">默认</span>' : ""
-      }${whichActive ? '<span class="flag-tag core">查看中</span>' : ""}</div>
-      <div class="executor-rt-model" title="${attr(model)}">${esc(model)}</div>
-      <div class="executor-rt-meta">${whichTier === "host" ? "本机策略管 · WORKER_HOST_SIZE" : "白名单管 · WORKER_POOL_SIZE"}</div>
-    </div>`;
-  };
-
   return `<section class="executor-runtime-pane executor-card" data-runtime-pane="${tier}"
-                   data-executor-card="${attr(safeKind.id)}"${isActive ? "" : " hidden"}>
+                   data-executor-card="${attr(safeKind.id)}">
     <div class="executor-hero">
-      ${executorHeroAvatarMarkup(tier, `派活工人（${runtimeTierLabel(tier)}）`)}
+      ${executorHeroAvatarMarkup(tier)}
       <div class="executor-hero-text">
         <div class="executor-crumb"><span class="executor-crumb-dot"></span>派活 / 运行时</div>
         <div class="executor-hero-line">
-          <h1>派活工人</h1>
-          ${defaultTag}
-          <span class="flag-tag core">双运行时</span>
+          <h1>${runtimeFullLabel(tier)}</h1>
+          ${isDefault ? '<span class="flag-tag accent">当前默认</span>' : ""}
           ${unavailable ? '<span class="flag-tag warn">进程内未启用</span>' : ""}
         </div>
-        <p class="executor-hero-sum">${
-          isDefault ? "新派出去的活默认交给它。" : "当前默认不是这一档；换默认只影响新单。"
-        }进程外一进程一票、跨票复用；进程内与宿主同进程，并发由本机策略管。</p>
       </div>
-    </div>
-
-    <div class="executor-runtime-bar">
-      <div class="segmented slide executor-runtime-seg" role="radiogroup" aria-label="运行位置" data-runtime-tabs>
-        <button type="button" data-runtime-tab="pool" aria-checked="${tier === "pool"}">进程外</button>
-        <button type="button" data-runtime-tab="host" aria-checked="${tier === "host"}">进程内</button>
-      </div>
-      <div class="executor-runtime-copy">
-        <b>${runtimeFullLabel(tier)}</b>
-        <span>${isHost ? "与宿主同进程 · 本机策略管" : "进程池 · 白名单管 · 一进程同时一票"}</span>
-      </div>
-      <span class="flag-tag${unavailable ? " warn" : ""}">${
-        unavailable ? "未启用" : "两套模型 / 权限各自保存"
-      }</span>
-    </div>
-    ${
-      unavailable
-        ? `<div class="executor-form-help">进程内运行时当前未启用；可以先在这里编辑配置，设为默认时服务端会自动把 WORKER_RUNTIME 切到 both，重启服务后生效。</div>`
-        : ""
-    }
-
-    <div class="executor-rt-snap">
-      ${snap("pool", profiles?.pool || {})}
-      ${snap("host", profiles?.host || {})}
-    </div>
-
-    <div class="executor-meta">
-      <div class="executor-meta-item"><span class="executor-meta-k">类型</span><span class="executor-meta-v">运行时 · 内建</span></div>
-      <div class="executor-meta-item"><span class="executor-meta-k">默认</span><span class="executor-meta-v">${
-        isDefault ? "新任务默认交给它" : `当前默认：${esc(employeeLabel || "未设置")}`
-      }</span></div>
-      <div class="executor-meta-item"><span class="executor-meta-k">并发</span><span class="executor-meta-v executor-mono">${envKey}</span></div>
-      <div class="executor-meta-item"><span class="executor-meta-k">失败半径</span><span class="executor-meta-v">${
-        isHost ? "整个服务进程" : "单票"
-      }</span></div>
-      <div class="executor-meta-item"><span class="executor-meta-k">状态</span><span class="executor-meta-v">${
-        !enabled ? "派活已关闭" : unavailable ? "未启用" : '<span class="dot ok"></span>派活已开启'
-      }</span></div>
-      <div class="executor-meta-item"><span class="executor-meta-k">配置</span><span class="executor-meta-v">${runtimeFullLabel(
-        tier,
-      )} · 独立保存</span></div>
     </div>
 
     <div class="executor-form">
       <div class="executor-form-row">
         <div class="executor-form-label">默认派给谁</div>
         <div class="executor-form-ctrl">
-          <span class="executor-form-note">新单默认交给这一档</span>
           <button class="switch" type="button" role="switch" data-executor-default="${tier}"
                   aria-checked="${isDefault}" aria-label="默认派给派活工人（${runtimeTierLabel(tier)}）"${
                     enabled ? "" : " disabled"
                   }><span class="switch-thumb" aria-hidden="true"></span></button>
         </div>
       </div>
-      <div class="executor-form-help">打开 = 默认交给这一档；已在这一档时关掉 = 切到另一档。换默认只影响新单，续跑沿用原单快照。</div>
       <div class="divider"></div>
 
       <div class="executor-form-row">
         <div class="executor-form-label">模型 <span class="executor-form-q" data-tip="留空 = 跟随设置 → 模型的默认；进程外 / 进程内各存一份，互不影响。">?</span></div>
         <div class="executor-form-ctrl">${executorModelBoxMarkup(safeKind, profile, true)}</div>
       </div>
-      <div class="executor-form-help">留空跟随默认模型；选中清单里的模型时会把供应商一起记下来。</div>
       <div class="divider"></div>
 
       <div class="executor-form-row">
@@ -2058,7 +1876,6 @@ function runtimePaneMarkup({
           ${isHost ? "" : '<span class="flag-tag core">read / write / edit / bash / escalate</span>'}
         </div>
       </div>
-      <div class="executor-form-help">权限由对应运行时的策略管，不在这里单独设；切到另一档看另一套。</div>
       <div class="divider"></div>
 
       <div class="executor-form-row">
@@ -2068,36 +1885,14 @@ function runtimePaneMarkup({
           <span class="flag-tag">由 .env 控制</span>
         </div>
       </div>
-      <div class="executor-form-help">进程外一进程同时只跑一票；进程内并发由 WORKER_HOST_SIZE 控制（默认 1）。</div>
     </div>
 
-    ${executorNoteMarkup("运行边界", safeKind.note)}
-    <div class="executor-detail-foot"><span>改动即自动保存</span><span>下一次派活生效</span></div>
   </section>`;
 }
 
-function runtimeDetailMarkup({ pool, host, profiles, employee, activeRuntime, employeeLabel, enabled }) {
+function runtimeDetailMarkup({ tier, kind, profile, employee, enabled }) {
   return `<div class="executor-runtime-detail">
-    ${runtimePaneMarkup({
-      tier: "pool",
-      kind: pool,
-      profile: profiles?.pool || {},
-      profiles,
-      employee,
-      activeRuntime,
-      employeeLabel,
-      enabled,
-    })}
-    ${runtimePaneMarkup({
-      tier: "host",
-      kind: host,
-      profile: profiles?.host || {},
-      profiles,
-      employee,
-      activeRuntime,
-      employeeLabel,
-      enabled,
-    })}
+    ${runtimePaneMarkup({ tier, kind, profile, employee, enabled })}
   </div>`;
 }
 
@@ -2119,17 +1914,15 @@ function cliDetailMarkup(kind, profile, isCurrent) {
   const badges = `${isCurrent ? '<span class="flag-tag accent">当前默认</span>' : ""}${
     isCustom ? '<span class="flag-tag core">自定义</span>' : ""
   }`;
-  const summary = isCustom
-    ? "通用模板：命令 + 参数 + 输出解析；创建即加载，只取最终回答。"
-    : "模型、权限与命令路径；留空跟随该 CLI 自己的配置。";
   const probeStatus =
     !isCustom && kind.id !== "pool" && kind.id !== "host"
-      ? `<div class="set-hint executor-probe-status executor-form-help" data-probe-status="${attr(kind.id)}" hidden></div>`
+      ? `<div class="set-hint executor-probe-status" data-probe-status="${attr(kind.id)}" hidden></div>`
       : "";
+  const modeRow = executorModeRowMarkup(kind);
 
   return `<section class="executor-cli-detail executor-card" data-executor-card="${attr(kind.id)}">
     <div class="executor-hero">
-      ${executorHeroAvatarMarkup(kind.id, kind.label)}
+      ${executorHeroAvatarMarkup(kind.id)}
       <div class="executor-hero-text">
         <div class="executor-crumb"><span class="executor-crumb-dot"></span>派活 / ${
           isCustom ? "自定义 CLI" : "外部 CLI"
@@ -2138,7 +1931,6 @@ function cliDetailMarkup(kind, profile, isCurrent) {
           <h1>${esc(kind.label)}</h1>
           ${badges}
         </div>
-        <p class="executor-hero-sum">${esc(summary)}</p>
       </div>
       ${actions ? `<div class="executor-hero-actions">${actions}</div>` : ""}
     </div>
@@ -2160,11 +1952,9 @@ function cliDetailMarkup(kind, profile, isCurrent) {
           }
         </div>
       </div>
-      <div class="executor-form-help">${
-        isCustom ? "模型留空 = 不追加模型参数。" : "模型留空 = 跟随该 CLI 自己的配置。"
-      }</div>
       ${probeStatus}
       <div class="divider"></div>
+      ${modeRow ? `${modeRow}<div class="divider"></div>` : ""}
 
       <div class="executor-form-row">
         <div class="executor-form-label">权限</div>
@@ -2172,9 +1962,6 @@ function cliDetailMarkup(kind, profile, isCurrent) {
           options ? permissionSeg : `<span class="executor-form-note">${esc(fixedPermission)}</span>`
         }</div>
       </div>
-      <div class="executor-form-help">${
-        options ? "按该 CLI 实际支持的档位选择；不同 CLI 的档名与含义不同。" : esc(fixedPermission)
-      }</div>
       ${
         kind.requiresBin
           ? `<div class="divider"></div>
@@ -2185,14 +1972,10 @@ function cliDetailMarkup(kind, profile, isCurrent) {
                         value="${attr(profile.bin ?? "")}" placeholder="留空跟随 PATH / 环境变量"
                         autocomplete="off" spellcheck="false" />
                </div>
-             </div>
-             <div class="executor-form-help">该 CLI 需要绝对路径才能起：扫描到就填好，也可以手改；留空走 PATH / 环境变量。</div>`
+             </div>`
           : ""
       }
     </div>
-
-    ${executorNoteMarkup(isCustom ? "模板边界" : "CLI 边界", kind.note)}
-    <div class="executor-detail-foot"><span>改动即自动保存</span><span>下一次派活生效</span></div>
   </section>`;
 }
 
@@ -2216,55 +1999,42 @@ function unloadedDetailMarkup(kind, profile, disabled) {
                   value="${attr(pathValue)}" placeholder="留空跟随 PATH / 环境变量"
                   autocomplete="off" spellcheck="false"${disabled ? " disabled" : ""} />
          </div>
-       </div>
-       <div class="executor-form-help">扫描到就填好，也可以手改；留空则走 PATH / 环境变量。</div>`
+       </div>`
     : "";
-  return `<section class="executor-card executor-unloaded-detail" data-agent-id="${attr(kind.id)}">
+  const modeRow = executorModeRowMarkup(kind);
+  const actions = `${
+    isCustom
+      ? `<button class="ghost executor-card-action" type="button" data-delete-custom="${attr(kind.id)}"${
+          disabled ? " disabled" : ""
+        } data-tip="删除定义并从已加载里移除；保存的模型 / 权限一起清掉">删除定义</button>`
+      : ""
+  }<button class="ghost executor-card-action" type="button" data-load-executor="${attr(kind.id)}"${
+    disabled ? " disabled" : ""
+  } data-tip="${
+    kind.requiresBin
+      ? "把路径写进配置并加载；模型 / 权限可在详情里再改"
+      : "加入已加载；模型 / 权限沿用保留的配置"
+  }">添加</button>`;
+  return `<section class="executor-card executor-unloaded-detail" data-agent-id="${attr(kind.id)}" data-executor-card="${attr(kind.id)}">
     <div class="executor-hero">
       <span class="executor-hero-ava-wrap">
-        <span class="executor-hero-ava executor-hero-ava-muted">${esc(
-          executorAvatarText(kind.id, kind.label).slice(0, 1),
-        )}</span>
+        <span class="executor-hero-ava executor-hero-ava-muted" data-executor-hero-icon="${attr(kind.id)}" aria-hidden="true"></span>
       </span>
       <div class="executor-hero-text">
         <div class="executor-crumb"><span class="executor-crumb-dot"></span>派活 / 未加载</div>
         <div class="executor-hero-line">
           <h1>${esc(kind.label)}</h1>
           <span class="flag-tag core">${isCustom ? "自定义" : "内置"}</span>
+          <span class="executor-scan-badge ${scan.cls}" data-scan-for="${attr(kind.id)}"${
+            scan.title ? ` title="${attr(scan.title)}"` : ""
+          }>${esc(scanBadgeText(scan))}</span>
         </div>
-        <p class="executor-hero-sum">还没加入已加载；扫描到命令后点「添加」，或者先填命令路径。</p>
       </div>
-    </div>
-
-    <div class="executor-meta">
-      <div class="executor-meta-item"><span class="executor-meta-k">来源</span><span class="executor-meta-v">${
-        isCustom ? "自定义模板" : "内置 CLI"
-      }</span></div>
-      <div class="executor-meta-item"><span class="executor-meta-k">扫描</span><span class="executor-meta-v"><span
-        class="executor-scan-badge ${scan.cls}" data-scan-for="${attr(kind.id)}"${
-          scan.title ? ` title="${attr(scan.title)}"` : ""
-        }>${esc(scanBadgeText(scan))}</span></span></div>
+      <div class="executor-hero-actions">${actions}</div>
     </div>
     ${warn}
 
-    <div class="executor-form">${binRow}</div>
-    ${executorNoteMarkup("CLI 边界", kind.note)}
-    <div class="executor-unloaded-actions">
-      ${
-        isCustom
-          ? `<button class="ghost executor-row-btn" type="button" data-delete-custom="${attr(kind.id)}"${
-              disabled ? " disabled" : ""
-            } data-tip="删除定义并从已加载里移除；保存的模型 / 权限一起清掉">删除定义</button>`
-          : ""
-      }
-      <button class="ghost executor-row-btn" type="button" data-load-executor="${attr(kind.id)}"${
-        disabled ? " disabled" : ""
-      } data-tip="${
-        kind.requiresBin
-          ? "把路径写进配置并加载；模型 / 权限可在详情里再改"
-          : "加入已加载；模型 / 权限沿用保留的配置"
-      }">添加</button>
-    </div>
+    <div class="executor-form">${modeRow}${modeRow && binRow ? '<div class="divider"></div>' : ""}${binRow}</div>
   </section>`;
 }
 
@@ -2278,19 +2048,14 @@ function doctorDetailMarkup() {
       <div class="executor-hero-text">
         <div class="executor-crumb"><span class="executor-crumb-dot"></span>派活 / 体检</div>
         <div class="executor-hero-line"><h1>本机 CLI 体检</h1></div>
-        <p class="executor-hero-sum">逐个跑一次 --version，只证明能起、能报版本；不调模型、不耗额度、不写配置。</p>
       </div>
     </div>
     <div class="executor-doctor-actions">
       <button class="ghost executor-doctor-run" id="executor-doctor-run" type="button"
               data-tip="扫一遍本机所有内置 CLI（含未加载的 Qoder）与自定义执行器，逐个跑 --version；不调模型、不耗额度、不写配置">扫描本机</button>
-      <span class="set-hint executor-form-help" id="executor-doctor-hint" hidden></span>
+      <span class="set-hint" id="executor-doctor-hint" hidden></span>
     </div>
     <div class="executor-doctor-list" id="executor-doctor-list"></div>
-    ${executorNoteMarkup(
-      "体检口径",
-      "解析口径与派活完全相同（含 npm shim 解开），显示的是实际会 spawn 的文件。只证明能起、能报版本，不代表已登录或模型可用——那要点 CLI 详情里的「检测」真调一次。",
-    )}
   </section>`;
 }
 
@@ -2629,30 +2394,10 @@ function writeDoctorCache(report) {
   }
 }
 
-function doctorSummary(results, checkedAt) {
-  const list = Array.isArray(results) ? results : [];
-  const ok = list.filter((entry) => entry.status === "ok").length;
-  const missing = list.filter((entry) => entry.status === "missing").length;
-  const broken = list.filter((entry) => entry.status === "error").length;
-  const time = checkedAt ? formatDoctorTime(checkedAt) : "";
-  const parts = [`${ok}/${list.length} 档可用`];
-  if (missing > 0) parts.push(`${missing} 档未找到`);
-  if (broken > 0) parts.push(`${broken} 档异常`);
-  return `${time ? `${time} · ` : ""}${parts.join("，")}`;
-}
-
-function formatDoctorTime(ms) {
-  const date = new Date(ms);
-  const pad = (value) => String(value).padStart(2, "0");
-  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-/** 体检结果：左列摘要始终更新；右详情开着时把明细一起画进去（2026-12-09）。 */
+/** 体检结果：右详情开着时把明细画进去（2026-12-09）。 */
 function showDoctorReport(report) {
   if (!report) return;
   lastDoctorReport = report;
-  const summary = document.getElementById("executor-doctor-summary");
-  if (summary) summary.textContent = doctorSummary(report.results, report.checkedAt);
   const list = document.getElementById("executor-doctor-list");
   if (list) {
     renderDoctor(list, report.results);

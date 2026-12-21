@@ -142,6 +142,14 @@ export function createHostEmployee(): Employee {
             ? { resumeConversationId: resume.session.conversationId }
             : {}),
           ...(resume ? { resumeText: resume.answer } : {}),
+          // 2026-12-15 档 1：首条 / 续跑输入的作者（缺省保持旧「总管」文案）。
+          ...(resume
+            ? task.resumeAuthor
+              ? { resumeAuthor: task.resumeAuthor }
+              : {}
+            : task.inputAuthor
+              ? { inputAuthor: task.inputAuthor }
+              : {}),
           // 2026-12-08 P2-A：新跑的首条输入是总管发来的消息正文；续跑不覆盖 resumeText。
           ...(resume ? {} : { messageBody: task.instruction }),
         },

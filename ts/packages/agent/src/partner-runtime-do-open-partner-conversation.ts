@@ -15,7 +15,7 @@ import type { ConversationId, Cursor, EntryDraft, JsonObject, Tx } from "@earend
 import { InboxDoc, SettledSubmissionRecord, defineDoc } from "@earendil-works/pi-durable";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { CTX, GREETING_REQUEST, GREETING_REQUIREMENTS, ensurePartnerSession, partnerGreetingEnabled } from "./partner-runtime-run-partner-turn.ts";
+import { CTX, GREETING_REQUEST, effectivePartnerGreetingPrompt, ensurePartnerSession, partnerGreetingEnabled } from "./partner-runtime-run-partner-turn.ts";
 import type { OpenPartnerConversationResult } from "./partner-runtime-run-partner-turn.ts";
 
 type GreetingStatus = "idle" | "pending" | "ready" | "sent" | "skipped" | "failed";
@@ -227,7 +227,8 @@ async function generateGreeting(
 		partnersStore().readSoulFromHome(partnerId)?.trim() ||
 		partner.name;
 	try {
-		await getPartnerAgentPort().configureTaskChat(generation, [soul, GREETING_REQUIREMENTS].join("\n\n"));
+		// 2026-12-17：开场提示词按执事可覆盖（家目录 GREETING.md），空/缺回 GREETING_REQUIREMENTS。
+		await getPartnerAgentPort().configureTaskChat(generation, [soul, effectivePartnerGreetingPrompt(partnerId)].join("\n\n"));
 	} catch (error) {
 		console.warn(
 			`[partner] 问候会话配置失败 ${partnerId.slice(0, 8)}: ${error instanceof Error ? error.message : String(error)}`,

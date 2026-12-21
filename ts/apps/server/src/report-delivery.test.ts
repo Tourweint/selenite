@@ -63,7 +63,6 @@ test("owner 写入抛错：settle 复用的 report 带 delivery=false，改用�
 		writeOwner: async () => {
 			throw new Error("storage locked");
 		},
-		mirror: () => undefined,
 		log: () => undefined,
 	});
 	try {
@@ -87,7 +86,6 @@ test("owner 写入抛错：settle 复用的 report 带 delivery=false，改用�
 					} as TicketResult);
 				},
 				emit: emitDelegation,
-				mirror: () => undefined,
 				report: (_conversationId, report) => reports.push(report),
 				autoReport: true,
 			},

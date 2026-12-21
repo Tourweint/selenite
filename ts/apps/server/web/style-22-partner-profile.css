@@ -7,8 +7,6 @@
  */
 
 #settings-inner.is-partner-profile { max-width: 900px; }
-/* 派活工人 A 版（2026-12-09）：左右两栏比执事档案宽一档，对齐已选对比稿的 1040。 */
-#settings-inner.is-partner-profile.is-worker-profile { max-width: 1040px; }
 
 /* 2026-11-14：原来这里留 6px 让开 `.set-scroll` 的滚动条槽（gutter 预留的布局宽）。
    条子隐掉、gutter 也撤了，这道让位变成纯右缩进，右对齐的注脚反而不齐左边——
@@ -701,164 +699,61 @@ a.pf-mod-card { color: inherit; text-decoration: none; }
 .pf-md li { margin: 2px 0; }
 .pf-md code { font-family: var(--mono); font-size: 11.5px; }
 
+/* ── 开场问候 pane（2026-12-17）：开场提示编辑 + 一次性请求预览 ── */
+.pf-greeting-editor { display: flex; flex-direction: column; gap: 12px; }
+.pf-greeting-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.pf-greeting-actions .ghost { height: 28px; }
+.pf-greeting-section { display: flex; flex-direction: column; gap: 8px; }
+.pf-greeting-label { margin: 0; font-size: 11.5px; color: var(--text-3); }
+.pf-greeting-status { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.pf-greeting-status .ghost { height: 26px; padding: 0 10px; font-size: 11.5px; }
+
 /* ══════════════════════════════════════════════════════════
-   派活工人 A 版（2026-12-09）：两档同页
-   版式：返回 + segmented → hero → 左 nav / 右 pane → 底部保存条。
-   每块只有一层卡（.pw-card），不把卡套进另一张卡。
+   派活工人（2026-12-17 对齐总管与执事 B 版骨架）：
+   hero / 左分组清单 / 右 pane / 保存条复用 .pf-*，这里只留差异。
    ══════════════════════════════════════════════════════════ */
 
 .pw-page { display: flex; flex-direction: column; min-height: calc(100vh - 100px); }
 
-.pw-topline {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 16px; margin-bottom: 14px;
-}
-.pw-topline .pf-back { margin-bottom: 0; }
+/* 两档切换（进程外 / 进程内）：同页面换视图，不是路由 tab；同左栏分组维度整条铺满 */
+.pw-runtime-seg { display: flex; width: 100%; margin-bottom: 10px; }
+.pw-runtime-seg button { flex: 1; height: 28px; padding: 0; }
 
-/* 两档切换（进程外 / 进程内）：同页面换视图，不是路由 tab。
-   2026-12-09：换回共享 `.segmented.slide`（基底在 style-08，滑行胶囊由 mountSegmented 定位），
-   这里只覆盖尺寸；不要再写外观规则，否则会盖掉共享基底 / 胶囊。 */
-.pw-runtime-seg button { height: 28px; padding: 0 15px; }
-
-/* hero：头像 / 名字 / 运行时徽标 / 在线状态 / 改动计数 */
-.pw-hero {
-  display: flex; align-items: center; gap: 20px;
-  padding: 18px 22px;
-  border: 1px solid var(--card-border); border-radius: var(--r-lg);
-  background:
-    radial-gradient(120% 170% at 6% 0%, rgba(255, 255, 255, .42), transparent 48%),
-    color-mix(in srgb, var(--card) 86%, transparent);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .48), var(--shadow);
-  backdrop-filter: blur(16px) saturate(1.08);
-  -webkit-backdrop-filter: blur(16px) saturate(1.08);
-}
-.pw-ava { width: 88px; height: 88px; font-size: 26px; }
 /* EXECUTOR_AVATAR=false：头像入口锁掉时连「可点」箭头一起收掉 */
 .pw-page .pf-ava:disabled { cursor: default; }
 .pw-page .pf-ava:disabled:hover { border-color: transparent; }
 .pw-page .pf-ava:disabled + .pf-ava-chev { display: none; }
-.pw-hero .pf-ava-chev { right: -2px; bottom: -2px; width: 24px; height: 24px; }
-.pw-hero .pf-ava-chev svg { width: 12px; height: 12px; }
-.pw-ava-chev-svg { width: 12px; height: 12px; }
-.pw-hero-main { flex: 1; min-width: 0; }
-.pw-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.pw-run-badge {
-  display: inline-flex; align-items: center; height: 20px; padding: 0 7px;
-  border-radius: 4px; background: color-mix(in srgb, var(--accent) 10%, transparent);
-  color: var(--accent); font-size: 10.5px; font-weight: var(--fw-medium);
-  letter-spacing: .02em; white-space: nowrap;
-}
-.pw-hero-side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex: none; }
-.pw-status-pill {
-  display: inline-flex; align-items: center; gap: 6px;
-  height: 24px; padding: 0 9px; border: 1px solid var(--divider); border-radius: 999px;
-  background: color-mix(in srgb, var(--surface) 55%, transparent);
-  font-size: 11px; color: var(--text-2); white-space: nowrap;
-}
-.pw-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--outline); flex: none; }
-.pw-dot.ok { background: var(--ok); }
-.pw-dot.warn { background: var(--warn); }
-.pw-dot.idle { background: var(--outline); }
 
-/* 左清单 + 右正文 */
-.pw-grid {
-  display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 30px;
-  align-items: start; margin-top: 20px; flex: 1;
-}
-.pw-nav { min-width: 0; }
-.pw-nav-list { display: flex; flex-direction: column; gap: 2px; }
-.pw-nav-item {
-  display: flex; align-items: center; gap: 10px;
-  width: 100%; height: 34px; padding: 0 9px;
-  border: 0; border-radius: 8px; background: none;
-  text-align: left; font: inherit; font-size: 12.5px; color: var(--text-2); cursor: pointer;
-}
-.pw-nav-item:hover { background: var(--card); }
-.pw-nav-item.is-on { background: var(--card-high); color: var(--text); font-weight: var(--fw-medium); }
-
-.pw-pane { min-width: 0; }
-.pw-pane-head {
-  display: flex; align-items: baseline; gap: 12px;
-  margin-bottom: 14px; padding-bottom: 10px;
-  border-bottom: 1px solid var(--divider);
-}
-.pw-pane-title { margin: 0; font-size: 16px; font-weight: var(--fw-medium); line-height: 1.3; color: var(--text); }
-.pw-card {
-  border: 1px solid var(--divider); border-radius: 12px;
-  background: color-mix(in srgb, var(--card) 86%, transparent);
-  overflow: hidden;
-}
-.pw-rows { display: flex; flex-direction: column; }
-.pw-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  min-height: 48px; padding: 8px 16px; border-top: 1px solid var(--divider);
-}
-.pw-row:first-child { border-top: 0; }
-button.pw-row {
-  width: 100%; border-left: 0; border-right: 0; border-bottom: 0;
-  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
-}
-button.pw-row:hover .pw-row-label { color: var(--accent); }
-button.pw-row:hover .pw-chev { color: var(--text-2); }
-.pw-row-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.pw-row-label { font-size: 12.5px; color: var(--text); }
-.pw-row-sub { font-size: 11px; line-height: 1.5; color: var(--text-3); }
-.pw-row-tail {
-  display: flex; align-items: center; gap: 8px; flex: none; min-width: 0;
-  font-size: 11.5px; color: var(--text-3); white-space: nowrap;
-}
-.pw-row-value {
-  max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 11.5px; color: var(--text-3);
-}
-.pw-chev { width: 12px; height: 12px; flex: none; color: var(--text-3); }
-.pw-fixed {
-  display: inline-flex; align-items: center; gap: 6px;
-  height: 28px; padding: 0 10px;
-  border: 1px solid var(--outline); border-radius: 8px;
-  background: var(--surface-low); color: var(--text-3);
-  font-size: 11.5px; cursor: default;
-}
-.pw-fixed svg { width: 12px; height: 12px; }
-
-/* 人设正文：单层卡里放文件行 + 编辑框 */
-.pw-persona-card { display: flex; flex-direction: column; gap: 9px; padding: 13px 15px 15px; }
-.pw-file-line {
-  display: flex; align-items: center; gap: 8px;
-  padding: 7px 9px; border: 1px solid var(--divider); border-radius: 8px;
-  background: color-mix(in srgb, var(--surface) 55%, transparent);
-  font-size: 11.5px; color: var(--text-3);
-}
-.pw-file-name { font-family: var(--mono); font-size: 11px; color: var(--text-2); }
-.pw-file-spacer { flex: 1; }
+/* 人设正文 / 注入段：自动增高的正文框 */
+.pw-section-form { display: flex; flex-direction: column; gap: 10px; }
 .pw-mini {
   border: 0; padding: 2px 5px; border-radius: 4px;
   background: none; color: var(--text-3);
   font: inherit; font-size: 11px; cursor: pointer;
 }
 .pw-mini:hover { background: var(--card-high); color: var(--text); }
-/* 盖掉 .pf textarea 的 240px 上限（A 版正文框要能铺到 560） */
+/* 盖掉 .pf textarea 的 240px 上限（人设正文与注入段要能铺到 560） */
 .pf .pw-soul {
   min-height: 282px; max-height: 560px; height: 282px; overflow-y: auto;
   field-sizing: fixed; resize: none;
   background: color-mix(in srgb, var(--card) 86%, transparent);
 }
+
+/* 平铺行（工具 / 同步）：尾列与两行主列 */
+.pw-tail {
+  display: flex; align-items: center; gap: 8px; flex: none; min-width: 0;
+  font-size: 11.5px; color: var(--text-3); white-space: nowrap;
+}
+.pw-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.pw-sub { font-size: 11px; line-height: 1.5; color: var(--text-3); }
+.pw-tool-list, .pw-sync-list { display: flex; flex-direction: column; }
+.pw-escalate-warn { margin: -7px 0 10px; line-height: 1.6; }
+.pw-escalate-warn[hidden] { display: none; }
+
 .pw-arrow { color: var(--outline); }
 .pw-sync-action { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+.pw-empty { padding: 12px 0; font-size: 12px; line-height: 1.7; color: var(--text-3); }
 
-/* 工具行：开关贴右，说明在标签下；上报恒开不占开关 */
-.pw-tool-row { align-items: flex-start; }
-.pw-tool-row .pw-row-main { flex: 1; }
-.pw-tool-row .switch { margin-top: 2px; }
-.pw-empty { padding: 14px 16px; font-size: 12px; line-height: 1.7; color: var(--text-3); }
-
-/* 底部保存条：2026-12-09 起有未保存改动才显示（任一档 dirty），与人物页 .pf-savebar 同一套玻璃底 */
+/* 底部保存条：任一档 dirty 时显示，与人物页 .pf-savebar 同一套玻璃底 */
 .pw-savebar { margin: 18px 0 10px; }
 .pw-savebar .pf-state { margin-right: auto; }
-
-@media (max-width: 900px) {
-  .pw-grid { grid-template-columns: minmax(0, 1fr); gap: 18px; }
-  .pw-hero { flex-wrap: wrap; }
-  .pw-hero-side { width: 100%; align-items: flex-start; }
-  .pw-ava { width: 72px; height: 72px; }
-}

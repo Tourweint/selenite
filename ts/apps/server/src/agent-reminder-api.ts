@@ -272,7 +272,6 @@ import { executorLine } from "./executor-config.ts";
 import { forwardWorkerMessageAction, projectHasInFlightTickets } from "./delegation-actions.ts";
 import { buildTaskProfileSections } from "./pool/task-profile.ts";
 import { poolToolCatalog } from "./pool/pool-tools.ts";
-import { mirrorTaskNotice, taskConversationMirror } from "./task-conversation.ts";
 import { readWorkerPersona } from "./worker-persona.ts";
 import { setAgentApprovalPort } from "@lifediary/agent/agent-approval-port.ts";
 import { setAgentMemoryBankPort } from "@lifediary/agent/agent-memory-bank-port.ts";

@@ -47,7 +47,16 @@ import {
 import { workSummaryFor } from "@lifediary/agent/work-record.ts";
 import { findSkillInDir, resolveSkillsDir } from "@lifediary/skills";
 import { getSkillState, skillStateEnabled } from "@lifediary/skills";
-import { runPartnerTurn, openPartnerConversation, partnerGreetingEnabled } from "@lifediary/agent/partner-runtime.ts";
+import {
+	runPartnerTurn,
+	openPartnerConversation,
+	partnerGreetingEnabled,
+	partnerGreetingPromptEditEnabled,
+	GREETING_PROMPT_LIMIT,
+	GREETING_REQUIREMENTS,
+	GREETING_REQUEST,
+	resolvePartnerGreetingPrompt,
+} from "@lifediary/agent/partner-runtime.ts";
 import { routineEngine } from "./routines.ts";
 // 目标模式（2026-11-25，默认关 GOAL_MODE）：状态行与用户动作的业务都在 goal-mode.ts，端点只做形状映射。
 import { applyGoalAction, goalModeEnabled, goalView, onGoalTextChanged } from "@lifediary/agent/goal-mode.ts";
@@ -1214,6 +1223,80 @@ export function mountCompanions(app: Hono): void {
 		}
 		c.header("cache-control", "no-store");
 		return c.json({ ok: true, enabled: partnerGreetingEnabled(), conversationId });
+	});
+
+	/**
+	 * 开场问候提示词（2026-12-17）：按执事（含总管）编辑家目录 `GREETING.md`。
+	 *
+	 * 与 `/greeting`（定位隐藏生成会话）是两件事，不挂 `CHAT_CONTEXT_INSPECT`；
+	 * 空 / 空白 / 缺文件 = 回内置 `GREETING_REQUIREMENTS`；上限 8192 字节（trim 后比较）。
+	 * 两档运行时无区别（按 partnerId 读家目录）；改完下一单问候生效。
+	 */
+	app.get("/api/v1/partners/:id/greeting-prompt", (c) => {
+		const id = c.req.param("id");
+		if (!store().get(id)) return c.json({ ok: false, error: "not_found" }, 404);
+		const prompt = resolvePartnerGreetingPrompt(store().readGreetingPromptFromHome(id));
+		c.header("cache-control", "no-store");
+		return c.json({
+			ok: true,
+			prompt,
+			defaultPrompt: GREETING_REQUIREMENTS,
+			isDefault: prompt === GREETING_REQUIREMENTS,
+			editable: partnerGreetingPromptEditEnabled(),
+			request: GREETING_REQUEST,
+			limit: GREETING_PROMPT_LIMIT,
+		});
+	});
+
+	app.put("/api/v1/partners/:id/greeting-prompt", async (c) => {
+		const body = (await c.req.json().catch(() => null)) as { prompt?: unknown } | null;
+		if (typeof body?.prompt !== "string") {
+			return c.json(
+				{ ok: false, error: "bad_request", message: "prompt 必须是字符串" },
+				400,
+			);
+		}
+		if (!partnerGreetingPromptEditEnabled()) {
+			return c.json(
+				{
+					ok: false,
+					error: "bad_request",
+					message: "开场问候提示编辑未启用（PARTNER_GREETING_PROMPT_EDIT=false）",
+				},
+				400,
+			);
+		}
+		const id = c.req.param("id");
+		if (!store().get(id)) return c.json({ ok: false, error: "not_found" }, 404);
+		const prompt = body.prompt.trim();
+		const bytes = Buffer.byteLength(prompt, "utf8");
+		if (bytes > GREETING_PROMPT_LIMIT) {
+			return c.json(
+				{
+					ok: false,
+					error: "bad_request",
+					message: `prompt 超过 ${GREETING_PROMPT_LIMIT} 字节上限（当前 ${bytes}）`,
+				},
+				400,
+			);
+		}
+		try {
+			store().writeGreetingPromptToHome(id, prompt);
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : String(error);
+			return c.json({ ok: false, error: "bad_request", message: detail }, 400);
+		}
+		const effective = resolvePartnerGreetingPrompt(store().readGreetingPromptFromHome(id));
+		c.header("cache-control", "no-store");
+		return c.json({
+			ok: true,
+			prompt: effective,
+			defaultPrompt: GREETING_REQUIREMENTS,
+			isDefault: effective === GREETING_REQUIREMENTS,
+			editable: partnerGreetingPromptEditEnabled(),
+			request: GREETING_REQUEST,
+			limit: GREETING_PROMPT_LIMIT,
+		});
 	});
 
 	/**

@@ -120,12 +120,12 @@ test("pin 不在目录里 → 回落当前模型（不静默换路由）", () =>
 });
 
 /**
- * 已接线的两处（2026-11-10 批 23b §三）：`extract`（偏好抽取）与 `review`（记忆整理建议）。
- * 配了 `AUX_MODEL_<USE>` 就返回该模型；没配回落当前会话模型。
- * `compact` 不在列：内核 `Conversation.compact()` 不收模型，没法接；`title` 当前没有自动标题。
+ * 已接线的用途：配了 `AUX_MODEL_<USE>` 就返回该模型；没配回落当前会话模型。
+ * `compact` 不在列：内核 `Conversation.compact()` 不收模型，没法接；
+ * `title` 2026-12-17 起由派活任务自动标题接线，不再是无调用点用途。
  */
 test("已接用途：pin 了用 pin 的模型，没配回落当前模型", () => {
-	for (const use of ["extract", "review"] as const) {
+	for (const use of ["extract", "review", "title"] as const) {
 		assert.deepEqual(
 			auxiliaryModel(use, {
 				current: CURRENT,
@@ -164,11 +164,12 @@ test("compact 用途能解析：配了返回 pin 的模型，没配回落当前�
 });
 
 /**
- * title / vision 显式"无调用点"（2026-11-10 批 28 §三）：配了照常返回配置值，
+ * vision 显式"无调用点"（2026-11-10 批 28 §三）：配了照常返回配置值，
  * 但调用时打一条 warn 提示"当前无调用方、配置不会生效"；只一次，warn 可注入以便断言。
+ * title 2026-12-17 起已接线（派活任务自动标题），不再告警。
  */
-test("title / vision 无调用点：配了返回配置值但打 warn（只一次、可注入）", () => {
-	for (const use of ["title", "vision"] as const) {
+test("vision 无调用点：配了返回配置值但打 warn（只一次、可注入）", () => {
+	for (const use of ["vision"] as const) {
 		const warns: string[] = [];
 		const warned = new Set<AuxUse>();
 		const deps = {
@@ -193,7 +194,7 @@ test("title / vision 无调用点：配了返回配置值但打 warn（只一次
 	}
 });
 
-test("已接用途 extract / review 不触发无调用点 warn", () => {
+test("已接用途 extract / review / title 不触发无调用点 warn", () => {
 	const warns: string[] = [];
 	const deps = {
 		current: CURRENT,
@@ -204,5 +205,6 @@ test("已接用途 extract / review 不触发无调用点 warn", () => {
 	};
 	auxiliaryModel("extract", deps);
 	auxiliaryModel("review", deps);
+	auxiliaryModel("title", deps);
 	assert.equal(warns.length, 0, "已接线用途不该被误标成无调用点");
 });

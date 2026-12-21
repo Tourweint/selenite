@@ -13,6 +13,8 @@ import {
 	buildPartnerDisciplineDefault,
 	buildPartnerStatusSection,
 	buildPartnerTurnContext,
+	partnerFixedSectionsSystemEnabled,
+	partnerFixedSystemBlocks,
 	renderContractSection,
 	splitContractSections,
 	validateDisciplineSource,
@@ -478,6 +480,109 @@ test("契约解析：只认四个固定标题，空节连标题一起省略", ()
 	assert.match(rendered, /## 职责范围/);
 	assert.ok(!rendered.includes("## 决策分级"), "空节省略标题");
 	assert.ok(!rendered.includes("不该出现"), "四节之外的内容不注入");
+});
+
+// ── 固定段进系统提示词（2026-12-18）────────────────────────
+
+test("固定段进系统提示词：partnerFixedSystemBlocks 顺序固定；fixedInSystem=true 只拼动态段、字段照旧填", () => {
+	const { root, db, homes, workRoot } = tempRoot();
+	const store = new PartnersStore(db, homes);
+	try {
+		const partner = store.create("小段");
+		store.linkSession({
+			partnerId: partner.id,
+			role: "canonical",
+			routeKey: "canonical",
+			sessionId: 808,
+		});
+		store.bumpContract(
+			partner.id,
+			[
+				"## 职责范围",
+				"负责系统段。",
+				"",
+				"## 决策分级",
+				"自己定。",
+				"",
+				"## 验收标准",
+				"探针全绿。",
+				"",
+				"## 汇报对象",
+				"向总管汇报。",
+			].join("\n"),
+		);
+		store.setCurrentGoal(partner.id, "把固定段搬进系统提示词");
+
+		const blocks = partnerFixedSystemBlocks(partner.id, store);
+		assert.deepEqual([...blocks.keys()], [
+			"partner_contract_scope",
+			"partner_contract_decision",
+			"partner_contract_acceptance",
+			"partner_contract_report",
+			"partner_goal",
+			"partner_verification",
+			"partner_ruling",
+			"partner_work_silence",
+			"partner_grounding",
+			"partner_artifact_handoff",
+			"partner_owner_data",
+			"partner_brief_card",
+			"partner_attention",
+		]);
+		assert.equal(blocks.get("partner_contract_scope"), "## 职责范围\n负责系统段。");
+		assert.equal(blocks.get("partner_goal"), "【当前目标】把固定段搬进系统提示词");
+		assert.match(blocks.get("partner_verification") ?? "", /^【验证铁律】/);
+		assert.match(blocks.get("partner_owner_data") ?? "", /^【主人数据红线】/);
+
+		// 动态段：一张在办单让 partner_context 有内容。
+		const saved = new Store(workRoot);
+		saved.saveTicket(
+			ticketFixture(workRoot, "T-808", "dispatching", { originConversationId: "808" }),
+		);
+		saved.close();
+
+		const deps = { store, workRoot, approvals: { pendingOf: () => [] } };
+		const full = buildPartnerTurnContext(partner.id, 808, deps);
+		const fixed = buildPartnerTurnContext(partner.id, 808, { ...deps, fixedInSystem: true });
+		// 字段照旧填（预览 / 测试用）。
+		assert.equal(fixed.contract, full.contract);
+		assert.equal(fixed.goal, full.goal);
+		assert.equal(fixed.discipline, full.discipline);
+		assert.deepEqual(fixed.disciplineFields, full.disciplineFields);
+		// text 只含动态段：在办还在，固定段全排除。
+		assert.match(fixed.text ?? "", /【当前在办】/);
+		assert.ok(!(fixed.text ?? "").includes("【岗位契约】"));
+		assert.ok(!(fixed.text ?? "").includes("【当前目标】"));
+		assert.ok(!(fixed.text ?? "").includes("【验证铁律】"));
+		assert.ok(!(fixed.text ?? "").includes("【主人数据红线】"));
+
+		// 无动态段：text = undefined，字段仍保留。
+		const noDynamic = buildPartnerTurnContext(partner.id, 808, {
+			...deps,
+			workRoot: join(root, "empty-runs"),
+			fixedInSystem: true,
+		});
+		assert.equal(noDynamic.text, undefined);
+		assert.ok(noDynamic.contract);
+		assert.ok(noDynamic.discipline);
+
+		// 模块全关：只留主人数据红线（与 partner_context 的 discipline 关口径一致）。
+		store.setPersona(partner.id, {
+			preset: "custom",
+			modules: defaultPersonaModules("custom"),
+		});
+		const minimal = partnerFixedSystemBlocks(partner.id, store);
+		assert.deepEqual([...minimal.keys()], ["partner_owner_data"]);
+
+		// 开关判定：默认开；false / 0 / off 都关。
+		assert.equal(partnerFixedSectionsSystemEnabled({}), true);
+		assert.equal(partnerFixedSectionsSystemEnabled({ PARTNER_FIXED_SECTIONS_SYSTEM: "false" }), false);
+		assert.equal(partnerFixedSectionsSystemEnabled({ PARTNER_FIXED_SECTIONS_SYSTEM: "0" }), false);
+		assert.equal(partnerFixedSectionsSystemEnabled({ PARTNER_FIXED_SECTIONS_SYSTEM: "off" }), false);
+	} finally {
+		store.close();
+		rmSync(root, { recursive: true, force: true });
+	}
 });
 
 // ── 批 15 §二：汇报卡三规则 ───────────────────────────────

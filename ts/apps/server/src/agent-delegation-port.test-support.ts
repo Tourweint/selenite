@@ -18,8 +18,8 @@ import { wakeOnBgJobFinish, wakeOnDelegationReport } from "./delegation-wake.ts"
 import { executorLine } from "./executor-config.ts";
 import { buildTaskProfileSections } from "./pool/task-profile.ts";
 import { poolToolCatalog } from "./pool/pool-tools.ts";
-import { mirrorTaskNotice, taskConversationMirror } from "./task-conversation.ts";
 import { readWorkerPersona } from "./worker-persona.ts";
+import { workerContextDisabled } from "./worker-context.ts";
 import { workerToolsPayload } from "./worker-tools.ts";
 import { installRealAgentRuntimePorts } from "./agent-runtime-port.test-support.ts";
 import { setAgentDelegationPort } from "@lifediary/agent/agent-delegation-port.ts";
@@ -39,11 +39,10 @@ export function installRealAgentDelegationPort(): void {
 		wakeOnDelegationReport,
 		wakeOnBgJobFinish,
 		hasActiveEscalation: () => false,
-		taskConversationMirror,
-		mirrorTaskNotice,
 		forwardWorkerMessageAction,
 		projectHasInFlightTickets,
 		buildTaskProfileSections,
+		workerContextDisabled,
 		poolToolCatalog,
 		workerToolsPayload,
 	});

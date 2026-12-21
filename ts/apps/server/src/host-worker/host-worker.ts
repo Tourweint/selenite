@@ -38,7 +38,7 @@ import {
 import type { InstalledWorkerExtension } from "@lifediary/agent/agent/worker-extension.ts";
 import { markTaskSession } from "@lifediary/agent/unattended.ts";
 import { sessionStoreHint } from "@lifediary/chancellor/employee/session-store";
-import { hostMainExecutionEnabled, markMainExecutionSession } from "../task-session-unify.ts";
+import { hostMainExecutionEnabled } from "../task-session-unify.ts";
 
 /**
  * host 运行时（2026-12-05 双运行时方案 §4）。
@@ -381,14 +381,37 @@ export class HostWorkerSupervisor {
 			dirsOf: (conversationId) =>
 				conversationId === undefined ? [] : (states.get(conversationId)?.dirs ?? []),
 			bashTimeoutSeconds: bashTimeoutSeconds(process.env),
-			submitEscalation: (conversationId, input) => {
+			submitEscalation: async (conversationId, input) => {
 				const state = conversationId === undefined ? undefined : states.get(conversationId);
 				if (!state) return { ok: false, message: "当前没有在跑的票" };
+				// 2026-12-15 档 1：问题同时写进当前执行会话（无 model），与对外事件共享 messageId。
+				const message = workerMessageOf({
+					ticketId: state.ticketId,
+					messageKind: "question",
+					body: input.question,
+					...(state.messageOwner ? { owner: state.messageOwner } : {}),
+				});
+				if (state.appendSelfMessage) {
+					try {
+						await state.appendSelfMessage(message);
+					} catch (error) {
+						console.warn(
+							`[host] 自写问题进执行会话失败 ticket=${state.ticketId.slice(0, 12)}: ${
+								error instanceof Error ? error.message.slice(0, 120) : "unknown"
+							}`,
+						);
+					}
+				}
 				// 2026-12-10 收敛：默认「发消息 + 结束本轮」，与池同语义。
 				const endsTurn = questionEndsTurn(process.env);
 				state.emit({
 					type: "escalation",
-					escalation: { ...input, escalationId: randomUUID(), ...(endsTurn ? { endsTurn: true } : {}) },
+					escalation: {
+						...input,
+						escalationId: randomUUID(),
+						...(endsTurn ? { endsTurn: true } : {}),
+						messageId: message.messageId,
+					},
 				});
 				if (endsTurn) {
 					state.escalation.asked = { question: input.question, context: input.context };
@@ -398,17 +421,29 @@ export class HostWorkerSupervisor {
 				state.escalation.pending = true;
 				return { ok: true };
 			},
-			submitReply: (conversationId, input) => {
+			submitReply: async (conversationId, input) => {
 				const state = conversationId === undefined ? undefined : states.get(conversationId);
 				if (!state) return { ok: false, message: "当前没有在跑的票" };
+				const message = workerMessageOf({
+					ticketId: state.ticketId,
+					messageKind: input.messageKind,
+					body: input.body,
+					...(state.messageOwner ? { owner: state.messageOwner } : {}),
+				});
+				if (state.appendSelfMessage) {
+					try {
+						await state.appendSelfMessage(message);
+					} catch (error) {
+						console.warn(
+							`[host] 自写回复进执行会话失败 ticket=${state.ticketId.slice(0, 12)}: ${
+								error instanceof Error ? error.message.slice(0, 120) : "unknown"
+							}`,
+						);
+					}
+				}
 				state.emit({
 					type: "agent_message",
-					message: workerMessageOf({
-						ticketId: state.ticketId,
-						messageKind: input.messageKind,
-						body: input.body,
-						...(state.messageOwner ? { owner: state.messageOwner } : {}),
-					}),
+					message,
 					direction: "in",
 				});
 				return { ok: true };
@@ -520,6 +555,8 @@ export class HostWorkerSupervisor {
 			model,
 			// host 票读宿主人设（2026-12-05 双运行时方案 §六）：与池文件分开，缺文件回内置默认。
 			persona: readWorkerPersona(process.env, "host"),
+			// 注入段覆盖按 host 档读（2026-12-17 九段可编辑）：不读池文件。
+			runtime: "host",
 			logPrefix: "[host]",
 			bind: (conversationId, state) => {
 				this.states.set(conversationId, { ...state, emit: handle.emit, workDir: run.workDir });
@@ -629,11 +666,6 @@ export class HostWorkerSupervisor {
 			return { ok: false, reason: message.slice(0, 200) };
 		}
 
-		// 2026-12-12 B3b：会话一打开就登记为「主 Harness 执行会话」。session.json
-		// 要等 runTicketOnHarness configure / bind 之后才写；在这个窗口里展示路径
-		// 若重新 configure，会把工具面清空。登记后 ensureTaskConversation 只读不覆盖。
-		markMainExecutionSession(conversation.id, run.ticketId);
-
 		const runForTicket: QueuedRun =
 			resumeConversationId !== undefined
 				? { ...run, resumeConversationId }
@@ -646,6 +678,8 @@ export class HostWorkerSupervisor {
 			handle,
 			model: plan.model,
 			persona: readWorkerPersona(process.env, "host"),
+			// 主 Harness 同样是宿主内运行时（2026-12-17 九段可编辑）：段覆盖读 host 档。
+			runtime: "host",
 			logPrefix: "[host]",
 			bind: (conversationId, state) => {
 				this.mainStates.set(conversationId, { ...state, emit: handle.emit, workDir: run.workDir });

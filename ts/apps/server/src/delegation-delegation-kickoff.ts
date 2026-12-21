@@ -13,7 +13,7 @@
  */
 
 import { ChancellorEvent, ChancellorRequest, TicketResult } from "@lifediary/chancellor";
-import type { EmployeeProfile, WorkerProfileSnapshot } from "@lifediary/chancellor/types";
+import type { EmployeeProfile, RunInputAuthor, WorkerProfileSnapshot } from "@lifediary/chancellor/types";
 import { TAKEOVER_HINT } from "@lifediary/agent/agent/turn-gate.ts";
 import type { CustomExecutorDef, ExecutorKind } from "./executor-config.ts";
 import { CHIEF_PARTNER_ID } from "@lifediary/agent/partner-contract.ts";
@@ -26,10 +26,9 @@ import { chancellorWorkRoot } from "./ticket-locate.ts";
 // agent 与 delegation 都要用，放任一侧都会造成反向依赖；这里再导出保持旧引用。
 import type {
 	DelegationEvent,
-	DelegationMirrorEntry,
 	DelegationReport,
 } from "@lifediary/agent/delegation-vocab.ts";
-export type { DelegationEvent, DelegationMirrorEntry, DelegationReport };
+export type { DelegationEvent, DelegationReport };
 export {
 	ATTENTION_ONE_QUESTION,
 	ATTENTION_REPLY_GUIDANCE,
@@ -68,13 +67,6 @@ export interface DelegationRuntime {
 	/** 后台跑完后回灌会话；不传 = 不汇报 */
 	report?: (conversationId: number, report: DelegationReport) => void;
 	/**
-	 * 任务专线会话的双写缝（2026-11-08 扫尾批 8g）。
-	 *
-	 * 推送时机与 `emit` / `recordMessage` / 终局汇报完全一致（同步调用、同步入队），
-	 * 所以专线里的条目顺序 = 事件顺序。不传 = 只写留言表（单测与旧装配零改动）。
-	 */
-	mirror?: (ticketId: string, entry: DelegationMirrorEntry) => void;
-	/**
 	 * Agent 消息写入缝（2026-12-08 双向消息 P1）。
 	 *
 	 * 出站消息（总管→工人）落发送方会话；入站消息由 `report` 链路写回，
@@ -102,6 +94,12 @@ export interface DelegationRuntime {
 		 * 这样取消发生后哪怕单子还在后台跑，也能立刻静默。
 		 */
 		isCanceled?: (ticketId: string) => boolean;
+		/**
+		 * 派新单后的任务标题生成（2026-12-17 任务自动标题）：只在新单派发成功时调一次，
+		 * 传（票号, 派活消息正文）。不传 = 不生成（单测与旧调用方零改动）；异常不许冒泡。
+		 * 由装配层注入 `task-title.ts` 的 `scheduleTaskTitle`（杂活模型一次调用，异步写票面）。
+		 */
+		generateTitle?: (ticketId: string, message: string) => void;
 		/**
 		 * 终态结算落一条 work 履历（2026-11-08 刀二 E2）。只在真终态调一次：
 		 * done / failed / aborted / canceled；needs_you / idle 是中间态，不落账。
@@ -171,6 +169,10 @@ export interface DelegationKickoff {
 	 * 2026-12-08 P1：`id` 是可选的对外 id（总管 / 执事 uuid）；缺省按 kind 兜底。
 	 */
 	sender?: { kind: DelegationSenderKind; name: string; id?: string };
+	/** 新派首条输入的作者（2026-12-15 档 1）；缺省按 sender 推导 / 旧「总管」文案。 */
+	inputAuthor?: RunInputAuthor;
+	/** 续跑输入的作者；缺省按 sender 推导 / 旧「总管回话」文案。 */
+	resumeAuthor?: RunInputAuthor;
 	/**
 	 * 新消息路径（2026-12-08 双向消息 P1）：要发出的那条消息的意图与正文。
 	 * `requirement` 仍是交给 chancellor 的执行要求（可能拼了项目记忆）；
@@ -217,10 +219,7 @@ export interface DelegationKickoff {
 	 */
 	resumeOnly?: boolean;
 	/**
-	 * 不把 out 留言再镜像进专线（2026-11-08 扫尾批 8g）。
-	 *
-	 * 任务详情的回话已经以**用户条目**写进专线了，续跑时再镜像一条 `【留言】主人：…`
-	 * 等于同一句话出现两次。留言表照写（过渡期兜底视图），只跳过会话镜像。
+	 * 任务回话的提示标记：任务线程回话不复述来源留言（留言表已退役，字段保留给既有调用方）。
 	 */
 	skipMessageMirror?: boolean;
 	/** E 批 O1：编排批次 id；同一次父派活的全部子票共享。 */

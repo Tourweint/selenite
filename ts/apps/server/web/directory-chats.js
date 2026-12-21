@@ -281,8 +281,8 @@ export function rowMenuKind(chat) {
 }
 
 /**
- * 目录行 → 旧的 ticket→conversation 查找表（chat-open / task-thread / task-work-view
- * 仍在用 `state.taskChats` 查宿主会话与票状态；侧栏列表不再读它）。
+ * 目录行 → 旧的 ticket→conversation 查找表（route 旧深链 / 侧栏分组与
+ * 任务状态仍在用 `state.taskChats`；侧栏列表不再读它）。
  * 2026-12-12 P0b：`tasks` 键退役后本函数是唯一构造口，`dispatchedBy`（来信头像）
  * 与 `worker.text`（工人行）从 `execution` 补齐；permission 没有事实源，不伪造。
  */

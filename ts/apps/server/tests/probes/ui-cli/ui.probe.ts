@@ -159,7 +159,6 @@ function startServer(options: {
 			WORKER_PERSONA_HOST_PATH: p("worker-persona-host.md"),
 			WORKER_TOOLS_PATH: p("worker-tools.json"),
 			WORKER_TOOLS_HOST_PATH: p("worker-tools-host.json"),
-			TASK_WORK_DIR: p("task-work"),
 			AGENT_BG_JOBS_DIR: p("bg-jobs"),
 			CHANCELLOR_WORK_ROOT: p("chancellor"),
 			AGENT_ERROR_LOG: p("server-errors.log"),

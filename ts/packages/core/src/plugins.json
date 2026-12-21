@@ -75,9 +75,11 @@
 				"PARTNER_SELF_SESSION_ENABLED",
 				"PARTNER_PERSONA_MODULES",
 				"PARTNER_CONTRACT",
+				"PARTNER_FIXED_SECTIONS_SYSTEM",
 				"PARTNER_DISCIPLINE_EDIT",
 				"PARTNER_LEARNING_FREQUENCY",
 				"PARTNER_GREETING_ENABLED",
+				"PARTNER_GREETING_PROMPT_EDIT",
 				"DEVICE_MATRIX_ENABLED",
 				"COMPANION_HOME_ENABLED",
 				"EXECUTOR_MODEL_CACHE",
@@ -86,7 +88,6 @@
 				"EXECUTOR_PROBE",
 				"EXECUTOR_DOCTOR",
 				"AGENT_PROGRESS_REPORT",
-				"WORKER_WORK_VIEW",
 				"TASK_CONTINUE_ENABLED",
 				"GOAL_MODE",
 				"GOAL_MAX_ROUNDS"
@@ -100,7 +101,8 @@
 				"WORKER_CHAT_ENABLED",
 				"WORKER_PERSONA_EDIT",
 				"WORKER_PERSONA_DISPATCH",
-				"WORKER_TOOLS_DISPATCH"
+				"WORKER_TOOLS_DISPATCH",
+				"WORKER_CONTEXT_EDIT"
 			]
 		},
 		{
@@ -1247,6 +1249,21 @@
 			"scene": "scene-dispatch"
 		},
 		{
+			"key": "WORKER_CONTEXT_EDIT",
+			"label": "工人注入段可编辑",
+			"summary": "设置 → 派活工人工人页可编辑注入九段（persona 之外的 8 段，.data/worker-context.json / host 各一份，每单现读）；关 = 保存端点 400、注入忽略已存覆盖回代码默认。默认开，即时生效。",
+			"group": "worker",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"defaultValue": "true",
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-dispatch"
+		},
+		{
 			"key": "WORKER_PERSONA_DISPATCH",
 			"label": "派活带工人人设",
 			"summary": "派活任务书（TASK.md）带上共享人设的「你是谁」段；关 = 不推来源，TASK.md 不出人设段。重启服务后生效。",
@@ -1319,6 +1336,24 @@
 			"scene": "scene-persona"
 		},
 		{
+			"key": "PARTNER_FIXED_SECTIONS_SYSTEM",
+			"label": "固定段进系统提示词",
+			"summary": "执事/总管的岗位契约四节、当前目标与纪律各块进系统提示词（固定前缀）；关 = 回到 partner_context 尾部 user 消息注入。默认开，即时生效。",
+			"group": "autonomy",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"requires": [
+				"COMPANIONS_ENABLED"
+			],
+			"defaultValue": "true",
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-persona"
+		},
+		{
 			"key": "PARTNER_DISCIPLINE_EDIT",
 			"label": "纪律覆盖",
 			"summary": "宿主默认纪律之外，允许给单个执事人工覆盖纪律（档案页写 DISCIPLINE.md）；关 = 不读不写覆盖文件，纪律回到纯宿主常量。覆盖只由人经档案页写，模型工具不碰这个文件。默认开，即时生效。",
@@ -1375,6 +1410,24 @@
 			"key": "PARTNER_GREETING_ENABLED",
 			"label": "执事主动问候",
 			"summary": "新建执事（或该执事首次开口）时主动写一句开场问候；关 = 不写，会话空着开始。默认开，即时生效。",
+			"group": "autonomy",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"requires": [
+				"COMPANIONS_ENABLED"
+			],
+			"defaultValue": "true",
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-persona"
+		},
+		{
+			"key": "PARTNER_GREETING_PROMPT_EDIT",
+			"label": "开场问候提示可编辑",
+			"summary": "按执事（含总管）编辑开场问候提示词（家目录 GREETING.md，≤8192 字节，空 = 回内置默认）；关 = 保存端点 400、GET editable:false（已存覆盖仍按家目录文件读取）。默认开，即时生效。",
 			"group": "autonomy",
 			"type": "boolean",
 			"values": [
@@ -1899,21 +1952,6 @@
 			"scene": "scene-dispatch"
 		},
 		{
-			"key": "WORKER_WORK_VIEW",
-			"label": "工人工作视图",
-			"summary": "任务线程显示工人的目标卡与真实工作过程（思考 / 工具 / 正文），派单进度不写进专线；关 = 不再显示工作过程（【进度】消息也不再写，任务线程本就不显示）。默认开，新任务生效。",
-			"group": "autonomy",
-			"type": "boolean",
-			"values": [
-				"true",
-				"false"
-			],
-			"defaultValue": "true",
-			"hot": true,
-			"freq": "偶尔",
-			"scene": "scene-dispatch"
-		},
-		{
 			"key": "TASK_CONTINUE_ENABLED",
 			"label": "完成单可返工",
 			"summary": "任务完成 / 失败后，在任务线程再发一句话会让同一个工人续跑一轮（保留会话上下文）；关 = 回到终态单拒绝回话。默认开，即时生效。",
@@ -2053,6 +2091,7 @@
 				"WORKER_PERSONA_EDIT",
 				"WORKER_PERSONA_DISPATCH",
 				"WORKER_TOOLS_DISPATCH",
+				"WORKER_CONTEXT_EDIT",
 				"PARTNER_WORK_RECORD"
 			]
 		},
@@ -2071,9 +2110,11 @@
 				"PARTNER_SELF_SESSION_ENABLED",
 				"PARTNER_PERSONA_MODULES",
 				"PARTNER_CONTRACT",
+				"PARTNER_FIXED_SECTIONS_SYSTEM",
 				"PARTNER_DISCIPLINE_EDIT",
 				"PARTNER_LEARNING_FREQUENCY",
 				"PARTNER_GREETING_ENABLED",
+				"PARTNER_GREETING_PROMPT_EDIT",
 				"GOAL_MODE",
 				"GOAL_MAX_ROUNDS"
 			]

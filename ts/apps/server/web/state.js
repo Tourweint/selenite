@@ -72,7 +72,7 @@ const state = {
   // 智能体目录（2026-12-12 P1）：/agent/chats 的统一行（普通会话 + 任务行按 lastAt 混排），
   // 侧栏与轨道浮卡唯一列表源。老服务端只有 tasks 键时由 directory-chats.js 映射。
   directoryChats: [],
-  // ticket → conversation 查找表（chat-open / task-thread / task-work-view 用）：
+  // ticket → conversation 查找表（route 旧深链 / 侧栏分组与任务状态用）：
   // 新服务端优先用过渡期 tasks 键的原始条目，缺失时从 directoryChats 兜底；侧栏不再读它。
   taskChats: [],
   // 侧栏目录分组（2026-12-12 P4）：组折叠 / 组内「查看更多」都是内存态，切会话不重置、

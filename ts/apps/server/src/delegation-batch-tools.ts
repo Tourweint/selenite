@@ -60,6 +60,7 @@ import {
 	type DelegationRuntime,
 } from "./delegation-delegation-kickoff.ts";
 import { planProfilePermission, startDelegation } from "./delegation-start-delegation.ts";
+import { scheduleTaskTitle } from "./task-title.ts";
 import { cycleIfCreate, defaultBudget } from "./orchestrate.ts";
 import {
 	agentProfileEnabled,
@@ -798,7 +799,6 @@ export function createDelegateBatchTool(deps: DelegationToolDeps): ToolRegistrat
 				...(deps.hasActiveEscalation
 					? { hasActiveEscalation: deps.hasActiveEscalation }
 					: {}),
-				...(deps.mirrorDelegation ? { mirror: deps.mirrorDelegation } : {}),
 				writeMessage: (input) =>
 					writeAgentMessageInConversation(input.conversationId, {
 						agent: input.agent,
@@ -806,6 +806,8 @@ export function createDelegateBatchTool(deps: DelegationToolDeps): ToolRegistrat
 					}),
 				isCanceled: (id) => receipts.isCanceled?.(id) ?? false,
 				recordWork: recordWorkSettlement,
+				// 批量派出去的每张新单也自动生成任务标题（2026-12-17）。
+				generateTitle: scheduleTaskTitle,
 				authorityAtAccept: (id) =>
 					receipts.lookupByTicket(id)?.authority?.level ?? null,
 				approvalLevelNow: () => currentApprovalLevel(),

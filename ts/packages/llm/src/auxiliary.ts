@@ -11,16 +11,18 @@
  *   - 没配 / 配的名字不在目录里 → 回落当前会话模型（行为与改动前一致）；
  *   - `AUX_LLM=false` → 全部回落当前模型（一行回滚）。
  *
- * 接线状态（2026-11-10 批 23b §三 / 批 28 §三 / 2026-11-21 复核）：
+ * 接线状态（2026-11-10 批 23b §三 / 批 28 §三 / 2026-11-21 复核 / 2026-12-17 任务标题）：
  *   - 已接：`extract`（`memory-extract.ts` 偏好抽取）、`review`（`routine-gate.ts` 例行条件判定
  *     + `memory-consolidate.ts` 的语义整理建议，后一处是批 23b 补的）、
  *     `split`（2026-11-16 记忆原子化：`memory-split-smart.ts` 的智能拆分默认模型，
- *     前端下拉所选模型优先）、`advice`（2026-11-10 批 30：技能分类建议）；
+ *     前端下拉所选模型优先）、`advice`（2026-11-10 批 30：技能分类建议）、
+ *     `title`（2026-12-17 派活任务自动标题：`apps/server/src/task-title.ts` 派新单时
+ *     调一次概括任务标题）；
  *   - `compact`：内核 `Conversation.compact()` 只收 `instructions` + `Context`，压缩模型由当前
  *     会话模型与 compaction policy 决定，**无法指定单独的压缩模型**——批 26b 起配置照常能解析，
  *     `startChatCompaction` 会记一条"内核不支持指定压缩模型"日志，不静默失效；
- *   - **当前无调用点**：`title`（没有自动标题）、`vision`（没有 vision / 图片理解场景）——
- *     见下方 `NO_CALL_SITE_USES`。两者保留接口是为了将来做会话自动命名 / 图片理解时直接用，
+ *   - **当前无调用点**：`vision`（没有 vision / 图片理解场景）——
+ *     见下方 `NO_CALL_SITE_USES`。保留接口是为了将来做图片理解时直接用，
  *     调用 `auxiliaryModel()` 时会打一条 warn 提醒"配了不会生效"（2026-11-10 批 28 §三）。
  *
  * 这一层不做模型调用本身——调用方自己决定超时 / 重试 / 失败语义。
@@ -45,19 +47,18 @@ export const AUX_USES: readonly AuxUse[] = [
 /**
  * 当前**无调用点**的用途（2026-11-10 批 28 §三）：把"没有调用点"写进代码，不只在变更记录里。
  *
- * - `title`：没有自动标题功能。保留接口，是因为将来做**会话自动命名**时直接有一个
- *   `AUX_MODEL_TITLE` 可用，不必再改这一层。
+ * - `title`：2026-12-17 起已接线（派活任务自动标题），不再是无调用点用途。
  * - `vision`：当前没有 vision 场景（图片理解尚未接入）。保留接口，是因为将来做
  *   **图片理解**时直接用 `AUX_MODEL_VISION`，不必再改这一层。
  *
- * 两者都"配了也不会生效"——没有任何生产代码会拿它们去发模型调用。为避免有人配了
- * `AUX_MODEL_TITLE` / `AUX_MODEL_VISION` 以为生效，`auxiliaryModel()` 被调用到这两个用途时
+ * 无调用点用途"配了也不会生效"——没有任何生产代码会拿它们去发模型调用。为避免有人配了
+ * `AUX_MODEL_VISION` 以为生效，`auxiliaryModel()` 被调用到这些用途时
  * 打一条 warn（进程内只一次，见 `warnedNoCallSite`），提示"该用途当前无调用方，配置不会生效"。
  * `compact` 不在此列：批 26b 已由 `startChatCompaction` 单独记"内核不支持指定压缩模型"日志，
  * 属另一条已登记的口径；`review` / `extract` 是已接线的正常用途；
  * `advice`（批 30）由技能分类建议接线的正常用途。
  */
-const NO_CALL_SITE_USES: ReadonlySet<AuxUse> = new Set<AuxUse>(["title", "vision"]);
+const NO_CALL_SITE_USES: ReadonlySet<AuxUse> = new Set<AuxUse>(["vision"]);
 
 /** 进程内"只告警一次"记账；单测可注入独立 Set 隔离，避免用例互相吃掉告警。 */
 const warnedNoCallSite = new Set<AuxUse>();

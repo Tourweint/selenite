@@ -1,35 +1,22 @@
 /**
- * host 真实执行 transcript 的只读投影（2026-12-12 切片 A）。
+ * 任务会话统一只读投影（2026-12-12 切片 A / Batch 2；2026-12-15 档 1 单一事实源，档 4 收敛）。
  *
- * 目标：任务会话页（`task-<票号>`）不再只看到展示镜像，而是把 host 运行时写在
- * `.data/worker-host/host.sqlite` 里的真实执行过程**只读**投影出来，与主库
- * `task-<票号>` 的 `agent.message` 镜像合并。
- *
- * 刻意不做（切片 A 边界）：
- * - 不改 host 执行路径（仍是自己的 Harness + 自己的库）；
- * - 不改任务会话写镜像（`task-conversation.ts` 的写路径原样）；
- * - 不迁移旧数据、不写 host 库。
- *
- * 2026-12-12 切片 B 第一步：`TASK_SESSION_UNIFY=host-main` 时单 task 新票在主 Harness
- * 执行（`session.json store:"main"`），展示会话就是执行会话，不需要 host 投影。
- * 2026-12-12 B3b：`store:"main"` 只作为「本投影不适用」的信号（`main_store`），
- * 调用方直接读主库执行会话；投影只服务旧 host 票。
- *
- * 2026-12-12 Batch 2（pool 读穿接展示）：`projectTaskTranscript` 按票的 store 分发到
- * host / pool（`task-transcript-route.ts`）；pool 票在 `TASK_SESSION_POOL_READ=on`
- * 时读 `pool-<n>.sqlite`，并与主库 `agent.message` 镜像合并、全局按 messageId 去重。
- * 混合 / 外部 / 未知来源整单回退旧镜像。2026-12-12 用户拍板默认 on（显式 off 回滚）。
+ * 一张票的 `task-<票号>` 就是工人这个 Agent 的唯一会话地址；展示只读执行会话本身，
+ * 不再另写展示镜像、不再合并主库旧镜像。按票的 `session.json` 分三档（+ 兼容）：
+ * - main：主 Harness 执行会话 `task-<票号>`（原始 entries 直接折叠，含 `steps` / `id`）；
+ * - host：只读 `.data/worker-host/host.sqlite` 的会话（不写、不合并镜像）；
+ * - pool：只读 `.data/pool-<n>.sqlite`（受 `TASK_SESSION_POOL_READ` 控制）；
+ * - external：没有真实执行 transcript，读主库 `task-<票号>` 合成记录，并按任务目录
+ *   `steps.jsonl` 只读投影步骤（运行中无 `session.json` / 合成记录未建时也返回 200）；
+ * - legacy_display：无 `session.json` 的极老票，读主库旧展示会话（只读兼容）。
  *
  * 只读口径：`openNodeSqliteDatabase(..., { mode: "read-only" })` 在 SQLite 层只读；
- * `Harness.open(..., { readOnly: true })` 在会话层拒绝写提交。`SqliteStorage.open`
- * 打开时会无条件跑一次 "建 schema 元数据表 + INSERT OR IGNORE" 的迁移，只读连接会
- * 因此报 `attempt to write a readonly database`——通用层 `transcript-readonly.ts` 用
- * 一层 SQL facade 把这两条迁移语句视为 no-op，其它任何写语句立刻抛错。于是打开成功，
- * 且仍然一个字节都不写。
+ * `Harness.open(..., { readOnly: true })` 在会话层拒绝写提交。通用层
+ * `transcript-readonly.ts` 用一层 SQL facade 把打开时跑的两条 schema 迁移语句视为
+ * no-op，其它任何写语句立刻抛错——打开成功且仍然一个字节都不写。
  *
- * 失败降级：任何一步（票定位 / session.json / 库打开 / 读取 / 展示会话）失败都返回
- * `ok:false`，调用方回退旧的 `readTaskMessages` 结果；不抛、不阻塞页面。日志只记
- * 枚举原因与任务数，不含对话内容。
+ * 失败不返回半份：任何一步失败返回 `ok:false` 与枚举原因码，调用方按原因码返回
+ * 404 / 空消息；不抛、不阻塞页面。日志只记枚举原因与任务数，不含对话内容。
  */
 
 import fs from "node:fs";
@@ -43,17 +30,16 @@ import {
 	type EntryRecord,
 	type Storage,
 } from "@earendil-works/pi-durable";
-import { foldTranscriptEntries } from "@lifediary/agent/agent/session.ts";
+import { foldTranscriptEntries, latestWritePlanOf, findLatestWritePlan } from "@lifediary/agent/agent/session.ts";
 import type { TranscriptMessage } from "@lifediary/agent/agent/session.ts";
-import type { TranscriptAuthor } from "@lifediary/shared";
-import { sessionStoreHint } from "@lifediary/chancellor/employee/session-store";
+import { readSteps, STEPS_FILE, type CliStepEvent } from "@lifediary/chancellor/employee/steps";
+import type { TaskPlan, TranscriptAuthor, TranscriptStep } from "@lifediary/shared";
 import { hostDbDir } from "./host-worker/host-worker.ts";
-import { taskConversationExternalId, type TaskSessionMessage } from "./task-conversation.ts";
+import { ticketIsExternal } from "./external-task-record.ts";
 import { findTicket } from "./ticket-locate.ts";
+import { taskConversationExternalId, type TaskSessionMessage } from "./task-conversation.ts";
 import {
-	hostTaskTranscriptEnabled,
 	poolSessionReadEnabled,
-	taskSessionUnifyMode,
 	taskTranscriptTimeoutMs,
 } from "./task-session-unify.ts";
 import { locateTaskSessions, type TaskStoreRouteReason } from "./task-transcript-route.ts";
@@ -65,17 +51,14 @@ import {
 import { openReadOnlyStorage } from "./transcript-readonly.ts";
 
 /**
- * 旧名字保留（2026-12-12 通用层提取）：host 与 pool 共用 `transcript-readonly.ts`
+ * 通用层提取前的旧名字保留：host 与 pool 共用 `transcript-readonly.ts`
  * 的 `openReadOnlyStorage`，行为不变；现有调用方 / 测试不用改 import。
  */
 export { openReadOnlyStorage as openReadOnlyHostStorage };
 
-export type { TaskSessionUnifyMode } from "./task-session-unify.ts";
-export { hostTaskTranscriptEnabled, taskSessionUnifyMode };
-
 const CTX = BACKGROUND_CONTEXT;
 
-// ── 定位 host 会话 ─────────────────────────────────────────────────────────
+// ── 定位 / 读 host 会话 ────────────────────────────────────────────────────
 
 export interface HostSessionRef {
 	/** host 库里的内部会话 id（`session.json` 的 `conversationId`）。 */
@@ -84,98 +67,11 @@ export interface HostSessionRef {
 	dir: string;
 }
 
-export type HostLocateReason =
-	| "no_ticket"
-	| "no_task_session"
-	| "partial_session"
-	| "bad_session"
-	/** 单 task 新票已在主 Harness 执行（`session.json store:"main"`）：本投影不适用。 */
-	| "main_store";
-
-export type HostLocateResult =
-	| { ok: true; sessions: HostSessionRef[] }
-	| { ok: false; reason: HostLocateReason };
-
-/**
- * 按票号定位 host 执行会话：`runs/<ticketId>/<任务目录>/session.json`。
- *
- * 只读 `ticket.json` 与 `session.json`，不读 chancellor 索引库。一个任务目录
- * （有 `TASK.md`）已经有目录但还没有 `session.json` = 执行端还没落会话，按
- * 「部分缺失」整单回退，避免半份执行过程冒充全量。
- */
-export function locateHostSessions(workRoot: string, ticketId: string): HostLocateResult {
-	const found = findTicket(workRoot, ticketId);
-	if (!found) return { ok: false, reason: "no_ticket" };
-	try {
-		const ticketDir = found.store.ticketDir(ticketId);
-		let entries: fs.Dirent[];
-		try {
-			entries = fs.readdirSync(ticketDir, { withFileTypes: true });
-		} catch {
-			return { ok: false, reason: "no_ticket" };
-		}
-		const dirs = entries
-			.filter((entry) => entry.isDirectory())
-			.map((entry) => entry.name)
-			.sort();
-			const sessions: HostSessionRef[] = [];
-			let sawSession = false;
-			let sawMain = false;
-			for (const dir of dirs) {
-			const taskDir = path.join(ticketDir, dir);
-			const sessionFile = path.join(taskDir, "session.json");
-			const hasSession = fs.existsSync(sessionFile);
-			if (!hasSession) {
-				// 任务目录已经建了（dispatch 先写 TASK.md），会话还没落 = 部分缺失。
-				if (fs.existsSync(path.join(taskDir, "TASK.md"))) {
-					return { ok: false, reason: "partial_session" };
-				}
-				continue;
-			}
-			sawSession = true;
-			let record: { conversationId?: unknown; runtime?: unknown; store?: unknown };
-			try {
-				record = JSON.parse(fs.readFileSync(sessionFile, "utf8")) as {
-					conversationId?: unknown;
-					runtime?: unknown;
-					store?: unknown;
-				};
-			} catch {
-				return { ok: false, reason: "bad_session" };
-			}
-			// 只投影 host；显式 store 优先，旧票按 runtime 推断（2026-12-12 切片 B 铺路）。
-			// 池 / 主库执行会话 / 未知 store / 两者都没有的旧票一律跳过，不猜。
-			const hint = sessionStoreHint(record);
-			if (hint.kind === "store" && hint.store === "main") {
-				sawMain = true;
-				continue;
-			}
-			if (hint.kind !== "store" || hint.store !== "host") continue;
-			const conversationId = Number(record.conversationId);
-			if (!Number.isInteger(conversationId) || conversationId <= 0) {
-				return { ok: false, reason: "bad_session" };
-			}
-			sessions.push({ conversationId, dir });
-		}
-			if (sessions.length === 0 && sawMain) {
-				// 单 task 新票在主 Harness 执行：展示会话就是执行会话。这里不是
-				// 「回退旧镜像」，而是告诉调用方本投影不适用，直接读主库即可。
-				return { ok: false, reason: "main_store" };
-			}
-			if (!sawSession || sessions.length === 0) {
-				return { ok: false, reason: "no_task_session" };
-			}
-		return { ok: true, sessions };
-	} finally {
-		found.store.close();
-	}
-}
-
-// ── 读 host 会话 ───────────────────────────────────────────────────────────
-
 /** 只读投影需要的最小 Harness 形状（真 Harness 结构上满足）。 */
 export interface HostConversationReader {
 	context(context: Context): Promise<{ entries: readonly EntryRecord[] }>;
+	/** 分支副本继承模型 / cwd 用；读不到不影响源 entries。 */
+	agent?(context: Context): Promise<{ model?: unknown; cwd?: string }>;
 }
 
 export interface HostHarnessReader {
@@ -191,8 +87,8 @@ export interface HostTranscriptDeps {
 	openStorage?: (dbPath: string) => Promise<Storage>;
 	/** 测试注入：替换 Harness 打开方式（假 harness，不碰真库）。 */
 	openHarness?: (storage: Storage) => Promise<HostHarnessReader>;
-	/** 测试注入：替换主库展示会话的读取。 */
-	readDisplayTranscript?: (ticketId: string) => Promise<TranscriptMessage[] | null>;
+	/** 测试注入：替换主库执行会话原始 entries 的读取。 */
+	readMainEntries?: (externalId: string) => Promise<readonly EntryRecord[] | null>;
 }
 
 export type HostReadReason =
@@ -203,14 +99,14 @@ export type HostReadReason =
 	| "read_failed";
 
 export type HostReadResult =
-	| { ok: true; messages: TranscriptMessage[]; tasks: number }
+	| { ok: true; messages: TranscriptMessage[]; tasks: number; taskPlan?: TaskPlan }
 	| { ok: false; reason: HostReadReason; tasks: number };
 
 /**
  * 打开 host 库（只读），逐条读取 `session.json` 指向的会话。
  *
- * 返回**未排序**的拼接结果；跨 task 的顺序由 `mergeTaskTranscript` 按 `at` 合并。
- * 任何失败都返回 `ok:false`——调用方整单回退，不返回半份。
+ * 返回**未排序**的拼接结果；跨 task 的顺序由 `mergeExecutionTranscripts` 按 `at` 合并。
+ * 任何失败都返回 `ok:false`——调用方整单失败，不返回半份。
  */
 export async function readHostTranscripts(
 	sessions: readonly HostSessionRef[],
@@ -238,6 +134,7 @@ export async function readHostTranscripts(
 		harness = await openHarness(storage);
 		phase = "read";
 		const messages: TranscriptMessage[] = [];
+		let bestPlan: { plan: TaskPlan; at: number } | undefined;
 		for (const session of sessions) {
 			const conversation = await harness.conversation(
 				session.conversationId as ConversationId,
@@ -250,8 +147,15 @@ export async function readHostTranscripts(
 			messages.push(
 				...foldTranscriptEntries(`host-${session.conversationId}`, view.entries),
 			);
+			const plan = findLatestWritePlan(view.entries);
+			if (plan && (!bestPlan || plan.at >= bestPlan.at)) bestPlan = plan;
 		}
-		return { ok: true, messages, tasks };
+		return {
+			ok: true,
+			messages,
+			tasks,
+			...(bestPlan ? { taskPlan: bestPlan.plan } : {}),
+		};
 	} catch {
 		return { ok: false, reason: phase === "open" ? "open_failed" : "read_failed", tasks };
 	} finally {
@@ -264,6 +168,81 @@ export async function readHostTranscripts(
 	}
 }
 
+export interface HostBranchSource {
+	/** 与投影同一种子（`host-<conversationId>`），用于定位分支点 messageId。 */
+	seed: string;
+	entries: readonly EntryRecord[];
+	agent?: { model?: unknown; cwd?: string };
+}
+
+export type HostBranchReadResult =
+	| { ok: true; sources: HostBranchSource[]; tasks: number }
+	| { ok: false; reason: HostReadReason; tasks: number };
+
+/**
+ * 分支跨库只读读源 entries（2026-12-15 档 3 / 方案 §2.8）：
+ * 复用 `readHostTranscripts` 的只读打开口径（`openReadOnlyStorage` + `Harness.open`),
+ * 按会话返回原始 entries（含 id）与可选 model / cwd。
+ */
+export async function readHostBranchSources(
+	sessions: readonly HostSessionRef[],
+	options: { hostDbDir?: string; deps?: HostTranscriptDeps } = {},
+): Promise<HostBranchReadResult> {
+	const tasks = sessions.length;
+	if (tasks === 0) return { ok: false, reason: "no_task_session", tasks };
+	const dbPath = path.join(options.hostDbDir ?? hostDbDir(), "host.sqlite");
+	if (!fs.existsSync(dbPath)) return { ok: false, reason: "db_missing", tasks };
+	let storage: Storage | null = null;
+	let harness: HostHarnessReader | null = null;
+	let phase: "open" | "read" = "open";
+	try {
+		const openStorage = options.deps?.openStorage ?? openReadOnlyStorage;
+		storage = await openStorage(dbPath);
+		const openHarness =
+			options.deps?.openHarness ??
+			((opened: Storage) =>
+				Harness.open(
+					opened,
+					{ models: createModels(), registry: createRegistry(), readOnly: true },
+					CTX,
+				));
+		harness = await openHarness(storage);
+		phase = "read";
+		const sources: HostBranchSource[] = [];
+		for (const session of sessions) {
+			const conversation = await harness.conversation(
+				session.conversationId as ConversationId,
+				CTX,
+			);
+			if (!conversation) return { ok: false, reason: "conversation_missing", tasks };
+			const view = await conversation.context(CTX);
+			let agent: { model?: unknown; cwd?: string } | undefined;
+			if (conversation.agent) {
+				try {
+					const info = await conversation.agent(CTX);
+					agent = {
+						...(info?.model !== undefined ? { model: info.model } : {}),
+						...(info?.cwd !== undefined ? { cwd: info.cwd } : {}),
+					};
+				} catch {
+					agent = undefined;
+				}
+			}
+			sources.push({
+				seed: `host-${session.conversationId}`,
+				entries: view.entries,
+				...(agent ? { agent } : {}),
+			});
+		}
+		return { ok: true, sources, tasks };
+	} catch {
+		return { ok: false, reason: phase === "open" ? "open_failed" : "read_failed", tasks };
+	} finally {
+		if (harness) await harness.close(CTX).catch(() => undefined);
+		else if (storage) await storage.close(CTX).catch(() => undefined);
+	}
+}
+
 // ── 合并 / 投影 ────────────────────────────────────────────────────────────
 
 function atOf(message: TranscriptMessage): number {
@@ -272,15 +251,18 @@ function atOf(message: TranscriptMessage): number {
 }
 
 /**
- * 执行侧 user 文本的内部前缀归一化（2026-12-12 pool 读穿 Batch 2）。
+ * 执行侧 user 文本的内部前缀归一化（2026-12-12 pool 读穿 Batch 2；2026-12-15 统一链）。
  *
  * 执行端把「谁说的」编码在正文第一行，回读时如果不剥，任务页会把总管的派单 /
- * 回话画成主人自己的发言。规则只认下面四种已知前缀，其它文本原样返回：
+ * 回话画成主人自己的发言。规则只认下面几种已知前缀，其它文本原样返回：
  *
- * - `[来源] 这条来自「总管」，不是主人本人输入。\n\n正文` → 总管来信（chief），正文；
- * - `[来源] 总管回话：\n\n正文`                        → 总管回话（chief），正文；
- * - `[插话]\n正文`                                     → 内部注入，隐藏（会话页不冒充主人）；
- * - `[续行]\n…`                                        → 预算内自动接轮，隐藏（没有人的话）。
+ * - `[来源] 这条来自「总管」（chief），不是主人本人输入。\n\n正文` → 总管来信（chief），正文；
+ * - `[来源] 这条来自「主人」（human）…` / `[来源] 主人回话：` → 主人气泡（plain），正文；
+ * - `[来源] 总管回话：\n\n正文`                          → 总管回话（chief），正文；
+ * - `[来源] <名字>回话：`                               → 结构化作者（主人 / 总管 / 其它代理）；
+ * - `[上报答复·总管/主人] …`                              → 旧 wait 形态答复，归一为作者 + 正文；
+ * - `[插话]\n正文`                                       → 保留前缀（前端通用链画「插话」徽标）；
+ * - `[续行]\n…`                                          → 预算内自动接轮，隐藏（没有人的话）。
  *
  * 返回 `plain` / `agent`（带结构性作者）/ `hidden`，由调用方决定落成哪一端。正文为
  * 空前缀（例如只有标记行）按 hidden 处理，不产生空消息行。
@@ -292,6 +274,9 @@ export type NormalizedExecutionUserText =
 
 const SOURCE_AGENT_PREFIX = /^\[来源\]\s*这条来自「([^」]+)」(?:（([^）]+)）)?[^\n]*\r?\n+/u;
 const SOURCE_CHIEF_REPLY_PREFIX = /^\[来源\]\s*总管回话[：:]\s*\r?\n*/u;
+const SOURCE_HUMAN_REPLY_PREFIX = /^\[来源\]\s*主人回话[：:]\s*\r?\n*/u;
+const SOURCE_NAMED_REPLY_PREFIX = /^\[来源\]\s*([^回\n]{1,40})回话[：:]\s*\r?\n*/u;
+const REPORT_ANSWER_PREFIX = /^\[上报答复·([^\]\n]+)\]\s*/u;
 const STEER_PREFIX = /^\[插话\]\s*\r?\n?/u;
 const CONTINUE_PREFIX = /^\[续行\]\s*\r?\n?/u;
 
@@ -309,14 +294,21 @@ export function normalizeExecutionUserText(text: string): NormalizedExecutionUse
 	const source = SOURCE_AGENT_PREFIX.exec(text);
 	if (source) {
 		const name = (source[1] ?? "").trim() || "总管";
-		const kind = transcriptAuthorKind(name, source[2]?.trim());
+		const hint = source[2]?.trim();
 		const body = text.slice(source[0].length).trim();
 		if (!body) return { kind: "hidden", text: "" };
+		if (hint === "human" || name === "主人") return { kind: "plain", text: body };
+		const kind = transcriptAuthorKind(name, hint);
 		return {
 			kind: "agent",
 			from: { kind, id: kind === "chief" ? "chief" : "", name },
 			text: body,
 		};
+	}
+	if (SOURCE_HUMAN_REPLY_PREFIX.test(text)) {
+		const body = text.slice(text.match(SOURCE_HUMAN_REPLY_PREFIX)![0].length).trim();
+		if (!body) return { kind: "hidden", text: "" };
+		return { kind: "plain", text: body };
 	}
 	const reply = SOURCE_CHIEF_REPLY_PREFIX.exec(text);
 	if (reply) {
@@ -328,8 +320,37 @@ export function normalizeExecutionUserText(text: string): NormalizedExecutionUse
 			text: body,
 		};
 	}
-	const steer = STEER_PREFIX.exec(text);
-	if (steer) return { kind: "hidden", text: text.slice(steer[0].length) };
+	const namedReply = SOURCE_NAMED_REPLY_PREFIX.exec(text);
+	if (namedReply) {
+		const name = (namedReply[1] ?? "").trim() || "总管";
+		const body = text.slice(namedReply[0].length).trim();
+		if (!body) return { kind: "hidden", text: "" };
+		if (name === "主人") return { kind: "plain", text: body };
+		const kind = transcriptAuthorKind(name, undefined);
+		return {
+			kind: "agent",
+			from: { kind, id: kind === "chief" ? "chief" : "", name },
+			text: body,
+		};
+	}
+	// 旧 wait 形态的上报答复（`[上报答复·总管/主人] …`）：归一为作者 + 正文。
+	const reportAnswer = REPORT_ANSWER_PREFIX.exec(text);
+	if (reportAnswer) {
+		const name = (reportAnswer[1] ?? "").trim() || "总管";
+		const body = text.slice(reportAnswer[0].length).trim();
+		if (!body) return { kind: "hidden", text: "" };
+		if (name === "主人") return { kind: "plain", text: body };
+		const kind = transcriptAuthorKind(name, undefined);
+		return {
+			kind: "agent",
+			from: { kind, id: kind === "chief" ? "chief" : "", name },
+			text: body,
+		};
+	}
+	// 2026-12-15 档 1：`[插话]` 不再隐藏——保留前缀，前端通用链据此画「插话」徽标。
+	if (STEER_PREFIX.test(text)) {
+		return { kind: "plain", text };
+	}
 	const continuation = CONTINUE_PREFIX.exec(text);
 	if (continuation) return { kind: "hidden", text: text.slice(continuation[0].length) };
 	return { kind: "plain", text };
@@ -352,78 +373,35 @@ function projectExecutionMessage(message: TranscriptMessage): TranscriptMessage 
 }
 
 /**
- * 展示镜像的入站请求 / 答复副本（2026-12-12 Batch 2）。
+ * 单一事实源的 transcript 合并（2026-12-15 档 1）：
+ * 只做「内部前缀规范化 → 同一 `agent.message` messageId 去重 → 跨会话按 `at` 稳定合并」。
+ * 不做镜像替换 / 入站副本过滤（展示镜像已删）。
  *
- * `agent.message` 的 `direction` 在折叠时落成 role：入站 = user、出站 = assistant。
- * 入站 `request` / `answer` 的正文已经由执行侧 `pi.user`（带 `[来源]` 前缀）承载，
- * 再并一次就是同一句话出现两遍；这里只过滤展示镜像的那一份，执行侧仍按归一化
- * 显示为总管来信 / 回话。
+ * 单会话（main / external / legacy_display / 单 task host·pool）保留折叠顺序：
+ * `foldTranscriptEntries` 特意把本轮发出的出站 `agent.message` 压到正文之后
+ * （工作步骤 → 正文 → 发出的消息），不能再按 `at` 排回去把汇报顶到正文前面。
+ * 多 task 票才需要按 `at` 做跨会话合并。
  */
-function isMirroredInboundCopy(message: TranscriptMessage): boolean {
-	const agent = message.agent;
-	if (!agent || message.role !== "user") return false;
-	return agent.messageKind === "request" || agent.messageKind === "answer";
-}
-
-/**
- * 合并执行 transcript 与主库展示镜像（只合并 `agent.message` 条目）。
- *
- * 规则：
- * - 执行侧先做内部前缀归一化（`[来源]` → 总管来信、`[续行]` / `[插话]` → 隐藏）；
- * - **跨 task / 跨库共用一张 messageId 表**：同 id 只留第一条（执行侧优先）；
- * - 展示镜像里同 `messageId` 的条目**取代**执行侧那一条：正文用镜像（人可读投影），
- *   位置留在执行 transcript 的原位（`at` 用执行侧的）；
- * - 展示镜像里执行侧没有的 `agent.message` 按自己的 `at` 插入；入站 request / answer
- *   副本（正文已由执行侧承载）跳过；非 `agent.message` 条目不并入；
- * - `reply(report)` 与最终 assistant 正文的语义重复 v1 不做文本相似度删除，
- *   只保证同 messageId 不重复（列为后续 UX 决策）。
- */
-export function mergeTaskTranscript(
-	hostMessages: readonly TranscriptMessage[],
-	displayMessages: readonly TranscriptMessage[],
+export function mergeExecutionTranscripts(
+	messages: readonly TranscriptMessage[],
+	options: { sortByAt?: boolean } = {},
 ): TranscriptMessage[] {
-	const host: TranscriptMessage[] = [];
-	const hostIndex = new Map<string, number>();
+	const kept: TranscriptMessage[] = [];
 	const seenMessageIds = new Set<string>();
-	for (const raw of hostMessages) {
+	for (const raw of messages) {
 		const message = projectExecutionMessage(raw);
 		if (!message) continue;
 		const id = message.agent?.messageId;
 		if (id) {
 			if (seenMessageIds.has(id)) continue;
 			seenMessageIds.add(id);
-			hostIndex.set(id, host.length);
 		}
-		host.push(message);
+		kept.push(message);
 	}
-
-	const replacements = new Map<number, TranscriptMessage>();
-	const extras: TranscriptMessage[] = [];
-	const seenDisplay = new Set<string>();
-	for (const message of displayMessages) {
-		const id = message.agent?.messageId;
-		if (!id || seenDisplay.has(id) || isMirroredInboundCopy(message)) continue;
-		seenDisplay.add(id);
-		const index = hostIndex.get(id);
-		if (index !== undefined) {
-			replacements.set(index, { ...message, at: host[index]!.at });
-			continue;
-		}
-		if (seenMessageIds.has(id)) continue;
-		seenMessageIds.add(id);
-		extras.push(message);
-	}
-
-	const merged = host.map((message, index) => {
-		const projected = replacements.get(index) ?? message;
-		return { message: projected, order: index, source: 0, at: atOf(projected) };
-	});
-	for (const message of extras) {
-		merged.push({ message, order: merged.length, source: 1, at: atOf(message) });
-	}
-	// 跨 task 按 at 合并；同一时刻先执行 transcript、再展示镜像，各自保持原顺序。
-	merged.sort((left, right) => left.at - right.at || left.source - right.source || left.order - right.order);
-	return merged.map((entry) => entry.message);
+	if (options.sortByAt === false) return kept;
+	const ordered = kept.map((message, index) => ({ message, index, at: atOf(message) }));
+	ordered.sort((left, right) => left.at - right.at || left.index - right.index);
+	return ordered.map((entry) => entry.message);
 }
 
 /**
@@ -484,29 +462,11 @@ export function toTaskSessionMessages(
 
 // ── 总入口 ─────────────────────────────────────────────────────────────────
 
-async function readDisplayTranscript(
-	ticketId: string,
-	deps: HostTranscriptDeps | undefined,
-): Promise<TranscriptMessage[] | null> {
-	if (deps?.readDisplayTranscript) return deps.readDisplayTranscript(ticketId);
-	try {
-		const session = await import("@lifediary/agent/agent/session.ts");
-		const chat = await session.openChat(taskConversationExternalId(ticketId));
-		if (!chat) return [];
-		return await session.readTranscript(chat, 0);
-	} catch {
-		return null;
-	}
-}
-
 export type HostProjectReason =
-	| HostLocateReason
 	| HostReadReason
 	| TaskStoreRouteReason
 	| PoolReadReason
-	| "display_read_failed"
-	| "switch_off"
-	/** pool 票但 `TASK_SESSION_POOL_READ` 关着：按配置回退旧镜像，不告警。 */
+	/** pool 票但 `TASK_SESSION_POOL_READ` 关着：按配置不读池库，返回原因码不白屏。 */
 	| "pool_read_disabled"
 	/** 整体超时（`TASK_SESSION_POOL_READ_TIMEOUT_MS`，host / pool 同口径）。 */
 	| "timeout";
@@ -519,25 +479,24 @@ export type HostProjectResult =
 const warnedFallbacks = new Set<string>();
 
 function warnFallback(ticketId: string, reason: HostProjectReason, tasks: number): void {
-	// main_store 是正常形态（执行会话即展示会话）；pool_read_disabled 是开关选择，
-	// 都不是需要告警的回退。
-	if (reason === "main_store" || reason === "pool_read_disabled" || reason === "switch_off") return;
+	// pool_read_disabled 是开关选择，不是故障回退。
+	if (reason === "pool_read_disabled") return;
 	const key = `${ticketId}:${reason}`;
 	if (warnedFallbacks.has(key)) return;
 	warnedFallbacks.add(key);
-	// Batch 3 口径：日志只记枚举 + 任务数，不记票号 / 正文；去重键仍用票号 + 原因。
-	console.warn(`[task-unify] task 投影回退 reason=${reason} tasks=${tasks}`);
+	// 日志只记枚举 + 任务数，不记票号 / 正文；去重键仍用票号 + 原因。
+	console.warn(`[task-unify] task 投影失败 reason=${reason} tasks=${tasks}`);
 }
 
-/** 整体超时：超时先返回回退结果，后台读取自然收尾（各自 finally 关库）。 */
-function withTranscriptTimeout(
-	work: Promise<HostProjectResult>,
+/** 整体超时：超时先返回结果，后台读取自然收尾（各自 finally 关库）。 */
+export function withTranscriptTimeout<T>(
+	work: Promise<T>,
 	timeoutMs: number,
-	fallback: HostProjectResult,
-): Promise<HostProjectResult> {
+	fallback: T,
+): Promise<T> {
 	if (!(timeoutMs > 0)) return work;
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	const timeout = new Promise<HostProjectResult>((resolve) => {
+	const timeout = new Promise<T>((resolve) => {
 		timer = setTimeout(() => resolve(fallback), timeoutMs);
 	});
 	// 超时后 work 仍可能失败；挂一个吞掉的链，避免 unhandled rejection。
@@ -547,7 +506,177 @@ function withTranscriptTimeout(
 	});
 }
 
-export interface ProjectTaskTranscriptInput {
+async function readMainEntriesOf(
+	externalId: string,
+	deps: HostTranscriptDeps | undefined,
+): Promise<readonly EntryRecord[] | null> {
+	if (deps?.readMainEntries) return deps.readMainEntries(externalId);
+	try {
+		const session = await import("@lifediary/agent/agent/session.ts");
+		const chat = await session.openChat(externalId);
+		if (!chat) return null;
+		const view = await chat.conversation.context(CTX);
+		return view.entries;
+	} catch {
+		return null;
+	}
+}
+
+// ── 外部票：steps.jsonl 只读投影 ──────────────────────────────────────────
+
+interface ExternalTicketInfo {
+	/** 票面是否外部运行时（claude-code / codex / ACP / 自定义一次性 CLI）。 */
+	external: boolean;
+	steps: TranscriptStep[];
+	/** 最后一条步骤的时间（epoch 毫秒）；没有合法时间戳为 0。 */
+	stepsAt: number;
+	/** 票的 updated_at / created_at 兜底时间；都没有为 0。 */
+	ticketAt: number;
+}
+
+/**
+ * 外部 CLI 的步骤事件 → transcript `steps`（只读投影，不改 `steps.jsonl` / 主库）。
+ *
+ * - 只收 `type:"tool"`（status / text 不冒充工具步）；
+ * - 同 `id` 的 `state:"run"` 与后续 `done/failed` 合并成一枚，顺序按首次出现；
+ *   `run` 阶段照样展示且 `ok:true`，终态 failed / `failed:true` → `ok:false`；
+ * - 无 `id` 的旧事件一条事件一枚步骤；
+ * - `detail` → `label`；不补造 output / args / diff / ms。
+ */
+function projectCliSteps(events: readonly CliStepEvent[]): TranscriptStep[] {
+	const steps: TranscriptStep[] = [];
+	const byId = new Map<string, TranscriptStep>();
+	for (const event of events) {
+		if (event.type !== "tool") continue;
+		const rawName = typeof event.name === "string" ? event.name.trim() : "";
+		const label = typeof event.detail === "string" ? event.detail.trim() : "";
+		const ok = event.failed !== true && event.state !== "failed";
+		const id = typeof event.id === "string" ? event.id.trim() : "";
+		const existing = id ? byId.get(id) : undefined;
+		if (existing) {
+			if (rawName) existing.name = rawName;
+			if (label) existing.label = label;
+			existing.ok = ok;
+			continue;
+		}
+		const step: TranscriptStep = { name: rawName || "tool", ok };
+		if (label) step.label = label;
+		steps.push(step);
+		if (id) byId.set(id, step);
+	}
+	return steps;
+}
+
+/** 读票面是否为外部运行时、票时间，以及任务目录里全部 `steps.jsonl`（按 dir 排序合并、坏行跳过）。 */
+function readExternalTicketInfo(workRoot: string, ticketId: string): ExternalTicketInfo {
+	const none: ExternalTicketInfo = { external: false, steps: [], stepsAt: 0, ticketAt: 0 };
+	const found = findTicket(workRoot, ticketId);
+	if (!found) return none;
+	try {
+		const external = ticketIsExternal(found.ticket);
+		const created = Date.parse(String(found.ticket.created_at ?? ""));
+		const updated = Date.parse(String(found.ticket.updated_at ?? ""));
+		const ticketAt =
+			Number.isFinite(updated) && updated > 0
+				? updated
+				: Number.isFinite(created) && created > 0
+					? created
+					: 0;
+		const steps: TranscriptStep[] = [];
+		let stepsAt = 0;
+		try {
+			const ticketDir = found.store.ticketDir(ticketId);
+			const dirs = fs
+				.readdirSync(ticketDir, { withFileTypes: true })
+				.filter((entry) => entry.isDirectory())
+				.map((entry) => entry.name)
+				.sort();
+			for (const dir of dirs) {
+				const events = readSteps(path.join(ticketDir, dir, STEPS_FILE));
+				for (const event of events) {
+					const at = Date.parse(event.at);
+					if (Number.isFinite(at) && at > stepsAt) stepsAt = at;
+				}
+				steps.push(...projectCliSteps(events));
+			}
+		} catch {
+			// 目录不可读 / 没有 steps.jsonl：按没有步骤处理，不产生空消息。
+		}
+		return { external, steps, stepsAt, ticketAt };
+	} finally {
+		found.store.close();
+	}
+}
+
+/**
+ * 把步骤消息插进外部票合成记录：user 输入之后、最终报告 / agent 消息之前。
+ * 步骤消息不带 `id`（不可编辑 / 分支），无步骤时不产生空消息。
+ */
+function withExternalSteps(
+	messages: readonly TranscriptMessage[],
+	info: ExternalTicketInfo,
+): TranscriptMessage[] {
+	if (info.steps.length === 0) return [...messages];
+	const at = info.stepsAt > 0 ? info.stepsAt : info.ticketAt > 0 ? info.ticketAt : Date.now();
+	const stepsMessage: TranscriptMessage = {
+		role: "assistant",
+		text: "",
+		at,
+		steps: info.steps,
+	};
+	let insertAt = messages.findIndex((message) => Boolean(message.agent));
+	if (insertAt < 0) insertAt = messages.length;
+	const out = messages.slice();
+	out.splice(insertAt, 0, stepsMessage);
+	return out;
+}
+
+async function readExternalTranscript(
+	input: ReadTaskTranscriptInput,
+	limit: number,
+	info: ExternalTicketInfo,
+): Promise<TaskTranscriptReadResult> {
+	const externalId = taskConversationExternalId(input.ticketId);
+	const entries = await readMainEntriesOf(externalId, input.deps);
+	// 外部票运行中主库合成会话可能还没建（输入行 / 报告尚未落）：按空记录处理；
+	// 非外部票仍保留原来的 conversation_missing。
+	if (entries === null && !info.external) {
+		return { ok: false, reason: "conversation_missing", tasks: 0 };
+	}
+	const source = entries ?? [];
+	const merged = mergeExecutionTranscripts(
+		foldTranscriptEntries(externalId, source),
+		{ sortByAt: false },
+	);
+	const projected = withExternalSteps(merged, info);
+	const taskPlan = latestWritePlanOf(source);
+	return {
+		ok: true,
+		store: "external",
+		messages: limit > 0 ? projected.slice(-limit) : projected,
+		tasks: 0,
+		...(taskPlan ? { taskPlan } : {}),
+	};
+}
+
+export type TaskTranscriptStore =
+	| "main"
+	| "host"
+	| "pool"
+	| "external"
+	| "legacy_display";
+
+export type TaskTranscriptReadResult =
+	| {
+			ok: true;
+			store: TaskTranscriptStore;
+			messages: TranscriptMessage[];
+			tasks: number;
+			taskPlan?: TaskPlan;
+	  }
+	| { ok: false; reason: HostProjectReason; tasks: number };
+
+export interface ReadTaskTranscriptInput {
 	workRoot: string;
 	ticketId: string;
 	/** 0 / 不传 = 全量；>0 取最后 N 条，与 `readTranscript(chat, limit)` 同口径。 */
@@ -555,46 +684,95 @@ export interface ProjectTaskTranscriptInput {
 	hostDbDir?: string;
 	/** 测试注入 / 与 `WORKER_POOL_DB_DIR` 不同口径时传；缺省同 supervisor。 */
 	poolDbDir?: string;
-	/** `/messages` 已经把展示会话读出来了就传进来，省一次打开。 */
-	displayMessages?: readonly TranscriptMessage[];
 	deps?: HostTranscriptDeps;
 }
 
 /**
- * 任务会话的只读投影总入口（2026-12-12 Batch 2：按票的 store 分发）。
+ * 任务会话统一只读投影（2026-12-15 档 1，单一事实源）。
  *
- * 分发规则（`locateTaskSessions`）：
- * - `store:"main"` → `main_store`：投影不适用，调用方直接读主库执行会话；
- * - host 票 → 读 `host.sqlite`；
- * - pool 票（含旧票 `{conversationId,poolIndex}`）→ 读 `pool-<n>.sqlite`，但
- *   `TASK_SESSION_POOL_READ` 关着时返回 `pool_read_disabled`；
- * - 混合 / 外部 CLI / 未知 store → 整单回退。
+ * 按票的 store 分发：
+ * - main：读主库执行会话 `task-<票号>` 的原始 entries（含 main 自己的 `steps` / `id`）；
+ * - host：只读 `host.sqlite` 的各会话，按 at 稳定合并；
+ * - pool：只读 `pool-<n>.sqlite`（`TASK_SESSION_POOL_READ=off` 返回 `pool_read_disabled`）；
+ * - external：读主库 `task-<票号>` 合成记录 + 任务目录 `steps.jsonl` 只读投影；
+ * - legacy_display：无 `session.json` 的极老票，读主库旧展示会话（只读兼容）。
  *
- * 开关关 / 定位失败 / 执行端库读失败 / 展示会话读失败 / 超时 → `ok:false`，调用方
- * 回退旧 `readTaskMessages` 结果。成功时返回按 `at` 合并、按 `messageId` 去重后的
- * transcript（含工具步骤），只取最后 `limit` 条。
+ * 不再合并主库展示镜像；`taskPlan` 从原始 entries 的最新一份合法 `write_plan` 提取。
  */
-export async function projectTaskTranscript(
-	input: ProjectTaskTranscriptInput,
-): Promise<HostProjectResult> {
-	if (taskSessionUnifyMode() === "off") {
-		return { ok: false, reason: "switch_off", tasks: 0 };
-	}
+export async function readTaskTranscript(
+	input: ReadTaskTranscriptInput,
+): Promise<TaskTranscriptReadResult> {
 	const route = locateTaskSessions(input.workRoot, input.ticketId);
+	let externalInfo: ExternalTicketInfo | null = null;
+	const externalInfoOf = (): ExternalTicketInfo =>
+		(externalInfo ??= readExternalTicketInfo(input.workRoot, input.ticketId));
 	if (!route.ok) {
-		warnFallback(input.ticketId, route.reason, 0);
-		return { ok: false, reason: route.reason, tasks: 0 };
+		// 外部票运行中：任务目录可能只有 TASK.md + steps.jsonl（session.json 结束时才落），
+		// 或刚建票还没有任务目录。此时不该 404，按主库合成记录（可能为空）+ 步骤投影读。
+		const pendingExternal =
+			(route.reason === "partial_session" || route.reason === "no_task_session") &&
+			externalInfoOf().external;
+		if (!pendingExternal) {
+			warnFallback(input.ticketId, route.reason, 0);
+			return { ok: false, reason: route.reason, tasks: 0 };
+		}
 	}
-	const tasks = route.sessions.length;
-	if (route.store === "pool" && !poolSessionReadEnabled()) {
+	const tasks = route.ok ? route.sessions.length : 0;
+	if (route.ok && route.store === "pool" && !poolSessionReadEnabled()) {
 		return { ok: false, reason: "pool_read_disabled", tasks };
 	}
+	const limit = input.limit ?? 0;
 
-	const read = async (): Promise<HostProjectResult> => {
-		const display =
-			input.displayMessages ?? (await readDisplayTranscript(input.ticketId, input.deps));
-		if (display === null) return { ok: false, reason: "display_read_failed", tasks };
-
+	const read = async (): Promise<TaskTranscriptReadResult> => {
+		if (!route.ok) return readExternalTranscript(input, limit, externalInfoOf());
+		// 单 task / 单会话保持折叠顺序；只有多 task 才按 at 跨会话合并。
+		const mergeOptions = {
+			sortByAt:
+				route.store === "main" ||
+				route.store === "external" ||
+				route.store === "legacy_display"
+					? false
+					: route.sessions.length > 1,
+		};
+		if (route.store === "main") {
+			const externalId = taskConversationExternalId(input.ticketId);
+			const entries = await readMainEntriesOf(externalId, input.deps);
+			if (entries === null) return { ok: false, reason: "conversation_missing", tasks };
+			const merged = mergeExecutionTranscripts(
+				foldTranscriptEntries(externalId, entries),
+				mergeOptions,
+			);
+			const taskPlan = latestWritePlanOf(entries);
+			return {
+				ok: true,
+				store: "main",
+				messages: limit > 0 ? merged.slice(-limit) : merged,
+				tasks,
+				...(taskPlan ? { taskPlan } : {}),
+			};
+		}
+		if (route.store === "external") {
+			return readExternalTranscript(input, limit, externalInfoOf());
+		}
+		if (route.store === "legacy_display") {
+			const externalId = taskConversationExternalId(input.ticketId);
+			const entries = await readMainEntriesOf(externalId, input.deps);
+			if (entries === null) {
+				return { ok: false, reason: "no_task_session", tasks: 0 };
+			}
+			const merged = mergeExecutionTranscripts(
+				foldTranscriptEntries(externalId, entries),
+				mergeOptions,
+			);
+			const taskPlan = latestWritePlanOf(entries);
+			return {
+				ok: true,
+				store: "legacy_display",
+				messages: limit > 0 ? merged.slice(-limit) : merged,
+				tasks: 0,
+				...(taskPlan ? { taskPlan } : {}),
+			};
+		}
 		if (route.store === "host") {
 			const host = await readHostTranscripts(
 				route.sessions.map((session) => ({
@@ -604,15 +782,16 @@ export async function projectTaskTranscript(
 				{ hostDbDir: input.hostDbDir, deps: input.deps },
 			);
 			if (!host.ok) return { ok: false, reason: host.reason, tasks: host.tasks };
-			const merged = mergeTaskTranscript(host.messages, display);
-			const limit = input.limit ?? 0;
+			const merged = mergeExecutionTranscripts(host.messages, mergeOptions);
 			return {
 				ok: true,
+				store: "host",
 				messages: limit > 0 ? merged.slice(-limit) : merged,
 				tasks: host.tasks,
+				...(host.taskPlan ? { taskPlan: host.taskPlan } : {}),
 			};
 		}
-
+		// pool
 		const poolSessions: PoolSessionRef[] = route.sessions.map((session) => ({
 			conversationId: session.conversationId,
 			poolIndex: session.poolIndex!,
@@ -623,23 +802,20 @@ export async function projectTaskTranscript(
 			deps: input.deps,
 		});
 		if (!pool.ok) return { ok: false, reason: pool.reason, tasks: pool.tasks };
-		const merged = mergeTaskTranscript(pool.messages, display);
-		const limit = input.limit ?? 0;
+		const merged = mergeExecutionTranscripts(pool.messages, mergeOptions);
 		return {
 			ok: true,
+			store: "pool",
 			messages: limit > 0 ? merged.slice(-limit) : merged,
 			tasks: pool.tasks,
+			...(pool.taskPlan ? { taskPlan: pool.taskPlan } : {}),
 		};
 	};
 
 	const result = await withTranscriptTimeout(
-		read().catch((): HostProjectResult => ({ ok: false, reason: "read_failed", tasks })),
+		read().catch((): TaskTranscriptReadResult => ({ ok: false, reason: "read_failed", tasks })),
 		taskTranscriptTimeoutMs(),
-		{
-			ok: false,
-			reason: "timeout",
-			tasks,
-		},
+		{ ok: false, reason: "timeout", tasks },
 	);
 	if (!result.ok) warnFallback(input.ticketId, result.reason, result.tasks);
 	return result;

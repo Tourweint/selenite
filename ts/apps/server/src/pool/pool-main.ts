@@ -69,35 +69,73 @@ async function main(): Promise<void> {
 		// host 运行时并发多票时才会按 conversationId 路由（2026-12-05 双运行时方案 §4.3）。
 		dirsOf: () => current?.dirs ?? [],
 		bashTimeoutSeconds: bashTimeoutSeconds(process.env),
-		submitEscalation: (_conversationId, input) => {
+		submitEscalation: async (_conversationId, input) => {
 			if (!current) return { ok: false, message: "当前没有在跑的票" };
+			const state = current;
+			// 2026-12-15 档 1：问题同时写进工人自己的执行会话（无 model），并与对外事件
+			// 共享同一个 messageId；owner 会话由 escalation 投影写入同 id 的消息。
+			const message = workerMessageOf({
+				ticketId: state.ticketId,
+				messageKind: "question",
+				body: input.question,
+				...(state.messageOwner ? { owner: state.messageOwner } : {}),
+			});
+			if (state.appendSelfMessage) {
+				try {
+					await state.appendSelfMessage(message);
+				} catch (error) {
+					console.warn(
+						`[pool] 自写问题进执行会话失败 ticket=${state.ticketId.slice(0, 12)}: ${
+							error instanceof Error ? error.message.slice(0, 120) : "unknown"
+						}`,
+					);
+				}
+			}
 			// 2026-12-10 收敛：默认「发消息 + 结束本轮」——事件照发（宿主路由 / 唤醒不变），
 			// 但不再让 worker 挂起等答复；工具据 endsTurn 带 control.terminate 收掉本轮，
 			// 主循环补 blocked REPORT 后释放槽位。答复由宿主投回、同一会话新起一轮。
 			const endsTurn = questionEndsTurn(process.env);
-			current.emit({
+			state.emit({
 				type: "escalation",
-				escalation: { ...input, escalationId: randomUUID(), ...(endsTurn ? { endsTurn: true } : {}) },
+				escalation: {
+					...input,
+					escalationId: randomUUID(),
+					...(endsTurn ? { endsTurn: true } : {}),
+					messageId: message.messageId,
+				},
 			});
 			if (endsTurn) {
-				current.escalation.asked = { question: input.question, context: input.context };
+				state.escalation.asked = { question: input.question, context: input.context };
 				return { ok: true, endsTurn: true };
 			}
 			// 回滚形态：主循环停在"等答复"，不自动接续轮（与 worker-main 同语义）。
-			current.escalation.pending = true;
+			state.escalation.pending = true;
 			return { ok: true };
 		},
-		submitReply: (_conversationId, input) => {
+		submitReply: async (_conversationId, input) => {
 			if (!current) return { ok: false, message: "当前没有在跑的票" };
+			const state = current;
 			// 收件人由运行时绑定（线程 owner），模型改不了；消息经事件流回到宿主落库，不唤醒。
-			current.emit({
+			const message = workerMessageOf({
+				ticketId: state.ticketId,
+				messageKind: input.messageKind,
+				body: input.body,
+				...(state.messageOwner ? { owner: state.messageOwner } : {}),
+			});
+			if (state.appendSelfMessage) {
+				try {
+					await state.appendSelfMessage(message);
+				} catch (error) {
+					console.warn(
+						`[pool] 自写回复进执行会话失败 ticket=${state.ticketId.slice(0, 12)}: ${
+							error instanceof Error ? error.message.slice(0, 120) : "unknown"
+						}`,
+					);
+				}
+			}
+			state.emit({
 				type: "agent_message",
-				message: workerMessageOf({
-					ticketId: current.ticketId,
-					messageKind: input.messageKind,
-					body: input.body,
-					...(current.messageOwner ? { owner: current.messageOwner } : {}),
-				}),
+				message,
 				direction: "in",
 			});
 			return { ok: true };
@@ -160,6 +198,8 @@ async function main(): Promise<void> {
 			model: currentModel,
 			// 池票读池人设（2026-12-05 双运行时方案 §六）：host 票由 host-worker 传 host 人设。
 			persona: readWorkerPersona(process.env, "pool"),
+			// 注入段覆盖也按档读（2026-12-17 九段可编辑）：池只读池文件。
+			runtime: "pool",
 			logPrefix: "[pool]",
 			bind: (_conversationId, state) => {
 				current = { ...state, emit: handle.emit, workDir: run.workDir };

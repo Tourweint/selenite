@@ -16,6 +16,7 @@ import {
 	type CodeBuddyCall,
 } from "@lifediary/chancellor/employee/codebuddy";
 import { profileEnv, resolveProfile } from "@lifediary/chancellor/config";
+import type { CliStepEvent } from "@lifediary/chancellor/employee/steps";
 
 /** 与真实 `--output-format json` 同形：数组，最后一项 type=result。 */
 function realShape(patch: Record<string, unknown> = {}): string {
@@ -107,15 +108,20 @@ test("CodeBuddy employee：settings 下传权限档；旧配置没权限档 = fu
 			upstream: "",
 			dir,
 		};
+		const steps: CliStepEvent[] = [];
+		const onStep = (step: CliStepEvent) => steps.push(step);
 		await employee.run({
 			...base,
 			settings: { model: "deepseek-v4.1-flash", permission: "read" as const },
+			onStep,
 		});
 		assert.equal(calls[0].permission, "read");
 		assert.equal(calls[0].model, "deepseek-v4.1-flash");
+		assert.equal(calls[0].onStep, onStep, "task.onStep 必须传进适配器调用");
 
 		await employee.run(base);
 		assert.equal(calls[1].permission, "full");
+		assert.equal(calls[1].onStep, undefined, "没有 onStep 时保持旧调用形状");
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

@@ -14,7 +14,12 @@ import type {
   EmployeePermission,
   ExternalCliResult,
 } from "../types.ts";
-import type { CliStepEvent } from "./steps.ts";
+import { compact, type CliStepEvent } from "./steps.ts";
+import {
+	createToolCallState,
+	parseClaudeStyleStepLine,
+	type ToolCallState,
+} from "./claude-stream.ts";
 import { emptyCliResult, readReportFile, resolveCliLauncher, runCliProcess } from "./cli.ts";
 import type { Employee, EmployeeOutcome, EmployeeTask } from "./index.ts";
 import { buildResumePrompt, readTaskPrompt } from "./task-prompt.ts";
@@ -52,7 +57,10 @@ export interface AmpCall {
   /** 命令路径覆盖（2026-12-05）：优先于 env / 默认常量。 */
   bin?: string;
   signal?: AbortSignal;
-  /** 流式事件（本批不解析工具步骤；留字段与其它 CLI 同形，传了也不消费）。 */
+  /**
+   * 流式事件（2026-12-17）：给回调时加 `--stream-json`（Claude Code 兼容事件流）
+   * 并逐行映射 tool_use / tool_result；不给保持旧的 `-x` 纯文本输出。
+   */
   onStep?: (step: CliStepEvent) => void;
 }
 
@@ -76,6 +84,7 @@ export function buildAmpInvocation(call: AmpCall): AmpInvocation {
   // 有模型才带 `--model`；权限不落参数（跟随 Amp settings，不伪造开关）。
   if (model) args.push("--model", model);
   args.push("-x");
+  if (call.onStep) args.push("--stream-json");
   return { args, stdin: call.prompt };
 }
 
@@ -117,6 +126,80 @@ export function parseAmpStdout(stdout: string, exitCode: number | null): AmpRead
   return { ok: true, sessionId: null, text, error: null };
 }
 
+/**
+ * 解析 Amp `--stream-json`（Claude Code 兼容事件流，2026-12-17）：
+ * 只认 `type=result` 的 result / is_error；会话号仍恒 null（`-x` 不支持续接）。
+ * 工具步骤由 `parseAmpStepLine` 逐行消费。
+ */
+export function parseAmpStreamStdout(stdout: string, exitCode: number | null): AmpReading {
+  let sawResult = false;
+  let text = "";
+  let isError = false;
+  let errorMessage: string | null = null;
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) continue;
+    let event: unknown;
+    try {
+      event = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    if (!isRecord(event) || event.type !== "result") continue;
+    sawResult = true;
+    const result = event.result;
+    if (typeof result === "string") text = result;
+    else if (isRecord(result) && typeof result.content === "string") text = result.content;
+    const subtype = typeof event.subtype === "string" ? event.subtype : "";
+    isError =
+      event.is_error === true || subtype === "error" || subtype.startsWith("error");
+    if (isError) {
+      const error = event.error;
+      const message =
+        typeof error === "string"
+          ? error
+          : isRecord(error) && typeof error.message === "string"
+            ? error.message
+            : typeof event.message === "string"
+              ? event.message
+              : text;
+      errorMessage = compact(message, 160) || "Amp 报告错误";
+    }
+  }
+  const cleaned = stripAnsi(text).trim();
+  if (exitCode !== 0) {
+    return {
+      ok: false,
+      sessionId: null,
+      text: cleaned,
+      error: `Amp 退出码 ${exitCode === null ? "null" : exitCode}`,
+    };
+  }
+  if (!sawResult) {
+    return { ok: false, sessionId: null, text: cleaned, error: "Amp 没有返回结果" };
+  }
+  if (isError) {
+    return {
+      ok: false,
+      sessionId: null,
+      text: cleaned,
+      error: errorMessage ?? "Amp 报告错误",
+    };
+  }
+  if (cleaned === "") {
+    return { ok: false, sessionId: null, text: cleaned, error: "Amp 没有返回结果" };
+  }
+  return { ok: true, sessionId: null, text: cleaned, error: null };
+}
+
+/** 流式步骤行（Claude 风格 stream-json）：tool_use 发 run，tool_result 收束同 id。 */
+export function parseAmpStepLine(
+  line: string,
+  state: ToolCallState = createToolCallState(),
+): CliStepEvent[] {
+  return parseClaudeStyleStepLine(line, state);
+}
+
 /** 调一次 Amp；进程级超时与 abort 都走统一底座。 */
 export async function runAmp(call: AmpCall): Promise<ExternalCliResult> {
   let launcher: { command: string; prefixArgs: string[] };
@@ -126,6 +209,8 @@ export async function runAmp(call: AmpCall): Promise<ExternalCliResult> {
     return emptyCliResult({ error: messageOf(error) });
   }
   const invocation = buildAmpInvocation(call);
+  const onStep = call.onStep;
+  const stepState = createToolCallState();
   return runCliProcess({
     label: "amp",
     command: launcher.command,
@@ -137,8 +222,17 @@ export async function runAmp(call: AmpCall): Promise<ExternalCliResult> {
     idleTimeoutMs: WORKER_IDLE_TIMEOUT_MS,
     maxTimeoutMs: WORKER_MAX_TIMEOUT_MS,
     signal: call.signal,
+    ...(onStep
+      ? {
+          onLine: (line: string) => {
+            for (const step of parseAmpStepLine(line, stepState)) onStep(step);
+          },
+        }
+      : {}),
     interpret: (stdout, exitCode) => {
-      const reading = parseAmpStdout(stdout, exitCode);
+      const reading = onStep
+        ? parseAmpStreamStdout(stdout, exitCode)
+        : parseAmpStdout(stdout, exitCode);
       return {
         ok: reading.ok,
         sessionId: reading.sessionId,
@@ -195,6 +289,10 @@ export function createAmpEmployee(
     resume: (task, answer, signal) =>
       execute(task, buildResumePrompt(task, answer, null), signal),
   };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function messageOf(error: unknown): string {

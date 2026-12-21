@@ -92,7 +92,10 @@ export interface WorkerToolDeps {
 	submitEscalation: (
 		conversationId: number | undefined,
 		input: EscalationInput,
-	) => { ok: true; endsTurn?: boolean } | { ok: false; message: string };
+	) =>
+		| { ok: true; endsTurn?: boolean }
+		| { ok: false; message: string }
+		| Promise<{ ok: true; endsTurn?: boolean } | { ok: false; message: string }>;
 	/**
 	 * 工人中途发回一条消息（2026-12-08 P2-A `reply` 的 progress / report 两类）。
 	 * 装配层负责构造 `AgentMessage` 并把它送上宿主事件流；**不唤醒** owner。
@@ -101,7 +104,10 @@ export interface WorkerToolDeps {
 	submitReply: (
 		conversationId: number | undefined,
 		input: { messageKind: "progress" | "report"; body: string },
-	) => { ok: true } | { ok: false; message: string };
+	) =>
+		| { ok: true }
+		| { ok: false; message: string }
+		| Promise<{ ok: true } | { ok: false; message: string }>;
 	/**
 	 * 工人的工作过程出口（2026-12-01）：思考 / 工具 / 正文 / 目标卡。
 	 * 装配层接 SSE，宿主落 `work.jsonl` 并给任务线程看；**不进模型上下文**。
@@ -202,7 +208,7 @@ export function buildEscalateTool(submitEscalation: WorkerToolDeps["submitEscala
 			),
 		}),
 		async execute(args, api) {
-			const result = submitEscalation(conversationIdOf(api), {
+			const result = await submitEscalation(conversationIdOf(api), {
 				question: args.question,
 				context: args.context,
 				...(args.urgency ? { urgency: args.urgency } : {}),
@@ -276,7 +282,7 @@ export function buildReplyTool(deps: Pick<WorkerToolDeps, "submitEscalation" | "
 			}
 			const kind = args.messageKind ?? "progress";
 			if (kind === "question") {
-				const result = deps.submitEscalation(conversationId, {
+				const result = await deps.submitEscalation(conversationId, {
 					question: body,
 					context: "",
 					urgency: args.urgency ?? "normal",
@@ -292,7 +298,7 @@ export function buildReplyTool(deps: Pick<WorkerToolDeps, "submitEscalation" | "
 					...(result.ok && result.endsTurn ? { control: { terminate: true } } : {}),
 				};
 			}
-			const result = deps.submitReply(conversationId, {
+			const result = await deps.submitReply(conversationId, {
 				messageKind: kind,
 				body,
 			});

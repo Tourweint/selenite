@@ -142,7 +142,7 @@ export const Chats = defineDoc<{ byExternal: Record<string, number> }>({
  * 且不能被客户端自报（否则"普通会话"只是一句 UI 文案）。存在内部 id 上，
  * 与对外 uuid 解耦——id 映射换实现时这张表不用动。
  *
- * `task` = 任务专线（2026-12-08）：只由服务端 `ensureTaskConversation` 写；历史任务会话
+ * `task` = 任务会话（`task-<票号>`）：只由服务端执行端写入；历史任务会话
  * 不回填，缺项仍按旧规则回落 `chief`。`partner` 不落这张表（由链接表判定）。
  */
 export const ChatKinds = defineDoc<{ byInternal: Record<string, "chief" | "worker" | "task"> }>({

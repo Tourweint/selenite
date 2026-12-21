@@ -7,11 +7,13 @@ import type { Conversation, ConversationId, Harness, ModelRef, Registry, ToolReg
 import type { Context } from "@earendil-works/chord/context";
 import type { FauxResponseFactory } from "@earendil-works/pi-ai";
 
-import type { AgentParty, ThinkingLevel } from "@lifediary/shared";
+import type { AgentMessage, AgentParty, ThinkingLevel } from "@lifediary/shared";
+import type { WorkerConfigRuntime } from "@lifediary/agent/delegation-vocab.ts";
 import type { WorkerExtensionSelection } from "@lifediary/agent/agent/worker-extension.ts";
 import { agentMessageEnabled } from "@lifediary/agent/agent-message-write.ts";
+import { agentMessageEntryOf } from "@lifediary/agent/agent-message.ts";
 
-import type { QueuedRun, RunHandle, RunResult } from "./run-queue.ts";
+import type { QueuedRun, RunHandle, RunInputAuthor, RunResult } from "./run-queue.ts";
 import { poolBoundaryDirs, resetPoolTurnCalls } from "./pool-tools.ts";
 import { buildTaskProfile } from "./task-profile.ts";
 import { poolEscalationWaitMs } from "./pool-settings.ts";
@@ -56,6 +58,11 @@ export interface TicketRunState {
 	ticketId: string;
 	/** `reply` 的收件人；缺省 = 总管（由 worker-message 兜底），装配层按 run.messageOwner 覆盖。 */
 	messageOwner?: AgentParty;
+	/**
+	 * 入站 reporter 自写（2026-12-15 档 1）：把工人自己发出的 `agent.message` 写进当前
+	 * 执行会话（无 model，不进模型上下文）。
+	 */
+	appendSelfMessage?: (agent: AgentMessage) => Promise<void>;
 }
 
 /**
@@ -92,6 +99,8 @@ export interface TicketRunArgs {
 	 * 本模块不再自己读文件，两档不会再共用同一份人设。
 	 */
 	persona: string;
+	/** 本票所属运行时（2026-12-17 注入段九段可编辑）：池传 pool、host 传 host；缺省 pool。 */
+	runtime?: WorkerConfigRuntime;
 	/** 日志前缀："[pool]" / "[host]" */
 	logPrefix: string;
 	/** 会话建立后绑定状态；池实现写进程级 current，host 实现写 Map<cid,state> */
@@ -135,14 +144,31 @@ export interface TicketRunArgs {
  * 顺序按方案 §8：`messageBody` 优先。装配层（chancellor 的 pool / host 雇员）保证
  * 续跑不带 messageBody，两种输入不会同时出现。
  */
-export function firstInputOf(run: Pick<QueuedRun, "messageBody" | "resumeText">): string {
+function sourcePrefix(author: RunInputAuthor, body: string): string {
+	return `[来源] 这条来自「${author.name}」（${author.kind}），不是主人本人输入。\n\n${body}`;
+}
+
+export function firstInputOf(
+	run: Pick<QueuedRun, "messageBody" | "resumeText" | "inputAuthor" | "resumeAuthor">,
+): string {
 	const messageBody = run.messageBody?.trim();
 	if (messageBody) {
-		return `[来源] 这条来自「总管」，不是主人本人输入。\n\n${messageBody}`;
+		const author = run.inputAuthor;
+		if (author?.kind === "human") return messageBody;
+		if (!author) return `[来源] 这条来自「总管」，不是主人本人输入。\n\n${messageBody}`;
+		if (author.kind === "chief" && author.name === "总管") {
+			return `[来源] 这条来自「总管」，不是主人本人输入。\n\n${messageBody}`;
+		}
+		return sourcePrefix(author, messageBody);
 	}
 	const resumeText = run.resumeText?.trim();
 	if (resumeText) {
-		return `[来源] 总管回话：\n\n${resumeText}`;
+		const author = run.resumeAuthor;
+		if (author?.kind === "human") return resumeText;
+		if (!author || (author.kind === "chief" && author.name === "总管")) {
+			return `[来源] 总管回话：\n\n${resumeText}`;
+		}
+		return sourcePrefix(author, resumeText);
 	}
 	return "开始";
 }
@@ -179,6 +205,7 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 
 		const profile = buildTaskProfile({
 			persona,
+			...(args.runtime ? { runtime: args.runtime } : {}),
 			...(run.profilePersona ? { profilePersona: run.profilePersona } : {}),
 			instruction: run.instruction,
 			doneWhen: run.doneWhen,
@@ -268,6 +295,19 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 
 		// 会话一建立就交给调用方：工具边界 / 上报出口都要能按会话号找到这一票。
 		boundConversationId = conversation.id;
+		{
+			const selfConversation = conversation;
+			state.appendSelfMessage = async (agent: AgentMessage): Promise<void> => {
+				const shape = agentMessageEntryOf(agent, "out");
+				await selfConversation.submit(
+					{
+						type: "write",
+						entry: { kind: shape.kind, data: shape.data as never },
+					},
+					ctx,
+				);
+			};
+		}
 		args.bind(conversation.id, state);
 
 		// 落盘给下一轮续跑用：会话号 + 槽位。写失败不挡这一票。

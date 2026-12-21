@@ -262,6 +262,10 @@ function parseRun(
 	if (messageBody !== undefined && typeof messageBody !== "string") {
 		return { ok: false, message: "messageBody 必须是字符串" };
 	}
+	const inputAuthor = parseRunInputAuthor(raw.inputAuthor, "inputAuthor");
+	if (!inputAuthor.ok) return { ok: false, message: inputAuthor.message };
+	const resumeAuthor = parseRunInputAuthor(raw.resumeAuthor, "resumeAuthor");
+	if (!resumeAuthor.ok) return { ok: false, message: resumeAuthor.message };
 	if (typeof messageBody === "string" && messageBody.length > maxInstructionChars) {
 		return {
 			ok: false,
@@ -332,6 +336,8 @@ function parseRun(
 			...(typeof resumeText === "string" ? { resumeText } : {}),
 			...(messageOwner.owner ? { messageOwner: messageOwner.owner } : {}),
 			...(typeof messageBody === "string" ? { messageBody } : {}),
+			...(inputAuthor.author ? { inputAuthor: inputAuthor.author } : {}),
+			...(resumeAuthor.author ? { resumeAuthor: resumeAuthor.author } : {}),
 			...(typeof poolIndex === "number" ? { poolIndex } : {}),
 		},
 	};
@@ -368,6 +374,34 @@ function parseMessageOwner(
 		return { ok: false, message: "messageOwner.name 必须是非空字符串" };
 	}
 	return { ok: true, owner: { kind, id: id.trim(), name: name.trim() } };
+}
+
+/**
+ * 首条 / 续跑输入的作者（2026-12-15 档 1）：只收 `{kind,name,id?}` 的已知形状。
+ * 缺省 = 不给（保持旧「总管」文案）；形状不对 400，不猜。
+ */
+function parseRunInputAuthor(
+	raw: unknown,
+	label: string,
+):
+	| { ok: true; author?: { kind: "human" | "chief" | "partner"; name: string; id?: string } }
+	| { ok: false; message: string } {
+	if (raw === undefined) return { ok: true };
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		return { ok: false, message: `${label} 必须是对象` };
+	}
+	const record = raw as Record<string, unknown>;
+	const kind = record.kind;
+	if (kind !== "human" && kind !== "chief" && kind !== "partner") {
+		return { ok: false, message: `${label}.kind 只能是 human / chief / partner` };
+	}
+	const name = typeof record.name === "string" ? record.name.trim() : "";
+	if (!name) return { ok: false, message: `${label}.name 必须是非空字符串` };
+	if (record.id !== undefined && typeof record.id !== "string") {
+		return { ok: false, message: `${label}.id 必须是字符串` };
+	}
+	const id = typeof record.id === "string" ? record.id.trim() : "";
+	return { ok: true, author: { kind, name, ...(id ? { id } : {}) } };
 }
 
 function parseSay(

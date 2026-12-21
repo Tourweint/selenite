@@ -3,7 +3,7 @@
  *
  * 一个员工 = **必选核心（不可关）** + **可开关模块** + **预设**。
  * 这一层只做"开关怎么算、内容怎么读写、静态模块怎么渲染"三件事，不碰 HTTP（companion-api）
- * 也不碰每轮 system 的装配（agent/partner-context）：
+ * 也不碰每轮注入段 / 系统段的装配（agent/partner-context）：
  *
  *   - 开关：`effectivePersonaModules` = 预设默认 + 行上显式值的合并；`personaModuleOn` 在
  *     `PARTNER_PERSONA_MODULES=false` 时一律 true（= 旧行为，谁也不裁）。

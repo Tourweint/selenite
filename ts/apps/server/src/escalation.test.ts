@@ -25,6 +25,7 @@ function escalationEvent(overrides: Partial<Extract<DelegationEvent, { type: "es
 		context: overrides.context ?? "两种都可行",
 		options: overrides.options ?? ["A", "B"],
 		urgency: overrides.urgency ?? ("normal" as const),
+		...(overrides.messageId ? { messageId: overrides.messageId } : {}),
 		...(overrides.endsTurn ? { endsTurn: true } : {}),
 	};
 }
@@ -42,7 +43,6 @@ interface FakeCalls {
 	}>;
 	ask: Array<{ conversationId: number; question: string; options?: string[] }>;
 	messages: Array<{ conversationId: number; agent: Record<string, unknown>; direction: "in" | "out" }>;
-	mirrors: Array<{ ticketId: string; entry: Record<string, unknown> }>;
 	log: string[];
 }
 
@@ -57,7 +57,6 @@ function fakeDeps(overrides: Partial<EscalationRoutingDeps> = {}): EscalationRou
 		resume: [],
 		ask: [],
 		messages: [],
-		mirrors: [],
 		log: [],
 	};
 	const deps: EscalationRoutingDeps = {
@@ -87,9 +86,6 @@ function fakeDeps(overrides: Partial<EscalationRoutingDeps> = {}): EscalationRou
 				direction: input.direction,
 			});
 			return Promise.resolve(true);
-		},
-		mirrorTaskConversation: (ticketId, entry) => {
-			calls.mirrors.push({ ticketId, entry: entry as unknown as Record<string, unknown> });
 		},
 		log: (line) => calls.log.push(line),
 		...overrides,
@@ -135,10 +131,10 @@ test("路由：总管主对话（无执事链接）→ continueConversation 起�
 
 // ── 消息投影（2026-12-08 P2-B）：question / answer 落 agent.message ──
 
-test("消息投影：register 写 question（owner 会话 in / 任务专线 out，同一 messageId）", async () => {
+test("消息投影：register 写 question（owner 会话 in；单一事实源不写任务专线镜像；共享 messageId）", async () => {
 	resetEscalationState();
 	const { calls, ...deps } = fakeDeps();
-	onEscalationEvent(escalationEvent(), 42, deps);
+	onEscalationEvent(escalationEvent({ messageId: "m-question-1" }), 42, deps);
 	await flush();
 
 	assert.equal(calls.messages.length, 1, "提问投影写一条，不按渠道重复");
@@ -153,35 +149,20 @@ test("消息投影：register 写 question（owner 会话 in / 任务专线 out�
 		messageKind: string;
 		body: string;
 	};
-	assert.ok(agent.messageId);
+	assert.equal(agent.messageId, "m-question-1", "与工人在执行会话自写的 question 共享 messageId");
 	assert.equal(agent.threadId, "ticket-1");
 	assert.equal(agent.messageKind, "question");
 	assert.equal(agent.body, "目录结构选 A 还是 B？");
 	assert.deepEqual(agent.from, { kind: "worker", id: "ticket-1", name: "工人" });
 	assert.deepEqual(agent.to, { kind: "partner", id: "partner-1", name: "信使甲", domain: "inbox" });
-
-	assert.equal(calls.mirrors.length, 1, "同一刻投影进任务专线");
-	assert.equal(calls.mirrors[0]!.ticketId, "ticket-1");
-	const entry = calls.mirrors[0]!.entry as {
-		kind: string;
-		text: string;
-		entryKind: string;
-		data: { direction: string; messageId: string };
-	};
-	assert.equal(entry.kind, "message");
-	assert.equal(entry.entryKind, "agent.message");
-	assert.equal(entry.text, "目录结构选 A 还是 B？");
-	assert.equal(entry.data.direction, "out", "任务专线里工人的提问是 owner 的出站视角");
-	assert.equal(entry.data.messageId, agent.messageId, "两端共享同一个 messageId");
 });
 
-test("消息投影：answerEscalation 写 answer（owner 会话 out / 任务专线 in，同一 messageId）", async () => {
+test("消息投影：answerEscalation 写 answer（owner 会话 out；单一事实源不写任务专线镜像）", async () => {
 	resetEscalationState();
 	const { calls, ...deps } = fakeDeps();
 	onEscalationEvent(escalationEvent(), 42, deps);
 	await flush();
 	calls.messages.length = 0;
-	calls.mirrors.length = 0;
 
 	const result = await answerEscalation("ticket-1", "用 A。", "chief", deps);
 	assert.equal(result.ok, true);
@@ -205,17 +186,6 @@ test("消息投影：answerEscalation 写 answer（owner 会话 out / 任务专�
 	assert.equal(agent.body, "用 A。");
 	assert.deepEqual(agent.from, { kind: "partner", id: "partner-1", name: "信使甲", domain: "inbox" });
 	assert.deepEqual(agent.to, { kind: "worker", id: "ticket-1", name: "工人" });
-
-	assert.equal(calls.mirrors.length, 1);
-	const entry = calls.mirrors[0]!.entry as {
-		text: string;
-		entryKind: string;
-		data: { direction: string; messageId: string };
-	};
-	assert.equal(entry.entryKind, "agent.message");
-	assert.equal(entry.text, "用 A。");
-	assert.equal(entry.data.direction, "in", "任务专线里工人收到答复");
-	assert.equal(entry.data.messageId, agent.messageId);
 });
 
 test("消息投影：派活方没有执事链接 → 身份回落到总管", async () => {

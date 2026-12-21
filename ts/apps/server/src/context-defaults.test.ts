@@ -33,6 +33,10 @@ process.env.WORKER_TOOLS_PATH = join(root, "worker-tools.json");
 process.env.WORKER_PERSONA_PATH = join(root, "worker-persona.md");
 process.env.WORKER_PERSONA_HOST_PATH = join(root, "worker-persona-host.md");
 process.env.WORKER_TOOLS_HOST_PATH = join(root, "worker-tools-host.json");
+// 2026-12-17 九段可编辑：段覆盖文件与开关清单同样挪到临时目录。
+process.env.WORKER_CONTEXT_PATH = join(root, "worker-context.json");
+process.env.WORKER_CONTEXT_HOST_PATH = join(root, "worker-context-host.json");
+process.env.AGENT_FLAGS_PATH = join(root, "agent-flags.json");
 // 2026-11-26 按需池默认 9 件：把池配置也挪到临时目录，断言默认名单时不受 .data/tool-pool.json 影响。
 process.env.AGENT_TOOL_POOL_PATH = join(root, "tool-pool.json");
 
@@ -231,6 +235,33 @@ test("dispatch-worker-host：同一套九段，人设与工具各取 host 配置
 });
 
 
+test("dispatch-worker / dispatch-worker-host：预览按各档读取段覆盖（2026-12-17 九段可编辑）", async () => {
+  writeFileSync(
+    process.env.WORKER_CONTEXT_PATH!,
+    JSON.stringify({ sections: { injection_guard: "池覆盖防线" } }),
+    "utf8",
+  );
+  writeFileSync(
+    process.env.WORKER_CONTEXT_HOST_PATH!,
+    JSON.stringify({ sections: { injection_guard: "宿主覆盖防线" } }),
+    "utf8",
+  );
+  try {
+    const pool = await contextDefaultPayload("dispatch-worker");
+    const host = await contextDefaultPayload("dispatch-worker-host");
+    assert.ok(pool && host);
+    const text = (payload: NonNullable<typeof pool>, key: string) =>
+      payload.system.sections.find((section) => section.key === key)?.text ?? "";
+    assert.match(text(pool!, "injection_guard"), /池覆盖防线/);
+    assert.doesNotMatch(text(pool!, "injection_guard"), /宿主覆盖防线/);
+    assert.match(text(host!, "injection_guard"), /宿主覆盖防线/);
+    assert.doesNotMatch(text(host!, "injection_guard"), /池覆盖防线/);
+  } finally {
+    rmSync(process.env.WORKER_CONTEXT_PATH!, { force: true });
+    rmSync(process.env.WORKER_CONTEXT_HOST_PATH!, { force: true });
+  }
+});
+
 test("PARTNER_TOOLS_ENABLED=false：默认页不过滤（回滚到所有人同一份工具面）", async () => {
 	const store = partnersStore();
 	const partner = store.create("关过滤执事");
@@ -246,4 +277,133 @@ test("PARTNER_TOOLS_ENABLED=false：默认页不过滤（回滚到所有人同�
 		if (prev === undefined) delete process.env.PARTNER_TOOLS_ENABLED;
 		else process.env.PARTNER_TOOLS_ENABLED = prev;
 	}
+});
+
+test("dispatch-worker：worker-tools escalate=false 时预览工具少 escalate、纪律走第三态文案（2026-12-17）", async () => {
+  const prevChancellor = process.env.CHANCELLOR_ENABLED;
+  const prevDispatch = process.env.WORKER_TOOLS_DISPATCH;
+  // WORKER_TOOLS_DISPATCH 有父门 CHANCELLOR_ENABLED：要验存储值生效得先把两档开关打开。
+  process.env.CHANCELLOR_ENABLED = "true";
+  process.env.WORKER_TOOLS_DISPATCH = "true";
+  rmSync(process.env.WORKER_TOOLS_PATH!, { force: true });
+  rmSync(process.env.WORKER_TOOLS_HOST_PATH!, { force: true });
+  writeFileSync(
+    process.env.WORKER_TOOLS_PATH!,
+    JSON.stringify({ disabled: [], escalate: false }),
+    "utf8",
+  );
+  try {
+    const pool = await contextDefaultPayload("dispatch-worker");
+    const host = await contextDefaultPayload("dispatch-worker-host");
+    assert.ok(pool && host);
+    assert.deepEqual(
+      pool!.tools.items.map((tool) => tool.name),
+      ["read", "write", "edit", "bash"],
+      "池关掉发消息：五件变四件",
+    );
+    assert.deepEqual(
+      host!.tools.items.map((tool) => tool.name),
+      ["read", "write", "edit", "bash", "escalate"],
+      "host 缺文件仍按默认开",
+    );
+    const rulesOf = (payload: NonNullable<typeof pool>) =>
+      payload.system.sections.find((section) => section.key === "worker_rules")?.text ?? "";
+    assert.match(rulesOf(pool!), /REPORT\.md 的 blocked 报告里/);
+    assert.doesNotMatch(rulesOf(pool!), /messageKind:"question"/);
+    assert.match(rulesOf(host!), /messageKind:"question"/);
+  } finally {
+    rmSync(process.env.WORKER_TOOLS_PATH!, { force: true });
+    rmSync(process.env.WORKER_TOOLS_HOST_PATH!, { force: true });
+    if (prevChancellor === undefined) delete process.env.CHANCELLOR_ENABLED;
+    else process.env.CHANCELLOR_ENABLED = prevChancellor;
+    if (prevDispatch === undefined) delete process.env.WORKER_TOOLS_DISPATCH;
+    else process.env.WORKER_TOOLS_DISPATCH = prevDispatch;
+  }
+});
+
+test("dispatch-worker：worker-context disabled 的段在预览里消失（含 0 字槽位）；host 不受影响（2026-12-17 段开关）", async () => {
+  rmSync(process.env.WORKER_CONTEXT_PATH!, { force: true });
+  rmSync(process.env.WORKER_CONTEXT_HOST_PATH!, { force: true });
+  writeFileSync(
+    process.env.WORKER_CONTEXT_PATH!,
+    JSON.stringify({ sections: {}, disabled: ["delivery_contract", "upstream"] }),
+    "utf8",
+  );
+  try {
+    const pool = await contextDefaultPayload("dispatch-worker");
+    const host = await contextDefaultPayload("dispatch-worker-host");
+    assert.ok(pool && host);
+    const keysOf = (payload: NonNullable<typeof pool>) =>
+      payload.system.sections.map((section) => section.key);
+    assert.ok(!keysOf(pool!).includes("delivery_contract"));
+    assert.ok(!keysOf(pool!).includes("upstream"), "upstream 的 0 字槽位也按 disabled 省略");
+    assert.ok(keysOf(pool!).includes("project_memory"), "未 disabled 的 0 字槽位保留");
+    assert.ok(keysOf(host!).includes("delivery_contract"));
+    assert.ok(keysOf(host!).includes("upstream"), "host 缺文件 = 全开");
+  } finally {
+    rmSync(process.env.WORKER_CONTEXT_PATH!, { force: true });
+    rmSync(process.env.WORKER_CONTEXT_HOST_PATH!, { force: true });
+  }
+});
+
+test("默认开销：执事/总管岗位契约 / 目标 / 纪律带 <key> 包装，与真实系统段对齐（2026-12-18）", async () => {
+  const store = partnersStore();
+  const partner = store.create("默认页固定段执事");
+  store.bumpContract(
+    partner.id,
+    [
+      "## 职责范围",
+      "负责默认页。",
+      "",
+      "## 决策分级",
+      "自己定。",
+      "",
+      "## 验收标准",
+      "字段对得上。",
+      "",
+      "## 汇报对象",
+      "向总管汇报。",
+    ].join("\n"),
+  );
+  store.setCurrentGoal(partner.id, "让预览和系统段一致");
+
+  const partnerPayload = await contextDefaultPayload(`partner:${partner.id}`);
+  assert.ok(partnerPayload);
+  const textOf = (payload: NonNullable<typeof partnerPayload>, key: string) =>
+    payload.system.sections.find((section) => section.key === key)?.text ?? "";
+  assert.equal(
+    textOf(partnerPayload!, "partner_contract_scope"),
+    "<partner_contract_scope>\n## 职责范围\n负责默认页。\n</partner_contract_scope>",
+  );
+  assert.equal(
+    textOf(partnerPayload!, "partner_contract_report"),
+    "<partner_contract_report>\n## 汇报对象\n向总管汇报。\n</partner_contract_report>",
+  );
+  assert.equal(
+    textOf(partnerPayload!, "partner_goal"),
+    "<partner_goal>\n【当前目标】让预览和系统段一致\n</partner_goal>",
+  );
+  assert.match(textOf(partnerPayload!, "partner_verification"), /^<partner_verification>\n【验证铁律】/);
+  assert.match(textOf(partnerPayload!, "partner_owner_data"), /^<partner_owner_data>\n【主人数据红线】/);
+  // 身份节与动态段（学习 / 主动性）保持原样，不套 key 包装。
+  assert.ok(!textOf(partnerPayload!, "partner_soul").startsWith("<partner_soul>"));
+
+  // 总管：执事库有 chief 行时同样带契约 / 目标 / 纪律固定段。
+  store.ensureChief("你是总管");
+  store.bumpContract(CHIEF_PARTNER_ID, "## 职责范围\n统筹全局。");
+  store.setCurrentGoal(CHIEF_PARTNER_ID, "看住全盘");
+  const chiefPayload = await contextDefaultPayload("chief");
+  assert.ok(chiefPayload);
+  assert.equal(
+    textOf(chiefPayload!, "partner_contract_scope"),
+    "<partner_contract_scope>\n## 职责范围\n统筹全局。\n</partner_contract_scope>",
+  );
+  assert.equal(
+    textOf(chiefPayload!, "partner_goal"),
+    "<partner_goal>\n【当前目标】看住全盘\n</partner_goal>",
+  );
+  assert.match(textOf(chiefPayload!, "partner_ruling"), /^<partner_ruling>\n【裁决纪律】/);
+  // 铁律不重复：partner_verification 是空槽位，verification_iron_law 仍是系统段。
+  assert.equal(textOf(chiefPayload!, "partner_verification"), "");
+  assert.match(textOf(chiefPayload!, "verification_iron_law"), /^<verification_iron_law>/);
 });

@@ -331,50 +331,6 @@
 /* markdown 图片：限制在正文宽度内，别把气泡撑爆 */
 .md-img { max-width: 100%; height: auto; border-radius: var(--r-sm); }
 
-/* ── 文件变更汇总卡（批 33，学 ZCode ConversationFileSummaryPanel）────
- * 正文下方、工作过程之后：折叠行「改了 N 个文件 +A -B」，
- * 点开逐文件列表（路径 + 每文件 +/-）。折叠态与 ZCode 一致只占一行。 */
-.fsum {
-  margin: 8px 0 0;
-  border: 1px solid var(--chat-hairline);
-  border-radius: var(--r-md);
-  background: color-mix(in srgb, var(--card) 55%, transparent);
-  overflow: hidden;
-}
-.fsum-head {
-  display: flex; align-items: center; gap: 8px;
-  width: 100%; padding: 7px 10px;
-  background: transparent; color: var(--text-2);
-  font-size: 12.5px; text-align: left;
-  transition: background-color .15s ease;
-}
-.fsum-head:hover { background: color-mix(in srgb, var(--card-high) 50%, transparent); }
-.fsum-chevron { flex: none; display: inline-flex; width: 13px; height: 13px; color: var(--text-3); }
-/* 2026-11-21（箭头统一批）：旋转/过渡在 style-27 的 .chev（head 上有 aria-expanded） */
-.fsum-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fsum-nums { flex: none; display: inline-flex; gap: 6px; font-style: normal; }
-.fsum-add, .fsum-del { font-style: normal; font-family: var(--mono); font-size: 11.5px; }
-.fsum-add { color: var(--code-n); }
-.fsum-del { color: var(--c-error); }
-.fsum-files {
-  display: none; flex-direction: column;
-  border-top: 1px solid var(--card-border);
-  /* 展开 / 收起的高度动画（chat-notice.js animateFsumFiles）：高度收到 0 时把内容剪掉 */
-  overflow: hidden;
-}
-.fsum[data-open="1"] .fsum-files { display: flex; }
-.fsum-file {
-  display: flex; align-items: center; gap: 8px;
-  padding: 5px 10px 5px 31px;
-  font-size: 12px;
-}
-.fsum-file + .fsum-file { border-top: 1px solid color-mix(in srgb, var(--card-border) 55%, transparent); }
-.fsum-path {
-  flex: 1; min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-family: var(--mono); font-size: 11.5px; color: var(--text-2);
-}
-
 /* 高亮 token：五类，颜色走 --code-* 家族（跟随主题） */
 .tok-k { color: var(--code-k); }
 .tok-s { color: var(--code-s); }

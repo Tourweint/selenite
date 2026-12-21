@@ -165,9 +165,9 @@
 
 <div class="app">
   <aside class="sidebar">
-    <!-- 收起轨道（2026-11-05 F1 / E4 重排 / E5 对齐 / 2026-11-07 统一批 / 2026-11-13 对齐展开侧栏）：
+      <!-- 收起轨道（2026-11-05 F1 / E4 重排 / E5 对齐 / 2026-11-07 统一批 / 2026-11-13 对齐展开侧栏）：
          72px 轨 + 40×40 圆钮，顺序 = 展开态分区的镜像：
-         总管（首字圆钮）→ 执事 → 会话（2026-11-21 曾改名「任务」，2026-12-12 P2 改回）→ 项目 → 群组 → 底部齿轮。
+         总管（首字圆钮）→ 执事 → 会话（2026-11-21 曾改名「任务」，2026-12-12 P2 改回）→ 项目 → 群组 → 动态 → 底部齿轮。
          2026-12-12 P2：任务中心拆除，轨道与 ⋯ 菜单都不再有它的入口；
          「今日回顾」页面与 #/review 路由保留，但随任务中心页头删除暂时没有界面入口。
          2026-11-07：顶部「新建对话」退役（新建入口在展开态「对话」分区头的 ＋）；
@@ -202,6 +202,11 @@
       <button class="rail-btn" id="rail-groups" type="button"
               aria-label="群组" aria-haspopup="menu" aria-expanded="false" disabled>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M8 12h.01"/><path d="M12 12h.01"/><path d="M16 12h.01"/></svg>
+      </button>
+      <!-- 动态（2026-12-17 J-1 重做）：个人动态流入口，排在群组之后、与展开侧栏「动态」行同一路由目标（#/feed）；
+           不挂悬停卡，点击直达；刻意不设 aria-current / 选中胶囊（用户口径「也别选中了」）。 -->
+      <button class="rail-btn" id="rail-feed" type="button" aria-label="动态">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8Z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9Z"/></svg>
       </button>
       <div class="rail-flex" aria-hidden="true"></div>
       <!-- 收起态底部（2026-11-08）：只留齿轮；状态点退役，服务状态看顶栏状态灯。 -->
@@ -323,6 +328,18 @@
         </div>
       </section>
 
+      <!-- 动态（2026-12-17 J-1 重做）：与执事 / 会话 / 项目 / 群组同级的普通入口，排在群组之后、底部之前。
+           复用 .side-sec-top + .side-sec-head 的分区头行形态（内边距 / 图标槽 / 字号 / 字重一致），
+           点整行导航 #/feed；刻意不做折叠、不带 ⋯、不设选中态（用户口径「也别选中了」）。 -->
+      <section class="side-sec feed-sec" id="sec-feed">
+        <div class="side-sec-top">
+          <button class="side-sec-head" id="open-feed" type="button" aria-label="动态">
+            <svg class="sec-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8Z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9Z"/></svg>
+            <span class="sec-name">动态</span>
+          </button>
+        </div>
+      </section>
+
       <!-- 底部（2026-11-08 三改）：齿轮在左、状态在右，同一行左右排列（用户口径）。
            2026-11-13 四改：状态文案常驻亮出（用户口径「不放字就不知道点是什么意思」，
            字在点左边）；收起轨道仍无状态。 -->
@@ -357,13 +374,6 @@
       <div class="top-id">
         <span class="pt-avatar chat-head-avatar" id="chat-head-avatar" aria-hidden="true" hidden></span>
         <h1 id="title">总管</h1>
-        <!-- 执行入口（2026-12-14 简化）：只在任务会话（task-*）出现，贴在标题右侧，
-             状态点 + 状态词；点开右侧执行抽屉。普通会话整块 hidden，不占高度。 -->
-        <button class="exec-entry" id="chat-exec-entry" type="button" hidden aria-expanded="false"
-                aria-label="查看执行详情" title="查看执行详情">
-          <i class="task-lamp" id="chat-exec-entry-lamp" data-lamp="idle" aria-hidden="true"></i>
-          <span class="exec-entry-label" id="chat-exec-entry-label"></span>
-        </button>
       </div>
       <!-- 对话现场快捷设置（2026-11-07 抽屉改造）：右上角图标按钮，点击从右侧滑入全高抽屉
            （首页四行 + 各二级页，见 app.js 渲染）。与 composer 模型 pill 共用同一套数据与渲染。 -->
@@ -431,6 +441,17 @@
       <!-- 待发附件（2026-11-08 扫尾批 4a；2026-11-13 挪到输入框上方）：
            图片缩略图 + 文件小卡，右上角单个移除；有附件才占位。 -->
       <div class="composer-attachments" id="composer-attachments" hidden></div>
+      <!-- 目标卡胶囊（2026-12-15）：只在 task-* 会话且 plan.steps 非空时出现，在输入框上方；
+           点开向上弹出步骤列表（目标卡不再画进消息流）。 -->
+      <div class="task-plan-capsule-wrap" id="task-plan-capsule-wrap" hidden>
+        <button class="task-plan-capsule" id="task-plan-capsule" type="button"
+                aria-haspopup="listbox" aria-expanded="false">
+          <span class="task-plan-capsule-label" id="task-plan-capsule-label"></span>
+          <span class="task-plan-capsule-state" id="task-plan-capsule-state"></span>
+          <svg class="chev-ud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="composer-pop task-plan-pop" id="task-plan-capsule-pop" role="listbox" aria-label="待办步骤" hidden></div>
+      </div>
       <textarea id="input" rows="1" placeholder="说点什么…" aria-label="输入消息"></textarea>
       <input type="file" id="composer-file" multiple hidden>
       <div class="composer-foot">
@@ -691,6 +712,43 @@
     </div>
   </main>
 
+  <!-- 动态（2026-12-17 J-1 重做）：个人动态流独立视图，路由 #/feed。
+       数据 = GET /api/v1/agent/feed?limit=50；空列表自动 POST refresh 一次再拉。
+       右上「来源」打开来源与接口弹层（数据出处 / 接口清单 / 国内海外粗分口径 / 当前来源统计）。 -->
+  <main class="main feed" id="view-feed" hidden>
+    <header class="feed-top">
+      <div class="feed-title">
+        <button class="set-back" id="feed-back" type="button" aria-label="返回对话">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m12 19-7-7 7-7"/>
+            <path d="M19 12H5"/>
+          </svg>
+        </button>
+        <h1>动态</h1>
+        <span class="feed-title-sub" id="feed-title-sub"></span>
+      </div>
+      <div class="feed-actions">
+        <button class="feed-head-btn" id="feed-sources-toggle" type="button" aria-haspopup="dialog">来源</button>
+        <button class="feed-icon-btn" id="feed-refresh" type="button" aria-label="刷新动态" title="刷新动态">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        </button>
+      </div>
+    </header>
+    <div class="feed-scroll" id="feed-scroll">
+      <div class="feed-shell">
+        <button class="feed-instruction" id="feed-instruction" type="button"
+                aria-label="动态版块说明" title="动态版块说明">
+          <span class="feed-instruction-label">动态版块说明</span>
+          <span class="feed-instruction-text" id="feed-instruction-text"></span>
+          <svg class="feed-instruction-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        </button>
+        <div class="feed-filters" id="feed-filters" aria-label="动态筛选"></div>
+        <div class="feed-state" id="feed-state" role="status" aria-live="polite" hidden></div>
+        <div class="feed-list" id="feed-list"></div>
+      </div>
+    </div>
+  </main>
+
   <!-- 搜索（2026-11-12）：界面上唯一的搜索。一次输入同时匹配会话标题与原文，
        结果按对话分组（同一句不再出现两遍），每组可展开多处命中，点哪条跳哪条。
        数据：标题走本地会话清单（即时），原文走 /agent/sessions/search（全部会话的
@@ -770,11 +828,6 @@
      原先的居中弹窗（modal）在这个信息量下太挤：一屏塞满输入框与勾选胶囊，看不出层级。 -->
 <div id="group-settings-overlay" class="side-overlay" hidden></div>
 <aside id="group-settings-drawer" class="side-drawer" role="dialog" aria-modal="true" aria-label="群设置" hidden></aside>
-
-<!-- 执行抽屉（2026-12-12 智能体目录统一 P3）：与对话设置 / 群设置同一副抽屉骨架，
-     内容由 execution-ui.js 按票详情现画（状态 / 步骤 / 产物 / 失败 / 取消重试删除）。 -->
-<div id="chat-exec-overlay" class="side-overlay" hidden></div>
-<aside id="chat-exec-drawer" class="side-drawer" role="dialog" aria-modal="true" aria-label="执行详情" hidden></aside>
 
 <div class="gate" id="gate" hidden>
   <form class="gate-box" id="gate-form">

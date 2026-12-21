@@ -6,6 +6,18 @@
  * 渲染在 agent-message.js；单测直接 import 本文件（Node 里没有 document）。
  */
 
+/**
+ * 信封方向（相对当前会话）：新消息按 transcript 的 `role` 判（入站 user → in，
+ * 出站 assistant → out），任务会话与总管 / 执事会话同一口径；legacy 旧前缀适配
+ * 仍按信封 `to.kind` 判（发给工人的 = 发出，其余 = 收到）。
+ */
+export function directionOfAgentMessage(agent, role) {
+	if (agent?.legacy === true) return agent?.to?.kind === "worker" ? "out" : "in";
+	if (role === "user") return "in";
+	if (role === "assistant") return "out";
+	return agent?.to?.kind === "worker" ? "out" : "in";
+}
+
 /** 消息意图 → 行上的动作词（2026-12-08 用户拍板的一行式）。 */
 const ACTION_WORDS = {
 	request: "派活",

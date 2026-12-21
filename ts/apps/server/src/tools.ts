@@ -15,7 +15,7 @@ import { type MemoryEngine, type MemoryScope } from "@lifediary/memory";
 import { groupsAvailable, type GroupContext } from "@lifediary/agent/group-manage.ts";
 import type { MinisterContext } from "@lifediary/agent/partner-manage.ts";
 import { runChancellor } from "@lifediary/chancellor";
-import type { DelegationMirrorEntry, DelegationReport } from "./delegation-delegation-kickoff.ts";
+import type { DelegationReport } from "./delegation-delegation-kickoff.ts";
 import { DelegationReceipts } from "./delegation-receipts.ts";
 import { createSendToAgentTool, type PartnerRelayDeps } from "@lifediary/agent/partner-relay.ts";
 import { createReportProgressTool } from "@lifediary/agent/progress-report.ts";
@@ -108,14 +108,6 @@ export interface ToolDeps {
 	/** 2026-12-10 收敛：这张单是否在等上报答复（settle 不再重复造汇报 / 唤醒）。 */
 	hasActiveEscalation?: (ticketId: string) => boolean;
 	/**
-	 * 任务专线双写（2026-11-08 扫尾批 8g）。
-	 *
-	 * 装配层（`agent/lifecycle.ts`）传 `taskConversationMirror`；不传 = 只写留言表。
-	 * 刻意用注入而不是在 tools.ts 里直接 import task-conversation：探针/单测也调
-	 * `createTools`，那里没有 durable 上下文，不能因为"带了个默认值"就去开真实 Harness。
-	 */
-	mirrorDelegation?: (ticketId: string, entry: DelegationMirrorEntry) => void;
-	/**
 	 * 项目/工作区登记表（2026-11-03 方案 §5.5）。
 	 * 派新活必须先过这里：没有已登记且仍在工作区内的项目一律返回 `needs_project`，
 	 * 不建目录、不写文件、不建任务单。
@@ -198,7 +190,7 @@ export interface ToolDeps {
 	/**
 	 * agent 中途播报（2026-11-10 批 13 §三）：为 true 时 `report_progress` 上架。
 	 * 装配层按 `AGENT_PROGRESS_REPORT`（默认开）传入；**不传 = 不上架**
-	 * （单测 / 探针零改动）。任务专线的镜像由 `mirrorTaskNotice` 注入。
+	 * （单测 / 探针零改动）。
 	 */
 	progressReport?: boolean;
 	/**
@@ -214,7 +206,6 @@ export interface ToolDeps {
 	 * 收集端（reminder-distill.ts）与采纳端点共用同一开关。
 	 */
 	reminderAdviceSave?: ((items: string[]) => ReminderAdviceSaveResult) | null;
-	mirrorTaskNotice?: (conversationId: number, text: string) => void;
 	/**
 	 * 压缩摘要归档库（2026-12-05 P1 `history_recall`）：传了才注册该工具。
 	 * 装配层按 `COMPACTION_RECALL_ENABLED`（注册期，requires 归档父闸）且 store 已注入决定传不传；
@@ -243,7 +234,6 @@ export function createTools(deps: ToolDeps) {
 		memory,
 		reportDelegation: deps.reportDelegation,
 		hasActiveEscalation: deps.hasActiveEscalation,
-		mirrorDelegation: deps.mirrorDelegation,
 		receipts: deps.receipts,
 		delegateRun: deps.delegateRun,
 		lastTicketByConversation,
@@ -325,9 +315,7 @@ export function createTools(deps: ToolDeps) {
 			: []),
 		...(askUserEnabled() ? [createAskUserTool()] : []),
 		...(respondEscalationAvailable() ? [createRespondEscalationTool()] : []),
-		...(deps.progressReport === true
-			? [createReportProgressTool({ mirrorTaskNotice: deps.mirrorTaskNotice })]
-			: []),
+		...(deps.progressReport === true ? [createReportProgressTool()] : []),
 		...(partnersOn ? [createPartnerSkillWriteTool(deps), createPartnerManageTool(deps)] : []),
 		...(partnersOn && groupsOn ? [createGroupManageTool(deps)] : []),
 		...(deps.routineSelfService === true ? [createRoutineManageTool(deps)] : []),

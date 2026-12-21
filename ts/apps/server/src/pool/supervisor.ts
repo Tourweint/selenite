@@ -258,6 +258,8 @@ function toRunBody(run: QueuedRun): Record<string, unknown> {
 	if (run.roots !== undefined) body.roots = run.roots;
 	// 2026-12-08 P2-A：首条消息正文与收件人；不给 = 池按旧形状跑（resumeText / "开始"）。
 	if (run.messageBody !== undefined) body.messageBody = run.messageBody;
+	if (run.inputAuthor !== undefined) body.inputAuthor = run.inputAuthor;
+	if (run.resumeAuthor !== undefined) body.resumeAuthor = run.resumeAuthor;
 	if (run.messageOwner !== undefined) body.messageOwner = run.messageOwner;
 	// 2026-12-12：续跑三字段以前没转发，池里的跟进消息会退化成新会话。
 	// 字段名与池侧 `pool-server.ts` 的 parseRun / `run-queue.ts` 的 QueuedRun 一致；

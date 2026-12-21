@@ -11,9 +11,6 @@ import {
 import { Store } from "@lifediary/chancellor/store";
 import type { Ticket } from "@lifediary/chancellor/types";
 import { dispatcherOf } from "./delegation-summary.ts";
-import { appendTaskWork, resetTaskWorkSeq } from "./task-work-log.ts";
-import { setTaskConversationEnsurerForTest } from "./task-conversation.ts";
-import type { ResolvedChat } from "@lifediary/agent/agent/shared.ts";
 
 // B7：agent → delegation 端口（测试不是发布代码，装真实实现）。
 const { installRealAgentDelegationPort } = await import("./agent-delegation-port.test-support.ts");
@@ -299,53 +296,8 @@ test("只读接口：未知单号 404，路径穿越一律拒绝", async () => {
 
 //（"回滚开关关着时端点 404" 用例 2026-11-21 随 TASK_AS_CONVERSATION 退役删除，路由恒挂。）
 
-/** 专线替身收到的一条写入（只留判定要用的字段，不留整份 draft）。 */
-interface FakeTaskWrite {
-	ticketId: string;
-	kind: string;
-	text: string;
-}
-
-/** 等火焰并忘记的专线写入（`void appendTaskEvent`）落到替身上：全是微任务，让出几拍事件循环就够。 */
-async function waitFor(check: () => boolean, label: string): Promise<void> {
-	for (let i = 0; i < 200 && !check(); i += 1) {
-		await new Promise<void>((resolve) => setImmediate(resolve));
-	}
-	assert.ok(check(), `专线写入没有落到替身上：${label}`);
-}
-
-test("任务回话：缺 text / 未知单 / 终态拒绝；无来源会话回落专线", async () => {
+test("任务回话：缺 text / 未知单 / 终态拒绝；无来源会话不预建不预写", async () => {
 	const root = temp("api-say-guard");
-	// 内存替身：记录「按票号取专线会话」的调用与每次写入，不打开 Harness。
-	const ensured: string[] = [];
-	const writes: FakeTaskWrite[] = [];
-	const textOf = (content: unknown): string => {
-		if (typeof content === "string") return content;
-		if (!Array.isArray(content)) return "";
-		return content
-			.map((block) => (block && typeof block === "object" && "text" in block ? String(block.text) : ""))
-			.join("");
-	};
-	const fakeChat = (ticketId: string): ResolvedChat =>
-		({
-			internalId: 900001,
-			externalId: `task-${ticketId}`,
-			conversation: {
-				submit: async (draft: { type?: string; entry?: { kind?: string; model?: unknown } }) => {
-					const entry = draft.entry as { kind?: string; model?: Array<{ content?: unknown }> } | undefined;
-					writes.push({
-						ticketId,
-						kind: String(entry?.kind ?? draft.type ?? ""),
-						text: textOf(entry?.model?.[0]?.content),
-					});
-					return {};
-				},
-			},
-		}) as unknown as ResolvedChat;
-	setTaskConversationEnsurerForTest(async (ticketId) => {
-		ensured.push(ticketId);
-		return fakeChat(ticketId);
-	});
 	try {
 		const workRoot = join(root, "runs");
 		const store = new Store(workRoot);
@@ -354,59 +306,41 @@ test("任务回话：缺 text / 未知单 / 终态拒绝；无来源会话回落
 		store.close();
 
 		const app = new Hono();
-		await (async () => {  //（开关退役 2026-11-21：原来是 withTaskConversation(true, …) 的包壳）
-			mountDelegationApi(app, { workRoot });
+		mountDelegationApi(app, { workRoot });
 
-			const empty = await app.request("/api/v1/tickets/T-done/say", {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ text: "   " }),
-			});
-			assert.equal(empty.status, 400);
+		const empty = await app.request("/api/v1/tickets/T-done/say", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ text: "   " }),
+		});
+		assert.equal(empty.status, 400);
 
-			const missing = await app.request("/api/v1/tickets/T-none/say", {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ text: "在吗" }),
-			});
-			assert.equal(missing.status, 404);
+		const missing = await app.request("/api/v1/tickets/T-none/say", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ text: "在吗" }),
+		});
+		assert.equal(missing.status, 404);
 
-			const terminal = await app.request("/api/v1/tickets/T-done/say", {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ text: "在吗" }),
-			});
-			const terminalBody = (await terminal.json()) as { error?: string };
-			assert.equal(terminal.status, 400);
-			assert.equal(terminalBody.error, "continue_rejected");
+		const terminal = await app.request("/api/v1/tickets/T-done/say", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ text: "在吗" }),
+		});
+		const terminalBody = (await terminal.json()) as { error?: string };
+		assert.equal(terminal.status, 400);
+		assert.equal(terminalBody.error, "continue_rejected");
 
-			const orphan = await app.request("/api/v1/tickets/T-orphan-say/say", {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ text: "在吗" }),
-			});
-			// 2026-12-05：无来源会话按契约回落任务专线（能建则 202），不再当作 missing_conversation。
-			const orphanBody = (await orphan.json()) as { ok?: boolean; conversationId?: string };
-			assert.equal(orphan.status, 202);
-			assert.equal(orphanBody.ok, true);
-			assert.equal(orphanBody.conversationId, "task-T-orphan-say");
-		})();
-
-		// 替身收到的票号与文本（D2）：两张测试票各写各的专线，未知单与空 text 一个字都不写。
-		await waitFor(() => writes.length >= 3, "应有 3 笔写入");
-		assert.deepEqual([...new Set(ensured)].sort(), ["T-done", "T-orphan-say"], "只为这两张票取过专线");
-		assert.equal(writes.length, 3, "恰好 3 笔：T-done 一条系统留言，T-orphan-say 一句回话 + 一条系统留言");
-		const userWrites = writes.filter((write) => write.kind === "pi.user");
-		assert.deepEqual(userWrites, [{ ticketId: "T-orphan-say", kind: "pi.user", text: "在吗" }], "回话以用户条目写进这张单自己的专线，原文不变");
-		const doneNotices = writes.filter((write) => write.ticketId === "T-done");
-		assert.equal(doneNotices.length, 1);
-		assert.equal(doneNotices[0]?.kind, "pi.assistant");
-		assert.ok(doneNotices[0]?.text.includes("这张单没能续跑"), "终态单被拒后专线里留一句系统留言");
-		const orphanNotices = writes.filter((write) => write.ticketId === "T-orphan-say" && write.kind === "pi.assistant");
-		assert.equal(orphanNotices.length, 1);
-		assert.ok(orphanNotices[0]?.text.includes("没有送到执行端"), "执行端没接住时专线里如实留一句");
+		const orphan = await app.request("/api/v1/tickets/T-orphan-say/say", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ text: "在吗" }),
+		});
+		const orphanBody = (await orphan.json()) as { ok?: boolean; conversationId?: string };
+		assert.equal(orphan.status, 202);
+		assert.equal(orphanBody.ok, true);
+		assert.equal(orphanBody.conversationId, "task-T-orphan-say");
 	} finally {
-		setTaskConversationEnsurerForTest(null);
 		rmSync(root, { recursive: true, force: true });
 	}
 });
@@ -733,62 +667,19 @@ test("后台任务：详情带 bgJobs；开关关掉不带这个键", async () =
 	}
 });
 
-test("工人工作过程：/tickets/:id/work 按 after 增量返回，并带最新目标卡", async () => {
+test("工人工作过程端点已删：GET /tickets/:id/work 一律 404", async () => {
 	const root = temp("api-work-view");
-	const previousDir = process.env.TASK_WORK_DIR;
-	const previousFlag = process.env.WORKER_WORK_VIEW;
 	try {
-		process.env.TASK_WORK_DIR = join(root, "task-work");
-		process.env.WORKER_WORK_VIEW = "true";
 		const workRoot = join(root, "runs");
 		const store = new Store(workRoot);
 		store.saveTicket(makeTicket("T-work", workRoot, { status: "done" }));
 		store.close();
-
-		resetTaskWorkSeq();
-		appendTaskWork("T-work", {
-			type: "plan",
-			at: "2026-12-01T10:00:00.000Z",
-			steps: [{ text: "改去重键", status: "done" }],
-		});
-		appendTaskWork("T-work", {
-			type: "tool",
-			name: "read",
-			detail: "a.ts",
-			at: "2026-12-01T10:00:01.000Z",
-		});
-
 		const app = new Hono();
 		mountDelegationApi(app, { workRoot });
-		const first = await app.request("/api/v1/tickets/T-work/work?after=0");
-		assert.equal(first.status, 200);
-		const body = (await first.json()) as {
-			ok?: boolean;
-			items: Array<{ type: string }>;
-			plan?: { steps?: Array<{ text: string }> };
-			lastN?: number;
-		};
-		assert.equal(body.ok, true);
-		assert.deepEqual(body.items.map((item) => item.type), ["plan", "tool"]);
-		assert.equal(body.plan?.steps?.[0]?.text, "改去重键");
-		assert.equal(body.lastN, 2);
-
-		const tail = await app.request("/api/v1/tickets/T-work/work?after=1");
-		const tailBody = (await tail.json()) as {
-			items: Array<{ type: string }>;
-			plan?: { steps?: Array<{ text: string }> };
-		};
-		assert.deepEqual(tailBody.items.map((item) => item.type), ["tool"]);
-		assert.equal(tailBody.plan?.steps?.[0]?.text, "改去重键", "增量也要带 plan 快照");
-
-		const missing = await app.request("/api/v1/tickets/T-none/work");
-		assert.equal(missing.status, 404);
+		const gone = await app.request("/api/v1/tickets/T-work/work?after=0");
+		assert.equal(gone.status, 404, "旧 work 日志端点随旁路日志删除");
 	} finally {
-		if (previousDir === undefined) delete process.env.TASK_WORK_DIR;
-		else process.env.TASK_WORK_DIR = previousDir;
-		if (previousFlag === undefined) delete process.env.WORKER_WORK_VIEW;
-		else process.env.WORKER_WORK_VIEW = previousFlag;
-		rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+		rmSync(root, { recursive: true, force: true });
 	}
 });
 

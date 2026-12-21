@@ -7,8 +7,6 @@
 import { runChancellor } from "@lifediary/chancellor";
 import { listManagers } from "@lifediary/chancellor/manager/registry";
 import { Store } from "@lifediary/chancellor/store";
-import { randomUUID } from "node:crypto";
-import { agentMessageEnabled, writeAgentMessageInConversation } from "@lifediary/agent/agent-message-write.ts";
 import { cancellationOrder, emitOrchestrationState } from "./orchestrate.ts";
 import { Ticket } from "@lifediary/chancellor/types";
 import { currentApprovalLevel, currentAuthority } from "./delegation-authority.ts";
@@ -18,8 +16,9 @@ import { DelegationReceipts, TERMINAL_TICKET_STATUS, requestFingerprint } from "
 import type { DelegationRuntime } from "./delegation-delegation-kickoff.ts";
 import { chancellorWorkRoot, emitDelegation } from "./delegation-delegation-kickoff.ts";
 import { startDelegation } from "./delegation-start-delegation.ts";
+import { scheduleTaskTitle } from "./task-title.ts";
 import { ProjectRef } from "@lifediary/agent/projects.ts";
-import { appendTaskEvent, ensureTaskConversation, submitTaskReply, taskConversationMirror, taskTicketIdOfConversation } from "./task-conversation.ts";
+import { taskConversationExternalId } from "./task-conversation.ts";
 import { recordWorkSettlement } from "@lifediary/agent/work-record.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -72,42 +71,20 @@ function defaultRetryRuntime(store: DelegationReceipts): DelegationRuntime {
 				options,
 			),
 		emit: emitDelegation,
-		// 回话续跑同样双写进专线（8g）：重试出来的新单也自带同一条单的会话。
-		mirror: taskConversationMirror,
 		// 汇报回原会话是异步动作，懒加载 agent 避免只读接口在启动期拉起整个运行时。
 		// 唤醒（2026-11-15 回信送达兜底 §B）：重试单跑完同样要走"完成即唤醒"——
 		// 以前这里只写汇报不唤醒，而且失败被静默吞掉，重试出来的结果执事永远不知道。
 		report: (conversationId, report) => {
-			void ensureTaskConversation(report.ticketId)
-				.then((taskChat) => {
-					// 直派任务 / 任务详情回话：回写目标就是任务线程本身，结算已经由
-					// mirror 写进去了。再走一次“汇报 + 唤醒”只会让宿主投影模型跑一轮，
-					// 与“执行在池”的口径冲突（2026-11-22）。
-					if (taskChat && taskChat.internalId === conversationId) return;
-					// 重试 / 回话的 origin 可能是**另一张单**的任务线程（旧单线程复用）：
-					// 同样不跑投影模型，只把结论镜像进那条旧线程。
-					const originTaskTicket = taskTicketIdOfConversation(conversationId);
-					if (originTaskTicket) {
-						taskConversationMirror(originTaskTicket, {
-							kind: "report",
-							// 正文优先用完整消息体（新路径 = 工人原话）；没有 body 的老报告
-							// 才退回 80 字摘要（含系统语义头，只读兼容）。
-							text: `【汇报】${report.body ?? report.text}`,
-						});
-						return;
-					}
-					return import("@lifediary/agent/agent/lifecycle.ts")
-						.then((module) => module.reportDelegationResult(conversationId, report))
-						.then(() =>
-							import("./delegation-wake.ts").then((wake) =>
-								wake.wakeOnDelegationReport(conversationId, report),
-							),
-						);
-				})
+			void import("@lifediary/agent/agent/lifecycle.ts")
+				.then((module) => module.reportDelegationResult(conversationId, report))
+				.then(() =>
+					import("./delegation-wake.ts").then((wake) =>
+						wake.wakeOnDelegationReport(conversationId, report),
+					),
+				)
 				.catch((error) => {
-					// 原始错误只进服务端日志（可能带上游地址）。
 					console.warn(
-						`[delegate] 重试单汇报写回失败: ${error instanceof Error ? error.message : String(error)}`,
+						`[delegate] 汇报写回失败: ${error instanceof Error ? error.message : String(error)}`,
 					);
 				});
 		},
@@ -117,6 +94,8 @@ function defaultRetryRuntime(store: DelegationReceipts): DelegationRuntime {
 		isCanceled: (id) => store.isCanceled(id),
 		// 重派 / 回话续跑出来的新单也是一张真单，终态照样结算落履历（刀二 E2）。
 		recordWork: recordWorkSettlement,
+		// 重试重派的新单同样自动生成任务标题（2026-12-17）。
+		generateTitle: scheduleTaskTitle,
 		// 续跑授权重验（批 19 §六）：受理档位取回执，现在档位取运行时策略。
 		authorityAtAccept: (id) => store.lookupByTicket(id)?.authority?.level ?? null,
 		approvalLevelNow: () => currentApprovalLevel(),
@@ -598,58 +577,13 @@ export async function continueTaskReplyAction(
 			};
 		}
 		let host = internalConversationId(ticket, ticket.id, deadLetterStore());
-		if (host === null) {
-			const direct = await ensureTaskConversation(ticket.id);
-			host = direct?.internalId ?? null;
-		}
-		if (host === null) {
-			return {
-				status: 400,
-				body: {
-					ok: false,
-					error: "missing_conversation",
-					message: "原单没有来源会话信息，无法确定回写目标",
-				},
-			};
-		}
-		const chat = await submitTaskReply(ticket.id, text);
-		if (!chat) {
-			return {
-				status: 503,
-				body: {
-					ok: false,
-					error: "conversation_unavailable",
-					message: "专线会话建不出来（模型未配置或存储不可用）",
-				},
-			};
-		}
-		// 人插嘴也进来源会话（2026-12-10 任务即会话）：总管看得见这句是谁说的，
-		// 不用等工人回复才知道。收件人仍是工人；写失败不挡回话。
-		if (agentMessageEnabled() && host !== chat.internalId) {
-			const humanMessage = {
-				messageId: randomUUID(),
-				threadId: ticket.id,
-				from: { kind: "human" as const, id: "owner", name: "主人" },
-				to: { kind: "worker" as const, id: ticket.id, name: "工人" },
-				messageKind: "answer" as const,
-				body: text,
-				status: "delivered" as const,
-				createdAt: new Date().toISOString(),
-			};
-			void writeAgentMessageInConversation(host, {
-				agent: humanMessage,
-				direction: "out",
-			}).catch((error: unknown) => {
-				console.warn(
-					`[ticket] 人插话写入来源会话失败 ticket=${ticket.id.slice(0, 12)}: ${
-						error instanceof Error ? error.message.slice(0, 120) : String(error)
-					}`,
-				);
-			});
-		}
+		// 2026-12-15 档 1 / 档 4：不预建展示会话、不预写 pi.user；owner 仅真实上层会话
+		// （直派可无 = 0 → null）。输入由执行端首条 / 续跑输入承载。
+		if (host === 0) host = null;
+		const conversationExternalId = taskConversationExternalId(ticket.id);
 		const { fellBack } = startDelegation(
 			{
-				conversationId: host,
+				conversationId: host ?? 0,
 				domain: String(ticket.options?.domain ?? ""),
 				requirement: text,
 				resumeTicketId: ticket.id,
@@ -657,6 +591,7 @@ export async function continueTaskReplyAction(
 				resumeOnly: true,
 				skipMessageMirror: true,
 				sender: { kind: "chief", name: "主人" },
+				resumeAuthor: { kind: "human" as const, name: "主人" },
 			},
 			runtime ?? defaultRetryRuntime(deadLetterStore()),
 		);
@@ -671,19 +606,9 @@ export async function continueTaskReplyAction(
 					},
 				};
 			}
-			// 异步收口：回话已记进会话，但执行端没接住——在专线里如实留一句。
-			// host-main 的执行会话里没有这句话的对应事实，必须强制留痕。
-			void appendTaskEvent(
-				ticket.id,
-				{
-					kind: "notice",
-					text: "【系统】这张单已经不在等回答，回话没有送到执行端。",
-				},
-				{ force: true },
-			);
 			return {
 				status: 202,
-				body: { ok: true, ticketId: ticket.id, conversationId: chat.externalId, status: "accepted" },
+				body: { ok: true, ticketId: ticket.id, conversationId: conversationExternalId, status: "accepted" },
 			};
 		}
 		// 2026-12-12 P0：任务线程里回答工人提问，也要清掉这张单的活跃上报。
@@ -696,7 +621,7 @@ export async function continueTaskReplyAction(
 		);
 		return {
 			status: 202,
-			body: { ok: true, ticketId: ticket.id, conversationId: chat.externalId, status: "accepted" },
+			body: { ok: true, ticketId: ticket.id, conversationId: conversationExternalId, status: "accepted" },
 		};
 	} finally {
 		found.store.close();
@@ -723,11 +648,15 @@ export function resumeTicketFromEscalation(input: {
 			resumeTicketId: input.ticketId,
 			resumeOnly: true,
 			skipMessageMirror: true,
-			sender:
-				input.answeredBy === "chief"
-					? { kind: "chief", name: "总管" }
-					: { kind: "chief", name: "主人" },
-		},
+				sender:
+					input.answeredBy === "chief"
+						? { kind: "chief", name: "总管" }
+						: { kind: "chief", name: "主人" },
+				resumeAuthor:
+					input.answeredBy === "chief"
+						? { kind: "chief" as const, name: "总管" }
+						: { kind: "human" as const, name: "主人" },
+			},
 		defaultRetryRuntime(deadLetterStore()),
 	);
 	if (fellBack) return { ok: false, error: "resume_rejected" };

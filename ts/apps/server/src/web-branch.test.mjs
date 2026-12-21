@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { branchErrorText, formatBranchOrigin } from "../web/branch.js";
+import { branchErrorText, canBranchHere, formatBranchOrigin } from "../web/branch.js";
 
 /**
  * 从回答分支的展示文案（2026-11-17 批3b）：来源行与失败提示都是纯函数，守住字面口径。
@@ -38,4 +38,20 @@ test("已知错误码映射到预期中文；未知码给通用句", () => {
   assert.match(branchErrorText("branch_not_supported"), /不能分支/);
   assert.equal(branchErrorText("some_unknown_code"), "分支失败，稍后再试");
   assert.equal(branchErrorText(""), "分支失败，稍后再试");
+});
+
+test("canBranchHere：任务会话不再被 task- 前缀排除（2026-12-15 工人向总管对齐）", () => {
+  assert.equal(canBranchHere({ conversationId: "task-t-1", capabilities: { chatBranch: true } }), true);
+  assert.equal(canBranchHere({ conversationId: "task-t-1" }), true, "缺省能力按开");
+  assert.equal(canBranchHere({ conversationId: "task-t-1", capabilities: { chatBranch: false } }), false);
+  assert.equal(canBranchHere({ conversationId: "c1" }), true);
+  assert.equal(canBranchHere({ conversationId: "" }), false);
+});
+
+test("canBranchHere：执事 canonical / side 看副会话开关，群 / 其他角色不分支", () => {
+  const on = { sideSessionsEnabled: true };
+  assert.equal(canBranchHere({ conversationId: "partner-p1", ...on }), true);
+  assert.equal(canBranchHere({ conversationId: "partner-p1", sideSessionsEnabled: false }), false);
+  assert.equal(canBranchHere({ conversationId: "partner-p1-side-12345678", ...on }), true);
+  assert.equal(canBranchHere({ conversationId: "partner-p1-group-g1", ...on }), false);
 });

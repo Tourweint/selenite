@@ -49,12 +49,27 @@ export interface WorkerAttention {
  * 形状与 escalate 工具参数同构；序列化 / 解析在 escalation-payload.ts，
  * 这里放类型是因为 ChancellorEvent / EmployeeTask 都要引用它。
  */
+/**
+ * 这次首条输入 / 续跑输入是谁说的（2026-12-15 档 1，内部 run 载荷）。
+ * 只影响执行会话首条 `pi.user` 的来源前缀与展示作者；缺省 = 旧「总管」口径。
+ */
+export interface RunInputAuthor {
+  kind: "human" | "chief" | "partner";
+  name: string;
+  id?: string;
+}
+
 export interface WorkerEscalation {
   escalationId: string;
   question: string;
   context: string;
   options?: string[];
   urgency: "low" | "normal" | "high";
+  /**
+   * 2026-12-15 档 1：工人在自己的执行会话里已写入的 question `agent.message` id
+   * （两侧共享同一个 messageId）；外部 CLI 旧上报没有这个键。
+   */
+  messageId?: string;
   /**
    * 2026-12-10 收敛：true = worker 发完这条提问就结束本轮（池 / host 运行时），
    * 宿主答复时应走「续跑同一会话」而不是往还在跑的进程里插话。
@@ -391,6 +406,11 @@ export interface TicketOptions {
 export interface Ticket {
   id: string;
   prompt: string;
+  /**
+   * 任务标题（2026-12-17）：派新单后由宿主杂活模型从派活消息概括，补写进 ticket.json。
+   * 纯展示字段：旧票 / 没配模型 / 生成失败时没有这个键，读方回落 prompt 首行。
+   */
+  title?: string;
   status: TicketStatus;
   created_at: string;
   updated_at: string;
@@ -681,6 +701,9 @@ export interface ChancellorRequest {
    * 只原样落进 `ticket.options.workerProfile`。只影响新单；续跑按票面快照走。
    */
   workerProfile?: WorkerProfileSnapshot;
+  /** 首条输入 / 续跑输入的作者（2026-12-15 档 1）；不传 = 旧「总管」文案。 */
+  inputAuthor?: RunInputAuthor;
+  resumeAuthor?: RunInputAuthor;
 }
 
 export type ChancellorEventType =

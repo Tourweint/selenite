@@ -307,6 +307,167 @@ function deletionGuard(): DeletionFailure | null {
 	return null;
 }
 
+/**
+ * 2026-12-15 档 2：主库没有 `task-<id>` 会话的票（pool / 旧 host / external）也允许
+ * 归档 / 删除。删除只清票据目录 + 回执 + chat-meta，不动 pool / 旧 host 执行库历史
+ * （已知边界：跨进程删执行库会话不安全）。
+ */
+type NoSessionTaskCheck =
+	| { applicable: false }
+	| { applicable: true; blocked: DeletionBlocked }
+	| { applicable: true; ticketId: string };
+
+function checkNoSessionTask(externalId: string): NoSessionTaskCheck {
+	if (!externalId.startsWith(TASK_CONVERSATION_PREFIX)) return { applicable: false };
+	if (!taskChatDeleteEnabled()) return { applicable: false };
+	const ticketId = externalId.slice(TASK_CONVERSATION_PREFIX.length).trim();
+	if (!ticketId) return { applicable: false };
+	const meta = readChatMeta();
+	// not-archived：门槛第一（与有会话任务同口径：先归档才允许永久删除）
+	if (!meta.archived.includes(externalId)) {
+		return {
+			applicable: true,
+			blocked: {
+				reason: "not-archived",
+				detail: "会话不在归档里；只有已归档的会话才能永久删除",
+			},
+		};
+	}
+	const port = getTaskChatDeletePort();
+	if (!port) {
+		return {
+			applicable: true,
+			blocked: {
+				reason: "task_unavailable",
+				detail: "服务端未装配任务单清理能力，暂时不能删除",
+			},
+		};
+	}
+	let state: TaskTicketDeleteState;
+	try {
+		state = port.ticketState(ticketId);
+	} catch {
+		state = "unknown";
+	}
+	if (state === "active") {
+		return {
+			applicable: true,
+			blocked: {
+				reason: "task_active",
+				detail: "任务还在执行或等你回复，先取消或等它结束再删除",
+			},
+		};
+	}
+	if (state === "unknown") {
+		return {
+			applicable: true,
+			blocked: {
+				reason: "task_unavailable",
+				detail: "读不出任务单状态，暂时不能删除",
+			},
+		};
+	}
+	return { applicable: true, ticketId };
+}
+
+function previewNoSessionTask(
+	externalId: string,
+): { ok: true; preview: DeletionPreview } | null {
+	const check = checkNoSessionTask(externalId);
+	if (!check.applicable) return null;
+	const meta = readChatMeta();
+	const archivedAt = meta.archivedAt[externalId];
+	const base = {
+		conversationId: externalId,
+		title: meta.titles[externalId] ?? "",
+		rounds: 0,
+		lastAt: 0,
+		...(archivedAt !== undefined ? { archivedAt } : {}),
+	};
+	if ("blocked" in check) {
+		return {
+			ok: true,
+			preview: {
+				...base,
+				blocked: check.blocked,
+				subtree: [],
+				estimate: { conversations: 0, entries: 0, tasks: 0, submissions: 0 },
+			},
+		};
+	}
+	return {
+		ok: true,
+		preview: {
+			...base,
+			subtree: [],
+			estimate: { conversations: 0, entries: 0, tasks: 0, submissions: 0 },
+		},
+	};
+}
+
+function deleteNoSessionTask(
+	externalId: string,
+): { ok: true; deleted: DeletionEstimate } | DeletionFailure | null {
+	const check = checkNoSessionTask(externalId);
+	if (!check.applicable) return null;
+	if ("blocked" in check) return failureOf(check.blocked);
+	const port = getTaskChatDeletePort();
+	if (!port) {
+		return failureOf({
+			reason: "task_unavailable",
+			detail: "服务端未装配任务单清理能力，暂时不能删除",
+		});
+	}
+	let removal: TaskTicketRemoval | null;
+	try {
+		removal = port.beginTicketRemoval(check.ticketId);
+	} catch (error) {
+		console.warn(
+			`[chat-delete] 任务单隐藏失败，未删除: ${
+				error instanceof Error ? error.message.slice(0, 120) : "unknown"
+			}`,
+		);
+		return {
+			ok: false,
+			status: 503,
+			error: "task_ticket_delete_failed",
+			message: "任务单记录清理失败，未删除",
+		};
+	}
+	if (!removal) {
+		return {
+			ok: false,
+			status: 503,
+			error: "task_ticket_delete_failed",
+			message: "任务单记录清理失败，未删除",
+		};
+	}
+	try {
+		removal.commit();
+	} catch (error) {
+		removal.rollback();
+		console.warn(
+			`[chat-delete] 任务单清理失败: ${
+				error instanceof Error ? error.message.slice(0, 120) : "unknown"
+			}`,
+		);
+		return {
+			ok: false,
+			status: 503,
+			error: "task_ticket_delete_failed",
+			message: "任务单记录清理失败，未删除",
+		};
+	}
+	purgeChatMetaEntries([externalId]);
+	console.log(
+		`[chat-delete] 已删除无主库会话任务：ticket=${check.ticketId.slice(0, 12)}（执行库历史保留）`,
+	);
+	return {
+		ok: true,
+		deleted: { conversations: 0, entries: 0, tasks: 0, submissions: 0 },
+	};
+}
+
 export async function previewChatDeletion(
 	externalId: string,
 ): Promise<{ ok: true; preview: DeletionPreview } | DeletionFailure> {
@@ -314,7 +475,13 @@ export async function previewChatDeletion(
 	if (guard) return guard;
 	const harness = await getHarness();
 	const result = await planChatDeletion(harness, externalId);
-	if (!result.ok) return result;
+	if (!result.ok) {
+		if (result.status === 404) {
+			const preview = previewNoSessionTask(externalId);
+			if (preview) return preview;
+		}
+		return result;
+	}
 	return { ok: true, preview: previewOf(result.plan) };
 }
 
@@ -327,7 +494,13 @@ export async function deleteChatForever(
 	// 预检 #1（普通 getHarness；此时维护闸还没合）
 	const harness = await getHarness();
 	const pre = await planChatDeletion(harness, externalId);
-	if (!pre.ok) return pre;
+	if (!pre.ok) {
+		if (pre.status === 404) {
+			const result = deleteNoSessionTask(externalId);
+			if (result) return result;
+		}
+		return pre;
+	}
 	if (pre.plan.blocked) return failureOf(pre.plan.blocked);
 
 	// 排他维护段：并发删除在这里串行；getHarness() 对其他调用方合闸排队

@@ -6,11 +6,11 @@
 
 import { Store } from "@lifediary/chancellor/store";
 import { Ticket } from "@lifediary/chancellor/types";
-import { agentMessageEnabled } from "@lifediary/agent/agent-message-write.ts";
 import { DelegationReceipts } from "./delegation-receipts.ts";
-import { projectTaskTranscript, hostTaskTranscriptEnabled, toTaskSessionMessages } from "./host-transcript.ts";
-import { poolSessionReadEnabled } from "./task-session-unify.ts";
-import { readTaskMessages } from "./task-conversation.ts";
+import {
+	readTaskTranscript,
+	toTaskSessionMessages,
+} from "./host-transcript.ts";
 import type { RunSource } from "./run-source.ts";
 import { projectRunSource } from "./run-source.ts";
 
@@ -50,15 +50,10 @@ function runSourceOfTicket(ticketId: string): RunSource | undefined {
 }
 
 /**
- * 任务详情的消息投影（2026-12-10 任务即会话）。
+ * 任务详情的消息投影（2026-12-10 任务即会话；2026-12-15 档 1 统一投影）。
  *
- * 直接读 `task-<ticketId>` 会话（Agent 消息 + 主人插话）。旧留言表随第二批退役，
- * 不再回退——存量单的历史消息不再从本接口展示（表与历史行原样留在库里）。
- *
- * 2026-12-12 切片 A：`TASK_SESSION_UNIFY=host-read` 时先尝试 host 执行 transcript
- * 的只读投影（与专线 `agent.message` 镜像合并）；任何失败都回退原投影，不挡详情。
- * 2026-12-12 Batch 2：pool 读穿开启时同一入口按票的 store 分发到 pool 只读库；
- * 混合 / 外部 / 未知来源整单回退。
+ * 与 `/messages` 同源于统一只读投影：main / host / pool / external / legacy_display。
+ * 读取失败返回空数组（原因码只进服务端枚举日志），不返回半份、不白屏。
  */
 async function messagesOf(ticketId: string, workRoot: string): Promise<Array<{
 	direction: string;
@@ -69,12 +64,12 @@ async function messagesOf(ticketId: string, workRoot: string): Promise<Array<{
 	/** 外部运行时终态合成（2026-12-12，纯增量）：界面显示轻量注记。 */
 	synthesized?: true;
 }>> {
-	if (hostTaskTranscriptEnabled() || poolSessionReadEnabled()) {
-		const projected = await projectTaskTranscript({ workRoot, ticketId, limit: 200 });
-		if (projected.ok) return toTaskSessionMessages(projected.messages, 200);
+	const read = await readTaskTranscript({ workRoot, ticketId, limit: 200 });
+	if (!read.ok) {
+		console.warn(`[task-transcript] 任务详情消息读取失败 reason=${read.reason} tasks=${read.tasks}`);
+		return [];
 	}
-	if (!agentMessageEnabled()) return [];
-	return readTaskMessages(ticketId);
+	return toTaskSessionMessages(read.messages, 200);
 }
 
 /** 执行状态投影：只表示在跑 / 停了，不表示业务完成（完成看消息内容）。 */

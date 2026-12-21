@@ -56,12 +56,24 @@ export function parsePoolRoots(
  * 也不丢前面的 progress。结算后缓冲仍保留，晚连的订阅者还能看到 `settled`。
  */
 
+/** 首条 / 续跑输入的作者（与 chancellor 的 `RunInputAuthor` 同形）。 */
+export interface RunInputAuthor {
+	kind: "human" | "chief" | "partner";
+	name: string;
+	id?: string;
+}
+
 /** 一票的事件。SSE 按顺序推给宿主，同时进缓冲供后连的订阅者回放。 */
 export type TicketEvent =
 	| { type: "progress"; message: string }
 	| {
 			type: "escalation";
-			escalation: EscalationInput & { escalationId: string; endsTurn?: boolean };
+			escalation: EscalationInput & {
+				escalationId: string;
+				endsTurn?: boolean;
+				/** 2026-12-15 档 1：执行会话里那条 question `agent.message` 的 id。 */
+				messageId?: string;
+			};
 	  }
 	/** 工人的真实工作过程（2026-12-01）：思考 / 工具 / 正文 / 目标卡快照。 */
 	| { type: "work"; work: CliStepEvent }
@@ -118,6 +130,10 @@ export interface QueuedRun {
 	 * 当正文重复一遍。只在**非续跑**时带——续跑的首条输入是 resumeText（总管回话）。
 	 */
 	messageBody?: string;
+	/** 新派首条输入的作者（2026-12-15 档 1）；缺省 = 旧「总管」文案。 */
+	inputAuthor?: RunInputAuthor;
+	/** 续跑输入的作者；缺省 = 旧「总管回话」文案。 */
+	resumeAuthor?: RunInputAuthor;
 	/** 工人回话的收件人（2026-12-08 P2-A `reply`）；缺省 = 总管。 */
 	messageOwner?: AgentParty;
 	/** 上一轮在哪个池槽位跑的：supervisor 优先等这个槽位，保证读到同一个 sqlite。 */

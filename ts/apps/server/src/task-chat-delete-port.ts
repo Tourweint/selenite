@@ -2,11 +2,12 @@
  * 任务会话删除端口的真实实现（2026-12-11 任务会话可删除，方案 B）。
  *
  * agent 侧的删除流程只负责「会话子树」；票据目录 / chancellor 索引 / 派单回执
- * 与 task-conversation 的进程内缓存都在 server，由本模块装配进端口：
+ * 都在 server，由本模块装配进端口：
  *   1. beginTicketRemoval：把 runs/<ticketId>/ rename 成墓碑（listTickets / findTicket
- *      立即看不到），会话没删成时 rollback 原样恢复；票本来就不在时只返回清缓存的句柄；
- *   2. commit：删 tickets/tasks 行与墓碑目录、清三张 delegation 表、清专线缓存。
- *      会话已删，后三步 best-effort：失败只 warn，不回滚（否则会留下指向已删会话的票）。
+ *      立即看不到），会话没删成时 rollback 原样恢复；票本来就不在时只返回句柄；
+ *   2. commit：删 tickets/tasks 行与墓碑目录、清三张 delegation 表。
+ *      会话已删，后两步 best-effort：失败只 warn，不回滚（否则会留下指向已删会话的票）。
+ * 2026-12-15 档 4：任务展示镜像 / 会话缓存已删，不再有进程内缓存需要清。
  */
 
 import fs from "node:fs";
@@ -14,7 +15,6 @@ import path from "node:path";
 import { setTaskChatDeletePort } from "@lifediary/agent/agent/task-chat-delete-port.ts";
 import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
 import { deadLetterStore } from "./delegation-jobs.ts";
-import { forgetTaskConversation } from "./task-conversation.ts";
 import { findTicket, ticketRunDirs } from "./ticket-locate.ts";
 
 /**
@@ -72,15 +72,10 @@ export function installTaskChatDeletePort(): void {
 			if (!id) return null;
 			const found = findTicket(chancellorWorkRoot(), id);
 			if (!found) {
-				// 僵尸会话（票已不在）：没有目录 / 索引可清，但仍要清进程内缓存，
-				// 否则同一个 task-<id> 还会命中失效句柄。
+				// 僵尸会话（票已不在）：没有目录 / 索引可清。
 				return {
 					commit() {
-						try {
-							forgetTaskConversation(id);
-						} catch (error) {
-							warn("任务专线缓存清理失败", error);
-						}
+						/* 没有可清理的票面状态 */
 					},
 					rollback() {
 						/* 没有隐藏任何东西，无需恢复 */
@@ -110,11 +105,6 @@ export function installTaskChatDeletePort(): void {
 						deadLetterStore().purgeTicket(id);
 					} catch (error) {
 						warn("派单回执清理失败", error);
-					}
-					try {
-						forgetTaskConversation(id);
-					} catch (error) {
-						warn("任务专线缓存清理失败", error);
 					}
 				},
 				rollback() {

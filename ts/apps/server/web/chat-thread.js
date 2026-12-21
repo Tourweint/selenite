@@ -11,17 +11,17 @@ import { approvalCards } from "./approval-card.js";
 import { renderAgentMessage } from "./agent-message.js";
 import { mountMessageAttachments } from "./attachment-cards.js";
 import { clearPendingAttachments } from "./attachments.js";
-import { branchErrorText } from "./branch.js";
+import { canBranchHere } from "./branch.js";
 import { hideChatError, scrollToEnd } from "./chat-notice.js";
 import { openChat } from "./chat-open.js";
-import { loadChats } from "./chats-list.js";
 import { setSending } from "./composer-send.js";
 import { el } from "./dom.js";
 import { renderMarkdown } from "./markdown.js";
+import { steerTextOf } from "./message-text.js";
+import { mountMessageFoot, resolveMessageId } from "./msg-foot.js";
 import { isSyntheticContextText, syntheticContextClean, taskReportBody, taskReportMirrorBody, taskTicketIdsOfText } from "./msg-context.js";
 import { setMessageClock } from "./msg-clock.js";
 import { request } from "./net.js";
-import { parsePartnerExternalId } from "./partner-sessions.js";
 import { syncEmptyMark } from "./partners-status.js";
 import { updateHomeMode } from "./shell.js";
 import { state } from "./state.js";
@@ -29,13 +29,6 @@ import { shouldMountBody } from "./tool-flow.js";
 import { toast } from "./ui-atoms.js";
 
 /* ── 消息渲染 ─────────────────────────────────────────── */
-
-/**
- * 插话标记（2026-11-19 插话统一 批1）：忙时 steer 提交的文本，服务端在进内核前
- * 于最前面加了这一行标记（agent/session-stream.ts）。渲染处检测该前缀：剥掉标记行、
- * 换成「插话」徽标（tk-badge 同款皮）。现场乐观气泡没有标记，回读归位后自动对齐。
- */
-const STEER_MARK = "[插话]";
 
 /** 已经被唤醒来信吃掉（合并）的工单；同一张单的旧 assistant 镜像不再单独出现。 */
 const mergedWorkerTickets = new Set();
@@ -146,21 +139,33 @@ function takeReportMirrors(parent, contextIds) {
   return reports;
 }
 
+/** 任务会话里的非主人来信作者（2026-12-16）：无 `agent` 信封、只有 `author` 时按作者补信封。 */
+const TASK_AUTHOR_AGENT_KINDS = new Set(["chief", "partner", "background"]);
+const AUTHOR_FALLBACK_NAME = { chief: "总管", partner: "执事", background: "后台任务" };
+
 /**
- * 这一屏能不能从回答分支（2026-11-17 批3b；2026-11-18 起还看插件清单的 chatBranch 能力投影）：
- * worker / chief 显示；执事 canonical / side 仅插件开时显示；group / task- 等不显示。
+ * `author` → `AgentMessage` 同形信封（任务会话来信走 `renderAgentMessageRow` 用）。
+ * 动作词不猜语义：`messageKind` 不在 ACTION_WORDS 里 → 展开后显示「消息」。
  */
-function canBranchHere() {
-  const id = String(state.conversationId || "");
-  if (!id) return false;
-  if (state.capabilities?.chatBranch === false) return false;
-  const parsed = parsePartnerExternalId(id);
-  if (parsed) {
-    if (parsed.role !== "canonical" && parsed.role !== "side") return false;
-    return state.sideSessionsEnabled === true;
-  }
-  if (id.startsWith("task-")) return false;
-  return true;
+function authorAgentOf(author, text, at, messageId) {
+  const kind = String(author.kind || "");
+  const name = String(author.name || "").trim() || AUTHOR_FALLBACK_NAME[kind] || "未知";
+  const numericAt = Number(at);
+  return {
+    messageId: String(messageId || ""),
+    threadId: "",
+    from: {
+      kind,
+      id: String(author.id || (kind === "chief" ? "chief" : "")),
+      name,
+      ...(author.domain ? { domain: author.domain } : {}),
+    },
+    to: { kind: "worker", id: "", name: "工人" },
+    messageKind: "message",
+    body: String(text ?? ""),
+    status: "delivered",
+    createdAt: Number.isFinite(numericAt) && numericAt > 0 ? new Date(numericAt).toISOString() : "",
+  };
 }
 
 function addMessage(role, text, at, images = [], options = {}) {
@@ -219,8 +224,32 @@ function addMessage(role, text, at, images = [], options = {}) {
       fresh: options.fresh,
     });
   }
+  // 任务会话里的总管 / 执事 / 后台来信（2026-12-16）：`[来源] ...` 归一化出来的
+  // `author` 之前落进旧 `mountLetter` 卡（「总管 发来」）。任务会话内改走与总管 /
+  // 执事页同一套 `renderAgentMessageRow`：`.msg.agent-msg[data-direction="in"]`
+  // 「<发送者> 发来了一条消息」+ 点开正文。只限 `task-*`：执事会话的 relay 来信
+  // 仍用旧 `mountLetter` 卡，不连带动。
+  if (
+    role === "user" &&
+    author &&
+    TASK_AUTHOR_AGENT_KINDS.has(author.kind) &&
+    String(state.conversationId || "").startsWith("task-")
+  ) {
+    return renderAgentMessage(options.parent || el.thread, {
+      agent: authorAgentOf(author, text, at, options.messageId),
+      direction: "in",
+      forceDirection: true,
+      fresh: options.fresh,
+      at,
+      body: text,
+      showStatus: false,
+    });
+  }
   const wrap = document.createElement("div");
   wrap.className = letter ? "msg letter" : `msg ${role}`;
+  // 可寻址 id（2026-11-08 4a；2026-12-15 扩到所有有 id 的 role）：编辑 / 分支靠它定位，
+  // 通用 transcript 渲染把 message.id 透传进来，先落到根上再挂脚注。
+  if (options.messageId) wrap.dataset.messageId = String(options.messageId);
   // 只有"人刚发/刚回"的消息才播入场；历史回读、搜索跳转、补帧重建都不播。
   // 以前动画直接挂在 .msg.user/.assistant 上，刷新一条 200 条的会话会整屏同时入场。
   if (options.fresh) {
@@ -239,10 +268,7 @@ function addMessage(role, text, at, images = [], options = {}) {
   if (role === "user" && !letter) mountMessageAttachments(wrap, images, options.files);
   // 插话徽标（2026-11-19 插话统一）：检测 [插话] 前缀 → 剥掉标记行、挂「插话」徽标。
   // 来信（letter）没有这个语义；其它角色的正文不参与检测。
-  const steerMarked =
-    role === "user" && !letter && typeof text === "string" && text.startsWith(STEER_MARK)
-      ? text.slice(STEER_MARK.length).replace(/^[ \t]*\r?\n/, "")
-      : null;
+  const steerMarked = role === "user" && !letter ? steerTextOf(text) : null;
   if (steerMarked !== null) {
     const mark = document.createElement("div");
     mark.className = "msg-steer";
@@ -268,128 +294,27 @@ function addMessage(role, text, at, images = [], options = {}) {
     wrap.append(body);
   }
 
+  // 回答脚注（2026-12-15 拆到 msg-foot.js，总管 / 执事与工人工作视图共用）：
+  // 复制图标 · 分支图标 · 收尾时刻 · 用时，三项都只在 hover / 聚焦时出现。
   // 消息时刻（2026-11-17 晚间口径）：只留回答的收尾时刻，且在脚注里 hover 才出现。
   // 用户自己的消息不再显示时刻（气泡下方那一行已经够挤，发消息的人也不关心自己几点发的）。
   // 来信有自己的抬头时间（letter-when），不重复。
-  let clock = null;
-
-  // 回答底下的一条脚注（2026-11-06 建这条线；2026-11-08 图标化；2026-11-17 定稿）：
-  // 复制图标 · 收尾时刻 · 用时，三项都只在 hover / 聚焦时出现，平时整条脚注是空的。
-  // 以前复制按钮浮在右上角、耗时单独 absolute 在右边，两者都对不齐正文；
-  // 现在统一收进正文下方的 .msg-foot。复制从文字改 Lucide 图标
-  // （2026-11-08 用户口径：脚注要简洁，能图标就别文字），反馈用图标互换。
   let foot = null;
+  let clock = null;
   if (role === "assistant") {
-    foot = document.createElement("div");
-    foot.className = "msg-foot";
-    wrap.append(foot);
-
-    const footSvg = (paths) =>
-      `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
-    const ICON_COPY = footSvg(
-      '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
-    );
-    const ICON_COPIED = footSvg('<path d="M20 6 9 17l-5-5"/>');
-    const ICON_FAILED = footSvg('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>');
-    // 从这里分支（2026-11-17 批3b）：Lucide git-branch，与复制同一套脚注图标
-    const ICON_BRANCH = footSvg(
-      '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
-    );
-
-    const copy = document.createElement("button");
-    copy.type = "button";
-    copy.className = "copy-btn";
-    copy.setAttribute("aria-label", "复制");
-    copy.innerHTML = ICON_COPY;
-    copy.addEventListener("click", async () => {
-      let ok = true;
-      try {
-        // E1 灰块：一轮可能分成多段正文（话/块/话），复制要把所有正文段拼起来，
-        // 不能只取第一段。灰块本身和脚注不属于回答原文。
-        // 出站行并进正文后（2026-12-12 A 版）也属于界面控件，不是回答原文：
-        // 读 innerText 前把它临时隐藏。不用 detached clone —— 脱离文档的 innerText
-        // 会退化成 textContent，段落 / 换行全丢。隐藏后仍走真实渲染树，换行保真。
-        const rows = [...wrap.querySelectorAll(".agent-msg")];
-        const previousDisplay = rows.map((row) => row.style.display);
-        rows.forEach((row) => {
-          row.style.display = "none";
-        });
-        let parts;
-        try {
-          parts = [...wrap.querySelectorAll(":scope > .flow > .body, :scope > .body")]
-            .map((seg) => seg.innerText)
-            .filter(Boolean);
-        } finally {
-          rows.forEach((row, index) => {
-            row.style.display = previousDisplay[index];
-          });
-        }
-        await navigator.clipboard.writeText(parts.join("\n\n"));
-      } catch {
-        ok = false;
-      }
-      copy.classList.toggle("is-done", ok);
-      copy.classList.toggle("is-failed", !ok);
-      copy.innerHTML = ok ? ICON_COPIED : ICON_FAILED;
-      copy.setAttribute("aria-label", ok ? "已复制" : "复制失败");
-      setTimeout(() => {
-        copy.classList.remove("is-done", "is-failed");
-        copy.innerHTML = ICON_COPY;
-        copy.setAttribute("aria-label", "复制");
-      }, 1200);
+    // 「从这里分支」：有正文的回答才挂；transcript 渲染按 message.id 是否存在显式传
+    // canBranch（没有 id 的合成 / legacy / 纯步骤空正文不挂），现场乐观气泡走旧默认。
+    const hasBody = typeof text === "string" && text.trim() !== "";
+    const canBranch =
+      typeof options.canBranch === "boolean"
+        ? options.canBranch
+        : hasBody && canBranchHere(state);
+    const mounted = mountMessageFoot(wrap, {
+      clockAt: options.clockAt,
+      canBranch,
     });
-    foot.append(copy);
-
-    // 「从这里分支」：只在有正文的回答、且这一屏支持分支时出现（空壳 / 群 / task 不挂）。
-    if (text.trim() && canBranchHere()) {
-      const branch = document.createElement("button");
-      branch.type = "button";
-      branch.className = "branch-btn";
-      branch.setAttribute("aria-label", "从这里分支");
-      branch.innerHTML = ICON_BRANCH;
-      branch.addEventListener("click", async () => {
-        if (branch.disabled) return;
-        branch.disabled = true;
-        try {
-          const id = wrap.dataset.messageId || (await resolveMessageId(wrap));
-          if (!id) {
-            toast("这条回答还没落盘，稍后再试");
-            return;
-          }
-          const response = await request(
-            `/api/v1/agent/chat/${encodeURIComponent(state.conversationId)}/branches`,
-            {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ atMessageId: id }),
-            },
-          );
-          const data = await response.json().catch(() => ({}));
-          if (!response.ok || !data.conversationId) {
-            toast(branchErrorText(data.error));
-            return;
-          }
-          toast("已另开一支");
-          void openChat(data.conversationId);
-          void loadChats().catch(() => undefined);
-        } catch (error) {
-          toast(error.message === "forbidden" ? "鉴权失败" : branchErrorText(""));
-        } finally {
-          branch.disabled = false;
-        }
-      });
-      foot.append(branch);
-    }
-
-    // 回答的收尾时刻（2026-11-17 晚间口径）：紧挨复制图标，鼠标移到这条回答上才淡入，
-    // 不常显、不钉最右。流式期间还不知道几点答完，先留空节点，
-    // `done` 到了由 composer-send 调 stampMessageClock 落笔。
-    clock = document.createElement("time");
-    clock.className = "msg-clock";
-    clock.hidden = true;
-    foot.append(clock);
-    const clockAt = Number(options.clockAt);
-    if (Number.isFinite(clockAt) && clockAt > 0) setMessageClock(clock, clockAt);
+    foot = mounted.foot;
+    clock = mounted.clock;
   }
 
   // 前插历史（2026-11-13 上滑加载）走 `options.parent`：先渲进 DocumentFragment 再整体插进
@@ -569,6 +494,9 @@ function userActionsOf(root) {
 function syncEditEntry() {
   for (const button of el.thread.querySelectorAll(".msg-edit")) button.remove();
   if (!state.capabilities.editResend) return;
+  // 任务会话（2026-12-15）：编辑重发不开放（服务端对 task-* 一律 400 task_conversation_read_only）；
+  // 前端直接不挂入口，连点也点不到。
+  if (String(state.conversationId || "").startsWith("task-")) return;
   const users = el.thread.querySelectorAll(".msg.user");
   const last = users[users.length - 1];
   if (!last) return;
@@ -582,38 +510,8 @@ function syncEditEntry() {
   actions.append(button);
 }
 
-/**
- * 现场刚发出去的消息没有 messageId（SSE 不带它，契约没动）。点编辑 / 分支时再拉一次历史，
- * 按"从末尾对齐"把 id 写回对风气泡——limit 截断的是最早的部分，末尾一定对得上。
- * 2026-11-17 批3b：从"只回填 user"扩成按角色回填（user / assistant 各自对齐）；
- * `.msg.letter`（来信）不是 `.msg.user`、且来信本身没有 id，两边自然排除。
- */
-async function resolveMessageId(root) {
-  const conversationId = state.conversationId;
-  if (!conversationId) return "";
-  try {
-    const response = await request(
-      `/api/v1/agent/chat/${encodeURIComponent(conversationId)}/messages?limit=200`,
-      { cache: "no-store" },
-    );
-    if (!response.ok) return "";
-    const data = await response.json();
-    const all = (data.messages || []).filter((message) => message.id);
-    for (const role of ["user", "assistant"]) {
-      const messages = all.filter((message) => message.role === role);
-      const roots = [...el.thread.querySelectorAll(`.msg.${role}`)];
-      const count = Math.min(roots.length, messages.length);
-      for (let offset = 1; offset <= count; offset += 1) {
-        const node = roots[roots.length - offset];
-        const message = messages[messages.length - offset];
-        if (node && message?.id) node.dataset.messageId = message.id;
-      }
-    }
-    return root.dataset.messageId || "";
-  } catch {
-    return "";
-  }
-}
+/* `resolveMessageId`（编辑重发 / 分支共用）2026-12-15 移到 `msg-foot.js`，
+   并保留本模块的命名导出，旧调用方（startEditing / 外部 import）不变。 */
 
 async function startEditing(root) {
   if (state.sending) {
@@ -622,6 +520,7 @@ async function startEditing(root) {
   }
   const conversationId = state.conversationId;
   if (!conversationId) return;
+  if (String(conversationId).startsWith("task-")) return;
   const text = (root.querySelector(":scope > .body")?.textContent || "").trim();
   const messageId = root.dataset.messageId || (await resolveMessageId(root));
   if (!messageId) {

@@ -136,48 +136,58 @@
    以前 .16s 的 opacity 0→1 会让新块先显示成一枚没字的小气泡。 */
 .tchips-wrap.is-live .tchip .tchip-verb { animation: tchipGrowText .16s var(--ease-decelerate) both; }
 
-/* 工人工作视图（2026-12-01；2026-12-02 改灰块流）：
-   正文段 + 总管同款灰块（createToolChips），没有工人专属容器。 */
-.task-work { margin: 2px 0; }
-/* 挂在来信下面：与气泡左缘对齐（28px 头像 + 8px 间距），不贴着整个线程的左墙。 */
-.task-work.is-lettered { margin-left: 36px; }
-/* 2026-12-12：工作块已经挂进来信行内部（task-work-view.js），行内 gap 2px + 这里 4px，
-   来信行到目标卡 / 步骤块只隔 6px；原来作为线程同级要隔 18px + 2px。 */
-.agent-msg > .task-worker-view { margin-top: 4px; }
-
-/* 目标卡常显在灰块上方；步骤 done 打勾、doing 高亮、todo 灰。 */
-.task-worker-plan { margin: 0 0 4px; }
-.task-plan {
-  padding: 6px 10px 7px;
-  border: 1px solid var(--outline);
+/* 任务终态附加（2026-12-15 从执行抽屉迁入；旧工作视图已删，改挂线程尾；2026-12-16 移除产物目录）：只留失败原因。 */
+.task-worker-extras {
+  display: flex; flex-direction: column; gap: 12px;
+  margin-top: 10px;
+}
+.task-worker-extras.task-terminal-extras { margin-top: 0; }
+.task-worker-extras[hidden] { display: none; }
+.task-worker-section { display: flex; flex-direction: column; gap: 8px; }
+.task-worker-section h3 {
+  margin: 0; padding: 0 2px;
+  font-size: 12px; font-weight: var(--fw-emphasis-sm); color: var(--text-2);
+}
+.task-worker-section h3 span {
+  margin-left: 6px; font-weight: 400; color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.task-worker-note {
+  margin: 0; padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--surface-low);
+  font-size: 12px; line-height: 1.6; color: var(--text-2);
+}
+.task-worker-note[data-tone="fail"] {
+  background: color-mix(in srgb, var(--c-error) 10%, transparent);
+  color: var(--c-error);
+}
+.task-worker-fail-list {
+  margin: 0; padding: 0; list-style: none;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.task-worker-fail {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--c-error) 28%, var(--card-border));
   border-radius: var(--r-md);
-  background: var(--card);
+  background: color-mix(in srgb, var(--c-error) 6%, var(--surface-low));
 }
-.task-plan-head { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-3); }
-.task-plan-title { font-weight: var(--fw-emphasis); color: var(--text-2); }
-.task-plan-count { margin-left: auto; font-variant-numeric: tabular-nums; }
-.task-plan-list {
-  display: flex; flex-direction: column; gap: 3px;
-  list-style: none; margin: 5px 0 0; padding: 0;
+.task-worker-seq {
+  flex: none; width: 22px;
+  font-family: var(--mono); font-size: 11px; color: var(--text-3);
 }
-.task-plan-item {
-  display: flex; align-items: flex-start; gap: 7px;
-  font-size: 12px; line-height: 1.55; color: var(--text-2);
+.task-worker-fail-title {
+  flex: 1; min-width: 0;
+  font-size: 12.5px; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.task-plan-box {
-  flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: 13px; height: 13px; margin-top: 2px;
-  border: 1px solid var(--outline); border-radius: 50%;
-  color: var(--text-3);
+.task-worker-fail-class {
+  flex: none;
+  font-family: var(--mono); font-size: 11.5px; color: var(--c-error);
+  overflow-wrap: anywhere;
 }
-.task-plan-box svg { width: 10px; height: 10px; }
-.task-plan-box.is-doing { border-color: var(--accent); }
-.task-plan-box.is-doing::after {
-  content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--accent);
-}
-.task-plan-item.is-done .task-plan-text { color: var(--text-3); }
-.task-plan-item.is-doing .task-plan-text { color: var(--text); font-weight: var(--fw-medium); }
-.task-plan-item.is-todo .task-plan-text { color: var(--text-3); }
+.task-worker-fail-attempt { flex: none; font-size: 11px; color: var(--text-3); }
 @keyframes tchipGrowClip {
   from { clip-path: inset(0 100% 0 0 round 6px); }
   to { clip-path: inset(0 0 0 0 round 6px); }
@@ -400,8 +410,7 @@
   from { transform: translateX(-100%); }
   to { transform: translateX(100%); }
 }
-/* 工人工作视图 2026-12-02 起也走 createToolChips 的 turn / 流光层：
-   旧的 `.task-work .tchip[data-carrier="1"]::after` 专属动画已退役。 */
+/* 任务会话并入通用助手块后同样走 createToolChips 的 turn / 流光层。 */
 /* 减少动态效果：流光整层隐藏（状态逻辑不动，标记照常给）。 */
 @media (prefers-reduced-motion: reduce) {
   .tchip-run-glow { display: none; }

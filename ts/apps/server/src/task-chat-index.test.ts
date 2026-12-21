@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EntryDraft } from "@earendil-works/pi-durable";
@@ -85,7 +85,7 @@ function assistantEntry(text: string): EntryDraft {
 	};
 }
 
-/** 建一条"只有系统进度、没有主人发言"的任务专线 + 盘上的票据。 */
+/** 建一条任务专线（可选）+ 盘上的票据。2026-12-15 档 2 起列表按票目录枚举，主库会话可缺。 */
 async function makeTaskTicket(input: {
 	ticketId: string;
 	prompt: string;
@@ -96,11 +96,15 @@ async function makeTaskTicket(input: {
 	ticketExtra?: Record<string, unknown>;
 	/** 要在 `runs/<票号>/` 下建的任务目录名（`01-task` 这类） */
 	taskDirs?: string[];
+	/** true = 不建主库 `task-<id>` 会话（pool / 旧 host 票 / 无会话场景） */
+	noMainChat?: boolean;
 }): Promise<string> {
 	const externalId = `task-${input.ticketId}`;
-	const chat = await openOrCreateChat(externalId);
-	assert.ok(chat, "任务专线要真建出来");
-	await chat!.conversation.submit({ type: "write", entry: assistantEntry("【进度】已受理") }, CTX);
+	if (!input.noMainChat) {
+		const chat = await openOrCreateChat(externalId);
+		assert.ok(chat, "任务专线要真建出来");
+		await chat!.conversation.submit({ type: "write", entry: assistantEntry("【进度】已受理") }, CTX);
+	}
 	const dir = join(workRoot, input.ticketId);
 	mkdirSync(dir, { recursive: true });
 	for (const name of input.taskDirs ?? []) mkdirSync(join(dir, name), { recursive: true });
@@ -209,9 +213,10 @@ test("任务行详情带票面执行事实与 runs/<票号>/ 产物目录；task
 	const details = await listTaskChatDetails(50);
 	const hit = details.find((entry) => entry.ticketId === ticketId);
 	assert.ok(hit, "详情索引要有这一条");
-	assert.equal(hit!.firstText, "【进度】已受理", "活动首句来自专线里的 assistant 条目");
+	assert.equal(hit!.firstText, "把侧栏任务并进目录", "firstText 用 ticket.prompt 首行（票面事实源）");
 	assert.ok(hit!.createdAt > 0);
 	assert.ok(hit!.ticketCreatedAt && hit!.ticketCreatedAt > 0);
+	assert.ok(hit!.lastAt >= Date.parse(heartbeat), "lastAt 取票面时间戳（updated_at / lastHeartbeat / created_at）");
 	assert.deepEqual(hit!.execution, {
 		status: "needs_you",
 		error: "需要确认目录归属",
@@ -231,6 +236,75 @@ test("任务行详情带票面执行事实与 runs/<票号>/ 产物目录；task
 	const listed = tasks.find((entry) => entry.ticketId === ticketId);
 	assert.ok(listed);
 	assert.equal("execution" in listed!, false, "listTaskChats 仍是旧形状");
+});
+
+test("没有主库会话的票（pool / 旧 host / external）仍进侧栏；lastAt / firstText 用票面", async () => {
+	const ticketId = "T-no-main-chat";
+	const created = "2026-12-14T01:02:03.000Z";
+	await makeTaskTicket({
+		ticketId,
+		prompt: "【目标】\n没有主库会话的票也要可见",
+		employee: "pool",
+		noMainChat: true,
+	});
+	// 覆盖 ticket.json 的时间戳，验证 firstText / lastAt / createdAt 来自票面
+	const file = join(workRoot, ticketId, "ticket.json");
+	const raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+	raw.created_at = created;
+	raw.updated_at = created;
+	raw.lastHeartbeat = "2026-12-14T02:03:04.000Z";
+	writeFileSync(file, JSON.stringify(raw));
+
+	const entries = await listTaskChats(50);
+	const hit = entries.find((entry) => entry.ticketId === ticketId);
+	assert.ok(hit, "无主库 task-<id> 会话的票必须出现");
+	assert.equal(hit!.conversationId, `task-${ticketId}`);
+	assert.equal(hit!.title, "没有主库会话的票也要可见");
+	assert.equal(hit!.lastAt, Date.parse("2026-12-14T02:03:04.000Z"));
+
+	const details = await listTaskChatDetails(50);
+	const detail = details.find((entry) => entry.ticketId === ticketId);
+	assert.ok(detail);
+	assert.equal(detail!.firstText, "没有主库会话的票也要可见");
+	assert.equal(detail!.createdAt, Date.parse(created));
+	assert.equal(detail!.ticketCreatedAt, Date.parse(created));
+
+	// 无主库会话也能归档：只写 chat-meta，不报 404；归档后从列表消失
+	const { Hono } = await import("hono");
+	const { mountAgentChatsApi } = await import("./agent-chats-api.ts");
+	const app = new Hono();
+	mountAgentChatsApi(app);
+	const listRes = await app.request("/api/v1/agent/chats?limit=50");
+	assert.equal(listRes.status, 200);
+	const listed = (await listRes.json()) as {
+		chats: Array<{ conversationId: string; chatKind?: string; execution?: { ticketId?: string } | null }>;
+	};
+	const row = listed.chats.find((entry) => entry.conversationId === `task-${ticketId}`);
+	assert.ok(row, "GET /agent/chats 未要求主库 task-<id> 会话也列出该任务行");
+	assert.equal(row!.chatKind, "task");
+	assert.equal(row!.execution?.ticketId, ticketId);
+	const checkRes = await app.request("/api/v1/agent/chats/check", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ ids: [`task-${ticketId}`] }),
+	});
+	assert.equal(checkRes.status, 200);
+	const checked = (await checkRes.json()) as { missing: string[] };
+	assert.deepEqual(checked.missing, [], "票存在即视为存活，不依赖主库 Chats.byExternal");
+	const archiveRes = await app.request(`/api/v1/agent/chat/task-${ticketId}/archive`, {
+		method: "POST",
+	});
+	assert.equal(archiveRes.status, 200);
+	const parked = (await listTaskChats(50)).some((entry) => entry.ticketId === ticketId);
+	assert.equal(parked, false, "归档过滤照旧按 chat-meta");
+	const checkArchived = (await (
+		await app.request("/api/v1/agent/chats/check", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ ids: [`task-${ticketId}`] }),
+		})
+	).json()) as { missing: string[] };
+	assert.deepEqual(checkArchived.missing, [`task-${ticketId}`], "已归档算 missing（原口径）");
 });
 
 test("missingChats：有票的任务会话不被当空壳回收；票没了且会话也没了才回收", async () => {

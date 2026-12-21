@@ -22,6 +22,7 @@ import type { RelayDeliverResult, RelaySenderContext } from "../partner-relay.ts
 import { RELAY_AUTONOMY_BLOCK_MESSAGE, RELAY_CALLER_BLOCK_MESSAGE, RELAY_CHIEF_BLOCK_MESSAGE, RELAY_GROUP_BLOCK_MESSAGE, RELAY_HOP_BLOCK_MESSAGE, RELAY_TOOL_NAME, beginRelayRun, claimRelayTarget, clearRelayTarget, currentRelayRunKey, emitRelayReceipt, isRelayRun, markRelayRun, markRelayTarget, partnerRelayEnabled, partnerRelayReceiptEnabled, partnerRelayWhenBusy, relayDeliveryEntryOf, relayOutcomeEntry, relaySettledText } from "../partner-relay.ts";
 import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "../partner-contract.ts";
 import { partnersStore } from "../partner-rows.ts";
+import { partnerFixedSectionsSystemEnabled, partnerFixedSystemBlocks } from "./partner-context.ts";
 import { createPartnerSideSession, ensurePartnerSession } from "../partner-runtime.ts";
 import { partnerSelfSessionEnabled } from "../partner-session-role.ts";
 import { pathGuardBlockReason } from "@lifediary/core";
@@ -732,6 +733,54 @@ function groupOfSession(conversationId: number): boolean {
 	}
 }
 
+/** 执事固定段（2026-12-18 固定段进系统提示词）：顺序 = 契约四节 → 当前目标 → 纪律各块。 */
+const PARTNER_FIXED_SECTION_KEYS = [
+	"partner_contract_scope",
+	"partner_contract_decision",
+	"partner_contract_acceptance",
+	"partner_contract_report",
+	"partner_goal",
+	"partner_verification",
+	"partner_ruling",
+	"partner_work_silence",
+	"partner_grounding",
+	"partner_artifact_handoff",
+	"partner_owner_data",
+	"partner_brief_card",
+	"partner_attention",
+] as const;
+
+/**
+ * 同一轮 prepare 的 13 次 render 共享同一个 input 对象：按 input 缓存该会话的固定段
+ * （避免同请求重复读家目录 / DB）。WeakMap 随 input 释放，不跨请求长期缓存——
+ * 改设置 / 改契约后下一轮重新现读。
+ */
+const partnerFixedBlocksByInput = new WeakMap<object, Map<string, string>>();
+
+function partnerFixedBlocksOf(input: SectionInput): Map<string, string> {
+	const cached = partnerFixedBlocksByInput.get(input);
+	if (cached) return cached;
+	let blocks = new Map<string, string>();
+	try {
+		const partnerId = partnerOfSession(Number(input.conversationId));
+		if (partnerId) blocks = partnerFixedSystemBlocks(partnerId);
+	} catch {
+		// 执事库 / 家目录读失败：本轮这些段省略，对话不能哑
+	}
+	partnerFixedBlocksByInput.set(input, blocks);
+	return blocks;
+}
+
+function partnerFixedSection(key: (typeof PARTNER_FIXED_SECTION_KEYS)[number]): PromptSection {
+	return {
+		key,
+		render: (input) => {
+			if (!partnerFixedSectionsSystemEnabled()) return undefined;
+			return partnerFixedBlocksOf(input).get(key);
+		},
+	};
+}
+
 export const LIFECYCLE_SECTIONS: readonly PromptSection[] = [
 	// 人格（2026-11-06 B2 分流）：非 chief 执事不注总管 persona；worker 用独立提示；
 	// chief / 无记录旧会话用 SOUL 快照，读不到回落 PERSONA。
@@ -786,6 +835,9 @@ export const LIFECYCLE_SECTIONS: readonly PromptSection[] = [
 			}).system[0]?.text;
 		},
 	},
+	// 执事固定段（2026-12-18）：岗位契约四节 / 当前目标 / 纪律各块进系统提示词；
+	// 无内容（模块关 / 空节 / 非执事会话）整段省略；回滚开关关 → 全 undefined。
+	...PARTNER_FIXED_SECTION_KEYS.map(partnerFixedSection),
 	// 注入防线（2026-11-09 T2）：固定字节；关掉时整段省略。
 	{
 		key: "injection_guard",
@@ -916,9 +968,6 @@ async function openHarness(): Promise<Harness> {
 		// 2026-12-10 收敛：提问结束本轮的单，settle 不再重复汇报 / 唤醒。
 		hasActiveEscalation: (ticketId: string) =>
 			getAgentDelegationPort().hasActiveEscalation(ticketId),
-		// 任务专线双写（2026-11-08 扫尾批 8g）：进度 / REPORT / out 留言同步一份
-		// 进 `task-<票号>` 会话。开关在 task-conversation 内部（TASK_AS_CONVERSATION）。
-		mirrorDelegation: getAgentDelegationPort().taskConversationMirror,
 		// web_search 的整次调用预算（2026-11-24 M1）：每次调用现读策略。
 		// 总开关关 → 不传第三参 = 与今天逐字节相同（每源 20s，没有整次预算）。
 		search: {
@@ -981,9 +1030,7 @@ async function openHarness(): Promise<Harness> {
 		// 建线 / 标题 / 交接话都在 openPartnerSelfSessionLine 里（与单测同一份实现）。
 		partnerSelfSession: partnerSelfSessionEnabled() ? openPartnerSelfSessionLine : null,
 		// agent 中途播报（2026-11-10 批 13 §三）：默认开；AGENT_PROGRESS_REPORT=false → 不上架。
-		// 任务专线镜像只在"当前会话正好是 task- 专线"时写一条，没有则什么也不做。
 		progressReport: progressReportEnabled(),
-		mirrorTaskNotice: getAgentDelegationPort().mirrorTaskNotice,
 		// 技能分类建议落盘（2026-11-10 批 30 修订）：SKILL_ADVICE=false → save_skill_advice
 		// 不上架。评估在总管对话里做（设置页预填提示词 → 总管逐条评估 → 本工具写快照），
 		// 快照路径与 skills-api 的 advice 端点同一个文件（skillAdvicePath）。

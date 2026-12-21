@@ -1708,3 +1708,179 @@ test("chief 会话列表：非主会话 deletable=true、主会话 false 与回�
     else process.env.CHIEF_SIDE_DELETE = saved;
   }
 });
+
+// ── 2026-12-17 开场问候提示可编辑（GREETING.md）────────────────────────
+
+test("开场问候提示读取 helper：覆盖优先 / 空白或缺失回 GREETING_REQUIREMENTS 且默认原文不变", async () => {
+  const { existsSync } = await import("node:fs");
+  const { GREETING_REQUIREMENTS, GREETING_REQUEST, GREETING_PROMPT_LIMIT } =
+    await import("@lifediary/agent/partner-runtime.ts");
+  const {
+    partnerGreetingPromptEditEnabled,
+    resolvePartnerGreetingPrompt,
+    effectivePartnerGreetingPrompt,
+  } = await import("@lifediary/agent/partner-runtime.ts");
+
+  assert.equal(GREETING_PROMPT_LIMIT, 8192);
+  assert.equal(partnerGreetingPromptEditEnabled({}), true, "缺省开");
+  assert.equal(partnerGreetingPromptEditEnabled({ PARTNER_GREETING_PROMPT_EDIT: "false" }), false);
+  assert.equal(partnerGreetingPromptEditEnabled({ PARTNER_GREETING_PROMPT_EDIT: " 0 " }), false);
+  assert.equal(partnerGreetingPromptEditEnabled({ PARTNER_GREETING_PROMPT_EDIT: "off" }), false);
+  assert.equal(
+    GREETING_REQUIREMENTS,
+    [
+      "# 这次要做什么",
+      "这是你第一次和主人说话。请主动说一句开场问候。",
+      "要求：2–3 句，最多问一个问题；用你自己的身份和说话方式，不要客套模板。",
+      "你就是这个执事本人，不是某个大模型的客服：不报模型名、不提供应商或公司（实测模型会自称「商汤日日新」这类名字，主人不想看到）。",
+      "不编造经历，不宣称任何外部服务已经接通，不要调用任何工具。",
+    ].join("\n"),
+    "GREETING_REQUIREMENTS 默认原文一字不改",
+  );
+  assert.equal(GREETING_REQUEST, "请按上面的要求，现在写下这句开场问候。");
+
+  assert.equal(resolvePartnerGreetingPrompt(null), GREETING_REQUIREMENTS);
+  assert.equal(resolvePartnerGreetingPrompt(""), GREETING_REQUIREMENTS);
+  assert.equal(resolvePartnerGreetingPrompt("  \n "), GREETING_REQUIREMENTS);
+  assert.equal(resolvePartnerGreetingPrompt("  自定义开场  "), "自定义开场");
+
+  const partner = store.create("问候提示 helper 执事");
+  assert.equal(effectivePartnerGreetingPrompt(partner.id), GREETING_REQUIREMENTS);
+  store.writeGreetingPromptToHome(partner.id, "自定义开场");
+  assert.equal(effectivePartnerGreetingPrompt(partner.id), "自定义开场");
+  store.writeGreetingPromptToHome(partner.id, " \n ");
+  assert.equal(effectivePartnerGreetingPrompt(partner.id), GREETING_REQUIREMENTS);
+  assert.equal(existsSync(join(store.homeOf(partner.id), "GREETING.md")), false, "空白写 = 删文件");
+});
+
+test("开场问候提示端点：默认 / PUT 覆盖读回 / 空白删除 / 超 8192 / 开关 / 未知 404 / 总管", async () => {
+  const { readFileSync, existsSync } = await import("node:fs");
+  const { GREETING_REQUIREMENTS, GREETING_REQUEST, GREETING_PROMPT_LIMIT } =
+    await import("@lifediary/agent/partner-runtime.ts");
+  const partner = store.create("问候提示端点执事");
+  const base = `/api/v1/partners/${partner.id}/greeting-prompt`;
+  const put = (body: unknown) =>
+    app.request(base, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  // 默认读：缺文件 → 内置默认
+  const defRes = await app.request(base);
+  assert.equal(defRes.status, 200);
+  assert.equal(defRes.headers.get("cache-control"), "no-store");
+  const def = (await defRes.json()) as Record<string, unknown>;
+  assert.deepEqual(def, {
+    ok: true,
+    prompt: GREETING_REQUIREMENTS,
+    defaultPrompt: GREETING_REQUIREMENTS,
+    isDefault: true,
+    editable: true,
+    request: GREETING_REQUEST,
+    limit: 8192,
+  });
+
+  // 不挂 CHAT_CONTEXT_INSPECT：信道关掉后该端点照常 200（真实 /greeting 才 404）
+  const prevInspect = process.env.CHAT_CONTEXT_INSPECT;
+  process.env.CHAT_CONTEXT_INSPECT = "false";
+  try {
+    const noInspect = await app.request(base);
+    assert.equal(noInspect.status, 200, "greeting-prompt 不受 CHAT_CONTEXT_INSPECT 控制");
+  } finally {
+    if (prevInspect === undefined) delete process.env.CHAT_CONTEXT_INSPECT;
+    else process.env.CHAT_CONTEXT_INSPECT = prevInspect;
+  }
+
+  // PUT 覆盖 + 读回 + 家目录 GREETING.md 落盘
+  const saved = await put({ prompt: "  用你自己的话说开场白。  " });
+  assert.equal(saved.status, 200);
+  const savedBody = (await saved.json()) as Record<string, unknown>;
+  assert.equal(savedBody.prompt, "用你自己的话说开场白。");
+  assert.equal(savedBody.defaultPrompt, GREETING_REQUIREMENTS);
+  assert.equal(savedBody.isDefault, false);
+  assert.equal(savedBody.editable, true);
+  assert.equal(savedBody.request, GREETING_REQUEST);
+  assert.equal(savedBody.limit, GREETING_PROMPT_LIMIT);
+  const greetingFile = join(store.homeOf(partner.id), "GREETING.md");
+  assert.equal(readFileSync(greetingFile, "utf8"), "用你自己的话说开场白。");
+
+  const got = (await (await app.request(base)).json()) as Record<string, unknown>;
+  assert.equal(got.prompt, "用你自己的话说开场白。");
+  assert.equal(got.isDefault, false);
+
+  // 非字符串 400
+  const bad = await put({ prompt: 123 });
+  assert.equal(bad.status, 400);
+  assert.deepEqual(await bad.json(), {
+    ok: false,
+    error: "bad_request",
+    message: "prompt 必须是字符串",
+  });
+
+  // 超 8192 字节（trim 后）→ 400 带上限与当前字节；不落盘
+  const big = "字".repeat(Math.floor(GREETING_PROMPT_LIMIT / 3) + 1);
+  const bigBytes = Buffer.byteLength(big.trim(), "utf8");
+  const tooBig = await put({ prompt: big });
+  assert.equal(tooBig.status, 400);
+  const tooBigBody = (await tooBig.json()) as { ok: boolean; error: string; message: string };
+  assert.equal(tooBigBody.ok, false);
+  assert.equal(tooBigBody.error, "bad_request");
+  assert.ok(tooBigBody.message.includes(String(GREETING_PROMPT_LIMIT)));
+  assert.ok(tooBigBody.message.includes(String(bigBytes)));
+  assert.equal(readFileSync(greetingFile, "utf8"), "用你自己的话说开场白。", "超限不改原文件");
+
+  // 空白 / 空串 → 删文件回默认
+  const cleared = await put({ prompt: "  \n " });
+  assert.equal(cleared.status, 200);
+  const clearedBody = (await cleared.json()) as Record<string, unknown>;
+  assert.equal(clearedBody.prompt, GREETING_REQUIREMENTS);
+  assert.equal(clearedBody.isDefault, true);
+  assert.equal(existsSync(greetingFile), false, "空内容删除 GREETING.md");
+
+  // 未知 partner → 404（GET / PUT）
+  const missingGet = await app.request("/api/v1/partners/no-such/greeting-prompt");
+  assert.equal(missingGet.status, 404);
+  assert.deepEqual(await missingGet.json(), { ok: false, error: "not_found" });
+  const missingPut = await app.request("/api/v1/partners/no-such/greeting-prompt", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "x" }),
+  });
+  assert.equal(missingPut.status, 404);
+
+  // 开关关：GET editable:false；PUT 400 带说明
+  await put({ prompt: "已存的覆盖" });
+  process.env.PARTNER_GREETING_PROMPT_EDIT = "false";
+  try {
+    const offGet = await app.request(base);
+    assert.equal(offGet.status, 200);
+    const offBody = (await offGet.json()) as { editable: boolean; prompt: string };
+    assert.equal(offBody.editable, false);
+    assert.equal(offBody.prompt, "已存的覆盖", "关闭编辑不隐藏当前有效文本");
+
+    const offPut = await put({ prompt: "关着还想写" });
+    assert.equal(offPut.status, 400);
+    assert.deepEqual(await offPut.json(), {
+      ok: false,
+      error: "bad_request",
+      message: "开场问候提示编辑未启用（PARTNER_GREETING_PROMPT_EDIT=false）",
+    });
+  } finally {
+    delete process.env.PARTNER_GREETING_PROMPT_EDIT;
+  }
+
+  // 总管（chief 行存在时）同样可按 partner 家目录编辑
+  store.ensureChief("总管种子人设");
+  const chiefBase = "/api/v1/partners/chief/greeting-prompt";
+  const chiefGet = await app.request(chiefBase);
+  assert.equal(chiefGet.status, 200);
+  const chiefPut = await app.request(chiefBase, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "总管开场白" }),
+  });
+  assert.equal(chiefPut.status, 200);
+  assert.equal(((await chiefPut.json()) as { prompt: string }).prompt, "总管开场白");
+  assert.equal(readFileSync(join(store.homeOf("chief"), "GREETING.md"), "utf8"), "总管开场白");
+});

@@ -30,7 +30,8 @@ import { state } from "./state.js";
 import { flagOn } from "./surfaces.js";
 import { openTaskDeleteModal } from "./task-delete.js";
 import { taskRowMenuPlan } from "./task-row-menu.js";
-import { refreshTaskCards } from "./task-thread.js";
+import { confirmCancelTicket, performTicketAction } from "./tasks-live.js";
+import { refreshTaskCards } from "./task-actions.js";
 import { renderSideListEmpty } from "./tasks-board.js";
 import { TASK_STATUS } from "./tasks-model.js";
 import { closeModal, inShell, openConfirm, openModal, toast } from "./ui-atoms.js";
@@ -84,7 +85,7 @@ function applyChatsData(data, directory = unifyDirectoryChats(data)) {
   // 旧消费方（总管条目 / 搜索 / 路由标题 / 设置页）仍只看普通会话，语义不变。
   state.chats = directory.filter((chat) => !isTaskChat(chat));
   state.archived = data.archived || 0;
-  // ticket → conversation 查找表（chat-open / task-thread / task-work-view 用）；
+  // ticket → conversation 查找表（route 旧深链 / 侧栏分组与任务状态用）；
   // 新服务端优先用过渡期 `tasks` 键的原始条目，缺失时从目录行兜底。
   const legacyTasks = Array.isArray(data.tasks) ? data.tasks : [];
   state.taskChats = legacyTasks.length > 0 ? legacyTasks : taskRowsOf(directory);
@@ -162,10 +163,25 @@ async function archiveTaskChat(chat) {
   await confirmChatArchive(chat);
 }
 
-/** 任务行菜单项：归档 / 删除（CHAT_HARD_DELETE 关着时没有删除）。 */
+/** 任务行菜单项：取消 / 重试（2026-12-15 从执行抽屉迁来）+ 归档 / 删除。
+ *  票状态优先目录行 execution.status，缺了查 state.tickets；
+ *  cancelEnabled 只认 `GET /tickets` 列表下发的全局开关（与详情端口径同源），没拿到时不显示两项。 */
 function taskMenuItems(chat) {
   const execution = chat.execution || {};
-  return taskRowMenuPlan({ hardDelete: flagOn("CHAT_HARD_DELETE") }).map(({ action, label }) => {
+  const ticketId = String(execution.ticketId || String(chat.conversationId || "").replace(/^task-/, ""));
+  const ticket = Array.isArray(state.tickets) ? state.tickets.find((item) => item.id === ticketId) : null;
+  const status = String(execution.status || ticket?.status || "");
+  return taskRowMenuPlan({
+    hardDelete: flagOn("CHAT_HARD_DELETE"),
+    cancelEnabled: execution.cancelEnabled === true || state.ticketsCancelEnabled === true,
+    status,
+  }).map(({ action, label }) => {
+    if (action === "cancel") {
+      return { label, run: () => confirmCancelTicket(ticketId) };
+    }
+    if (action === "retry") {
+      return { label, run: () => void performTicketAction(ticketId, "retry") };
+    }
     if (action === "archive") return { label, run: () => void archiveTaskChat(chat) };
     return {
       label,

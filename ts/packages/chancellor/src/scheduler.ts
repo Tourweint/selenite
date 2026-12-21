@@ -7,6 +7,7 @@ import type {
   PlannedTask,
   ProjectRef,
   ProjectRootRef,
+  RunInputAuthor,
   Task,
   TaskIsolation,
   TaskRun,
@@ -78,6 +79,9 @@ export interface ScheduleOptions {
   employeeKind: WorkerKind;
   /** 模型 / 权限（2026-11-16）；不传 = 各 CLI 的 env 缺省。 */
   employeeProfile?: EmployeeProfile;
+  /** 首条输入 / 续跑输入的作者（2026-12-15 档 1）；缺省 = 旧「总管」文案。 */
+  inputAuthor?: RunInputAuthor;
+  resumeAuthor?: RunInputAuthor;
   emit: (event: ChancellorEvent) => void;
   /**
    * worker 跑动中的决策上报回调（2026-11-19 批2）：scheduler 原样递给每张任务，
@@ -208,6 +212,14 @@ export async function runScheduledTasks(options: ScheduleOptions): Promise<Sched
               });
             },
             gitIsolated,
+            ...(options.inputAuthor || options.resumeAuthor
+              ? {
+                  dispatchExtra: {
+                    ...(options.inputAuthor ? { inputAuthor: options.inputAuthor } : {}),
+                    ...(options.resumeAuthor ? { resumeAuthor: options.resumeAuthor } : {}),
+                  },
+                }
+              : {}),
             resumeWorktreePath: options.resumeWorktrees?.get(seq),
             ...(options.retry !== undefined ? { retry: options.retry } : {}),
             ...(options.maxAttempts !== undefined
@@ -331,6 +343,8 @@ export async function runSingleTask(options: {
   employeeProfile?: EmployeeProfile;
   completedRuns: TaskRun[];
   resumeAnswer?: string;
+  /** 续跑输入的作者（2026-12-15 档 1）；缺省 = 旧「总管回话」文案。 */
+  resumeAuthor?: RunInputAuthor;
   /** worker 跑动中的决策上报（批2）：续跑的单也要能上报。 */
   onEscalation?: (escalation: WorkerEscalation) => void;
   /** 工人主动回话（2026-12-08 P2-A）：续跑的单同样带回宿主。 */
@@ -363,8 +377,13 @@ export async function runSingleTask(options: {
       ...(options.resumeWorktreePath
         ? { resumeWorktreePath: options.resumeWorktreePath }
         : {}),
-      ...(options.resumeAnswer !== undefined
-        ? { dispatchExtra: { resumeAnswer: options.resumeAnswer } }
+      ...(options.resumeAnswer !== undefined || options.resumeAuthor
+        ? {
+            dispatchExtra: {
+              ...(options.resumeAnswer !== undefined ? { resumeAnswer: options.resumeAnswer } : {}),
+              ...(options.resumeAuthor ? { resumeAuthor: options.resumeAuthor } : {}),
+            },
+          }
         : {}),
     },
     options.completedRuns,

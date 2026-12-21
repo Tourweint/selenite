@@ -155,8 +155,8 @@ const SECTION_META: Record<
 	delegate_executor: { label: "派活执行器", stability: "fixed" },
 	tool_index: { label: "低频工具索引", stability: "fixed" },
 	instructions: { label: "执事说明", stability: "fixed" },
-	// 默认开销里的执事：身份是 instructions，岗位契约/纪律是 extra system message；
-	// 这里各给一个可读的名字，避免页面上出现裸 key。
+	// 默认开销里的执事：身份是 instructions，岗位契约/目标/纪律在 2026-12-18 起
+	// 是真正的 `LIFECYCLE_SECTIONS` 系统段（默认开销同 key 对齐）；这里各给一个可读的名字。
 	partner_identity: { label: "执事身份", stability: "fixed" },
 	partner_soul: { label: "执事身份 · SOUL", stability: "fixed", editable: true },
 	partner_voice: { label: "执事人设 · 说话方式（口吻）", stability: "fixed" },

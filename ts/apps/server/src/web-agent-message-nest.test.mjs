@@ -7,16 +7,14 @@ import { test } from "node:test";
  *
  * agent-message.js 直接 import 会把整个 UI 图（dom → net → chat-open → …）拉进来，
  * 在 Node 里触发浏览器副作用。这里沿用 font-weight-tokens.test.mjs 的 loader hook：
- * 只替换 agent-message.js 的五个重依赖，agent-message-model / task-thread-parse 用真的。
+ * 只替换 agent-message.js 的四个重依赖，agent-message-model 用真的。
  * fake DOM 只实现 post-pass 用到的那几个口：children / parentElement /
  * previousElementSibling / classList / dataset / querySelectorAll / closest /
  * insertBefore / append / remove；选择器额外支持 `:scope > .a, :scope > .b > .c`
  * （实现取最后一段正文时要用）。项目没有 jsdom，不为这条测试引入依赖。
  */
 
-const STATE_URL = "data:text/javascript,export const state = { conversationId: '' };";
 const STUBS = {
-  "./state.js": STATE_URL,
   "./dom.js": "data:text/javascript,export const el = {};",
   "./shell.js": "data:text/javascript,export function updateHomeMode() {}",
   "./avatar.js": "data:text/javascript,export function paintAvatar() {}",
@@ -35,7 +33,6 @@ export async function resolve(specifier, context, nextResolve) {
 `;
 register(`data:text/javascript,${encodeURIComponent(hooks)}`);
 
-const { state } = await import(STATE_URL);
 const { nestOutboundRows, normalizeAgentThreadHeads } = await import("../web/agent-message.js");
 
 /* 前端回滚开关：localStorage["lifediary.outboundInBody"] === "0" → 旧落点。 */
@@ -409,20 +406,6 @@ test("页边界：先渲染出的行在助手块前插进线程后归位", () =>
   thread.insertBefore(olderReply, sent);
   nestOutboundRows(thread);
   assert.equal(sent.parentElement, bodyOf(olderReply), "旧页插到上面后再跑一次就收口");
-});
-
-test("任务专线不改结构（行留给 task-thread 的工作块语义）", () => {
-  state.conversationId = "task-t-1";
-  try {
-    const thread = new FakeEl("div", "thread");
-    const reply = assistant();
-    const sent = outbound();
-    thread.append(reply, sent);
-    nestOutboundRows(thread);
-    assert.equal(sent.parentElement, thread);
-  } finally {
-    state.conversationId = "";
-  }
 });
 
 /* ── 跨页去重 ─────────────────────────────────────────────── */

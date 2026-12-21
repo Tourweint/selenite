@@ -35,6 +35,7 @@ import type {
   EmployeeProfile,
 } from "@lifediary/chancellor/types";
 import { capabilitiesOf } from "@lifediary/chancellor/employee/index";
+import { acpEnabledFor } from "@lifediary/chancellor/config";
 import {
   normalizeCustomExecutors,
   normalizeExecutorBin,
@@ -246,6 +247,8 @@ export interface ExecutorKindInfo {
   removable: boolean;
   /** 该适配器是否需要显式命令路径（Qoder 两项为 true）。 */
   requiresBin: boolean;
+  /** 仅外部 CLI / 自定义：真实接入方式（acp / 流式 / 非交互；2026-12-17）。 */
+  mode?: "acp" | "stream" | "oneshot";
   /** 自定义条目的完整定义（页面编辑用）。 */
   custom?: CustomExecutorDef;
 }
@@ -286,7 +289,7 @@ const EXECUTOR_KIND_BASE_INFO: ExecutorKindBaseInfo[] = [
   },
   {
     id: "qoder-intl",
-    label: "Qoder 国际",
+    label: "Qoder",
     selectable: true,
     permissions: ["read", "edit", "full"],
     permissionOptions: [
@@ -301,7 +304,7 @@ const EXECUTOR_KIND_BASE_INFO: ExecutorKindBaseInfo[] = [
   },
   {
     id: "qoder-cn",
-    label: "Qoder 国内",
+    label: "QoderCN",
     selectable: true,
     permissions: ["read", "edit", "full"],
     permissionOptions: [
@@ -419,7 +422,7 @@ const EXECUTOR_KIND_BASE_INFO: ExecutorKindBaseInfo[] = [
   },
   {
     id: "pi",
-    label: "PI Coding Agent",
+    label: "Pi",
     selectable: true,
     permissions: ["edit", "full"],
     permissionOptions: [
@@ -499,6 +502,29 @@ function executorKindTraits(
       id === "qoder-intl" || id === "qoder-cn" || id === "qwen" || id === "minimax",
     defaultable: (DEFAULT_LOADED_EXECUTOR_KINDS as readonly string[]).includes(id),
   };
+}
+
+/** 仅 ACP 形态的三档：即使 EXECUTOR_ACP 关着也按 ACP 计算（2026-12-17）。 */
+const ACP_ONLY_EXECUTOR_KINDS: ReadonlySet<string> = new Set(["qwen", "kimi", "minimax"]);
+/** 逐行吐出步骤的内置 CLI（非 ACP；2026-12-17 全部流式档）。 */
+const STREAM_EXECUTOR_KINDS: ReadonlySet<string> = new Set([
+  "claude-code",
+  "codex",
+  "opencode",
+  "codebuddy",
+  "qoder-intl",
+  "qoder-cn",
+  "doubao",
+  "copilot",
+  "pi",
+  "amp",
+]);
+
+/** 外部 CLI 的「模式」：ACP 命中 / ACP 专属 → acp；内置流式档 → stream；自定义 → oneshot。 */
+function executorModeOf(id: string, env: NodeJS.ProcessEnv): "acp" | "stream" | "oneshot" {
+  if (acpEnabledFor(id, env) || ACP_ONLY_EXECUTOR_KINDS.has(id)) return "acp";
+  if (STREAM_EXECUTOR_KINDS.has(id)) return "stream";
+  return "oneshot";
 }
 
 /** 自定义 CLI 的落盘定义（2026-12-05 可插拔执行器 §四）：通用模板适配器。 */
@@ -955,7 +981,14 @@ export function executorView(env: NodeJS.ProcessEnv = process.env): ExecutorView
     // 可设为默认：host 恒 true（服务端会把 WORKER_RUNTIME 写成 both）；其余跟"能选"一致。
     const defaultable =
       info.id === "host" ? true : info.id === "phone" || info.id === "mcp" ? false : selectable;
-    const projected: ExecutorKindInfo = { ...info, loaded, selectable, defaultable };
+    const mode = info.origin === "builtin" ? executorModeOf(info.id, env) : undefined;
+    const projected: ExecutorKindInfo = {
+      ...info,
+      loaded,
+      selectable,
+      defaultable,
+      ...(mode ? { mode } : {}),
+    };
     if (info.id === "phone" || info.id === "mcp") deployment.push(projected);
     else kinds.push(projected);
   }
@@ -1018,6 +1051,7 @@ function customKindInfo(def: CustomExecutorDef, loaded: boolean): ExecutorKindIn
     loaded,
     removable: true,
     requiresBin: false,
+    mode: "oneshot",
     custom: def,
   };
 }

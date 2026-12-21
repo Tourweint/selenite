@@ -50,7 +50,7 @@
 @import url("./style-31-mcp.css");
 /* 编排观察面板 + 审批按组聚合（2026-12-07 E 批）：只新增 .orch-* / .approval-agg-*，复用既有折叠语言。 */
 @import url("./style-32-orchestration.css");
-/* 会话页执行入口 + 执行抽屉（2026-12-12 P3，2026-12-14 简化）：只新增 .exec-* / .ex-* / .td-product-* / .td-fail-*。 */
-@import url("./style-33-execution.css");
 /* 父子会话组（2026-12-12 二期 E）：只新增 .orch-group-*，三处落点共用。 */
 @import url("./style-34-orchestration-groups.css");
+/* 动态页（2026-12-17）：个人动态流独立视图 #/feed；只新增 .feed-* / #view-feed，放最后。 */
+@import url("./style-35-feed.css");

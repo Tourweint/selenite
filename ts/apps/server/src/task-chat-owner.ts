@@ -34,8 +34,13 @@ export function dispatchOwnerOf(
 /** 需求首行截断长度：一行人话，长了在侧栏里也读不完 */
 export const TASK_CHAT_TITLE_MAX = 60;
 
-/** 需求原文首行 → 任务行标题（压空格 + 截断；空 → 占位文案）。 */
-export function taskChatTitle(prompt: string): string {
+/**
+ * 任务行标题：优先用票面自动生成的 `title`（2026-12-17），没有回落需求原文首行
+ * （压空格 + 截断；空 → 占位文案）。
+ */
+export function taskChatTitle(prompt: string, generatedTitle?: string | null): string {
+	const generated = String(generatedTitle ?? "").replace(/\s+/g, " ").trim();
+	if (generated) return clipTaskChatTitle(generated);
 	// 2026-11-30：派单 prompt 常用「【目标】」「【验收标准】」这类方括号头行分节，
 	// 旧实现取第一行，现网侧栏标题就成了「【目标】」。现在跳过纯头行，取第一句真实需求；
 	// 若头行后面同一行还有正文（`【目标】把登录页对齐`），取正文部分。

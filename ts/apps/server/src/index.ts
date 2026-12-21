@@ -145,6 +145,7 @@ import { mountExecutorApi } from "./executor-mount.ts";
 import { installInternalAsk } from "@lifediary/llm";
 import { installWorkerPersonaDispatch } from "./worker-persona.ts";
 import { installWorkerToolsDispatch, mountWorkerToolsRoutes, workerToolsPayload } from "./worker-tools.ts";
+import { mountWorkerContextRoutes, workerContextDisabled } from "./worker-context.ts";
 import { mountCompanions } from "./companion-api.ts";
 import { mountGroups } from "@lifediary/agent/group-api.ts";
 // 搜索配置（2026-11-07，2026-11-12 多供应商）：设置页配搜索源 + 连接测试。
@@ -273,7 +274,6 @@ import { forwardWorkerMessageAction, projectHasInFlightTickets } from "./delegat
 import { installTaskChatDeletePort } from "./task-chat-delete-port.ts";
 import { buildTaskProfileSections } from "./pool/task-profile.ts";
 import { poolToolCatalog } from "./pool/pool-tools.ts";
-import { mirrorTaskNotice, taskConversationMirror } from "./task-conversation.ts";
 import { readWorkerPersona } from "./worker-persona.ts";
 import { setAgentApprovalPort } from "@lifediary/agent/agent-approval-port.ts";
 import { setAgentMemoryBankPort } from "@lifediary/agent/agent-memory-bank-port.ts";
@@ -342,6 +342,7 @@ import { reportRecoveries, recordDeadLetters, restoreWakeQueue } from "./recover
 import { chatEventStoreOf } from "./chat-event-store.ts";
 import { SERVER_VERSION } from "./server-version.ts";
 import { mountAllRoutes } from "./mount-all.ts";
+import { startDefaultFeedScheduler } from "./feed-scheduler.ts";
 
 // Node 20.12+ 自带 .env 加载；文件不存在时静默跳过，不让本地启动被环境文件卡住。
 try {
@@ -466,11 +467,10 @@ setAgentDelegationPort({
 	wakeOnDelegationReport,
 	wakeOnBgJobFinish,
 	hasActiveEscalation: (ticketId: string) => activeEscalationOf(ticketId) !== null,
-	taskConversationMirror,
-	mirrorTaskNotice,
 	forwardWorkerMessageAction,
 	projectHasInFlightTickets,
 	buildTaskProfileSections,
+	workerContextDisabled,
 	poolToolCatalog,
 	workerToolsPayload,
 });
@@ -792,6 +792,8 @@ function redeemRateLimited(ip: string, now = Date.now()): boolean {
 
 // 集中 mount 区块已收口到 mount-all.ts（顺序逐字保留）
 mountAllRoutes(app, { workerPool });
+// 个人动态可选定时刷新（FEED_REFRESH_INTERVAL_MINUTES 默认 0 = 不注册；FEED_ENABLED=false 也不注册）
+startDefaultFeedScheduler();
 
 
 function currentPort(): number {
@@ -933,6 +935,9 @@ mountUserProfileRoutes(app);
 
 // 本机 worker 工具面 GET/PUT（2026-11-17 批4）：普通助手页勾选，池按 run.tools 下发。
 mountWorkerToolsRoutes(app);
+
+// 派活工人注入九段 GET/PUT（2026-12-17）：池 / 宿主内各一份段覆盖；鉴权同上。
+mountWorkerContextRoutes(app);
 
 // 2026-12-07 修复 D 批拆分遗漏：内容级跨会话搜索（原位置在 worker 工具面之后）。
 mountAgentSearchApi(app);

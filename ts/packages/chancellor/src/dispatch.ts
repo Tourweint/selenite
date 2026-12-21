@@ -23,6 +23,7 @@ import type {
   EmployeeProfile,
   PlannedTask,
   ProjectRootRef,
+  RunInputAuthor,
   TaskRun,
   Ticket,
   WorkerAttention,
@@ -56,6 +57,9 @@ export interface DispatchOptions {
   customEmployee?: CustomEmployeeSpec;
   /** 有值时走 resume；默认实现就是重新 run。 */
   resumeAnswer?: string;
+  /** 新派首条输入 / 续跑输入的作者（2026-12-15 档 1）；缺省 = 旧「总管」文案。 */
+  inputAuthor?: RunInputAuthor;
+  resumeAuthor?: RunInputAuthor;
   /** 隔离执行的项目副本 / 项目根；不传就是老行为（task 目录即工作目录）。 */
   workDir?: string;
   /**
@@ -271,6 +275,8 @@ export async function dispatchTask(
   };
   const employeeTask = {
     instruction: task.instruction,
+    ...(options.inputAuthor ? { inputAuthor: options.inputAuthor } : {}),
+    ...(options.resumeAuthor ? { resumeAuthor: options.resumeAuthor } : {}),
     doneWhen: task.done_when,
     upstream: deps.length === 0 ? "" : renderUpstream(deps),
     writes: task.writes,

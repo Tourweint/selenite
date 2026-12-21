@@ -6,6 +6,27 @@
  */
 
 import { formatMessageClock } from "./msg-clock.js";
+import { parsePartnerExternalId } from "./partner-sessions.js";
+
+/**
+ * 这一屏能不能从回答分支（2026-11-17 批3b；2026-11-18 起还看插件清单的 chatBranch 能力投影）：
+ * worker / chief 显示；执事 canonical / side 仅插件开时显示；group / 群等不显示。
+ *
+ * 2026-12-15：去掉 `task-` 前缀排除（工人会话向总管对齐，工人正文也挂分支按钮）。
+ * 任务工作日志正文没有可寻址 messageId，点击仍按总管同款走 resolveMessageId 失败提示，
+ * 不伪造分叉点（见 web/msg-foot.js）。
+ */
+export function canBranchHere(state) {
+  const id = String(state?.conversationId || "");
+  if (!id) return false;
+  if (state?.capabilities?.chatBranch === false) return false;
+  const parsed = parsePartnerExternalId(id);
+  if (parsed) {
+    if (parsed.role !== "canonical" && parsed.role !== "side") return false;
+    return state.sideSessionsEnabled === true;
+  }
+  return true;
+}
 
 /**
  * 来源行文案：`{ text, source }`；没有 origin 返回 null。

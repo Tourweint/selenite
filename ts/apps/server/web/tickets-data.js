@@ -8,7 +8,7 @@
 
 import { request } from "./net.js";
 import { state } from "./state.js";
-import { refreshTaskCards } from "./task-thread.js";
+import { refreshTaskCards } from "./task-actions.js";
 import { syncChiefCount } from "./tasks-board.js";
 
 async function loadTickets({ force = false } = {}) {

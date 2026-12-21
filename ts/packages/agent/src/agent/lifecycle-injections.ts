@@ -42,7 +42,7 @@ import { WORKER_PERSONA_CHAT_TOOLS } from "../delegation-vocab.ts";
 import { skillSlashOf } from "@lifediary/skills";
 import { WORKER_SKILL_OWNER, workerSkillScopeEnabled } from "@lifediary/skills";
 import { recordSkillUse } from "@lifediary/skills";
-import { buildPartnerTurnContext } from "./partner-context.ts";
+import { buildPartnerTurnContext, partnerFixedSectionsSystemEnabled } from "./partner-context.ts";
 import { workSummaryFor } from "../work-record.ts";
 import { takeRecoverNote } from "./recover-note.ts";
 import { toolIndexText } from "../tool-index.ts";
@@ -451,7 +451,9 @@ export const turnLimitApproachingProvider: InjectionProvider = (ctx) => {
 };
 
 /**
- * 执事轮输入（岗位契约 + 当前在办等）：只在本轮第一次模型请求时算。
+ * 执事轮输入（动态段：在办 / 履历 / 学习 / 主动性 / 印象 / 心情 / 心里话）：只在本轮第一次模型请求时算。
+ * 2026-12-18 起岗位契约 / 当前目标 / 纪律固定段移入 `LIFECYCLE_SECTIONS` 系统提示词；
+ * 回滚开关 `PARTNER_FIXED_SECTIONS_SYSTEM=false` 时固定段仍拼回这一条尾部消息。
  * 档案 / 任务中心读失败只记日志，这一轮少一段状态，但对话不能哑（与改造前同口径）。
  */
 export const partnerContextProvider: InjectionProvider = (ctx) => {
@@ -462,6 +464,7 @@ export const partnerContextProvider: InjectionProvider = (ctx) => {
 		if (!partnerId) return undefined;
 		const turnContext = buildPartnerTurnContext(partnerId, conversationId, {
 			workSummary: workSummaryFor,
+			fixedInSystem: partnerFixedSectionsSystemEnabled(),
 		});
 		if (!turnContext.text) return undefined;
 		return entry(

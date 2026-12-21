@@ -263,8 +263,14 @@ function createToolFlow(root, options = {}) {
 /**
  * 历史回读：把服务端下发的一轮 steps 还原成同一形状——
  * 「说」是正文段，工具是灰块，按真实顺序插在最终回答之前。
+ *
+ * options（2026-12-17 实时步骤）：
+ * - `live: true`：轮询中的尾部半截 steps-only（外部票 steps.jsonl 投影 / 未收尾轮）——
+ *   整轮 phase 用现有运行态 `"running"`、不收起，随下一拍替换重画；
+ * - `phase: "done"`：已结束但空正文 + steps 后接最终报告（外部票合成记录后的步骤投影）——
+ *   标已完成，不当异常收尾。
  */
-function toolFlowFromSteps(root, steps) {
+function toolFlowFromSteps(root, steps, options = {}) {
   if (!Array.isArray(steps) || steps.length === 0) return null;
   const flow = document.createElement("div");
   flow.className = "flow";
@@ -325,12 +331,22 @@ function toolFlowFromSteps(root, steps) {
       ...(isThink ? { kind: "think" } : {}),
     });
   }
-  // 回读的每一轮都已经是"跑完"的状态：整轮收起，别让旧会话一打开满屏块。
+  // 回读的每一轮默认已经是"跑完"的状态：整轮收起，别让旧会话一打开满屏块。
   // 回合状态（2026-12-07 §2.2）：服务端对异常收尾轮刻意产出 assistant text="" + steps
   // （撞工具回合上限 / 被停 / 崩在工具里）；这时正文段不存在（或为空）→ aborted。
   // 有正常正文的轮次 → done。
-  turn.phase = body && String(body.textContent || "").trim() ? "done" : "aborted";
-  groups[0]?.finish({ collapse: true });
+  // 2026-12-17：运行中的尾部半截用现有运行态 running（不收起，随步骤增长替换重画）；
+  // 调用方显式给 phase（外部票结束后空正文步骤仍算 done）优先。
+  const live = options.live === true;
+  const phase = live
+    ? "running"
+    : options.phase === "done" || options.phase === "aborted" || options.phase === "running"
+      ? options.phase
+      : body && String(body.textContent || "").trim()
+        ? "done"
+        : "aborted";
+  turn.phase = phase;
+  groups[0]?.finish({ collapse: !live, phase });
   // 最终回答那段 body 移到 flow 末尾，保持"话在块后"的顺序；
   // 空正文段不再挪进来（异常收尾轮不挂空 body，2026-12-07 §2.6）。
   if (body && body.textContent.trim()) flow.append(body);

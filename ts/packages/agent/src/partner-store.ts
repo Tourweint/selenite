@@ -843,6 +843,25 @@ export class PartnersStore {
 	}
 
 	/**
+	 * 开场问候提示覆盖当前值（2026-12-17）：家目录 `GREETING.md`。
+	 * 缺失 = null（读方按 GREETING_REQUIREMENTS 默认）；空白内容同默认由读方判定。
+	 */
+	readGreetingPromptFromHome(partnerId: string): string | null {
+		return this.readHomeFile(partnerId, "GREETING.md");
+	}
+
+	/** 写 `GREETING.md`；空内容删文件回默认。8192 字节上限由端点按 trim 后校验，槽位护栏 64KB 兜底。 */
+	writeGreetingPromptToHome(partnerId: string, prompt: string): void {
+		if (!this.get(partnerId)) throw new Error(`执事不存在：${partnerId}`);
+		const path = join(this.homeOf(partnerId), "GREETING.md");
+		if (!prompt.trim()) {
+			rmSync(path, { force: true });
+			return;
+		}
+		this.atomicWrite(path, prompt);
+	}
+
+	/**
 	 * 播种空契约模板（只在新建执事时调用；幂等，已有内容绝不覆盖）。
 	 * 开关关着 = 一个字节都不写（回滚后与改动前逐字节一致）。
 	 */

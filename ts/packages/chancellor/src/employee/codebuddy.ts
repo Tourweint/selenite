@@ -24,6 +24,12 @@ import {
 } from "./cli.ts";
 import type { Employee, EmployeeOutcome, EmployeeTask } from "./index.ts";
 import { buildResumePrompt, readTaskPrompt } from "./task-prompt.ts";
+import type { CliStepEvent } from "./steps.ts";
+import {
+	createToolCallState,
+	parseClaudeStyleStepLine,
+	type ToolCallState,
+} from "./claude-stream.ts";
 
 /**
  * CodeBuddy 非交互调用（2026-11-03，方案 §5.6）。
@@ -61,6 +67,11 @@ export interface CodeBuddyCall {
   /** 命令路径覆盖（2026-12-05）：优先于 env / 默认常量，仍走 npm shim 解析。 */
   bin?: string;
   signal?: AbortSignal;
+  /**
+   * 流式事件（2026-12-17）：给回调时 `--output-format stream-json` 并按行映射
+   * Claude 风格 tool_use / tool_result；不给保持旧的单结果 json。
+   */
+  onStep?: (step: CliStepEvent) => void;
 }
 
 export interface CodeBuddyLauncher {
@@ -97,6 +108,7 @@ export function buildCodeBuddyInvocation(
   model: string = CODEBUDDY_MODEL,
   resumeSessionId?: string | null,
   permission: EmployeePermission = "full",
+  streamEvents: boolean = false,
 ): CodeBuddyInvocation {
   const longPrompt = prompt.length > STDIN_PROMPT_THRESHOLD;
   const args = ["-p"];
@@ -105,9 +117,10 @@ export function buildCodeBuddyInvocation(
   // `-p <提示> -r <id>`），这里钉成与 qoder 一致的样子：提示在前、-r 紧跟会话号。
   if (resumeSessionId) args.push("-r", resumeSessionId);
   // 权限档走厂商原生参数（2026-11-23）；`-y` 实测不改变档位效果，不再固定带。
+  // 流式（2026-12-17 实测）：`stream-json` 与 Claude Code 同形，无需 --verbose。
   args.push(
     "--output-format",
-    "json",
+    streamEvents ? "stream-json" : "json",
     "--permission-mode",
     codeBuddyPermissionMode(permission),
     "--model",
@@ -137,6 +150,14 @@ export function parseCodeBuddyStdout(stdout: string): ParsedCodeBuddyStdout {
   return parseCliStdout(stdout, "codebuddy");
 }
 
+/** 流式步骤行（Claude 风格 stream-json）：tool_use 发 run，tool_result 收束同 id。 */
+export function parseCodeBuddyStepLine(
+  line: string,
+  state: ToolCallState = createToolCallState(),
+): CliStepEvent[] {
+  return parseClaudeStyleStepLine(line, state);
+}
+
 /** 与另外两个 CLI 同一套判定。 */
 export function isCodeBuddySuccess(
   exitCode: number | null,
@@ -162,7 +183,10 @@ export async function runCodeBuddy(
     call.model?.trim() || CODEBUDDY_MODEL,
     call.resumeSessionId,
     call.permission ?? "full",
+    Boolean(call.onStep),
   );
+  const onStep = call.onStep;
+  const stepState = createToolCallState();
   const result = await runCliProcess({
     label: "codebuddy",
     command: launcher.command,
@@ -176,6 +200,13 @@ export async function runCodeBuddy(
     maxTimeoutMs: WORKER_MAX_TIMEOUT_MS,
     env: buildCodeBuddyEnv(),
     signal: call.signal,
+    ...(onStep
+      ? {
+          onLine: (line: string) => {
+            for (const step of parseCodeBuddyStepLine(line, stepState)) onStep(step);
+          },
+        }
+      : {}),
   });
   return toCodeBuddyResult(result);
 }
@@ -205,6 +236,7 @@ export function createCodeBuddyEmployee(
       permission: profile.permission ?? "full",
       ...(profile.bin ? { bin: profile.bin } : {}),
       ...(sessionId ? { resumeSessionId: sessionId } : {}),
+      ...(task.onStep ? { onStep: task.onStep } : {}),
       signal,
     });
     return {

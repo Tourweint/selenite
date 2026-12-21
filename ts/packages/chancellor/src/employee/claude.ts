@@ -22,7 +22,8 @@ import {
   STDIN_PROMPT_THRESHOLD,
   type ParsedCliStdout,
 } from "./cli.ts";
-import { makeStep, toolDetail, type CliStepEvent } from "./steps.ts";
+import { makeStep, type CliStepEvent } from "./steps.ts";
+import { claudeStyleItemsOf } from "./claude-stream.ts";
 import type { Employee, EmployeeOutcome, EmployeeTask } from "./index.ts";
 import { buildResumePrompt, readTaskPrompt } from "./task-prompt.ts";
 
@@ -104,55 +105,27 @@ export function parseClaudeStepLine(
   line: string,
   toolNames: Map<string, string> = new Map(),
 ): CliStepEvent[] {
-  const event = parseJsonObject(line);
-  if (!event) return [];
-  const message = isRecord(event.message) ? event.message : null;
-  const content = Array.isArray(message?.content) ? message.content : [];
   const steps: CliStepEvent[] = [];
-  if (event.type === "assistant") {
-    for (const item of content) {
-      if (!isRecord(item) || item.type !== "tool_use" || typeof item.name !== "string") {
-        continue;
-      }
-      if (typeof item.id === "string") toolNames.set(item.id, item.name);
+  for (const item of claudeStyleItemsOf(line)) {
+    if (item.kind === "tool_use") {
+      if (item.id !== "") toolNames.set(item.id, item.name);
       steps.push(
         makeStep({
           type: "tool",
           name: item.name,
-          detail: toolDetail(item.name, item.input),
+          detail: item.detail,
         }),
       );
+      continue;
     }
-    return steps;
-  }
-  if (event.type === "user") {
-    for (const item of content) {
-      if (!isRecord(item) || item.type !== "tool_result" || item.is_error !== true) {
-        continue;
-      }
-      const name =
-        typeof item.tool_use_id === "string"
-          ? toolNames.get(item.tool_use_id) ?? "工具"
-          : "工具";
-      steps.push(makeStep({ type: "status", name, detail: "工具失败", failed: true }));
-    }
+    if (!item.failed) continue;
+    const name =
+      item.toolUseId !== ""
+        ? toolNames.get(item.toolUseId) ?? "工具"
+        : "工具";
+    steps.push(makeStep({ type: "status", name, detail: "工具失败", failed: true }));
   }
   return steps;
-}
-
-function parseJsonObject(line: string): Record<string, unknown> | null {
-  const trimmed = line.trim();
-  if (!trimmed.startsWith("{")) return null;
-  try {
-    const value: unknown = JSON.parse(trimmed);
-    return isRecord(value) ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 /**

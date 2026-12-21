@@ -23,6 +23,8 @@ const PAIRS = [
   ["#rail-chats svg", "#sec-chats-toggle .sec-ico"],
   ["#rail-proj svg", "#sec-projects-toggle .sec-ico"],
   ["#rail-groups svg", "#sec-groups-toggle .sec-ico"],
+  // 动态（2026-12-17 J-1）：排在群组之后，与 index.html 的展开 / 轨道顺序一致
+  ["#rail-feed svg", "#open-feed svg"],
   ["#rail-settings svg", "#open-settings svg"],
 ];
 

@@ -110,7 +110,7 @@ export function chatContentText(content: ChatMessage["content"]): string {
  * - `chief`  = 总管会话（历史默认；手机与旧调用方不带字段 → 仍 chief）
  * - `worker` = 普通任务助手会话（新建入口显式指定）
  * - `partner`= 执事专线（只出现在响应里：由 `partner_session_links` 判定，客户端不能自报）
- * - `task`   = 任务专线（只出现在响应里：由服务端 `ensureTaskConversation` 建，客户端不能自报）
+ * - `task`   = 任务会话（`task-<票号>` 执行/展示合一；只出现在响应里：执行端按需建，客户端不能自报）
  */
 export const ChatKindSchema = z.enum(["chief", "worker", "partner", "task"]);
 export type ChatKind = z.infer<typeof ChatKindSchema>;
@@ -119,7 +119,7 @@ export type ChatKind = z.infer<typeof ChatKindSchema>;
  * 新建会话时可指定的种类：partner / task 不能由客户端声明。
  *
  * - `partner`：身份由服务端 `partner_session_links` 判定；
- * - `task`：任务专线只能由服务端在 `ensureTaskConversation` 里创建，客户端自报会
+ * - `task`：任务会话只能由服务端执行端按需创建，客户端自报会
  *   把普通会话伪装成任务会话（读回 chatKind=task 会改身份分支）。
  */
 export const NewChatKindSchema = ChatKindSchema.exclude(["partner", "task"]);
@@ -501,9 +501,26 @@ export const ChatLastErrorSchema = z.object({
 });
 export type ChatLastError = z.infer<typeof ChatLastErrorSchema>;
 
+/**
+ * 目标卡（2026-12-15，纯增量）：`GET /agent/chat/:conversationId/messages` 响应顶层
+ * 可选 `taskPlan`，由服务端从执行 transcript 的原始 entries 里最新一份合法
+ * `write_plan` 工具调用提取（避免 `steps[].args` 的 1200 字符截断）。没有计划时不出现。
+ */
+export const TaskPlanStepSchema = z.object({
+  text: z.string(),
+  status: z.enum(["todo", "doing", "done"]),
+});
+export type TaskPlanStep = z.infer<typeof TaskPlanStepSchema>;
+
+export const TaskPlanSchema = z.object({
+  steps: z.array(TaskPlanStepSchema),
+});
+export type TaskPlan = z.infer<typeof TaskPlanSchema>;
+
 export const ChatTranscriptSchema = z.object({
   conversationId: z.string(),
   messages: z.array(TranscriptMessageSchema),
+  taskPlan: TaskPlanSchema.optional(),
   /**
    * 历史分页（2026-11-13 按天分组·上滑加载，纯增量，只有 `page=1`/`before` 请求才带）。
    * `hasMore` = 还有更早；`nextBefore` = 下一页不透明游标（没有更早时不带）。
@@ -2167,3 +2184,102 @@ export const CreateDirectTaskSchema = z.object({
 	profile: z.string().optional(),
 });
 export type CreateDirectTask = z.infer<typeof CreateDirectTaskSchema>;
+
+/* ── 个人动态（推荐流，2026-12-17 E-2：方案 `docs/设计方案/2026-12-17-Muse式个人动态（推荐流）方案.md` §7.2）──
+ * 服务端生成并持久化的卡片；客户端只展示、反馈、打开来源。
+ * 所有字段名与 `docs/基线文档/接口-端点8-个人动态.md` 一致；契约只有这一份。 */
+
+/** 卡片类别（由候选来源决定，模型不能改） */
+export const FeedKindSchema = z.enum(["memory", "conversation", "agent", "news"]);
+export type FeedKind = z.infer<typeof FeedKindSchema>;
+
+/** 持久化的用户反馈（null = 无反馈；清空反馈不在枚举里，由动作 clear 表达） */
+export const FeedFeedbackSchema = z.enum(["like", "dislike"]);
+export type FeedFeedback = z.infer<typeof FeedFeedbackSchema>;
+
+/** `POST /api/v1/agent/feed/:id/feedback` 的动作 */
+export const FeedFeedbackActionSchema = z.enum(["like", "dislike", "clear"]);
+export type FeedFeedbackAction = z.infer<typeof FeedFeedbackActionSchema>;
+
+/** 单张动态卡片（`GET /api/v1/agent/feed` 的 items[]） */
+export const FeedItemSchema = z.object({
+	id: z.string(),
+	kind: FeedKindSchema,
+	/** 资讯分类（AIHOT category slug，如 `ai-models` / `ai-products` / `industry` / `paper` / `tip` / `opinion`）；非资讯 / 旧数据无值 = null */
+	category: z.string().nullable(),
+	title: z.string(),
+	summary: z.string(),
+	reason: z.string(),
+	tags: z.array(z.string()),
+	link: z.string().nullable(),
+	sourceRef: z.string().nullable(),
+	/** 外部资讯来源名（AIHOT source.name 完整名；非资讯 / 旧行无值 = null） */
+	sourceName: z.string().nullable(),
+	publishedAt: z.string(),
+	createdAt: z.string(),
+	feedback: FeedFeedbackSchema.nullable(),
+	read: z.boolean(),
+	generator: z.enum(["llm", "local"]),
+});
+export type FeedItem = z.infer<typeof FeedItemSchema>;
+
+/** `GET /api/v1/agent/feed` 响应（分页游标不透明） */
+export const FeedListResponseSchema = z.object({
+	ok: z.literal(true),
+	items: z.array(FeedItemSchema),
+	nextCursor: z.string().nullable(),
+	hasMore: z.boolean(),
+	total: z.number().int().nonnegative(),
+});
+export type FeedListResponse = z.infer<typeof FeedListResponseSchema>;
+
+export const FeedFeedbackRequestSchema = z.object({
+	action: FeedFeedbackActionSchema,
+});
+export type FeedFeedbackRequest = z.infer<typeof FeedFeedbackRequestSchema>;
+
+export const FeedFeedbackResponseSchema = z.object({
+	ok: z.literal(true),
+	id: z.string(),
+	feedback: FeedFeedbackSchema.nullable(),
+	updatedAt: z.string(),
+});
+export type FeedFeedbackResponse = z.infer<typeof FeedFeedbackResponseSchema>;
+
+export const FeedReadResponseSchema = z.object({
+	ok: z.literal(true),
+	id: z.string(),
+	read: z.literal(true),
+	readAt: z.string(),
+});
+export type FeedReadResponse = z.infer<typeof FeedReadResponseSchema>;
+
+/** `POST /api/v1/agent/feed/instruction` 请求体：trim 后 1–1000 字符（服务端同时校验） */
+export const FeedInstructionRequestSchema = z.object({
+	instruction: z.string().trim().min(1).max(1000),
+});
+export type FeedInstructionRequest = z.infer<typeof FeedInstructionRequestSchema>;
+
+/** `GET / POST /api/v1/agent/feed/instruction` 响应（未保存过时 updatedAt=null） */
+export const FeedInstructionResponseSchema = z.object({
+	ok: z.literal(true),
+	instruction: z.string(),
+	updatedAt: z.string().nullable(),
+});
+export type FeedInstructionResponse = z.infer<typeof FeedInstructionResponseSchema>;
+
+export const FeedRefreshRequestSchema = z.object({
+	force: z.boolean().optional(),
+});
+export type FeedRefreshRequest = z.infer<typeof FeedRefreshRequestSchema>;
+
+export const FeedRefreshResponseSchema = z.object({
+	ok: z.literal(true),
+	added: z.number().int().nonnegative(),
+	skipped: z.number().int().nonnegative(),
+	total: z.number().int().nonnegative(),
+	generatedBy: z.enum(["llm", "local", "mixed", "throttled"]),
+	throttled: z.boolean().optional(),
+	at: z.string(),
+});
+export type FeedRefreshResponse = z.infer<typeof FeedRefreshResponseSchema>;

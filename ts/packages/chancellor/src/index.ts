@@ -429,6 +429,7 @@ export async function runChancellor(
       signal,
       employeeKind: employee,
       ...(storedProfile ? { employeeProfile: storedProfile } : {}),
+      ...(req.inputAuthor ? { inputAuthor: req.inputAuthor } : {}),
       // 按单隔离（2026-11-23）：建单快照优先；缺省 = scheduler 里的全局缺省。
       ...(ticket.options.isolation ? { isolation: ticket.options.isolation } : {}),
       emit: (event) => emit({ ...event, ticketId: ticket.id }),
@@ -1255,6 +1256,8 @@ async function wakeTicket(
       signal,
       employeeKind: kind,
       ...(profile ? { employeeProfile: profile } : {}),
+      ...(req.inputAuthor ? { inputAuthor: req.inputAuthor } : {}),
+      ...(req.resumeAuthor ? { resumeAuthor: req.resumeAuthor } : {}),
       ...(ticket.options.isolation ? { isolation: ticket.options.isolation } : {}),
       emit: (event) => emit({ ...event, ticketId: ticket.id }),
       onEscalation: (escalation) => emit({ type: "escalation", ticketId: ticket.id, escalation }),
@@ -1456,6 +1459,7 @@ async function resumeTicket(
       ...(ticket.options.isolation ? { isolation: ticket.options.isolation } : {}),
       completedRuns: runs,
       resumeAnswer: answer,
+      ...(req.resumeAuthor ? { resumeAuthor: req.resumeAuthor } : {}),
       // 续跑的单也要能上报（批2）：同一张单的宿主连接还在。
       onEscalation: (escalation) =>
         emit({

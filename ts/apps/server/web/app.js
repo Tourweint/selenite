@@ -36,8 +36,6 @@ import "./markdown.js";
 import { initHtmlCards } from "./html-cards.js";
 import { setHtmlCardsEnabled } from "./markdown.js";
 import "./chat-open.js";
-// 会话页执行入口 / 执行抽屉（2026-12-12 P3，2026-12-14 入口简化）：事件监听在模块顶层注册。
-import "./execution-ui.js";
 import "./composer-send.js";
 import "./approval-card.js";
 import "./ui-atoms.js";
@@ -57,6 +55,8 @@ import "./plus-menu.js";
 import "./export-data.js";
 import "./settings-base.js";
 import "./search-page.js";
+// 动态（2026-12-17）：个人动态流独立页 #/feed；模块顶层无副作用，入口在 route.js applyRoute。
+import "./feed-page.js";
 import "./settings-atoms.js";
 import "./settings-router.js";
 import "./skills-settings.js";
@@ -111,6 +111,7 @@ import { loadCapabilities } from "./plus-menu.js";
 import { refreshProjectPill } from "./project-modal.js";
 import { applyRoute, currentRoute, go } from "./route.js";
 import { initSelectMenus } from "./select-menu.js";
+import { wireFeedPage } from "./feed-page.js";
 import { wireSearchPage } from "./search-page.js";
 import { INJECT_TABS, SETTINGS_ALIASES, SETTINGS_SECTIONS } from "./settings-base.js";
 import { applySections, applySidebarA11y, syncGreeting, updateHomeMode } from "./shell.js";
@@ -238,6 +239,7 @@ void (async () => {
   // 静默拉一次，读不到就只当没有；之后由 autoSyncTick 低频兜底（回顾页 20s / 其它 60s）。
   void loadTickets();
   wireSearchPage();
+  wireFeedPage();
   applyRoute();
   startupRouted = true;
   setInterval(autoSyncTick, 5000);

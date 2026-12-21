@@ -24,6 +24,11 @@ import {
   type CliProcessResult,
 } from "./cli.ts";
 import { makeStep, toolDetail, type CliStepEvent } from "./steps.ts";
+import {
+	createToolCallState,
+	parseClaudeStyleStepLine,
+	type ToolCallState,
+} from "./claude-stream.ts";
 import type { Employee, EmployeeOutcome, EmployeeTask } from "./index.ts";
 import { buildResumePrompt, readTaskPrompt } from "./task-prompt.ts";
 
@@ -58,7 +63,11 @@ export interface DoubaoCall {
   /** 命令路径覆盖（2026-12-05）：优先于 env / 默认常量。 */
   bin?: string;
   signal?: AbortSignal;
-  /** 流式事件的降级口径（2026-11-23）：结束后从最终 tool_calls 生成步骤。 */
+  /**
+   * 流式事件（2026-12-17）：给回调时 `--output-format stream-json`，进程运行中
+   * 通过 stdout 文件增量尾读逐行解析；流里没有任何工具事件时，结束后仍按最终
+   * `tool_calls` 补发（旧降级口径）。
+   */
   onStep?: (step: CliStepEvent) => void;
 }
 
@@ -104,6 +113,7 @@ export function buildDoubaoInvocation(
   model: string = DOUBAO_MODEL,
   permission: EmployeePermission = DOUBAO_PERMISSION,
   resumeSessionId?: string | null,
+  streamEvents: boolean = false,
 ): DoubaoInvocation {
   const longPrompt = prompt.length > STDIN_PROMPT_THRESHOLD;
   // -C 必须是首个参数：放到权限参数之后实测报 invalid_arguments。
@@ -112,7 +122,12 @@ export function buildDoubaoInvocation(
   if (pickedModel) args.push("--model", pickedModel);
   args.push("--permission-mode", doubaoPermissionMode(permission));
   if (resumeSessionId) args.push("--resume", resumeSessionId);
-  args.push("-p", longPrompt ? "-" : prompt, "--output-format", "json");
+  args.push(
+    "-p",
+    longPrompt ? "-" : prompt,
+    "--output-format",
+    streamEvents ? "stream-json" : "json",
+  );
   return { args, stdin: longPrompt ? prompt : null };
 }
 
@@ -178,16 +193,61 @@ function parseDoubaoToolCalls(raw: unknown): ParsedDoubaoToolCall[] {
   return calls;
 }
 
-/** 把最终 tool_calls 转成统一事件（豆包降级口径：事后补发，不做实时尾读）。 */
+/** 流式步骤行（Claude 风格 stream-json）：tool_use 发 run，tool_result 收束同 id。 */
+export function parseDoubaoStepLine(
+  line: string,
+  state: ToolCallState = createToolCallState(),
+): CliStepEvent[] {
+  return parseClaudeStyleStepLine(line, state);
+}
+
+/** 流式阶段已发出的工具动作；收尾时与最终 tool_calls 对齐，避免重复补发。 */
+export interface DoubaoStreamContext {
+  pending: Map<string, { name: string; detail: string }>;
+  finishedNames: string[];
+}
+
+export function createDoubaoStreamContext(): DoubaoStreamContext {
+  return { pending: new Map(), finishedNames: [] };
+}
+
+/** 记录流式步骤：run 进 pending，终态 / 无 id 单事件进 finishedNames。 */
+export function trackDoubaoStreamStep(
+  stream: DoubaoStreamContext,
+  step: CliStepEvent,
+): void {
+  if (step.type !== "tool" || !step.name) return;
+  if (step.id) {
+    if (step.state === "run") {
+      stream.pending.set(step.id, {
+        name: step.name,
+        detail: step.detail ?? "",
+      });
+    } else if (step.state === "done" || step.state === "failed") {
+      stream.pending.delete(step.id);
+      stream.finishedNames.push(step.name);
+    }
+    return;
+  }
+  stream.finishedNames.push(step.name);
+}
+
+/** 把最终 tool_calls 转成统一事件（豆包降级口径：事后补发）。 */
 export function doubaoStepEvents(parsed: ParsedDoubaoStdout): CliStepEvent[] {
-  return parsed.toolCalls.map((call) =>
-    makeStep({
-      type: "tool",
-      name: call.name,
-      detail: toolDetail(call.name, call.input),
-      ...(call.failed ? { failed: true } : {}),
-    }),
-  );
+  return parsed.toolCalls.map((call) => doubaoToolEvent(call));
+}
+
+function doubaoToolEvent(
+  call: ParsedDoubaoToolCall,
+  patch: Partial<CliStepEvent> = {},
+): CliStepEvent {
+  return makeStep({
+    type: "tool",
+    name: call.name,
+    detail: toolDetail(call.name, call.input),
+    ...(call.failed ? { failed: true } : {}),
+    ...patch,
+  });
 }
 
 /** 与其它 CLI 同一套成功口径：退出码 0 + 有结果 + 非 error。 */
@@ -195,13 +255,14 @@ export function interpretDoubao(
   stdout: string,
   exitCode: number | null,
   onStep?: (step: CliStepEvent) => void,
+  stream?: DoubaoStreamContext,
 ): CliInterpretation {
   const parsed = parseDoubaoStdout(stdout);
   if (!parsed.found) {
     return { ok: false, sessionId: null, error: parsed.error };
   }
   if (onStep) {
-    for (const step of doubaoStepEvents(parsed)) onStep(step);
+    for (const step of doubaoStepsAfterStream(parsed, stream)) onStep(step);
   }
   const ok =
     exitCode === 0 && !parsed.isError && parsed.result.trim() !== "";
@@ -215,6 +276,55 @@ export function interpretDoubao(
         : `豆包退出码 ${exitCode === null ? "null" : exitCode}`,
     result: parsed.result,
   };
+}
+
+/**
+ * 流式结束后的补发口径：
+ * - 流里已经收束的工具（按名字）不再重复补发；
+ * - 还停在 run 的工具按顺序用最终 tool_calls 收束成同 id 的 done/failed；
+ * - 流里完全没出现的 tool_calls 保持旧口径逐条补发。
+ */
+function doubaoStepsAfterStream(
+  parsed: ParsedDoubaoStdout,
+  stream?: DoubaoStreamContext,
+): CliStepEvent[] {
+  if (!stream) return doubaoStepEvents(parsed);
+  const calls = parsed.toolCalls;
+  const used = calls.map(() => false);
+  const takeCall = (name: string): number => {
+    const wanted = name.trim().toLowerCase();
+    return calls.findIndex(
+      (call, index) =>
+        !used[index] &&
+        call.name.trim().toLowerCase() === wanted,
+    );
+  };
+  for (const name of stream.finishedNames) {
+    const index = takeCall(name);
+    if (index >= 0) used[index] = true;
+  }
+  const steps: CliStepEvent[] = [];
+  for (const [id, info] of stream.pending) {
+    const index = takeCall(info.name);
+    if (index < 0) continue;
+    const call = calls[index]!;
+    used[index] = true;
+    const detail = info.detail || toolDetail(call.name, call.input) || (call.failed ? "工具失败" : "");
+    steps.push(
+      makeStep({
+        type: "tool",
+        id,
+        state: call.failed ? "failed" : "done",
+        name: info.name,
+        ...(detail ? { detail } : {}),
+        ...(call.failed ? { failed: true } : {}),
+      }),
+    );
+  }
+  calls.forEach((call, index) => {
+    if (!used[index]) steps.push(doubaoToolEvent(call));
+  });
+  return steps;
 }
 
 /** 调一次 doubao；进程级超时与 abort 走统一底座，stdout 落临时文件。 */
@@ -236,10 +346,13 @@ export async function runDoubao(call: DoubaoCall): Promise<DoubaoResult> {
     call.model?.trim() || DOUBAO_MODEL,
     call.permission ?? DOUBAO_PERMISSION,
     call.resumeSessionId,
+    Boolean(call.onStep),
   );
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "doubao-out-"));
   const stdoutFile = path.join(outDir, "stdout.json");
   const onStep = call.onStep;
+  const streamContext = onStep ? createDoubaoStreamContext() : undefined;
+  const stepState = createToolCallState();
   try {
     const result = await runCliProcess({
       label: "doubao",
@@ -253,8 +366,19 @@ export async function runDoubao(call: DoubaoCall): Promise<DoubaoResult> {
       maxTimeoutMs: WORKER_MAX_TIMEOUT_MS,
       env: process.env,
       stdoutFile,
-      // 降级口径：stdout 只能落文件，工具步骤在进程结束后从最终 tool_calls 补发。
-      interpret: (stdout, exitCode) => interpretDoubao(stdout, exitCode, onStep),
+      ...(onStep && streamContext
+        ? {
+            onLine: (line: string) => {
+              for (const step of parseDoubaoStepLine(line, stepState)) {
+                trackDoubaoStreamStep(streamContext, step);
+                onStep(step);
+              }
+            },
+          }
+        : {}),
+      // 流式里已有工具事件就实时发；进程结束后只补流里没覆盖到的 tool_calls。
+      interpret: (stdout, exitCode) =>
+        interpretDoubao(stdout, exitCode, onStep, streamContext),
       signal: call.signal,
     });
     return toDoubaoResult(result);

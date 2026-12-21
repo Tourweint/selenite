@@ -272,12 +272,13 @@ import { executorLine } from "./executor-config.ts";
 import { forwardWorkerMessageAction, projectHasInFlightTickets } from "./delegation-actions.ts";
 import { buildTaskProfileSections } from "./pool/task-profile.ts";
 import { poolToolCatalog } from "./pool/pool-tools.ts";
-import { mirrorTaskNotice, taskConversationMirror } from "./task-conversation.ts";
-import { ticketRunsOnMainHarness } from "./task-execution-route.ts";
-// 任务会话只读投影（2026-12-12 切片 A；Batch 2 起按票的 store 分发 host / pool）：
-// `TASK_SESSION_UNIFY` 或 `TASK_SESSION_POOL_READ` 开启时尝试。
-import { hostTaskTranscriptEnabled, projectTaskTranscript } from "./host-transcript.ts";
-import { poolSessionReadEnabled } from "./task-session-unify.ts";
+import { branchTaskConversation } from "./task-branch.ts";
+// 任务会话统一只读投影（2026-12-15 档 1 单一事实源；档 4 删除旧投影开关）：
+// 按票的 store 分发 main / host / pool / external / legacy_display。
+import { readTaskTranscript } from "./host-transcript.ts";
+import { locateTaskSessions } from "./task-transcript-route.ts";
+import { latestWritePlanOf } from "@lifediary/agent/agent/session-transcript.ts";
+import type { TaskPlan } from "@lifediary/shared";
 import { readWorkerPersona } from "./worker-persona.ts";
 import { setAgentApprovalPort } from "@lifediary/agent/agent-approval-port.ts";
 import { setAgentMemoryBankPort } from "@lifediary/agent/agent-memory-bank-port.ts";
@@ -417,22 +418,19 @@ app.post("/api/v1/agent/chat", async (c) => {
   // 会话 id 只能由服务端发出去：不带 = 新建，带了就必须是发过的那个。
   // durable 内部用的是自增整数，对外仍然映射成 uuid —— 整数猜得到，uuid 猜不到。
   const requestedId = request.conversationId;
-  // 2026-12-12 B3b：主 Harness 的执行会话就是 `task-<票号>` 本身，直接往这里
-  // 发消息会和跑票交错（还会把一句话喂给执行工人）。任务线程的人话只走两条
-  // 既有通道：运行中 `POST /agent/delegations/:id/message`（steer / followUp），
-  // 结束后 `POST /tickets/:id/say`（续跑）。这里明确拒绝，不新造排队状态。
+  // 2026-12-15 档 3：任务会话（任何 store：main / host / pool / external）都是只读执行
+  // 地址，不能直接对话 / 编辑。任务线程的人话只走两条既有通道：运行中
+  // `POST /agent/delegations/:id/message`（steer / followUp），结束后
+  // `POST /tickets/:id/say`（续跑）。这里明确拒绝，不新造排队状态。
   if (requestedId?.startsWith(TASK_CONVERSATION_PREFIX)) {
-    const ticketId = requestedId.slice(TASK_CONVERSATION_PREFIX.length);
-    if (ticketRunsOnMainHarness(ticketId)) {
-      return c.json(
-        {
-          error: "task_conversation_read_only",
-          message:
-            "任务会话是执行会话，不能直接对话。运行中请用任务页插话（steer / 排队），结束后请用任务回话。",
-        },
-        400,
-      );
-    }
+    return c.json(
+      {
+        error: "task_conversation_read_only",
+        message:
+          "任务会话是执行会话，不能直接对话。运行中请用任务页插话（steer / 排队），结束后请用任务回话。",
+      },
+      400,
+    );
   }
   // 普通助手会话（2026-11-06 B2 回滚开关；2026-11-23 起默认关 = 产品退役）：
   // 只拦**新建**；已经落盘的 worker 保持原身份、照旧可读可续。前端已无任何新建入口，
@@ -756,6 +754,17 @@ export function mountAgentChatEditApi(app: Hono): void {
 app.post("/api/v1/agent/chat/:conversationId/edit", async (c) => {
   // 回滚开关：关着一律 404（"未启用"，与其它能力端点同口径）
   if (!editResendEnabled()) return c.json({ error: "not_found" }, 404);
+  // 2026-12-15 档 3：任务会话一律拒绝编辑（任何 store）；服务端与前端同步禁用入口。
+  if (c.req.param("conversationId").startsWith(TASK_CONVERSATION_PREFIX)) {
+    return c.json(
+      {
+        error: "task_conversation_read_only",
+        message:
+          "任务会话是执行会话，不能编辑重发。运行中请用任务页插话（steer / 排队），结束后请用任务回话。",
+      },
+      400,
+    );
+  }
   if (!readLlmConfig()) return c.json({ ok: false, reason: "llm_not_configured" }, 503);
 
   const body = (await c.req.json().catch(() => null)) as
@@ -821,8 +830,17 @@ app.post("/api/v1/agent/chat/:conversationId/branches", async (c) => {
     return c.json({ error: "bad_request", message: "需要 atMessageId" }, 400);
   }
   const title = typeof body?.title === "string" ? body.title.trim().slice(0, 80) : "";
+  const conversationId = c.req.param("conversationId");
+  // 2026-12-15 档 3：任务会话分支（按 store 只读源 entries → 主库普通 worker 副本）。
+  if (conversationId.startsWith(TASK_CONVERSATION_PREFIX)) {
+    const result = await branchTaskConversation({ conversationId, atMessageId, title });
+    if (!result.ok) {
+      return c.json({ error: result.error, message: result.message }, result.status);
+    }
+    return c.json({ ok: true, conversationId: result.conversationId, entries: result.entries });
+  }
 
-  const chat = await openChat(c.req.param("conversationId"));
+  const chat = await openChat(conversationId);
   if (!chat) return c.json({ error: "unknown_conversation" }, 404);
   if (await conversationIsBusy(chat.conversation)) {
     return c.json({ error: "conversation_busy", message: "这一轮还在跑，等它结束再分叉" }, 409);
@@ -961,6 +979,18 @@ export function mountAgentChatReadApi(app: Hono): void {
  * **两个参数都不带时行为与改动前逐字一致**（手机端零改动）。
  *（CHAT_HISTORY_PAGING_ENABLED 回滚开关 2026-11-21 退役，分页恒生效。）
  */
+/** 任务会话执行中（按票面状态推导；2026-12-15 档 1 不再依赖主库展示会话存在）。 */
+function taskConversationRunning(workRoot: string, ticketId: string): boolean {
+	const found = findTicket(workRoot, ticketId);
+	if (!found) return false;
+	try {
+		const status = String(found.ticket.status ?? "");
+		return ["received", "planning", "dispatching", "running"].includes(status);
+	} finally {
+		found.store.close();
+	}
+}
+
 app.get("/api/v1/agent/chat/:conversationId/messages", async (c) => {
   if (!readLlmConfig()) return c.json({ messages: [] });
 
@@ -968,80 +998,108 @@ app.get("/api/v1/agent/chat/:conversationId/messages", async (c) => {
   const beforeRaw = c.req.query("before");
   const paged = c.req.query("page") === "1" || (beforeRaw ?? "") !== "";
   const chat = await openChat(conversationId);
-  // 2026-12-12 切片 A：任务会话开启 host-read 时，消息可来自 host 真实执行 transcript
-  // 的只读投影；Batch 2 起 pool 读穿也走同一入口，按票的 store 分发。分页 / sinceSeq
-  // 补帧仍走旧路径（投影只支持 limit 全量，且执行端消息没有事件 seq，混进补帧会让
-  // 客户端拿到两套 id）。
-  const taskProjection =
-    !paged &&
-    (c.req.query("sinceSeq") ?? "") === "" &&
-    (hostTaskTranscriptEnabled() || poolSessionReadEnabled()) &&
-    conversationId.startsWith(TASK_CONVERSATION_PREFIX);
-  if (!chat && !taskProjection) return c.json({ error: "unknown_conversation" }, 404);
+  const isTask = conversationId.startsWith(TASK_CONVERSATION_PREFIX);
+  const ticketId = isTask ? conversationId.slice(TASK_CONVERSATION_PREFIX.length) : "";
 
   let messages: Awaited<ReturnType<typeof readTranscript>>;
   /** 分页模式才带；空对象 spread 后老响应形状不变 */
   const pageFields: { hasMore?: boolean; nextBefore?: string } = {};
-  if (paged) {
-    // 分页分支要求真实的展示会话；投影不接管 page/before。
-    if (!chat) return c.json({ error: "unknown_conversation" }, 404);
-    const limitRaw = c.req.query("limit");
-    const limit =
-      limitRaw === undefined || limitRaw === "" ? HISTORY_PAGE_DEFAULT : Number(limitRaw);
-    if (!Number.isInteger(limit) || limit < 1 || limit > HISTORY_PAGE_MAX) {
-      return c.json(
-        { error: "bad_request", message: `limit 必须是 1..${HISTORY_PAGE_MAX} 的整数` },
-        400,
-      );
-    }
-    let beforeMaxEntryId: number | undefined;
-    if ((beforeRaw ?? "") !== "") {
-      const decoded = decodeHistoryCursor(chat.externalId, beforeRaw as string);
-      if (decoded === null) {
-        return c.json({ error: "bad_request", message: "before 游标无效" }, 400);
+  let taskPlan: TaskPlan | undefined;
+  let running = false;
+  let allowSinceReplay = true;
+
+  if (isTask) {
+    const workRoot = chancellorWorkRoot();
+    const route = locateTaskSessions(workRoot, ticketId);
+    const routeStore = route.ok ? route.store : null;
+    const mainLike =
+      routeStore === "main" ||
+      routeStore === "external" ||
+      routeStore === "legacy_display";
+    // 主库任务会话保留分页 / 补帧；host / pool 只读投影只支持非分页 limit 尾部。
+    if (paged && mainLike && chat) {
+      const limitRaw = c.req.query("limit");
+      const limit =
+        limitRaw === undefined || limitRaw === "" ? HISTORY_PAGE_DEFAULT : Number(limitRaw);
+      if (!Number.isInteger(limit) || limit < 1 || limit > HISTORY_PAGE_MAX) {
+        return c.json(
+          { error: "bad_request", message: `limit 必须是 1..${HISTORY_PAGE_MAX} 的整数` },
+          400,
+        );
       }
-      beforeMaxEntryId = decoded;
-    }
-    const page = await readTranscriptPage(chat, {
-      limit,
-      ...(beforeMaxEntryId === undefined ? {} : { beforeMaxEntryId }),
-    });
-    messages = page.messages;
-    pageFields.hasMore = page.hasMore;
-    if (page.nextBefore) pageFields.nextBefore = page.nextBefore;
-  } else {
-    const limit = Number(c.req.query("limit") ?? 50);
-    const bounded = Number.isFinite(limit) ? limit : 50;
-    if (!chat) {
-      // 只有任务专线会走到这里：展示会话还没建，但 host 可能已经跑过。
-      const projected = await projectTaskTranscript({
-        workRoot: chancellorWorkRoot(),
-        ticketId: conversationId.slice(TASK_CONVERSATION_PREFIX.length),
-        limit: bounded,
-        displayMessages: [],
+      let beforeMaxEntryId: number | undefined;
+      if ((beforeRaw ?? "") !== "") {
+        const decoded = decodeHistoryCursor(chat.externalId, beforeRaw as string);
+        if (decoded === null) {
+          return c.json({ error: "bad_request", message: "before 游标无效" }, 400);
+        }
+        beforeMaxEntryId = decoded;
+      }
+      const page = await readTranscriptPage(chat, {
+        limit,
+        ...(beforeMaxEntryId === undefined ? {} : { beforeMaxEntryId }),
       });
-      if (!projected.ok) return c.json({ error: "unknown_conversation" }, 404);
-      messages = projected.messages;
-    } else if (taskProjection) {
-      // 展示镜像读全量再合并：host 与镜像的时间窗不能各自截断，否则去重会漏。
-      const displayMessages = await readTranscript(chat, 0);
-      const projected = await projectTaskTranscript({
-        workRoot: chancellorWorkRoot(),
-        ticketId: conversationId.slice(TASK_CONVERSATION_PREFIX.length),
-        limit: bounded,
-        displayMessages,
-      });
-      messages = projected.ok
-        ? projected.messages
-        : bounded > 0
-          ? displayMessages.slice(-bounded)
-          : displayMessages;
+      messages = page.messages;
+      pageFields.hasMore = page.hasMore;
+      if (page.nextBefore) pageFields.nextBefore = page.nextBefore;
+      const view = await chat.conversation.context(CTX);
+      taskPlan = latestWritePlanOf(view.entries);
     } else {
+      const rawLimit = Number(c.req.query("limit") ?? 50);
+      const bounded = Number.isFinite(rawLimit) ? Math.floor(rawLimit) : 50;
+      const result = await readTaskTranscript({
+        workRoot,
+        ticketId,
+        limit: bounded > 0 ? bounded : 0,
+      });
+      if (!result.ok) {
+        return c.json({ error: "unknown_conversation", reason: result.reason }, 404);
+      }
+      messages = result.messages;
+      taskPlan = result.taskPlan;
+    }
+    running = taskConversationRunning(workRoot, ticketId);
+    if (mainLike && chat) {
+      running =
+        running || (await conversationIsBusy(chat.conversation).catch(() => false));
+    }
+    allowSinceReplay = mainLike && Boolean(chat);
+  } else {
+    if (!chat) return c.json({ error: "unknown_conversation" }, 404);
+    if (paged) {
+      const limitRaw = c.req.query("limit");
+      const limit =
+        limitRaw === undefined || limitRaw === "" ? HISTORY_PAGE_DEFAULT : Number(limitRaw);
+      if (!Number.isInteger(limit) || limit < 1 || limit > HISTORY_PAGE_MAX) {
+        return c.json(
+          { error: "bad_request", message: `limit 必须是 1..${HISTORY_PAGE_MAX} 的整数` },
+          400,
+        );
+      }
+      let beforeMaxEntryId: number | undefined;
+      if ((beforeRaw ?? "") !== "") {
+        const decoded = decodeHistoryCursor(chat.externalId, beforeRaw as string);
+        if (decoded === null) {
+          return c.json({ error: "bad_request", message: "before 游标无效" }, 400);
+        }
+        beforeMaxEntryId = decoded;
+      }
+      const page = await readTranscriptPage(chat, {
+        limit,
+        ...(beforeMaxEntryId === undefined ? {} : { beforeMaxEntryId }),
+      });
+      messages = page.messages;
+      pageFields.hasMore = page.hasMore;
+      if (page.nextBefore) pageFields.nextBefore = page.nextBefore;
+    } else {
+      const limit = Number(c.req.query("limit") ?? 50);
+      const bounded = Number.isFinite(limit) ? limit : 50;
       messages = await readTranscript(chat, bounded);
     }
+    running = await conversationIsBusy(chat.conversation).catch(() => false);
   }
-  // 会话种类（2026-11-06 B2）：前端据此恢复"普通 worker / 总管"身份，不按 id 猜
-  // 投影-only（展示会话还没建）时任务专线的身份仍是 task。
+  // 会话种类（2026-11-06 B2）：前端据此恢复"普通 worker / 总管"身份，不按 id 猜；
+  // 只读执行源（主库无展示会话）时任务会话身份仍是 task。
   const chatKind = chat ? await chatKindOf(chat) : "task";
   // 分支来源（2026-11-17 批3b，纯增量）：只有副本会话才有；分页 / 全量与补帧两条路都带。
   const origin = chat
@@ -1051,11 +1109,6 @@ app.get("/api/v1/agent/chat/:conversationId/messages", async (c) => {
   // 开关关着 = 不下发（回滚到旧响应形状）；总管 / 执事 / 任务专线不带。
   const chatWorkdir =
     chat && chatKind === "worker" && chatProjectLabelEnabled() ? await chatWorkdirOf(chat) : null;
-  // 这一轮是否还在后台跑（2026-11-25，纯增量）：刷新页面 / 切回会话时，前端据此
-  // 显示「还在跑，完成后自动刷新」并轮询；否则客户端只看得到半截历史，像是卡住了。
-  const running = chat
-    ? await conversationIsBusy(chat.conversation).catch(() => false)
-    : false;
   // 会话最后一次错误（2026-12-08 方案《会话错误持久化》）：刷新 / 重开会话时前端据此
   // 恢复同一张错误卡，直到下一次正常回合成功或用户主动关掉。没有错误 / 开关关着 = 不带字段。
   const lastError = chat
@@ -1065,10 +1118,17 @@ app.get("/api/v1/agent/chat/:conversationId/messages", async (c) => {
   const sinceRaw = c.req.query("sinceSeq");
   const eventStore = chatEventStoreOf();
   // 投影-only（没有展示会话）没有可补的帧存储：直接回全量，客户端按重建处理。
-  if (sinceRaw === undefined || sinceRaw === "" || !eventStore || !chat) {
+  if (
+    sinceRaw === undefined ||
+    sinceRaw === "" ||
+    !eventStore ||
+    !chat ||
+    !allowSinceReplay
+  ) {
     return c.json({
       conversationId: chat?.externalId ?? conversationId,
       messages,
+      ...(taskPlan ? { taskPlan } : {}),
       chatKind,
       running,
       ...(lastError ? { lastError } : {}),
@@ -1085,6 +1145,7 @@ app.get("/api/v1/agent/chat/:conversationId/messages", async (c) => {
   return c.json({
     conversationId: chat?.externalId ?? conversationId,
     messages,
+    ...(taskPlan ? { taskPlan } : {}),
     chatKind,
     running,
     ...(lastError ? { lastError } : {}),

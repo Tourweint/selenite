@@ -164,12 +164,16 @@ function inlineIcon(kind) {
   return slot;
 }
 
-function iconForKind(id) {
+/** 执行器图标节点。第二参 = 调用方已解析好的头像 URL（设置页有自己的配置快照），
+ *  不传则沿用本模块缓存的 executorView；空串 = 明确不要头像，走品牌图标。 */
+export function iconForKind(id, avatarOverride) {
   // 2026-12-08 头像可换：设置里配了头像就优先用它（EXECUTOR_AVATAR=false 时服务端不下发）。
   const avatar =
-    executorView?.avatarEnabled === false
-      ? ""
-      : String(executorView?.profiles?.[id]?.avatar || "");
+    typeof avatarOverride === "string"
+      ? avatarOverride
+      : executorView?.avatarEnabled === false
+        ? ""
+        : String(executorView?.profiles?.[id]?.avatar || "");
   if (avatar) {
     const img = document.createElement("img");
     img.className = "executor-icon executor-icon-avatar";

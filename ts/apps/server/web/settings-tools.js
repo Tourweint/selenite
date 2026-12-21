@@ -358,35 +358,85 @@ function rowMarkup(row) {
 
 const STATUS_TEXT = { resident: "常驻", demand: "按需", off: "关" };
 
-function statusTag(status) {
-	const cls = status === "resident" ? "on" : status === "demand" ? "number" : "locked";
-	return `<span class="flag-tag is-status ${cls}">${STATUS_TEXT[status] || status}</span>`;
+/** 右栏折叠区状态：control（常驻/用法说明）、policy（异常处理）、desc（说明原文）、params（参数）。默认收起；切工具沿用当前状态。 */
+const expandedFolds = new Set();
+const FOLD_CONTROL = "control";
+const FOLD_POLICY = "policy";
+const FOLD_DESC = "desc";
+const FOLD_PARAMS = "params";
+
+function foldOpen(kind) {
+	return expandedFolds.has(kind);
 }
 
-function detailControlMarkup(row) {
+function foldBodyMarkup(kind, content) {
+	return `<div class="tool-fold-body${foldOpen(kind) ? "" : " is-collapsed"}">
+      <div class="tool-fold-inner">${content}</div>
+    </div>`;
+}
+
+function foldMarkup(kind, title, content) {
+	return `<div class="tool-fold" data-tool-fold="${kind}">
+      <button class="tool-fold-head" type="button" data-tool-fold-toggle="${kind}" aria-expanded="${foldOpen(kind)}">
+        <span class="tool-fold-title">${esc(title)}</span>
+        ${chevSvg("chev tool-fold-chev")}
+      </button>
+      ${foldBodyMarkup(kind, content)}
+    </div>`;
+}
+
+function toggleFold(head) {
+	const kind = head.getAttribute("data-tool-fold-toggle") || "";
+	if (!kind) return;
+	const next = !foldOpen(kind);
+	if (next) expandedFolds.add(kind);
+	else expandedFolds.delete(kind);
+	head.setAttribute("aria-expanded", String(next));
+	head.closest("[data-tool-fold]")?.querySelector(".tool-fold-body")?.classList.toggle("is-collapsed", !next);
+}
+
+/** 常驻 / 用法控制行：标题 + 右侧控件 + chevron 同处一行；说明收进折叠区。 */
+function controlFoldMarkup(row) {
+	let label = "常驻";
+	let control = "";
+	let note = "";
 	if (row.locked) {
-		return `<div class="flag-inline-control">
-      <span class="flag-inline-label">用法</span>
-      <div class="flag-inline-control-body"><span class="flag-list-pill is-always">加载入口</span></div>
-    </div>
-    <p class="tool-detail-note">tool_search 是加载按需工具的唯一入口：它自己始终常驻，也不能被关掉或放进按需池。</p>`;
-	}
-	if (state.person.id) {
+		label = "用法";
+		control = '<span class="flag-list-pill is-always">加载入口</span>';
+		note = "tool_search 是加载按需工具的唯一入口：它自己始终常驻，也不能被关掉或放进按需池。";
+	} else if (state.person.id) {
 		const demandNote = row.deferred ? "" : "这项不在全局按需池，所以只能常驻或关；要按需，先去「全局池」把它移进候选。";
-		return `<div class="flag-inline-control">
-      <span class="flag-inline-label">用法</span>
-      <div class="flag-inline-control-body">${personTriMarkup(row)}</div>
-    </div>
-    <p class="tool-detail-note">常驻 = 每轮带完整定义；按需 = 先 tool_search；关 = 这个人和 tool_search 都用不了。改动即时保存，下一轮起生效。${demandNote ? ` ${demandNote}` : ""}</p>`;
+		label = "用法";
+		control = personTriMarkup(row);
+		note = `常驻 = 每轮带完整定义；按需 = 先 tool_search；关 = 这个人和 tool_search 都用不了。改动即时保存，下一轮起生效。${demandNote ? ` ${demandNote}` : ""}`;
+	} else {
+		control = switchMarkup(row.status === "resident", {
+			label: `${row.name} 常驻`,
+			attrs: `data-tool-switch="${attr(row.name)}"`,
+		});
+		note = "开 = 每轮请求都带完整定义；关 = 放进按需池，模型要用先 tool_search 搜出来。改动即时保存；全局按需名单是注册期属性，重启服务后生效。";
 	}
-	return `<div class="flag-inline-control">
-      <span class="flag-inline-label">常驻</span>
-      <div class="flag-inline-control-body">${switchMarkup(row.status === "resident", {
-				label: `${row.name} 常驻`,
-				attrs: `data-tool-switch="${attr(row.name)}"`,
-			})}</div>
-    </div>
-    <p class="tool-detail-note">开 = 每轮请求都带完整定义；关 = 放进按需池，模型要用先 tool_search 搜出来。改动即时保存；全局按需名单是注册期属性，重启服务后生效。</p>`;
+	return `<div class="tool-fold" data-tool-fold="${FOLD_CONTROL}">
+      <div class="tool-fold-head is-control" role="button" tabindex="0" data-tool-fold-toggle="${FOLD_CONTROL}" aria-expanded="${foldOpen(FOLD_CONTROL)}">
+        <span class="tool-fold-title">${esc(label)}</span>
+        <span class="tool-fold-control">${control}</span>
+        ${chevSvg("chev tool-fold-chev")}
+      </div>
+      ${foldBodyMarkup(FOLD_CONTROL, `<p class="tool-detail-note">${esc(note)}</p>`)}
+    </div>`;
+}
+
+/** 异常处理折叠卡：正文是策略摘要 + 原「调整/说明」弹层入口；无策略行时不渲染。 */
+function policyFoldMarkup(row, policyLine) {
+	if (!policyLine) return "";
+	return foldMarkup(
+		FOLD_POLICY,
+		"异常处理",
+		`<div class="tool-detail-policy-body">
+        <span class="tool-detail-policy-text">${esc(policyLine)}</span>
+        <button class="ghost is-mini" type="button" data-tool-policy-open="${attr(row.name)}">${toolPolicyConfigurable(row.name) ? "调整" : "说明"}</button>
+      </div>`,
+	);
 }
 
 function detailMarkup(row) {
@@ -411,37 +461,24 @@ function detailMarkup(row) {
 		.join("");
 	const full = String(row.description || row.summary || "").replace(/\*\*|__|`/g, "");
 	const params = JSON.stringify(row.parameters ?? {}, null, 2);
-	const tags = `<span class="flag-tags">${statusTag(row.status)}${
-		row.name.startsWith(MCP_PREFIX) ? '<span class="flag-tag accent">外部 MCP</span>' : ""
-	}<span class="flag-tag">${row.tokens.toLocaleString("zh-CN")} token</span></span>`;
-	const policyBlock = policyLine
-		? `<div class="tool-detail-policy">
-        <span class="flag-inline-label">异常处理</span>
-        <span class="tool-detail-policy-text">${esc(policyLine)}</span>
-        <button class="ghost is-mini" type="button" data-tool-policy-open="${attr(row.name)}">${toolPolicyConfigurable(row.name) ? "调整" : "说明"}</button>
-      </div>`
+	// 标题旁只留 MCP 徽标；状态 / 开销只在 meta 框里出现一次。
+	const tags = row.name.startsWith(MCP_PREFIX)
+		? '<span class="flag-tags"><span class="flag-tag accent">外部 MCP</span></span>'
 		: "";
 	return `<div class="flag-detail-pane-inner tool-detail-inner" data-tool-detail-key="${attr(row.name)}">
-    <div class="flag-inline-hero">
+    <div class="flag-inline-hero tool-detail-hero">
       <div class="flag-inline-crumb"><span class="flag-inline-dot" aria-hidden="true"></span>${esc(row.group)}</div>
       <div class="flag-inline-head">
         <h2 class="flag-inline-name tool-detail-name">${esc(row.name)}</h2>
         ${tags}
       </div>
-      <p class="flag-inline-summary">${esc(row.summary)}</p>
     </div>
-    <div class="flag-inline-meta">${metaItems}</div>
-    <div class="flag-inline-actions">
-      ${detailControlMarkup(row)}
-      ${policyBlock}
-    </div>
-    <div class="tool-detail-block">
-      <div class="tool-detail-label">说明原文</div>
-      <div class="tool-detail-desc">${esc(full)}</div>
-    </div>
-    <div class="tool-detail-block">
-      <div class="tool-detail-label">参数（JSON Schema）</div>
-      <pre class="tool-detail-params">${esc(params)}</pre>
+    <div class="flag-inline-meta tool-detail-meta">${metaItems}</div>
+    <div class="tool-detail-folds">
+      ${controlFoldMarkup(row)}
+      ${policyFoldMarkup(row, policyLine)}
+      ${foldMarkup(FOLD_DESC, "说明原文", `<div class="tool-detail-desc">${esc(full)}</div>`)}
+      ${foldMarkup(FOLD_PARAMS, "参数", `<pre class="tool-detail-params">${esc(params)}</pre>`)}
     </div>
   </div>`;
 }
@@ -866,6 +903,13 @@ function wireToolPool() {
 			toggleGlobalRow(card, toolSwitch.getAttribute("data-tool-switch") || "");
 			return;
 		}
+		// 右栏折叠头：上面的控件分支先走，这里只接标题行 / 控制行空白处。
+		const foldHead = target.closest("[data-tool-fold-toggle]");
+		if (foldHead && card.contains(foldHead)) {
+			event.stopPropagation();
+			toggleFold(foldHead);
+			return;
+		}
 		// 组头收起：就地切 class 做高度过渡，不重画整列（同插件页）。
 		const head = target.closest("[data-tool-group-toggle]");
 		if (head && card.contains(head)) {
@@ -888,7 +932,14 @@ function wireToolPool() {
 	card.addEventListener("keydown", (event) => {
 		if (event.key !== "Enter" && event.key !== " ") return;
 		const target = event.target instanceof Element ? event.target : null;
-		if (!target || target.closest("[data-tool-switch], [data-tool-person-set], [data-tool-group-toggle]")) return;
+		// 原生 button（开关 / 三态 / 组头 / 折叠按钮 / 策略按钮）自己会触发 click，委托里不重复处理。
+		if (!target || target.closest("[data-tool-switch], [data-tool-person-set], [data-tool-group-toggle], button")) return;
+		const foldHead = target.closest("[data-tool-fold-toggle]");
+		if (foldHead) {
+			event.preventDefault();
+			toggleFold(foldHead);
+			return;
+		}
 		const row = target.closest("[data-tool-row]");
 		if (!row) return;
 		event.preventDefault();

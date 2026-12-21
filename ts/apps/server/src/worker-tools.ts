@@ -76,28 +76,59 @@ export function workerToolsDispatchEnabled(env: NodeJS.ProcessEnv = process.env)
   return flagEnabled("WORKER_TOOLS_DISPATCH", env);
 }
 
-function readDisabledList(path: string): string[] {
-  try {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as { disabled?: unknown };
-    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.disabled)) return [];
-    const known = new Set<string>(WORKER_TOOL_NAMES);
-    return [
-      ...new Set(
-        parsed.disabled.filter(
-          (item): item is string => typeof item === "string" && known.has(item),
-        ),
-      ),
-    ];
-  } catch {
-    return []; // 文件不存在 / 坏 JSON = 全开，不让配置问题卡派活
-  }
+function readWorkerToolsState(path: string): { disabled: string[]; escalate: boolean } {
+	try {
+		const parsed = JSON.parse(readFileSync(path, "utf8")) as {
+			disabled?: unknown;
+			escalate?: unknown;
+		};
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+			return { disabled: [], escalate: true };
+		}
+		const known = new Set<string>(WORKER_TOOL_NAMES);
+		const disabled = Array.isArray(parsed.disabled)
+			? [
+					...new Set(
+						parsed.disabled.filter(
+							(item): item is string => typeof item === "string" && known.has(item),
+						),
+					),
+				]
+			: [];
+		// 缺字段 / 非布尔一律当 true（老文件 `{disabled:[...]}` 照旧全开）。
+		return { disabled, escalate: parsed.escalate !== false };
+	} catch {
+		return { disabled: [], escalate: true }; // 文件不存在 / 坏 JSON = 全开 + 发消息开
+	}
 }
 
-function writeDisabledList(path: string, disabled: string[]): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify({ disabled }, null, "\t")}\n`);
-  renameSync(tmp, path);
+function writeWorkerToolsState(
+	path: string,
+	state: { disabled: string[]; escalate: boolean },
+): void {
+	mkdirSync(dirname(path), { recursive: true });
+	const tmp = `${path}.${process.pid}.tmp`;
+	writeFileSync(
+		tmp,
+		`${JSON.stringify({ disabled: state.disabled, escalate: state.escalate }, null, "\t")}\n`,
+	);
+	renameSync(tmp, path);
+}
+
+/**
+ * 发消息通道（escalate / reply）的有效开关（2026-12-17 发消息可关）：
+ * - `WORKER_ESCALATE_TOOL=false/0/off` → 全局关（最高优先）；
+ * - `WORKER_TOOLS_DISPATCH=false` → 旧全开行为，存储的 escalate 不生效；
+ * - 否则看该档 worker-tools 文件的 escalate 字段（缺省 / 缺文件 = true）。
+ */
+function effectiveEscalate(
+	env: NodeJS.ProcessEnv,
+	dispatch: boolean,
+	state: { escalate: boolean },
+): boolean {
+	if (!workerEscalateToolEnabled(env)) return false;
+	if (!dispatch) return true;
+	return state.escalate;
 }
 
 export interface WorkerToolsPayload {
@@ -111,7 +142,11 @@ export interface WorkerToolsPayload {
   /** 实际会下发给本机池的补集（canonical 序；空数组 = 真零工具）。 */
   granted: string[];
   dispatch: boolean;
-  /** 上报通道（escalate，2026-11-21）：不在四件勾选里，恒开（WORKER_ESCALATE_TOOL=false 才关）。 */
+  /**
+   * 发消息通道（escalate / reply）的有效开关（2026-12-17 可关）：
+   * `WORKER_ESCALATE_TOOL && (!WORKER_TOOLS_DISPATCH || 存储的 escalate !== false)`。
+   * 不在四件勾选里；关掉时注入侧会把 escalate/reply 从任务工具面剔除。
+   */
   escalate: boolean;
 }
 
@@ -119,9 +154,11 @@ export function workerToolsPayload(
   env: NodeJS.ProcessEnv = process.env,
   runtime: WorkerConfigRuntime = "pool",
 ): WorkerToolsPayload {
-  const disabled = readDisabledList(workerToolsPath(env, runtime));
+  const state = readWorkerToolsState(workerToolsPath(env, runtime));
+  const disabled = state.disabled;
+  const dispatch = workerToolsDispatchEnabled(env);
   const granted = effectiveWorkerTools(
-    workerToolsDispatchEnabled(env)
+    dispatch
       ? WORKER_TOOL_NAMES.filter((name) => !disabled.includes(name))
       : WORKER_TOOL_NAMES,
   );
@@ -134,8 +171,8 @@ export function workerToolsPayload(
       WORKER_TOOL_CATALOG.map((item) => [item.name, !disabled.includes(item.name)]),
     ),
     granted: [...granted],
-    dispatch: workerToolsDispatchEnabled(env),
-    escalate: workerEscalateToolEnabled(env),
+    dispatch,
+    escalate: effectiveEscalate(env, dispatch, state),
   };
 }
 
@@ -146,12 +183,12 @@ export function workerToolsPayload(
  */
 export function installWorkerToolsDispatch(env: NodeJS.ProcessEnv = process.env): boolean {
   const enabled = workerToolsDispatchEnabled(env);
-  const sourceOf =
-    (runtime: WorkerConfigRuntime) =>
-    (): string[] =>
-      WORKER_TOOL_NAMES.filter(
-        (name) => !readDisabledList(workerToolsPath(env, runtime)).includes(name),
-      );
+	const sourceOf =
+		(runtime: WorkerConfigRuntime) =>
+		(): string[] =>
+			WORKER_TOOL_NAMES.filter(
+				(name) => !readWorkerToolsState(workerToolsPath(env, runtime)).disabled.includes(name),
+			);
   setWorkerToolsSource(enabled ? sourceOf("pool") : null, "pool");
   setWorkerToolsSource(enabled ? sourceOf("host") : null, "host");
   return enabled;
@@ -173,10 +210,19 @@ export function mountWorkerToolsRoutes(app: Hono, env: NodeJS.ProcessEnv = proce
     if (!runtime) {
       return c.json({ error: "bad_request", message: "runtime 只能是 pool / host" }, 400);
     }
-    const body = (await c.req.json().catch(() => null)) as { disabled?: unknown } | null;
+    const body = (await c.req.json().catch(() => null)) as {
+      disabled?: unknown;
+      escalate?: unknown;
+    } | null;
     if (!body || !Array.isArray(body.disabled) || body.disabled.some((item) => typeof item !== "string")) {
       return c.json(
         { error: "bad_request", message: "disabled 必须是字符串数组" },
+        400,
+      );
+    }
+    if (body.escalate !== undefined && typeof body.escalate !== "boolean") {
+      return c.json(
+        { error: "bad_request", message: "escalate 必须是布尔值" },
         400,
       );
     }
@@ -192,7 +238,13 @@ export function mountWorkerToolsRoutes(app: Hono, env: NodeJS.ProcessEnv = proce
         400,
       );
     }
-    writeDisabledList(workerToolsPath(env, runtime), [...new Set(body.disabled)]);
+    const path = workerToolsPath(env, runtime);
+    const state = readWorkerToolsState(path);
+    writeWorkerToolsState(path, {
+      disabled: [...new Set(body.disabled as string[])],
+      // 不带 escalate = 保留原值（缺省 true）；PUT 只改勾选不会顺手重开发消息。
+      escalate: body.escalate === undefined ? state.escalate : (body.escalate as boolean),
+    });
     c.header("cache-control", "no-store");
     return c.json(workerToolsPayload(env, runtime));
   });

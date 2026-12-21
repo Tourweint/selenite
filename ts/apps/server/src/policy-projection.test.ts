@@ -229,3 +229,4 @@ test("policy 投影：两个总闸缺省 true，env 写关值时 false", async (
 		rmSync(root, { recursive: true, force: true });
 	}
 });
+

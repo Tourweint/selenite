@@ -27,7 +27,6 @@ const ISOLATED: Record<string, string> = {
 	PARTNERS_DB_PATH: "partners.sqlite",
 	PAIRING_STORE_PATH: "pairing.json",
 	// 同类的旁路目录：默认也落在 `.data/`，跑全量时会追加写。
-	TASK_WORK_DIR: "task-work",
 	PERSONA_EXPORT_DIR: "persona-export",
 };
 

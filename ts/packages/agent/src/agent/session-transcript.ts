@@ -22,7 +22,7 @@ import { contentText } from "@earendil-works/pi-ai";
 import type { Message, SystemMessage } from "@earendil-works/pi-ai";
 import type { ContextView, Conversation, EntryRecord } from "@earendil-works/pi-durable";
 import { configure } from "@earendil-works/pi-durable";
-import { PROACTIVE_HIDDEN_MARKER, TranscriptStep, TurnUsage, parseFileManifest, type AgentMessage, type AgentParty, type TranscriptAuthor } from "@lifediary/shared";
+import { PROACTIVE_HIDDEN_MARKER, TranscriptStep, TurnUsage, parseFileManifest, type AgentMessage, type AgentParty, type TaskPlan, type TaskPlanStep, type TranscriptAuthor } from "@lifediary/shared";
 import { stripScheduledRunHeader } from "@lifediary/core";import { createHash, randomUUID } from "node:crypto";
 import {
 	agentMessageOfEntry,
@@ -232,6 +232,75 @@ function thinkingText(blocks: unknown[]): string {
 export type FoldedTranscriptMessage = TranscriptMessage & { hidden?: boolean };
 
 /**
+ * 一份合法 `write_plan` 工具调用解析出的目标卡（2026-12-15）。
+ *
+ * 只从**原始 entries** 的 `pi.assistant` toolCall 读取（`steps[].args` 被截断到 1200
+ * 字符，30 步计划会被截成坏 JSON）。校验与 `buildWritePlanTool` 同口径：1..30 步、
+ * text 非空（超 200 截断加省略号）、status 缺省 todo；坏调用忽略并保留上一份有效。
+ */
+function planStepOf(raw: unknown): TaskPlanStep | null {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+	const record = raw as { text?: unknown; status?: unknown };
+	const text = typeof record.text === "string" ? record.text.trim() : "";
+	if (!text) return null;
+	const rawStatus = record.status;
+	const status: TaskPlanStep["status"] =
+		rawStatus === "doing" || rawStatus === "done" ? rawStatus : "todo";
+	return {
+		text: text.length <= 200 ? text : `${text.slice(0, 200)}…`,
+		status,
+	};
+}
+
+function parseWritePlanArguments(args: unknown): TaskPlan | null {
+	let value: unknown = args;
+	if (typeof value === "string") {
+		try {
+			value = JSON.parse(value);
+		} catch {
+			return null;
+		}
+	}
+	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+	const rawSteps = (value as { steps?: unknown }).steps;
+	if (!Array.isArray(rawSteps) || rawSteps.length < 1 || rawSteps.length > 30) return null;
+	const steps: TaskPlanStep[] = [];
+	for (const item of rawSteps) {
+		const step = planStepOf(item);
+		if (!step) return null;
+		steps.push(step);
+	}
+	return { steps };
+}
+
+/** 最新一份合法 `write_plan` 及它所在 assistant 条目的时间（epoch 毫秒）。 */
+export function findLatestWritePlan(
+	entries: readonly EntryRecord[],
+): { plan: TaskPlan; at: number } | undefined {
+	let latest: { plan: TaskPlan; at: number } | undefined;
+	for (const entry of entries) {
+		if (entry.kind !== "pi.assistant") continue;
+		const message = entry.model?.[0];
+		if (!message || message.role !== "assistant") continue;
+		const at = typeof message.timestamp === "number" ? message.timestamp : 0;
+		const parts = Array.isArray(message.content) ? message.content : [];
+		for (const part of parts) {
+			const call = part as { type?: unknown; name?: unknown; arguments?: unknown };
+			if (call.type !== "toolCall" || call.name !== "write_plan") continue;
+			const plan = parseWritePlanArguments(call.arguments);
+			if (!plan) continue;
+			if (!latest || at >= latest.at) latest = { plan, at };
+		}
+	}
+	return latest;
+}
+
+/** 最新一份合法 `write_plan`（无 / 全坏返回 undefined）。 */
+export function latestWritePlanOf(entries: readonly EntryRecord[]): TaskPlan | undefined {
+	return findLatestWritePlan(entries)?.plan;
+}
+
+/**
  * ask_user 步骤里存的是校验后的问题 JSON；回读只取问题本身。
  *
  * 提问回合**不一定有 assistant 正文**（工具被 block 后本轮就收尾），所以问题平时只活在
@@ -314,6 +383,8 @@ export function foldTranscriptEntries(
 						role: "user",
 						text,
 						at,
+						// 可寻址锚点（纯增量）：与发送方共享同一个 messageId，任务页脚注 / 画板可用。
+						id: parsed.agent.messageId,
 						agent: parsed.agent,
 						...(parsed.synthesized === true ? { synthesized: true as const } : {}),
 					};
@@ -328,6 +399,7 @@ export function foldTranscriptEntries(
 						role: "assistant",
 						text,
 						at,
+						id: parsed.agent.messageId,
 						agent: parsed.agent,
 						...(parsed.synthesized === true ? { synthesized: true as const } : {}),
 					});

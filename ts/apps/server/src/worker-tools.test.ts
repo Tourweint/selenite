@@ -3,7 +3,7 @@
  * 不碰真实 .data / 活服务。钉住：默认全开 / 取消名单往返 / 未知工具 400 / 形状 / 装配三态。
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -42,7 +42,7 @@ test("目录：canonical 四件，server 不新增工具", () => {
   );
 });
 
-test("默认（无文件）：全部可用，granted = 全集，dispatch 开", () => {
+test("默认（无文件）：全部可用，granted = 全集，dispatch 开，escalate 开", () => {
   const payload = workerToolsPayload(env);
   assert.equal(payload.ok, true);
   assert.equal(payload.runtime, "pool");
@@ -50,6 +50,7 @@ test("默认（无文件）：全部可用，granted = 全集，dispatch 开", (
   assert.deepEqual(payload.granted, ["read", "write", "edit", "bash"]);
   assert.equal(payload.enabled.read, true);
   assert.equal(payload.dispatch, true);
+  assert.equal(payload.escalate, true);
 });
 
 test("两档分开：host 缺文件 = 全开、不读池文件；响应带 runtime", () => {
@@ -145,6 +146,7 @@ test("写盘文件坏 JSON → 回落全开，不让配置卡派活", () => {
   const payload = workerToolsPayload(brokenEnv);
   assert.deepEqual(payload.disabled, []);
   assert.deepEqual(payload.granted, ["read", "write", "edit", "bash"]);
+  assert.equal(payload.escalate, true, "坏 JSON = 发消息开");
 });
 
 test("回滚开关：WORKER_TOOLS_DISPATCH=false → granted 全集 + 来源不推", () => {
@@ -178,5 +180,94 @@ test("installWorkerToolsDispatch：两档来源都推、每单现读；关 → �
     setWorkerToolsSource(null, "host");
     rmSync(POOL_FILE, { force: true });
     rmSync(HOST_FILE, { force: true });
+  }
+});
+
+// ── 2026-12-17 发消息通道可关（escalate 字段）──────────────────────────────
+
+test("老文件缺 escalate 字段 → 默认 true", () => {
+  try {
+    writeFileSync(POOL_FILE, JSON.stringify({ disabled: ["bash"] }), "utf8");
+    const payload = workerToolsPayload(env);
+    assert.deepEqual(payload.granted, ["read", "write", "edit"]);
+    assert.equal(payload.escalate, true);
+  } finally {
+    rmSync(POOL_FILE, { force: true });
+  }
+});
+
+test("PUT escalate：落盘 + 回读 + host 不受影响；不带 escalate 保留原值；非法值 400", async () => {
+  rmSync(POOL_FILE, { force: true });
+  rmSync(HOST_FILE, { force: true });
+  const app = new Hono();
+  mountWorkerToolsRoutes(app, env);
+  const put = (body: unknown, runtime?: string) =>
+    app.request(`/api/v1/agent/worker-tools${runtime ? `?runtime=${runtime}` : ""}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  const off = await put({ disabled: [], escalate: false });
+  assert.equal(off.status, 200);
+  const offBody = (await off.json()) as { escalate: boolean };
+  assert.equal(offBody.escalate, false);
+  assert.equal(workerToolsPayload(env).escalate, false);
+  assert.deepEqual(JSON.parse(readFileSync(POOL_FILE, "utf8")), {
+    disabled: [],
+    escalate: false,
+  });
+
+  const host = await app.request("/api/v1/agent/worker-tools?runtime=host");
+  assert.equal(((await host.json()) as { escalate: boolean }).escalate, true, "写池不影响 host");
+
+  // 不带 escalate：保留原值 false，不会被勾选保存顺手改回 true。
+  const keep = await put({ disabled: ["bash"] });
+  assert.equal(keep.status, 200);
+  assert.equal(((await keep.json()) as { escalate: boolean }).escalate, false);
+  assert.deepEqual(JSON.parse(readFileSync(POOL_FILE, "utf8")), {
+    disabled: ["bash"],
+    escalate: false,
+  });
+
+  const on = await put({ disabled: ["bash"], escalate: true });
+  assert.equal(((await on.json()) as { escalate: boolean }).escalate, true);
+
+  const hostPut = await put({ disabled: [], escalate: false }, "host");
+  assert.equal(((await hostPut.json()) as { escalate: boolean }).escalate, false);
+  assert.equal(workerToolsPayload(env, "pool").escalate, true, "写 host 不影响池");
+  assert.equal(workerToolsPayload(env, "host").escalate, false);
+
+  for (const bad of ["false", 0, null, []]) {
+    const res = await put({ disabled: [], escalate: bad });
+    assert.equal(res.status, 400, `escalate=${JSON.stringify(bad)} 应 400`);
+    assert.deepEqual(await res.json(), {
+      error: "bad_request",
+      message: "escalate 必须是布尔值",
+    });
+  }
+  rmSync(POOL_FILE, { force: true });
+  rmSync(HOST_FILE, { force: true });
+});
+
+test("有效 escalate：WORKER_TOOLS_DISPATCH=false 时存储值不生效；WORKER_ESCALATE_TOOL=false 强制关", () => {
+  try {
+    writeFileSync(POOL_FILE, JSON.stringify({ disabled: [], escalate: false }), "utf8");
+    assert.equal(workerToolsPayload(env).escalate, false);
+    const dispatchOff = { ...env, WORKER_TOOLS_DISPATCH: "false" };
+    assert.equal(workerToolsPayload(dispatchOff).dispatch, false);
+    assert.equal(workerToolsPayload(dispatchOff).escalate, true, "dispatch 关 = 旧全开，存储值不生效");
+    assert.equal(
+      workerToolsPayload({ ...env, WORKER_ESCALATE_TOOL: "false" }).escalate,
+      false,
+      "WORKER_ESCALATE_TOOL=false 优先",
+    );
+    assert.equal(
+      workerToolsPayload({ ...env, WORKER_TOOLS_DISPATCH: "false", WORKER_ESCALATE_TOOL: "off" })
+        .escalate,
+      false,
+    );
+  } finally {
+    rmSync(POOL_FILE, { force: true });
   }
 });

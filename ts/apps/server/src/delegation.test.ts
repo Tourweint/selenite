@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { formatMessageLine, formatProgressLine, formatReport } from "./delegation-delegation-kickoff.ts";
 import { startDelegation } from "./delegation-start-delegation.ts";
-import type { DelegationEvent, DelegationMirrorEntry, DelegationReport } from "./delegation-delegation-kickoff.ts";
+import type { DelegationEvent, DelegationReport } from "./delegation-delegation-kickoff.ts";
 import type {
 	ChancellorEvent,
 	ChancellorRequest,
@@ -115,9 +115,8 @@ test("domain 只作标签随票透传，不再带 managers / managerIdentity", a
 	assert.equal("managerIdentity" in raw, false, "不再注入领域负责人身份");
 });
 
-test("派活消息：out 与终态 in 都走 agent.message（专线 + 现场推送）", async () => {
+test("派活消息：out 与终态 in 都走 agent.message（现场推送）", async () => {
 	// 2026-11-07 派活留言的替代形态：任务线程要能回答"谁让我干这个"。
-	const mirrored: DelegationMirrorEntry[] = [];
 	const events: DelegationEvent[] = [];
 	const { outcome, messageId } = startDelegation(
 		{
@@ -132,7 +131,6 @@ test("派活消息：out 与终态 in 都走 agent.message（专线 + 现场推�
 				return Promise.resolve(result({ ticketId: "T-MSG", line: "对齐了，三个文件" }));
 			},
 			emit: (_conversationId, event) => events.push(event),
-			mirror: (_ticketId, entry) => mirrored.push(entry),
 			report: () => undefined,
 			autoReport: false,
 		},
@@ -141,12 +139,6 @@ test("派活消息：out 与终态 in 都走 agent.message（专线 + 现场推�
 
 	// 2026-12-08 P1：出站 messageId 在工具返回值与专线条目共享。
 	assert.ok(messageId, "工具返回值必须带 messageId");
-	const outMirror = mirrored.find(
-		(entry) => (entry.data as { messageId?: string } | undefined)?.messageId === messageId,
-	);
-	assert.ok(outMirror, "专线里必须有同一 messageId 的出站消息");
-	assert.equal(outMirror?.entryKind, "agent.message");
-	assert.equal((outMirror?.data as { direction?: string } | undefined)?.direction, "in");
 	// 现场推送：出站与入站各一帧 agent_message，方向相对本会话。
 	const agentFrames = events.filter((event) => event.type === "agent_message");
 	assert.equal(agentFrames.length, 2, "出站 + 入站两条现场推送");
@@ -163,13 +155,6 @@ test("派活消息：out 与终态 in 都走 agent.message（专线 + 现场推�
 		"对齐了，三个文件",
 		"汇报正文 = 工人原话",
 	);
-	// 任务专线里入站汇报是同一 messageId 的 out 视角。
-	const backMirror = mirrored.find(
-		(entry) => (entry.data as { messageId?: string } | undefined)?.messageId === backMessageId,
-	);
-	assert.ok(backMirror, "专线里必须有同一 messageId 的汇报消息");
-	assert.equal(backMirror?.entryKind, "agent.message");
-	assert.equal((backMirror?.data as { direction?: string } | undefined)?.direction, "out");
 	// 终态汇报带 terminal：worker-message 的全局订阅靠它跳过，避免同一 messageId 写两遍。
 	assert.equal(
 		inFrame?.type === "agent_message" ? inFrame.terminal : undefined,
@@ -199,7 +184,6 @@ test("派活消息：out 与终态 in 都走 agent.message（专线 + 现场推�
 
 test("工人 reply(report) 已是终态汇报：settle 只唤醒，不再补第二条消息（2026-12-11）", async () => {
 	const events: DelegationEvent[] = [];
-	const mirrored: DelegationMirrorEntry[] = [];
 	const reports: DelegationReport[] = [];
 	const workerReport = {
 		messageId: "m-worker-report",
@@ -221,7 +205,6 @@ test("工人 reply(report) 已是终态汇报：settle 只唤醒，不再补第�
 				return Promise.resolve(result({ ticketId: "T-R", line: "✓ 1/1 过。" }));
 			},
 			emit: (_conversationId, event) => events.push(event),
-			mirror: (_ticketId, entry) => mirrored.push(entry),
 			report: (_conversationId, report) => reports.push(report),
 			autoReport: true,
 		},
@@ -244,17 +227,6 @@ test("工人 reply(report) 已是终态汇报：settle 只唤醒，不再补第�
 	assert.equal(settleReport?.body, workerReport.body);
 	assert.deepEqual(settleReport?.agent, workerReport);
 
-	// 结算不再往任务专线补一条汇报镜像（worker-message 已按工人消息写过）。
-	assert.equal(
-		mirrored.some(
-			(entry) =>
-				entry.kind === "report" &&
-				(entry.data as { messageId?: string } | undefined)?.messageId === workerReport.messageId,
-		),
-		false,
-		"结算不再重复镜像工人汇报",
-	);
-
 	// 终态 delegate 帧仍带这条汇报的 id，前端用它归并。
 	const settleFrame = events.filter((event) => event.type === "delegate").at(-1);
 	assert.equal(
@@ -265,7 +237,6 @@ test("工人 reply(report) 已是终态汇报：settle 只唤醒，不再补第�
 
 test("外部运行时合成的终态 report：settle 复用同一 messageId，不再补第二条", async () => {
 	const events: DelegationEvent[] = [];
-	const mirrored: DelegationMirrorEntry[] = [];
 	const reports: DelegationReport[] = [];
 	const synthesized = {
 		messageId: "m-synth-report",
@@ -288,7 +259,6 @@ test("外部运行时合成的终态 report：settle 复用同一 messageId，�
 				return Promise.resolve(result({ ticketId: "T-SYN", line: "✓ 1/1 过。" }));
 			},
 			emit: (_conversationId, event) => events.push(event),
-			mirror: (_ticketId, entry) => mirrored.push(entry),
 			report: (_conversationId, report) => reports.push(report),
 			autoReport: true,
 		},
@@ -309,16 +279,6 @@ test("外部运行时合成的终态 report：settle 复用同一 messageId，�
 	assert.equal(settleReport?.messageId, synthesized.messageId);
 	assert.equal(settleReport?.body, synthesized.body);
 	assert.equal(settleReport?.agent, inFrames[0]?.message);
-
-	assert.equal(
-		mirrored.some(
-			(entry) =>
-				entry.kind === "report" &&
-				(entry.data as { messageId?: string } | undefined)?.messageId === synthesized.messageId,
-		),
-		false,
-		"settle 不再重复镜像合成汇报",
-	);
 });
 
 test("合成终态在 needs_you 也复用：不因状态不是 done 多补一条", async () => {
@@ -350,7 +310,6 @@ test("合成终态在 needs_you 也复用：不因状态不是 done 多补一条
 				);
 			},
 			emit: (_conversationId, event) => events.push(event),
-			mirror: () => undefined,
 			report: (_conversationId, report) => reports.push(report),
 			autoReport: true,
 		},
@@ -366,11 +325,10 @@ test("合成终态在 needs_you 也复用：不因状态不是 done 多补一条
 	assert.equal(reports.at(-1)?.messageId, synthesized.messageId);
 });
 
-test("回滚：AGENT_MESSAGE_ENABLED=false 回到纯文本回执与旧镜像", async () => {
+test("AGENT_MESSAGE_ENABLED=false：不发 agent_message 帧，也不走旧文本镜像", async () => {
 	const realFlag = process.env.AGENT_MESSAGE_ENABLED;
 	process.env.AGENT_MESSAGE_ENABLED = "false";
 	try {
-		const mirrored: DelegationMirrorEntry[] = [];
 		const events: DelegationEvent[] = [];
 		const { outcome, messageId } = startDelegation(
 			{
@@ -385,7 +343,6 @@ test("回滚：AGENT_MESSAGE_ENABLED=false 回到纯文本回执与旧镜像", a
 					return Promise.resolve(result({ ticketId: "T-OFF", line: "改完了" }));
 				},
 				emit: (_conversationId, event) => events.push(event),
-				mirror: (_ticketId, entry) => mirrored.push(entry),
 				report: () => undefined,
 				autoReport: false,
 			},
@@ -412,10 +369,6 @@ test("回滚：AGENT_MESSAGE_ENABLED=false 回到纯文本回执与旧镜像", a
 			true,
 			"关掉后 delegate 帧不带 messagePath（旧 chip 路径）",
 		);
-		assert.equal(mirrored[0]?.entryKind, undefined);
-		assert.equal(mirrored[0]?.text, "【留言】总管：把按钮改蓝");
-		assert.equal(mirrored[1]?.entryKind, undefined);
-		assert.equal(mirrored[1]?.text, "【汇报】改完了");
 	} finally {
 		if (realFlag === undefined) delete process.env.AGENT_MESSAGE_ENABLED;
 		else process.env.AGENT_MESSAGE_ENABLED = realFlag;
@@ -440,7 +393,6 @@ test("派活汇报：执事派单方 → 汇报 to=partner（同一 messageId）
 					return Promise.resolve(result({ ticketId: "T-P", line: "对齐了，三个文件" }));
 				},
 				emit: (_conversationId, event) => events.push(event),
-				mirror: () => undefined,
 				report: (_conversationId, report) => reports.push(report),
 				autoReport: true,
 			},
@@ -689,107 +641,6 @@ test("formatProgressLine / formatMessageLine 是单行、带阶段与计数", ()
 	);
 	assert.equal(formatProgressLine({ phase: "accepted", done: 0, total: 0, current: "" }), "【进度】已受理：…");
 	assert.equal(formatMessageLine("总管", "把按钮改蓝"), "【留言】总管：把按钮改蓝");
-});
-
-test("双写：工作视图开着时进度不镜像，只留言+汇报", async () => {
-	const realFlag = process.env.WORKER_WORK_VIEW;
-	process.env.WORKER_WORK_VIEW = "true";
-	try {
-		const mirrored: Array<{ ticketId: string; entry: DelegationMirrorEntry }> = [];
-		const { outcome } = startDelegation(
-			{
-				conversationId: 41,
-				domain: "前端",
-				requirement: "把按钮改蓝",
-				sender: { kind: "chief", name: "总管" },
-			},
-			{
-				run: (_request, options) => {
-					options.onEvent?.({ type: "ticket", ticketId: "T-MIRROR", message: "已受理" });
-					options.onEvent?.({ type: "planned", ticketId: "T-MIRROR", total: 2 });
-					options.onEvent?.({ type: "task-start", ticketId: "T-MIRROR", slug: "改按钮" });
-					options.onEvent?.({ type: "task-done", ticketId: "T-MIRROR", slug: "改按钮" });
-					return Promise.resolve(result({ ticketId: "T-MIRROR", line: "改完了，两个文件" }));
-				},
-				emit: () => undefined,
-				mirror: (ticketId, entry) => mirrored.push({ ticketId, entry }),
-				report: () => undefined,
-				autoReport: false,
-			},
-		);
-		await outcome;
-
-		assert.deepEqual(
-			mirrored.map((item) => item.entry.kind),
-			["message", "report"],
-			"工作视图开着：进度走 work.jsonl，不再写专线；只保留留言与汇报",
-		);
-		assert.ok(mirrored.every((item) => item.ticketId === "T-MIRROR"));
-		// 2026-12-08 P1：新消息路径下专线条目是 agent.message（带方向），
-		// text 只是人读投影 / 旧路径文本。
-		assert.equal(mirrored[0]?.entry.entryKind, "agent.message");
-		assert.equal(mirrored[0]?.entry.text, "把按钮改蓝");
-		assert.equal(
-			(mirrored[0]?.entry.data as { direction?: string } | undefined)?.direction,
-			"in",
-			"任务专线里总管的话是入站",
-		);
-		assert.equal(mirrored[1]?.entry.entryKind, "agent.message");
-		assert.equal(mirrored[1]?.entry.text, "改完了，两个文件");
-		assert.equal(
-			(mirrored[1]?.entry.data as { direction?: string } | undefined)?.direction,
-			"out",
-			"任务专线里工人的汇报是出站",
-		);
-		const outMessageId = (mirrored[0]?.entry.data as { messageId?: string } | undefined)
-			?.messageId;
-		const inMessageId = (mirrored[1]?.entry.data as { messageId?: string } | undefined)
-			?.messageId;
-		assert.ok(outMessageId, "出站消息必须带 messageId");
-		assert.ok(inMessageId, "入站汇报必须带 messageId");
-	} finally {
-		if (realFlag === undefined) delete process.env.WORKER_WORK_VIEW;
-		else process.env.WORKER_WORK_VIEW = realFlag;
-	}
-});
-
-test("回滚：WORKER_WORK_VIEW=false 时不再白写【进度】消息（任务线程本就不显示）", async () => {
-	const realFlag = process.env.WORKER_WORK_VIEW;
-	process.env.WORKER_WORK_VIEW = "false";
-	try {
-		const mirrored: Array<{ ticketId: string; entry: DelegationMirrorEntry }> = [];
-		const { outcome } = startDelegation(
-			{
-				conversationId: 41,
-				domain: "前端",
-				requirement: "把按钮改蓝",
-				sender: { kind: "chief", name: "总管" },
-			},
-			{
-				run: (_request, options) => {
-					options.onEvent?.({ type: "ticket", ticketId: "T-MIRROR", message: "已受理" });
-					return Promise.resolve(result({ ticketId: "T-MIRROR", line: "改完了，两个文件" }));
-				},
-				emit: () => undefined,
-				mirror: (ticketId, entry) => mirrored.push({ ticketId, entry }),
-				report: () => undefined,
-				autoReport: false,
-			},
-		);
-		await outcome;
-		assert.deepEqual(
-			mirrored.map((item) => item.entry.kind),
-			["message", "report"],
-			"工作视图关着：任务线程丢弃【进度】，专线里只留留言与汇报",
-		);
-		assert.ok(
-			mirrored.every((item) => !item.entry.text.startsWith("【进度】")),
-			"不再产生【进度】消息",
-		);
-	} finally {
-		if (realFlag === undefined) delete process.env.WORKER_WORK_VIEW;
-		else process.env.WORKER_WORK_VIEW = realFlag;
-	}
 });
 
 test("resumeOnly：续跑被拒不改派新单，也不发失败播报", async () => {

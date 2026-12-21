@@ -44,28 +44,64 @@
 .tool-pool-tri button:disabled { opacity: .4; cursor: not-allowed; }
 .tool-pool-tri button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-/* ── 右栏：标识符用等宽，正文块贴左 ─────────────────────── */
+/* ── 右栏：meta 框 + 四个折叠模块卡 ────────────────────── */
 /* 右栏卡片跟着内容一起撑高，页面整页滚；卡片内部不再上下滚（2026-12-02）。
    左列仍保持视口高度，自己滚清单。 */
 .flag-workbench.tool-workbench { height: auto; }
 .tool-workbench .flag-detail-pane { overflow: visible; }
-.tool-detail-inner { gap: 18px; min-height: 100%; }
+.tool-detail-inner { gap: 12px; min-height: 100%; padding: 20px 24px 22px; }
+.tool-detail-hero { gap: 6px; }
 .tool-detail-name { font-family: var(--mono); font-size: 20px; overflow-wrap: anywhere; }
 
-.tool-detail-block { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.tool-detail-label {
-  font-size: 10.5px; letter-spacing: .08em; color: var(--text-3);
+/* meta 复用 style-14 的双列浅底卡；这里只收一点列间距，不重造外形。 */
+.tool-detail-meta { gap: 8px 20px; }
+
+/* 三个折叠模块各自一张浅底软圆角卡；标题 / 正文 / 右侧 chevron 统一 14px 内边距。 */
+.tool-fold {
+  min-width: 0;
+  border: 1px solid var(--card-border); border-radius: var(--r-md);
+  background: var(--surface-low); overflow: hidden;
 }
+.tool-fold-head {
+  width: 100%; display: flex; align-items: center; gap: 10px;
+  padding: 10px 14px; border: 0; border-radius: var(--r-md);
+  background: transparent; font: inherit; text-align: left;
+  color: var(--text-2); cursor: pointer;
+  transition: background-color .16s var(--ease-standard), color .16s var(--ease-standard);
+}
+.tool-fold-head:hover { background: color-mix(in srgb, var(--card-high) 55%, transparent); color: var(--text); }
+.tool-fold-head:focus-visible { outline: 2px solid var(--accent-line); outline-offset: -2px; }
+.tool-fold-title { flex: none; font-size: 12px; font-weight: var(--fw-medium); letter-spacing: .02em; }
+.tool-fold-chev { width: 13px; height: 13px; flex: none; margin-left: auto; color: var(--text-3); }
+.tool-fold-head.is-control { gap: 12px; }
+.tool-fold-head.is-control .tool-fold-chev { margin-left: 0; }
+.tool-fold-control {
+  margin-left: auto; min-width: 0;
+  display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px;
+}
+.tool-fold-control .tool-pool-tri { margin-left: 0; }
+
+/* 折叠正文沿用全站 grid-template-rows 1fr ↔ 0fr 收起。 */
+.tool-fold-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .2s ease; }
+.tool-fold-body.is-collapsed { grid-template-rows: 0fr; }
+.tool-fold-inner {
+  min-width: 0; min-height: 0; overflow: hidden;
+  padding: 0 14px 12px;
+  transition: padding-bottom .2s ease;
+}
+.tool-fold-body.is-collapsed .tool-fold-inner { padding-bottom: 0; }
+
+/* 说明原文 / 参数：各自独立小卡，间距与右栏模块间一致；参数正文只平铺在卡内，不再套内框。 */
+.tool-detail-folds { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+
 .tool-detail-desc {
-  padding-left: 12px;
-  border-left: 2px solid var(--chat-hairline);
   font-size: 12px; line-height: 1.75; color: var(--text-2);
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
-/* 参数 JSON：等宽；长行横向滚，不设高度上限，避免卡片内再出现纵向滚动条。 */
+/* 参数 JSON：等宽平铺；长行横向滚，不设高度上限。 */
 .tool-detail-params {
-  margin: 0; padding: 10px 12px; overflow: auto;
-  border-radius: 8px; background: var(--surface-low);
+  margin: 0; padding: 0; overflow: auto;
+  border: 0; border-radius: 0; background: transparent;
   font-family: var(--mono); font-size: 11px; line-height: 1.6; color: var(--text-2);
   white-space: pre; overflow-wrap: normal;
 }
@@ -74,23 +110,25 @@
   .tool-workbench .flag-list-panel { height: clamp(520px, calc(100dvh - 220px), 2000px); }
 }
 
-/* 异常处理只读回显（与插件页共用弹层，这里只做一行摘要 + 入口） */
-.tool-detail-policy {
+/* 异常处理卡正文：摘要贴左（与卡头标题同内边距），按钮靠右（与 chevron 同右缘） */
+.tool-detail-policy-body {
   display: flex; align-items: center; gap: 10px; min-width: 0;
-  padding-top: 10px; border-top: 1px solid var(--divider);
 }
 .tool-detail-policy-text {
-  min-width: 0; font-size: 11.5px; color: var(--text-2);
+  flex: 1 1 auto; min-width: 0; font-size: 11.5px; color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
-.tool-detail-policy .ghost { margin-left: auto; flex: none; }
+.tool-detail-policy-body .ghost { flex: none; margin-left: auto; }
 .tool-detail-note { margin: 0; font-size: 11.5px; line-height: 1.65; color: var(--text-3); overflow-wrap: anywhere; }
 
 /* 窄窗：顶部动作条允许折行，别把人员选择器挤没 */
 @media (max-width: 900px) {
   .tool-pool-actions { flex-wrap: wrap; justify-content: flex-end; }
+  .tool-detail-inner { padding: 18px 16px 20px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tool-pool-tri button { transition: none; }
+  .tool-pool-tri button,
+  .tool-fold-head { transition: none; }
+  .tool-fold-body, .tool-fold-inner { transition: none; }
 }

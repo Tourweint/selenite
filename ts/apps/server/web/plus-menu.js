@@ -33,7 +33,7 @@ import { closeSkillSuggest, refreshSkillSuggest } from "./skill-picker.js";
 import { closeSkillSelects } from "./skills-list.js";
 import { findSlashCommand, runSlashCommand } from "./slash-commands.js";
 import { state } from "./state.js";
-import { isTaskConversation } from "./task-thread.js";
+import { isTaskConversation } from "./task-actions.js";
 import { KEY_SEND } from "./theme.js";
 import { steerIntoTurn } from "./turn-reconcile.js";
 import { closeModal, closePopover, modalOpen, nativeScreenshotReady, openModal, openPopover, popoverOpen, toast } from "./ui-atoms.js";

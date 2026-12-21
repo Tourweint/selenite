@@ -10,8 +10,8 @@
 import { openConversation, startChatLiveWatch, stopChatLiveWatch, stopLiveTurn } from "./chat-open.js";
 import { syncChatPlate } from "./chat-plate.js";
 import { el } from "./dom.js";
-import { closeExecutionDrawer, maybeOpenExecutionDrawer } from "./execution-ui.js";
-import { execParamOn, legacyTicketOf } from "./execution-view.js";
+import { legacyTicketOf } from "./execution-view.js";
+import { closeFeed, openFeed } from "./feed-page.js";
 import { stopGroupPulse } from "./groups-base.js";
 import { openGroupsView } from "./groups-list.js";
 import { hideHoverTip } from "./hover-tip.js";
@@ -24,6 +24,7 @@ import { INJECT_TABS, SETTINGS_ALIASES, SETTINGS_SECTIONS } from "./settings-bas
 import { renderSettings } from "./settings-router.js";
 import { closeMenu } from "./shell.js";
 import { state } from "./state.js";
+import { clearTaskPlanCapsule } from "./task-plan-capsule.js";
 import { openReview } from "./tasks-review.js";
 import { toast } from "./ui-atoms.js";
 
@@ -36,6 +37,8 @@ function currentRoute() {
   if (hash.startsWith("/search")) return "search";
   // 今日回顾（2026-11-13 批 1）：任务中心的日报视图，与 /tasks 分开一条路由
   if (hash.startsWith("/review")) return "review";
+  // 动态（2026-12-17）：个人动态流独立页，#/feed（允许 ?query）
+  if (/^\/feed(?:[?#/]|$)/.test(hash)) return "feed";
   if (hash.startsWith("/tasks")) return "tasks";
   // 会话画板（2026-11-17 画板批）：#/map/<会话 id>，只画这一条会话的回合与分支
   if (hash.startsWith("/map/")) return "map";
@@ -62,6 +65,7 @@ function scrollerOfView(route) {
   if (route === "review") return el.reviewScroll;
   if (route === "group") return document.getElementById("groups-scroll");
   if (route === "search") return el.searchScroll;
+  if (route === "feed") return el.feedScroll;
   return null;
 }
 
@@ -114,6 +118,8 @@ function syncRailCurrent() {
   el.railChats?.setAttribute("aria-current", String(section === "chats"));
   el.railPartners?.setAttribute("aria-current", String(section === "partners"));
   el.railGroups?.setAttribute("aria-current", String(section === "groups"));
+  // 动态（2026-12-17 J-1）：入口在群组之后，与分区头同级；用户口径「也别选中了」，
+  // 所以 #/feed 时轨道 rail-feed 也不挂 aria-current / 不亮选中胶囊。
 }
 
 /** 正开着的执事专线：canonical / side 都返回真正 partnerId；群成员会话返回 ""（保持现状）。 */
@@ -139,6 +145,7 @@ function syncSideRowsCurrent() {
   mark(el.railPartnersMenu, ".roster-row[data-partner-id]", "partnerId", partnerId);
   mark(el.groupList, ".group-row[data-group-id]", "groupId", groupId);
   mark(el.railGroupsMenu, ".group-row[data-group-id]", "groupId", groupId);
+  // 动态入口行（2026-12-17 J-1）：与轨道 rail-feed 同口径，刻意不亮选中态（用户口径「也别选中了」）。
   // 展开侧栏与收到的悬停卡：强调底是一块可滑动的选中块，按新 aria-current 落位
   paintCurrentPill(el.partnerRoster);
   paintRailCurrentPills();
@@ -151,7 +158,7 @@ function currentTicketId() {
 
 /**
  * 旧任务中心深链（2026-12-12 P2 拆除任务中心）：
- * - `#/tasks?ticket=<票号>` 有对应会话 → 打开会话并展开执行抽屉（P3 承接）；
+ * - `#/tasks?ticket=<票号>` 有对应会话 → 打开会话（2026-12-15 起不再展开执行抽屉）；
  * - 找不到会话的老票 → 目录 + toast「这条任务没有会话」，不再退回任务详情页；
  * - `#/tasks` 列表 → 目录。列表地址用 replace 离开，不留在返回栈里。
  */
@@ -162,13 +169,11 @@ function leaveLegacyTasks(ticketId = "") {
     (state.directoryChats.some((chat) => chat.conversationId === conversationId) ||
       state.taskChats.some((task) => task.conversationId === conversationId));
   if (known) {
-    void openConversation(conversationId, { exec: true });
+    void openConversation(conversationId);
     return;
   }
   if (ticketId) toast("这条任务没有会话");
   if (location.hash === "#/" || location.hash === "#" || location.hash === "") return;
-  // 目录不是会话页：顺手收掉可能还开着的执行抽屉，别让它挂在没有会话的地址上。
-  closeExecutionDrawer({ clearHash: false });
   location.replace("#/");
 }
 
@@ -230,6 +235,7 @@ function go(route, page) {
   if (route === "settings") next = page ? `#/settings/${page}` : "#/settings";
   else if (route === "search") next = "#/search";
   else if (route === "review") next = "#/review";
+  else if (route === "feed") next = "#/feed";
   if (location.hash === next) return;
   state.selfNavHash = next;
   noteRouteChange();
@@ -275,6 +281,8 @@ function applyRoute() {
   if (route !== "chat") {
     stopLiveTurn();
     stopChatLiveWatch();
+    // 离开对话页：目标卡胶囊一并收起（回到同一条会话时下一次 live watch 会重新喂）。
+    clearTaskPlanCapsule();
   } else if (state.renderedConv && state.renderedConv === state.conversationId) {
     startChatLiveWatch(state.conversationId);
   }
@@ -285,12 +293,16 @@ function applyRoute() {
   el.viewReview.hidden = route !== "review";
   el.viewGroups.hidden = route !== "group";
   el.viewSearch.hidden = route !== "search";
+  el.viewFeed.hidden = route !== "feed";
   // 搜索页：进页就把光标放进输入框（从侧栏/设置点进来马上能打字）
   if (route === "search") el.searchInput?.focus();
   // 群会话的轮询只在该路由里跑：离开就停（2026-11-08 批三）
   if (route !== "group") stopGroupPulse();
   // 记忆页整理轮询只在该路由里跑：离开设置页就停（2026-11-13）
   if (route !== "settings") stopMemoryPolling();
+  // 动态页（2026-12-17）：只在该路由里进页加载（先画缓存再拉最新）；离开时作废在途结果。
+  if (route === "feed") void openFeed();
+  else closeFeed();
   el.toggleSidebar.hidden = route === "settings";
   el.openSettings.setAttribute("aria-current", String(route === "settings"));
   // 轨道 / 展开侧栏的「你在这里」（2026-11-13 选中态批）：黄色只表示当前所在；
@@ -305,10 +317,9 @@ function applyRoute() {
   else if (route === "map") {
     // 画板自己管焦点与数据加载（chat-map.js 听 hashchange）；
     // 这里只保证不把光标塞进被盖住的输入框。
+  } else if (route === "feed") {
+    // 动态页没有输入框；别把焦点塞进已隐藏的对话输入区。
   } else el.input.focus();
-  // 执行抽屉只属于会话页：离开就收起；会话页地址带 ?exec=1（刷新 / 深链）就展开。
-  if (route !== "chat") closeExecutionDrawer({ clearHash: false });
-  else if (execParamOn(location.hash)) maybeOpenExecutionDrawer();
   // 会话行的选中态跟着路由走（2026-11-07）：renderChats 里判了 currentRoute()，
   // 但进群组/任务/设置时不一定会重绘列表——离开对话页就在这里把高亮摘掉，
   // 回对话页再按当前会话补回来。不重排 DOM，只改属性。

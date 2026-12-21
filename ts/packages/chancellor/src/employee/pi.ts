@@ -15,6 +15,12 @@ import type {
   ExternalCliResult,
 } from "../types.ts";
 import type { CliStepEvent } from "./steps.ts";
+import {
+	createToolCallState,
+	toolFinishEvents,
+	toolInputDetail,
+	toolStartEvents,
+} from "./claude-stream.ts";
 import { emptyCliResult, readReportFile, resolveCliLauncher, runCliProcess } from "./cli.ts";
 import type { Employee, EmployeeOutcome, EmployeeTask } from "./index.ts";
 import { buildResumePrompt, readTaskPrompt } from "./task-prompt.ts";
@@ -52,7 +58,10 @@ export interface PiCall {
   /** 命令路径覆盖（2026-12-05）：优先于 env / 默认常量。 */
   bin?: string;
   signal?: AbortSignal;
-  /** 流式事件（本批不解析工具步骤；留字段与其它 CLI 同形，传了也不消费）。 */
+  /**
+   * 流式事件（2026-12-17）：`--mode json` 本身就是实时 JSONL，
+   * 给回调时逐行消费 `tool_execution_start` / `tool_execution_end`。
+   */
   onStep?: (step: CliStepEvent) => void;
 }
 
@@ -164,6 +173,52 @@ export function parsePiStdout(stdout: string, exitCode: number | null): PiReadin
   return { ok: true, sessionId, text, error: null };
 }
 
+/**
+ * 把 PI `--mode json` 的一行映射成步骤（2026-12-17）：
+ * - `tool_execution_start {toolCallId, toolName, args}` → 工具开始（id + run）；
+ * - `tool_execution_end {toolCallId, isError}` → 同 id 的 done/failed；
+ * - session / message_update / agent_end 等不产生工具事件。
+ */
+export function parsePiStepLine(
+  line: string,
+  state = createToolCallState(),
+): CliStepEvent[] {
+  const event = parseJsonObject(line);
+  if (!event) return [];
+  const type = typeof event.type === "string" ? event.type : "";
+  if (type === "tool_execution_start") {
+    const id = firstString(event.toolCallId, event.tool_call_id, event.id);
+    const name = firstString(event.toolName, event.tool_name, event.name) || "tool";
+    const input = event.args ?? event.arguments ?? event.input;
+    return toolStartEvents(state, id, name, toolInputDetail(name, input));
+  }
+  if (type === "tool_execution_end") {
+    const id = firstString(event.toolCallId, event.tool_call_id, event.id);
+    const failed = event.isError === true || event.is_error === true;
+    const name = firstString(event.toolName, event.tool_name, event.name) || "工具";
+    return toolFinishEvents(state, id, failed, { name });
+  }
+  return [];
+}
+
+function firstString(...values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim() !== "") return value.trim();
+  }
+  return "";
+}
+
+function parseJsonObject(line: string): Record<string, unknown> | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const value: unknown = JSON.parse(trimmed);
+    return isRecord(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 /** 调一次 PI；进程级超时与 abort 都走统一底座。 */
 export async function runPi(call: PiCall): Promise<ExternalCliResult> {
   let launcher: { command: string; prefixArgs: string[] };
@@ -173,6 +228,8 @@ export async function runPi(call: PiCall): Promise<ExternalCliResult> {
     return emptyCliResult({ error: messageOf(error) });
   }
   const invocation = buildPiInvocation(call);
+  const onStep = call.onStep;
+  const stepState = createToolCallState();
   return runCliProcess({
     label: "pi",
     command: launcher.command,
@@ -184,6 +241,13 @@ export async function runPi(call: PiCall): Promise<ExternalCliResult> {
     idleTimeoutMs: WORKER_IDLE_TIMEOUT_MS,
     maxTimeoutMs: WORKER_MAX_TIMEOUT_MS,
     signal: call.signal,
+    ...(onStep
+      ? {
+          onLine: (line: string) => {
+            for (const step of parsePiStepLine(line, stepState)) onStep(step);
+          },
+        }
+      : {}),
     interpret: (stdout, exitCode) => {
       const reading = parsePiStdout(stdout, exitCode);
       return {
@@ -216,6 +280,7 @@ export function createPiEmployee(
       timeoutMs: WORKER_TIMEOUT_MS,
       label: path.basename(task.dir),
       ...(sessionId ? { resumeSessionId: sessionId } : {}),
+      ...(task.onStep ? { onStep: task.onStep } : {}),
       signal,
     });
     return {

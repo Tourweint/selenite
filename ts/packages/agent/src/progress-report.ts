@@ -18,7 +18,7 @@ export { progressRunKey };
  *
  * 送达口径（照 8d / 派单进度的既有纪律）：
  *   - 写一条 `notice` 帧到**正在流式的那条会话**（`delegation.ts` 的 emitDelegation 通道）；
- *   - 若当前会话同时是任务专线，再镜像一条（`task-conversation.ts` 的系统条目）；
+ *   - 任务展示镜像已随 2026-12-15 档 4 退役，不再写第二份；
  *   - **没有开流就收不到、不落盘**——不伪造主人的时间线。
  *
  * 上架范围（任务书 §3.4）：只在执事轮与任务专线；主人（总管）对话不上架。
@@ -92,8 +92,6 @@ export function progressNoticeText(message: string): string {
 }
 
 export interface ProgressReportDeps {
-	/** 任务专线镜像（装配层注入；不传 = 不镜像） */
-	mirrorTaskNotice?: (conversationId: number, text: string) => void;
 	/** 测试用：覆盖上架范围判定 */
 	allowed?: (conversationId: number) => boolean;
 }
@@ -146,7 +144,6 @@ export function createReportProgressTool(deps: ProgressReportDeps = {}): ToolReg
 
 			const notice = progressNoticeText(message);
 			emitDelegation(conversationId, { type: "notice", text: notice });
-			deps.mirrorTaskNotice?.(conversationId, notice);
 			// 日志只记字数与序号，不记正文（对话内容不进日志）。
 			console.log(`[progress] 会话 ${conversationId} 第 ${slot.used} 条（${message.length} 字）`);
 			return text(

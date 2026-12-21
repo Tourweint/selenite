@@ -187,7 +187,7 @@ async function renderSettingsNow({ swapped = false } = {}) {
   // 记忆页整理轮询：一离开设置页就停；回来由 wireMemorySettings 重新按服务端状态接上。
   stopMemoryPolling();
   // 人设二级页会自己收窄内容列；换到别的分区必须摘掉这个标记（同一个 #settings-inner 实例）
-  // 派活工人页另加 is-worker-profile 放宽到 1040，离开时一并摘掉。
+  // 派活工人页另加 is-worker-profile 作页面标记（2026-12-17 起与执事页同为 900），离开时一并摘掉。
   el.settingsInner.classList.remove("is-partner-profile", "is-worker-profile");
   renderSettingsNav(page);
   el.settingsInner.setAttribute("role", "tabpanel");

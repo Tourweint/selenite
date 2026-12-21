@@ -29,8 +29,10 @@ import {
 } from "@earendil-works/pi-durable";
 import {
 	foldTranscriptEntries,
+	findLatestWritePlan,
 	type TranscriptMessage,
 } from "@lifediary/agent/agent/session.ts";
+import type { TaskPlan } from "@lifediary/shared";
 import { sessionStoreHint } from "@lifediary/chancellor/employee/session-store";
 import { findTicket } from "../ticket-locate.ts";
 import { openReadOnlyStorage } from "../transcript-readonly.ts";
@@ -192,6 +194,8 @@ export function locatePoolSessions(workRoot: string, ticketId: string): PoolLoca
 /** 只读投影需要的最小 Harness 形状（真 Harness 结构上满足）。 */
 export interface PoolConversationReader {
 	context(context: Context): Promise<{ entries: readonly EntryRecord[] }>;
+	/** 分支副本继承模型 / cwd 用；读不到不影响源 entries。 */
+	agent?(context: Context): Promise<{ model?: unknown; cwd?: string }>;
 }
 
 export interface PoolHarnessReader {
@@ -219,7 +223,7 @@ export type PoolReadReason =
 	| "read_failed";
 
 export type PoolReadResult =
-	| { ok: true; messages: TranscriptMessage[]; tasks: number }
+	| { ok: true; messages: TranscriptMessage[]; tasks: number; taskPlan?: TaskPlan }
 	| { ok: false; reason: PoolReadReason; tasks: number };
 
 function openFailureReason(error: unknown): PoolReadReason {
@@ -241,6 +245,96 @@ function openFailureReason(error: unknown): PoolReadReason {
  * 返回**未排序**的拼接结果；跨 task 的顺序由调用方按 `at` 合并。任何失败整单返回
  * `ok:false`，不返回半份。`poolDbDir` 缺省按 `WORKER_POOL_DB_DIR` 与 supervisor 同口径。
  */
+export interface PoolBranchSource {
+	/** 与投影同一种子（`pool-<poolIndex>-<conversationId>`），用于定位分支点 messageId。 */
+	seed: string;
+	entries: readonly EntryRecord[];
+	agent?: { model?: unknown; cwd?: string };
+}
+
+export type PoolBranchReadResult =
+	| { ok: true; sources: PoolBranchSource[]; tasks: number }
+	| { ok: false; reason: PoolReadReason; tasks: number };
+
+/**
+ * 分支跨库只读读源 entries（2026-12-15 档 3 / 方案 §2.8）：
+ * 复用 `readPoolTranscripts` 的只读打开口径（`openReadOnlyStorage` + `Harness.open`),
+ * 按会话返回原始 entries（含 id）与可选 model / cwd，供 `planBranchCopy` 复制到主库。
+ */
+export async function readPoolBranchSources(
+	sessions: readonly PoolSessionRef[],
+	options: { poolDbDir?: string; deps?: PoolTranscriptDeps } = {},
+): Promise<PoolBranchReadResult> {
+	const tasks = sessions.length;
+	if (tasks === 0) return { ok: false, reason: "no_task_session", tasks };
+	const groups = new Map<number, PoolSessionRef[]>();
+	for (const session of sessions) {
+		const group = groups.get(session.poolIndex);
+		if (group) group.push(session);
+		else groups.set(session.poolIndex, [session]);
+	}
+	const dbDir = options.poolDbDir ?? poolDbDir();
+	const sources: PoolBranchSource[] = [];
+	for (const [poolIndex, refs] of [...groups.entries()].sort(
+		([left], [right]) => left - right,
+	)) {
+		const dbPath = path.join(dbDir, `pool-${poolIndex}.sqlite`);
+		if (!fs.existsSync(dbPath)) return { ok: false, reason: "db_missing", tasks };
+		let storage: Storage | null = null;
+		let harness: PoolHarnessReader | null = null;
+		let phase: "open" | "read" = "open";
+		try {
+			const openStorage = options.deps?.openStorage ?? openReadOnlyStorage;
+			storage = await openStorage(dbPath);
+			const openHarness =
+				options.deps?.openHarness ??
+				((opened: Storage) =>
+					Harness.open(
+						opened,
+						{ models: createModels(), registry: createRegistry(), readOnly: true },
+						CTX,
+					));
+			harness = await openHarness(storage);
+			phase = "read";
+			for (const ref of refs) {
+				const conversation = await harness.conversation(
+					ref.conversationId as ConversationId,
+					CTX,
+				);
+				if (!conversation) return { ok: false, reason: "conversation_missing", tasks };
+				const view = await conversation.context(CTX);
+				let agent: { model?: unknown; cwd?: string } | undefined;
+				if (conversation.agent) {
+					try {
+						const info = await conversation.agent(CTX);
+						agent = {
+							...(info?.model !== undefined ? { model: info.model } : {}),
+							...(info?.cwd !== undefined ? { cwd: info.cwd } : {}),
+						};
+					} catch {
+						agent = undefined;
+					}
+				}
+				sources.push({
+					seed: `pool-${ref.poolIndex}-${ref.conversationId}`,
+					entries: view.entries,
+					...(agent ? { agent } : {}),
+				});
+			}
+		} catch (error) {
+			return {
+				ok: false,
+				reason: phase === "open" ? openFailureReason(error) : "read_failed",
+				tasks,
+			};
+		} finally {
+			if (harness) await harness.close(CTX).catch(() => undefined);
+			else if (storage) await storage.close(CTX).catch(() => undefined);
+		}
+	}
+	return { ok: true, sources, tasks };
+}
+
 export async function readPoolTranscripts(
 	sessions: readonly PoolSessionRef[],
 	options: { poolDbDir?: string; deps?: PoolTranscriptDeps } = {},
@@ -256,6 +350,7 @@ export async function readPoolTranscripts(
 	}
 	const dbDir = options.poolDbDir ?? poolDbDir();
 	const messages: TranscriptMessage[] = [];
+	let bestPlan: { plan: TaskPlan; at: number } | undefined;
 
 	for (const [poolIndex, refs] of [...groups.entries()].sort(
 		([left], [right]) => left - right,
@@ -295,6 +390,8 @@ export async function readPoolTranscripts(
 						view.entries,
 					),
 				);
+				const plan = findLatestWritePlan(view.entries);
+				if (plan && (!bestPlan || plan.at >= bestPlan.at)) bestPlan = plan;
 			}
 		} catch (error) {
 			return {
@@ -312,5 +409,10 @@ export async function readPoolTranscripts(
 		}
 	}
 
-	return { ok: true, messages, tasks };
+	return {
+		ok: true,
+		messages,
+		tasks,
+		...(bestPlan ? { taskPlan: bestPlan.plan } : {}),
+	};
 }

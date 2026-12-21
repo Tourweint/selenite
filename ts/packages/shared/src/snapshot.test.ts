@@ -18,6 +18,18 @@ import {
 	RelayInvokeChunkFrameSchema,
 	RelayInvokeEndFrameSchema,
 	RelayInvokeAbortFrameSchema,
+	FeedItemSchema,
+	FeedKindSchema,
+	FeedFeedbackSchema,
+	FeedFeedbackActionSchema,
+	FeedListResponseSchema,
+	FeedFeedbackRequestSchema,
+	FeedFeedbackResponseSchema,
+	FeedReadResponseSchema,
+	FeedInstructionRequestSchema,
+	FeedInstructionResponseSchema,
+	FeedRefreshRequestSchema,
+	FeedRefreshResponseSchema,
 	createSseDecoder,
 	encodeSseEvent,
 	type ChatEvent,
@@ -114,6 +126,18 @@ const SCHEMAS = {
 	RelayInvokeChunkFrameSchema,
 	RelayInvokeEndFrameSchema,
 	RelayInvokeAbortFrameSchema,
+	FeedItemSchema,
+	FeedKindSchema,
+	FeedFeedbackSchema,
+	FeedFeedbackActionSchema,
+	FeedListResponseSchema,
+	FeedFeedbackRequestSchema,
+	FeedFeedbackResponseSchema,
+	FeedReadResponseSchema,
+	FeedInstructionRequestSchema,
+	FeedInstructionResponseSchema,
+	FeedRefreshRequestSchema,
+	FeedRefreshResponseSchema,
 };
 
 /** 步骤形状被两处引用（TranscriptStep / messages[].steps），抽出来免得改一处漏一处。 */
@@ -258,6 +282,31 @@ const MESSAGE_SHAPE = {
 	},
 };
 
+/** 个人动态（2026-12-17 E-2）：卡片与四个端点的契约形状。 */
+const FEED_KIND_SHAPE = { kind: "enum", values: ["memory", "conversation", "agent", "news"] };
+const FEED_FEEDBACK_SHAPE = { kind: "enum", values: ["like", "dislike"] };
+const FEED_FEEDBACK_ACTION_SHAPE = { kind: "enum", values: ["like", "dislike", "clear"] };
+const FEED_ITEM_SHAPE = {
+	kind: "object",
+	fields: {
+		category: { kind: "nullable", of: { kind: "string" } },
+		createdAt: { kind: "string" },
+		feedback: { kind: "nullable", of: FEED_FEEDBACK_SHAPE },
+		generator: { kind: "enum", values: ["llm", "local"] },
+		id: { kind: "string" },
+		kind: FEED_KIND_SHAPE,
+		link: { kind: "nullable", of: { kind: "string" } },
+		publishedAt: { kind: "string" },
+		read: { kind: "boolean" },
+		reason: { kind: "string" },
+		sourceName: { kind: "nullable", of: { kind: "string" } },
+		sourceRef: { kind: "nullable", of: { kind: "string" } },
+		summary: { kind: "string" },
+		tags: { kind: "array", of: { kind: "string" } },
+		title: { kind: "string" },
+	},
+};
+
 /** 内联快照：形状改动在 diff 里一目了然，不另起 .snap 文件。 */
 const EXPECTED: Record<string, unknown> = {
 	AgentMessageSchema: AGENT_MESSAGE_SHAPE,
@@ -312,6 +361,13 @@ const EXPECTED: Record<string, unknown> = {
 			// 2026-11-13 历史分页（可选，只有分页请求才带）
 			hasMore: { kind: "optional", of: { kind: "boolean" } },
 			nextBefore: { kind: "optional", of: { kind: "string" } },
+			// 2026-12-15 档 1：任务会话目标卡（可选，无计划不出现）
+			taskPlan: { kind: "optional", of: { kind: "object", fields: {
+				steps: { kind: "array", of: { kind: "object", fields: {
+					status: { kind: "enum", values: ["todo", "doing", "done"] },
+					text: { kind: "string" },
+				} } },
+			} } },
 			// 2026-12-08 错误持久化（可选，刷新后恢复同一张错误卡）
 			lastError: { kind: "optional", of: { kind: "object", fields: {
 				at: { kind: "number" },
@@ -437,6 +493,70 @@ const EXPECTED: Record<string, unknown> = {
 				kind: "object",
 				fields: { message: { kind: "optional", of: { kind: "string" } } },
 			},
+		},
+	},
+	FeedKindSchema: FEED_KIND_SHAPE,
+	FeedFeedbackSchema: FEED_FEEDBACK_SHAPE,
+	FeedFeedbackActionSchema: FEED_FEEDBACK_ACTION_SHAPE,
+	FeedItemSchema: FEED_ITEM_SHAPE,
+	FeedListResponseSchema: {
+		kind: "object",
+		fields: {
+			hasMore: { kind: "boolean" },
+			items: { kind: "array", of: FEED_ITEM_SHAPE },
+			nextCursor: { kind: "nullable", of: { kind: "string" } },
+			ok: { kind: "literal", value: true },
+			total: { kind: "number" },
+		},
+	},
+	FeedFeedbackRequestSchema: {
+		kind: "object",
+		fields: { action: FEED_FEEDBACK_ACTION_SHAPE },
+	},
+	FeedFeedbackResponseSchema: {
+		kind: "object",
+		fields: {
+			feedback: { kind: "nullable", of: FEED_FEEDBACK_SHAPE },
+			id: { kind: "string" },
+			ok: { kind: "literal", value: true },
+			updatedAt: { kind: "string" },
+		},
+	},
+	FeedReadResponseSchema: {
+		kind: "object",
+		fields: {
+			id: { kind: "string" },
+			ok: { kind: "literal", value: true },
+			read: { kind: "literal", value: true },
+			readAt: { kind: "string" },
+		},
+	},
+	FeedInstructionRequestSchema: {
+		kind: "object",
+		fields: { instruction: { kind: "string" } },
+	},
+	FeedInstructionResponseSchema: {
+		kind: "object",
+		fields: {
+			instruction: { kind: "string" },
+			ok: { kind: "literal", value: true },
+			updatedAt: { kind: "nullable", of: { kind: "string" } },
+		},
+	},
+	FeedRefreshRequestSchema: {
+		kind: "object",
+		fields: { force: { kind: "optional", of: { kind: "boolean" } } },
+	},
+	FeedRefreshResponseSchema: {
+		kind: "object",
+		fields: {
+			added: { kind: "number" },
+			at: { kind: "string" },
+			generatedBy: { kind: "enum", values: ["llm", "local", "mixed", "throttled"] },
+			ok: { kind: "literal", value: true },
+			skipped: { kind: "number" },
+			throttled: { kind: "optional", of: { kind: "boolean" } },
+			total: { kind: "number" },
 		},
 	},
 };

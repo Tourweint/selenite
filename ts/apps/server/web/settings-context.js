@@ -537,7 +537,7 @@ function refreshChatSelect() {
 	select.disabled = !choices.length;
 }
 
-// 模块顶层只挂一次；不在页面时函数自己 no-op（与 task-thread 的头像重画同一路事件）。
+// 模块顶层只挂一次；不在页面时函数自己 no-op（与其它花名册事件消费者同一路）。
 window.addEventListener("lifediary:roster", refreshChatSelect);
 
 /**

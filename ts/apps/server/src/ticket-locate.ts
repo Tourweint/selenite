@@ -21,8 +21,7 @@ export interface TicketLocation {
  * 派活工作根（`CHANCELLOR_WORK_ROOT`，缺省 `cwd/runs`）。
  *
  * 2026-12-12 B3b 从 `delegation-delegation-kickoff.ts` 下沉到这里：
- * `task-execution-route.ts` 与 `task-conversation.ts` 都要按根定位票目录，
- * 而 kickoff 反向 import task-conversation，直接引用会成环。函数正文不变。
+ * 任务路由与启动装配都要按根定位票目录，而 kickoff 反向依赖会成环；函数正文不变。
  */
 export function chancellorWorkRoot(env: NodeJS.ProcessEnv = process.env): string {
 	const configured = env.CHANCELLOR_WORK_ROOT?.trim();

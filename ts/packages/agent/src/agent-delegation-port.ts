@@ -10,7 +10,6 @@
 
 import type {
 	DelegationEvent,
-	DelegationMirrorEntry,
 	DelegationReport,
 	WorkerConfigRuntime,
 } from "./delegation-vocab.ts";
@@ -37,8 +36,6 @@ export interface AgentDelegationPort {
 	 */
 	hasActiveEscalation(ticketId: string): boolean;
 	wakeOnBgJobFinish(conversationId: number, payload: DelegationBgJobWakePayload): void;
-	taskConversationMirror(ticketId: string, entry: DelegationMirrorEntry): void;
-	mirrorTaskNotice(conversationId: number, text: string): void;
 	forwardWorkerMessageAction(
 		workRoot: string,
 		ticketId: string,
@@ -49,6 +46,8 @@ export interface AgentDelegationPort {
 	projectHasInFlightTickets(workRoot: string, projectId: string): boolean;
 	/** worker 任务档案段（context-defaults 的 worker 预览）。 */
 	buildTaskProfileSections(input: any): any[];
+	/** 生效的禁用的注入段（worker-context disabled；编辑开关关/未配置 = 空）。 */
+	workerContextDisabled(env?: NodeJS.ProcessEnv, runtime?: WorkerConfigRuntime): string[];
 	/** 池工具目录（context-defaults 的 worker 工具清单）。 */
 	poolToolCatalog(): any[];
 	/** worker 工具载荷（context-defaults 的 worker 预览）。 */
@@ -110,6 +109,13 @@ export function projectHasInFlightTickets(
 
 export function buildTaskProfileSections(input: any): any[] {
 	return getAgentDelegationPort().buildTaskProfileSections(input);
+}
+
+export function workerContextDisabled(
+	env?: NodeJS.ProcessEnv,
+	runtime?: WorkerConfigRuntime,
+): string[] {
+	return getAgentDelegationPort().workerContextDisabled(env, runtime);
 }
 
 export function poolToolCatalog(): any[] {

@@ -207,6 +207,91 @@ html[data-wallpaper] .main[data-home]::after { content: none; }
 }
 .composer-att-file-meta { font-size: 11px; color: var(--text-3); }
 
+/* ── 目标卡胶囊（2026-12-15，ZCode 式）────────────────────────
+   输入框上方一行胶囊 + 向上弹出步骤列表；玻璃底沿用现有卡片 / 浮层变量。
+   回滚 `localStorage["lifediary.taskPlanCapsule"]="0"` → 胶囊隐藏（旧消息流目标卡随旧工作视图删除）。 */
+.task-plan-capsule-wrap {
+  position: relative;
+  display: flex;
+  align-self: flex-start;
+  margin: 0 0 1px 8px;
+}
+.task-plan-capsule-wrap[hidden] { display: none; }
+.task-plan-capsule {
+  display: inline-flex; align-items: center; gap: 7px;
+  height: 26px; padding: 0 10px;
+  border: 1px solid var(--composer-border); border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--card) 76%, transparent);
+  backdrop-filter: blur(12px) saturate(1.08);
+  -webkit-backdrop-filter: blur(12px) saturate(1.08);
+  color: var(--text-2);
+  font-family: var(--font-chat, var(--font));
+  font-size: 11.5px; line-height: 1; white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+.task-plan-capsule:hover,
+.task-plan-capsule:focus-visible,
+.task-plan-capsule[aria-expanded="true"] {
+  background: var(--composer-pill-bg);
+  border-color: var(--outline);
+  color: var(--text);
+}
+.task-plan-capsule:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.task-plan-capsule-label { font-variant-numeric: tabular-nums; }
+.task-plan-capsule-state { color: var(--accent); font-weight: var(--fw-medium); }
+.task-plan-capsule .chev-ud { width: 12px; height: 12px; flex: none; opacity: .65; }
+.task-plan-capsule[aria-expanded="true"] .chev-ud { transform: rotate(180deg); }
+
+.task-plan-pop {
+  left: 0;
+  bottom: calc(100% + 8px);
+  width: min(320px, 78vw);
+  max-height: 260px;
+  overflow-y: auto;
+  display: flex; flex-direction: column; gap: 1px;
+}
+.task-plan-pop[hidden] { display: none; }
+.task-plan-pop-item {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  font-size: 12.5px; line-height: 1.45; color: var(--text-2);
+}
+.task-plan-pop-item.is-doing {
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: var(--fw-medium);
+}
+.task-plan-pop-icon {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 14px; height: 14px; margin-top: 1px;
+  color: var(--text-3);
+}
+.task-plan-pop-icon svg { width: 11px; height: 11px; }
+.task-plan-pop-item.is-done .task-plan-pop-icon { color: var(--ok, var(--accent)); }
+.task-plan-pop-item.is-doing .task-plan-pop-icon { color: var(--accent); }
+.task-plan-pop-spin {
+  width: 11px; height: 11px;
+  border: 1.6px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: taskPlanSpin .8s linear infinite;
+}
+@keyframes taskPlanSpin { to { transform: rotate(360deg); } }
+.task-plan-pop-circle {
+  width: 9px; height: 9px;
+  border: 1.4px solid var(--outline); border-radius: 50%;
+}
+.task-plan-pop-text { min-width: 0; overflow-wrap: anywhere; }
+.task-plan-pop-item.is-done .task-plan-pop-text {
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+@media (prefers-reduced-motion: reduce) {
+  .task-plan-pop-spin { animation: none; opacity: .7; }
+}
+
 /* 加号菜单（2026-11-13，抄 ZCode/cindy 的 composer「+」）：向上弹、行式菜单。
    与模型菜单共用 .composer-pop 的 morph 动效与配色。 */
 .plus-menu {

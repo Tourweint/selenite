@@ -49,5 +49,7 @@ export function policyProjection() {
     flagCascade: flagsUiEnabled() && flagCascadeEnabled(),
     // 界面显隐注册表总闸（2026-11-25）：前端据此决定收不收面。
     pluginSurfaces: flagsUiEnabled() && pluginSurfacesEnabled(),
+    // 任务页统一链（2026-12-15 档 2）已固定；旧任务前端模块已删（档 4），
+    // 回滚靠回退上一版发布，不再下发 `taskTranscriptUnified`（档 4 删除）。
   };
 }

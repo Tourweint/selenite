@@ -916,8 +916,8 @@ test("旧文件没有 loaded：默认集合不含 Qoder；employee=qoder-cn 回�
 	]) {
 		assert.ok(config.loaded.includes(id), `${id} 默认已加载`);
 	}
-	assert.equal(config.loaded.includes("qoder-intl"), false, "Qoder 国际默认未加载");
-	assert.equal(config.loaded.includes("qoder-cn"), false, "Qoder 国内默认未加载");
+	assert.equal(config.loaded.includes("qoder-intl"), false, "Qoder 默认未加载");
+	assert.equal(config.loaded.includes("qoder-cn"), false, "QoderCN 默认未加载");
 	assert.equal(config.employee, "pool", "默认执行器未加载则回落 pool");
 	// profiles 原样保留，不因为回落 pool 被清掉。
 	assert.deepEqual(config.profiles["qoder-cn"], {
@@ -1092,6 +1092,66 @@ test("view 形状：origin / loaded / removable / requiresBin / custom", () => {
 	assert.equal(custom?.custom?.command, "mycli");
 	// 未加载的内置 CLI 仍在 kinds 里（页面「未加载」段），只是不可选。
 	assert.equal(kindOf("qoder-cn")?.selectable, false);
+});
+
+test("view 的 mode：外部 CLI / 自定义下发 acp|stream|oneshot，运行时与部署形态不带", () => {
+	const path = tempPath();
+	const base = readExecutorConfig({ EXECUTOR_CONFIG_PATH: path });
+	writeExecutorConfigFull(withCustomExecutor(base, MY_CLI), {
+		EXECUTOR_CONFIG_PATH: path,
+	});
+	const kindOf = (view: ReturnType<typeof executorView>, id: string) =>
+		view.kinds.find((kind) => kind.id === id);
+
+	// 总开关未开：ACP 专属三档按 acp；全部内置流式档按 stream；仅自定义 oneshot。
+	const off = executorView({ EXECUTOR_CONFIG_PATH: path });
+	for (const id of ["qwen", "kimi", "minimax"]) {
+		assert.equal(kindOf(off, id)?.mode, "acp", id);
+	}
+	for (const id of [
+		"claude-code",
+		"codex",
+		"opencode",
+		"codebuddy",
+		"qoder-intl",
+		"qoder-cn",
+		"doubao",
+		"copilot",
+		"pi",
+		"amp",
+	]) {
+		assert.equal(kindOf(off, id)?.mode, "stream", id);
+	}
+	for (const id of ["my-cli"]) {
+		assert.equal(kindOf(off, id)?.mode, "oneshot", id);
+	}
+	for (const id of ["pool", "host", "phone", "mcp"]) {
+		assert.equal("mode" in (kindOf(off, id) ?? {}), false, `${id} 不带 mode`);
+	}
+
+	// 打开总开关 + 显式允许列表：列内跟 ACP；其余内置流式档仍 stream，自定义仍 oneshot。
+	const on = executorView({
+		EXECUTOR_CONFIG_PATH: path,
+		EXECUTOR_ACP: "true",
+		EXECUTOR_ACP_KINDS: "opencode,codebuddy,qoder-cn,qwen,kimi,minimax",
+	});
+	for (const id of ["opencode", "codebuddy", "qoder-cn", "qwen", "kimi", "minimax"]) {
+		assert.equal(kindOf(on, id)?.mode, "acp", id);
+	}
+	for (const id of ["claude-code", "codex", "doubao", "qoder-intl", "copilot", "pi", "amp"]) {
+		assert.equal(kindOf(on, id)?.mode, "stream", id);
+	}
+	for (const id of ["my-cli"]) {
+		assert.equal(kindOf(on, id)?.mode, "oneshot", id);
+	}
+
+	// 自定义恒 oneshot（即使 ACP 允许列表里出现同名 id）。
+	const customAcp = executorView({
+		EXECUTOR_CONFIG_PATH: path,
+		EXECUTOR_ACP: "true",
+		EXECUTOR_ACP_KINDS: "my-cli",
+	});
+	assert.equal(kindOf(customAcp, "my-cli")?.mode, "oneshot");
 });
 
 test("EXECUTOR_PLUGINS=false：静态清单（含 Qoder）全部 loaded，不返回自定义", () => {

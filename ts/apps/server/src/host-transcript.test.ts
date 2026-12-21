@@ -1,8 +1,8 @@
 /**
- * host 真实执行 transcript 的只读投影（2026-12-12 切片 A）。
+ * host 执行 transcript 的只读投影与合并（2026-12-12 切片 A；2026-12-15 档 4 删旧镜像合并）。
  *
- * 覆盖：多 task 合并顺序、messageId 去重、缺失 session.json 回退、只读不写、
- * 真 host 库（临时目录）只读读取。不碰 live `.data`。
+ * 覆盖：前缀归一化、合并 / 去重、任务详情投影、只读不写、真 host 库（临时目录）
+ * 只读读取与 WAL 读穿。不碰 live `.data`。
  */
 
 import assert from "node:assert/strict";
@@ -17,11 +17,10 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { createModels } from "@earendil-works/pi-ai";
 import { foldTranscriptEntries, type TranscriptMessage } from "@lifediary/agent/agent/session.ts";
 import {
-	locateHostSessions,
-	mergeTaskTranscript,
+	mergeExecutionTranscripts,
 	normalizeExecutionUserText,
 	openReadOnlyHostStorage,
-	projectTaskTranscript,
+	readTaskTranscript,
 	resetHostTranscriptWarningsForTest,
 	toTaskSessionMessages,
 } from "./host-transcript.ts";
@@ -29,33 +28,18 @@ import { taskTranscriptTimeoutMs } from "./task-session-unify.ts";
 
 const CTX = BACKGROUND_CONTEXT;
 
-// ── 临时目录 / 真库 ────────────────────────────────────────────────────────
-
 async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
 	const dir = mkdtempSync(join(tmpdir(), "lifediary-host-transcript-"));
+	resetHostTranscriptWarningsForTest();
 	try {
 		await fn(dir);
 	} finally {
-		// Windows 上 SQLite 句柄释放有延迟：删不掉留给系统清理，不挡断言。
+		resetHostTranscriptWarningsForTest();
 		try {
 			rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 		} catch {
-			// ignore
+			// Windows 上 SQLite 句柄释放有延迟：删不掉留给系统清理，不挡断言。
 		}
-	}
-}
-
-async function withUnifyMode(mode: string | undefined, fn: () => Promise<void>): Promise<void> {
-	const previous = process.env.TASK_SESSION_UNIFY;
-	if (mode === undefined) delete process.env.TASK_SESSION_UNIFY;
-	else process.env.TASK_SESSION_UNIFY = mode;
-	resetHostTranscriptWarningsForTest();
-	try {
-		await fn();
-	} finally {
-		if (previous === undefined) delete process.env.TASK_SESSION_UNIFY;
-		else process.env.TASK_SESSION_UNIFY = previous;
-		resetHostTranscriptWarningsForTest();
 	}
 }
 
@@ -88,7 +72,6 @@ function assistantEntry(text: string, at: number): Record<string, unknown> {
 	};
 }
 
-/** 真 durable 库写两条会话，返回内部 id；调用方负责临时目录。 */
 async function seedHostDb(
 	dbPath: string,
 	conversations: ReadonlyArray<ReadonlyArray<{ role: "user" | "assistant"; text: string; at: number }>>,
@@ -130,11 +113,6 @@ async function seedHostDb(
 	}
 }
 
-interface TicketFixture {
-	workRoot: string;
-	ticketId: string;
-}
-
 function seedTicket(
 	workRoot: string,
 	ticketId: string,
@@ -142,7 +120,7 @@ function seedTicket(
 		dir: string;
 		session?: { conversationId: number; runtime?: string; store?: string };
 	}>,
-): TicketFixture {
+): void {
 	const ticketDir = join(workRoot, ticketId);
 	mkdirSync(ticketDir, { recursive: true });
 	writeFileSync(
@@ -164,7 +142,6 @@ function seedTicket(
 			writeFileSync(join(dir, "session.json"), JSON.stringify(task.session), "utf8");
 		}
 	}
-	return { workRoot, ticketId };
 }
 
 function agentOf(
@@ -184,74 +161,50 @@ function agentOf(
 	};
 }
 
+function seedExternalTicket(
+	workRoot: string,
+	ticketId: string,
+	dirs: readonly string[],
+	options: { status?: string; employee?: string; session?: Record<string, unknown> } = {},
+): string {
+	const ticketDir = join(workRoot, ticketId);
+	mkdirSync(ticketDir, { recursive: true });
+	writeFileSync(
+		join(ticketDir, "ticket.json"),
+		JSON.stringify({
+			id: ticketId,
+			prompt: "fixture",
+			status: options.status ?? "running",
+			employee: options.employee ?? "claude-code",
+			created_at: "2026-12-17T00:00:00.000Z",
+			updated_at: "2026-12-17T00:00:00.000Z",
+		}),
+		"utf8",
+	);
+	for (const dir of dirs) {
+		const taskDir = join(ticketDir, dir);
+		mkdirSync(taskDir, { recursive: true });
+		writeFileSync(join(taskDir, "TASK.md"), "# fixture\n", "utf8");
+		if (options.session) {
+			writeFileSync(join(taskDir, "session.json"), JSON.stringify(options.session), "utf8");
+		}
+	}
+	return ticketDir;
+}
+
+function writeSteps(file: string, lines: ReadonlyArray<Record<string, unknown> | string>): void {
+	writeFileSync(
+		file,
+		lines.map((line) => (typeof line === "string" ? line : JSON.stringify(line))).join("\n") + "\n",
+		"utf8",
+	);
+}
+
 function textOf(message: TranscriptMessage): string {
 	return message.text;
 }
 
-// ── 纯函数 ─────────────────────────────────────────────────────────────────
-
-test("merge：跨 task 按 at 合并；同 messageId 保留镜像内容、位置跟执行 transcript", () => {
-	const host: TranscriptMessage[] = [
-		{ role: "user", text: "开始", at: 1000 },
-		{
-			role: "assistant",
-			text: "host 版 m1",
-			at: 2000,
-			agent: agentOf("m1", "host 版 m1", { kind: "worker", id: "t1", name: "工人" }),
-		},
-		{ role: "assistant", text: "完成", at: 3000 },
-	];
-	const display: TranscriptMessage[] = [
-		{
-			role: "assistant",
-			text: "镜像版 m1",
-			at: 2500,
-			agent: agentOf("m1", "镜像版 m1", { kind: "worker", id: "t1", name: "工人" }),
-		},
-		{
-			role: "assistant",
-			text: "工人提问",
-			at: 1500,
-			agent: agentOf("m2", "工人提问", { kind: "worker", id: "t1", name: "工人" }),
-		},
-		{
-			role: "assistant",
-			text: "重复的 m2",
-			at: 1600,
-			agent: agentOf("m2", "重复的 m2", { kind: "worker", id: "t1", name: "工人" }),
-		},
-	];
-
-	const merged = mergeTaskTranscript(host, display);
-	assert.deepEqual(merged.map(textOf), ["开始", "工人提问", "镜像版 m1", "完成"]);
-	assert.equal(merged[2]!.at, 2000, "同 id 的位置取执行 transcript 的 at");
-	assert.equal(merged.filter((message) => message.agent?.messageId === "m2").length, 1);
-});
-
-test("merge：host 内部同 messageId 也只留一条；展示非 agent.message 条目不入合并", () => {
-	const host: TranscriptMessage[] = [
-		{
-			role: "assistant",
-			text: "第一次",
-			at: 1000,
-			agent: agentOf("m1", "第一次", { kind: "worker", id: "t1", name: "工人" }),
-		},
-		{
-			role: "assistant",
-			text: "第二次",
-			at: 1100,
-			agent: agentOf("m1", "第二次", { kind: "worker", id: "t1", name: "工人" }),
-		},
-	];
-	const display: TranscriptMessage[] = [
-		{ role: "assistant", text: "【进度】纯镜像", at: 1200 },
-		{ role: "user", text: "主人回话", at: 1300 },
-	];
-	const merged = mergeTaskTranscript(host, display);
-	assert.deepEqual(merged.map(textOf), ["第一次"]);
-});
-
-test("normalizeExecutionUserText：[来源] 归一化、[插话]/[续行] 隐藏、普通文本不动", () => {
+test("normalizeExecutionUserText：[来源] 归一化、[插话] 显示（带徽标）、[续行] 隐藏、普通文本不动", () => {
 	assert.deepEqual(
 		normalizeExecutionUserText(
 			"[来源] 这条来自「总管」，不是主人本人输入。\n\n把登录超时改成 30s",
@@ -278,9 +231,21 @@ test("normalizeExecutionUserText：[来源] 归一化、[插话]/[续行] 隐藏
 		text: "按 A 方案继续",
 	});
 	assert.deepEqual(normalizeExecutionUserText("[插话]\n换成 A"), {
-		kind: "hidden",
-		text: "换成 A",
+		kind: "plain",
+		text: "[插话]\n换成 A",
 	});
+	assert.deepEqual(
+		normalizeExecutionUserText("[来源] 这条来自「主人」（human），不是主人本人输入。\n\n直派需求"),
+		{ kind: "plain", text: "直派需求" },
+	);
+	assert.deepEqual(normalizeExecutionUserText("[来源] 主人回话：\n\n返工说明"), {
+		kind: "plain",
+		text: "返工说明",
+	});
+	assert.deepEqual(
+		normalizeExecutionUserText("[来源] 这条来自「信使甲」（partner），不是主人本人输入。\n\n执事派单"),
+		{ kind: "agent", from: { kind: "partner", id: "", name: "信使甲" }, text: "执事派单" },
+	);
 	assert.deepEqual(
 		normalizeExecutionUserText("[续行]\n预算内自动接轮（第 2 段续轮）。继续按 TASK.md 推进："),
 		{
@@ -298,72 +263,33 @@ test("normalizeExecutionUserText：[来源] 归一化、[插话]/[续行] 隐藏
 	});
 });
 
-test("merge：执行侧 [来源] 变总管来信、[续行]/[插话] 不出现；入站 request/answer 镜像只留执行侧一份", () => {
-	const execution: TranscriptMessage[] = [
-		{ role: "user", text: "[来源] 这条来自「总管」，不是主人本人输入。\n\n修登录", at: 1000 },
-		{ role: "assistant", text: "修好了", at: 2000 },
-		{ role: "user", text: "[续行]\n预算内自动接轮", at: 2200 },
-		{ role: "user", text: "[插话]\n换一条路", at: 2300 },
-	];
-	const display: TranscriptMessage[] = [
+test("mergeExecutionTranscripts：跨会话按 at 稳定合并；同 messageId 只留第一条；前缀归一化", () => {
+	const messages: TranscriptMessage[] = [
 		{
 			role: "user",
-			text: "修登录",
-			at: 900,
-			agent: {
-				...agentOf("m-request", "修登录", { kind: "chief", id: "chief", name: "总管" })!,
-				messageKind: "request",
-			},
-		},
-		{
-			role: "user",
-			text: "按 A 继续",
-			at: 2400,
-			agent: { ...agentOf("m-answer", "按 A 继续", { kind: "chief", id: "chief", name: "总管" })!, messageKind: "answer" },
-		},
-		{
-			role: "assistant",
-			text: "工人报告",
-			at: 2100,
-			agent: agentOf("m-report", "工人报告", { kind: "worker", id: "t1", name: "工人" }),
-		},
-	];
-	const merged = mergeTaskTranscript(execution, display);
-	assert.deepEqual(merged.map(textOf), ["修登录", "修好了", "工人报告"]);
-	assert.equal(merged[0]!.author?.kind, "chief", "总管来信不显示成主人");
-	assert.equal(merged[0]!.author?.name, "总管");
-	assert.equal(merged.filter((message) => message.agent?.messageId === "m-report").length, 1);
-	assert.equal(merged.some((message) => message.agent?.messageId === "m-request"), false);
-	assert.equal(merged.some((message) => message.agent?.messageId === "m-answer"), false);
-});
-
-test("merge：跨 task 共用一张 messageId 表，执行侧同 id 只留第一条", () => {
-	const execution: TranscriptMessage[] = [
-		{
-			role: "assistant",
-			text: "task1 报告",
+			text: "[来源] 这条来自「总管」，不是主人本人输入。\n\n修登录",
 			at: 1000,
-			agent: agentOf("m1", "task1 报告", { kind: "worker", id: "t1", name: "工人" }),
 		},
 		{
 			role: "assistant",
-			text: "task2 同 id",
+			text: "第一次",
 			at: 2000,
-			agent: agentOf("m1", "task2 同 id", { kind: "worker", id: "t2", name: "工人" }),
+			agent: agentOf("m1", "第一次", { kind: "worker", id: "t1", name: "工人" }),
 		},
-	];
-	const display: TranscriptMessage[] = [
 		{
 			role: "assistant",
-			text: "镜像版",
-			at: 1500,
-			agent: agentOf("m1", "镜像版", { kind: "worker", id: "t1", name: "工人" }),
+			text: "重复同 id",
+			at: 2100,
+			agent: agentOf("m1", "重复同 id", { kind: "worker", id: "t1", name: "工人" }),
 		},
+		{ role: "user", text: "[续行]\n自动接轮", at: 2200 },
+		{ role: "user", text: "[插话]\n换一条路", at: 2300 },
+		{ role: "assistant", text: "修好了", at: 3000 },
 	];
-	const merged = mergeTaskTranscript(execution, display);
-	assert.equal(merged.length, 1);
-	assert.equal(merged[0]!.text, "镜像版", "同 id 用镜像正文");
-	assert.equal(merged[0]!.at, 1000, "位置跟执行侧");
+	const merged = mergeExecutionTranscripts(messages);
+	assert.deepEqual(merged.map(textOf), ["修登录", "第一次", "[插话]\n换一条路", "修好了"]);
+	assert.equal(merged[0]!.author?.kind, "chief");
+	assert.equal(merged.filter((message) => message.agent?.messageId === "m1").length, 1);
 });
 
 test("timeout 开关：缺省 1500；正数覆盖；非法 / 非正数回落缺省", () => {
@@ -382,13 +308,13 @@ test("timeout 开关：缺省 1500；正数覆盖；非法 / 非正数回落缺�
 	);
 });
 
-test("toTaskSessionMessages：总管来信标 in/chief；[续行]/[插话] 不冒充主人；report 只一条", () => {
+test("toTaskSessionMessages：总管来信标 in/chief；[续行] 隐藏；report 只一条", () => {
 	const messages: TranscriptMessage[] = [
 		{ role: "user", text: "[来源] 这条来自「总管」，不是主人本人输入。\n\n修登录", at: 1000 },
 		{ role: "user", text: "[续行]\n预算内自动接轮", at: 1200 },
 		{ role: "assistant", text: "修好了", at: 2000 },
 	];
-	const merged = mergeTaskTranscript(messages, []);
+	const merged = mergeExecutionTranscripts(messages);
 	const out = toTaskSessionMessages(merged, 200);
 	assert.deepEqual(
 		out.map((message) => [message.direction, message.fromKind, message.fromName, message.body]),
@@ -454,110 +380,169 @@ test("toTaskSessionMessages：外部运行时合成的 synthesized 标记透传�
 	assert.equal(detail[1]?.synthesized, undefined);
 });
 
-// ── 定位 / 降级 ────────────────────────────────────────────────────────────
+// ── 外部票：steps.jsonl 只读投影 ──────────────────────────────────────────
 
-test("locate：多 task 部分缺失 session.json → partial_session，不投影半份", async () => {
+test("外部票运行中（partial_session）：无 session.json 时投影 steps.jsonl，不 404", async () => {
 	await withTempDir(async (dir) => {
 		const workRoot = join(dir, "runs");
-		const ticketId = "t-20261212-000000-aaaa";
-		seedTicket(workRoot, ticketId, [
-			{ dir: "01-task", session: { conversationId: 7, runtime: "host" } },
-			{ dir: "02-task" },
+		const ticketId = "T-ext-live";
+		const ticketDir = seedExternalTicket(workRoot, ticketId, ["01-task", "02-task"]);
+		writeSteps(join(ticketDir, "01-task", "steps.jsonl"), [
+			{
+				type: "tool",
+				id: "call-1",
+				state: "run",
+				name: "read",
+				detail: "TASK.md",
+				at: "2026-12-17T00:00:01.000Z",
+			},
+			{
+				type: "tool",
+				id: "call-1",
+				state: "done",
+				name: "read",
+				detail: "TASK.md",
+				at: "2026-12-17T00:00:02.000Z",
+			},
+			{ type: "tool", name: "bash", detail: "echo ok", at: "2026-12-17T00:00:03.000Z" },
+			{ type: "status", name: "read", detail: "工具失败", failed: true, at: "2026-12-17T00:00:03.500Z" },
+			{ type: "text", detail: "输出", at: "2026-12-17T00:00:03.600Z" },
+			"{坏行",
 		]);
-		assert.deepEqual(locateHostSessions(workRoot, ticketId), {
-			ok: false,
-			reason: "partial_session",
+		writeSteps(join(ticketDir, "02-task", "steps.jsonl"), [
+			{
+				type: "tool",
+				id: "call-2",
+				state: "run",
+				name: "write",
+				detail: "a.txt",
+				at: "2026-12-17T00:00:04.000Z",
+			},
+			{
+				type: "tool",
+				id: "call-2",
+				state: "failed",
+				name: "write",
+				detail: "a.txt",
+				failed: true,
+				at: "2026-12-17T00:00:05.000Z",
+			},
+		]);
+
+		const result = await readTaskTranscript({
+			workRoot,
+			ticketId,
+			deps: { readMainEntries: async () => null },
 		});
+		assert.ok(result.ok, "运行中部分缺失（无 session.json）应返回 ok");
+		assert.equal(result.store, "external");
+		assert.equal(result.tasks, 0);
+		assert.equal(result.messages.length, 1, "只有一条步骤投影消息（主库合成记录还没建）");
+		const message = result.messages[0]!;
+		assert.equal(message.role, "assistant");
+		assert.equal(message.text, "");
+		assert.equal(message.id, undefined, "步骤投影不带可寻址 id");
+		assert.equal(message.at, Date.parse("2026-12-17T00:00:05.000Z"), "at = 最后一步时间");
+		assert.deepEqual(message.steps, [
+			{ name: "read", label: "TASK.md", ok: true },
+			{ name: "bash", label: "echo ok", ok: true },
+			{ name: "write", label: "a.txt", ok: false },
+		]);
 	});
 });
 
-test("locate：只跳非 host；一个 host 都没有 → no_task_session；未知票 → no_ticket", async () => {
+test("外部票结束：保留 steps 投影 + 最终报告；顺序 user → steps → report；无 steps 不产生空消息", async () => {
 	await withTempDir(async (dir) => {
 		const workRoot = join(dir, "runs");
-		const ticketId = "t-20261212-000000-bbbb";
-		seedTicket(workRoot, ticketId, [
-			{ dir: "01-task", session: { conversationId: 11, runtime: "host" } },
-			{ dir: "02-task", session: { conversationId: 12, runtime: "host" } },
-			{ dir: "03-task", session: { conversationId: 13, runtime: "pool" } },
+		const ticketId = "T-ext-done";
+		const ticketDir = seedExternalTicket(workRoot, ticketId, ["01-task"], {
+			status: "done",
+			session: { ticket_id: ticketId, seq: 1, employee: "claude-code", session_id: "ext-sess", updated_at: "2026-12-17T00:00:06.000Z" },
+		});
+		writeSteps(join(ticketDir, "01-task", "steps.jsonl"), [
+			{
+				type: "tool",
+				id: "call-1",
+				state: "run",
+				name: "read",
+				detail: "TASK.md",
+				at: "2026-12-17T00:00:01.000Z",
+			},
+			{
+				type: "tool",
+				id: "call-1",
+				state: "done",
+				name: "read",
+				detail: "TASK.md",
+				at: "2026-12-17T00:00:02.000Z",
+			},
 		]);
-		const located = locateHostSessions(workRoot, ticketId);
-		assert.ok(located.ok);
+		const reportAgent = agentOf("m-ext-report", "外部结论", { kind: "worker", id: "t1", name: "工人" });
+		const entries = [
+			{ id: 1, kind: "pi.user", model: [{ role: "user", content: "外部输入", timestamp: 1000 }] },
+			{
+				id: 2,
+				kind: "agent.message",
+				data: { ...reportAgent, direction: "out", synthesized: true },
+			},
+		] as never;
+		const result = await readTaskTranscript({
+			workRoot,
+			ticketId,
+			deps: { readMainEntries: async () => entries },
+		});
+		assert.ok(result.ok);
+		assert.equal(result.store, "external");
+		assert.equal(result.messages.length, 3);
+		assert.equal(result.messages[0]!.role, "user");
+		assert.equal(result.messages[0]!.text, "外部输入");
+		const stepsMessage = result.messages[1]!;
+		assert.equal(stepsMessage.role, "assistant");
+		assert.equal(stepsMessage.text, "");
+		assert.equal(stepsMessage.id, undefined);
+		assert.deepEqual(stepsMessage.steps, [{ name: "read", label: "TASK.md", ok: true }]);
+		assert.equal(result.messages[2]!.agent?.messageId, "m-ext-report");
+
+		const noStepsTicket = "T-ext-done-empty";
+		seedExternalTicket(workRoot, noStepsTicket, ["01-task"], {
+			status: "done",
+			session: { ticket_id: noStepsTicket, seq: 1, employee: "claude-code", session_id: "ext-sess", updated_at: "2026-12-17T00:00:06.000Z" },
+		});
+		const noSteps = await readTaskTranscript({
+			workRoot,
+			ticketId: noStepsTicket,
+			deps: { readMainEntries: async () => entries },
+		});
+		assert.ok(noSteps.ok);
 		assert.deepEqual(
-			located.sessions.map((session) => session.conversationId),
-			[11, 12],
-		);
-		assert.deepEqual(locateHostSessions(workRoot, "t-nope"), {
-			ok: false,
-			reason: "no_ticket",
-		});
-	});
-
-	await withTempDir(async (dir) => {
-		const workRoot = join(dir, "runs");
-		const ticketId = "t-20261212-000000-cccc";
-		seedTicket(workRoot, ticketId, [
-			{ dir: "01-task", session: { conversationId: 21, runtime: "pool" } },
-		]);
-		assert.deepEqual(locateHostSessions(workRoot, ticketId), {
-			ok: false,
-			reason: "no_task_session",
-		});
-	});
-});
-
-test("locate：store 标记优先——store:host 无 runtime 也投影；store:pool 盖过 runtime:host；纯旧票跳过", async () => {
-	await withTempDir(async (dir) => {
-		const workRoot = join(dir, "runs");
-		const ticketId = "t-20261212-000000-cccc";
-		seedTicket(workRoot, ticketId, [
-			{ dir: "01-task", session: { conversationId: 51, store: "host" } },
-			{ dir: "02-task", session: { conversationId: 52, store: "pool", runtime: "host" } },
-			// 旧票：既没有 store 也没有 runtime —— 切片 A 的旧路径本来就不投影。
-			{ dir: "03-task", session: { conversationId: 53 } },
-		]);
-		const located = locateHostSessions(workRoot, ticketId);
-		assert.ok(located.ok);
-		assert.deepEqual(
-			located.sessions.map((session) => session.conversationId),
-			[51],
-			"显式 store 优先；legacy 旧票不猜",
+			noSteps.messages.map((message) => message.role),
+			["user", "assistant"],
+			"无 steps.jsonl 不产生空步骤消息",
 		);
 	});
 });
 
-test("locate：store:main = 主库执行会话，host 投影不适用（main_store）", async () => {
+test("外部票非 running 且无 session.json 的 partial_session 仍可按 steps 读（结束保留步骤）", async () => {
 	await withTempDir(async (dir) => {
 		const workRoot = join(dir, "runs");
-		const ticketId = "t-20261212-000000-cccc3";
-		seedTicket(workRoot, ticketId, [
-			{ dir: "01-task", session: { conversationId: 61, store: "main", runtime: "host" } },
+		const ticketId = "T-ext-finished-no-session";
+		const ticketDir = seedExternalTicket(workRoot, ticketId, ["01-task"], { status: "failed" });
+		writeSteps(join(ticketDir, "01-task", "steps.jsonl"), [
+			{ type: "tool", name: "bash", detail: "false", failed: true, at: "2026-12-17T00:00:09.000Z" },
 		]);
-		assert.deepEqual(locateHostSessions(workRoot, ticketId), {
-			ok: false,
-			reason: "main_store",
+		const result = await readTaskTranscript({
+			workRoot,
+			ticketId,
+			deps: { readMainEntries: async () => null },
 		});
+		assert.ok(result.ok);
+		assert.equal(result.messages[0]!.steps?.[0]?.ok, false);
 	});
 });
 
-test("project：store:main 直接返回 main_store，不打开 host 库", async () => {
-	await withUnifyMode("host-main", async () => {
-		await withTempDir(async (dir) => {
-			const workRoot = join(dir, "runs");
-			const ticketId = "t-20261212-000000-cccc4";
-			seedTicket(workRoot, ticketId, [
-				{ dir: "01-task", session: { conversationId: 62, store: "main", runtime: "host" } },
-			]);
-			const result = await projectTaskTranscript({
-				workRoot,
-				ticketId,
-				displayMessages: [],
-			});
-			assert.deepEqual(result, { ok: false, reason: "main_store", tasks: 0 });
-		});
-	});
-});
+// ── 真 host 库只读 ─────────────────────────────────────────────────────────
 
-test("project：store:host（无 runtime）也能走只读投影", async () => {
+test("readTaskTranscript：store:host 走只读投影；库缺失 / 部分 session 缺失给出原因码", async () => {
 	await withTempDir(async (dir) => {
 		const hostDbDir = join(dir, "worker-host");
 		mkdirSync(hostDbDir, { recursive: true });
@@ -569,72 +554,35 @@ test("project：store:host（无 runtime）也能走只读投影", async () => {
 		seedTicket(workRoot, ticketId, [
 			{ dir: "01-task", session: { conversationId: ids[0]!, store: "host" } },
 		]);
-		await withUnifyMode("host-read", async () => {
-			const result = await projectTaskTranscript({
-				workRoot,
-				ticketId,
-				hostDbDir,
-				displayMessages: [],
-			});
-			assert.ok(result.ok);
-			assert.deepEqual(result.messages.map(textOf), ["store 新票"]);
-		});
-	});
-});
+		const result = await readTaskTranscript({ workRoot, ticketId, hostDbDir });
+		assert.ok(result.ok);
+		assert.equal(result.store, "host");
+		assert.deepEqual(result.messages.map(textOf), ["store 新票"]);
 
-test("project：开关关 / host 库缺失 / 部分缺失都回退 ok:false", async () => {
-	await withTempDir(async (dir) => {
-		const workRoot = join(dir, "runs");
-		const ticketId = "t-20261212-000000-dddd";
-		seedTicket(workRoot, ticketId, [
+		const missingTicket = "t-20261212-000000-dddd";
+		seedTicket(workRoot, missingTicket, [
 			{ dir: "01-task", session: { conversationId: 31, runtime: "host" } },
 		]);
-		await withUnifyMode("off", async () => {
-			const result = await projectTaskTranscript({
+		assert.deepEqual(
+			await readTaskTranscript({
 				workRoot,
-				ticketId,
-				hostDbDir: join(dir, "worker-host"),
-				displayMessages: [],
-			});
-			assert.deepEqual(result, { ok: false, reason: "switch_off", tasks: 0 });
-		});
-		await withUnifyMode("host-read", async () => {
-			const missingDb = await projectTaskTranscript({
-				workRoot,
-				ticketId,
-				hostDbDir: join(dir, "worker-host"),
-				displayMessages: [],
-			});
-			assert.deepEqual(missingDb, { ok: false, reason: "db_missing", tasks: 1 });
-		});
-	});
+				ticketId: missingTicket,
+				hostDbDir: join(dir, "worker-host-missing"),
+			}),
+			{ ok: false, reason: "db_missing", tasks: 1 },
+		);
 
-	await withTempDir(async (dir) => {
-		const workRoot = join(dir, "runs");
-		const ticketId = "t-20261212-000000-eeee";
-		seedTicket(workRoot, ticketId, [
-			{ dir: "01-task", session: { conversationId: 41, runtime: "host" } },
+		const partialTicket = "t-20261212-000000-eeee";
+		seedTicket(workRoot, partialTicket, [
+			{ dir: "01-task", session: { conversationId: ids[0]!, runtime: "host" } },
 			{ dir: "02-task" },
 		]);
-		const hostDbDir = join(dir, "worker-host");
-		mkdirSync(hostDbDir, { recursive: true });
-		const ids = await seedHostDb(join(hostDbDir, "host.sqlite"), [
-			[{ role: "user", text: "开始", at: 1000 }],
-		]);
-		assert.equal(ids.length, 1);
-		await withUnifyMode("host-read", async () => {
-			const result = await projectTaskTranscript({
-				workRoot,
-				ticketId,
-				hostDbDir,
-				displayMessages: [],
-			});
-			assert.deepEqual(result, { ok: false, reason: "partial_session", tasks: 0 });
-		});
+		assert.deepEqual(
+			await readTaskTranscript({ workRoot, ticketId: partialTicket, hostDbDir }),
+			{ ok: false, reason: "partial_session", tasks: 0 },
+		);
 	});
 });
-
-// ── 真 host 库只读 ─────────────────────────────────────────────────────────
 
 test("真 host 库：多 task 按 at 合并；只读打开后库文件一个字节不变、零 commit", async () => {
 	await withTempDir(async (dir) => {
@@ -659,52 +607,44 @@ test("真 host 库：多 task 按 at 合并；只读打开后库文件一个字�
 		]);
 		const before = createHash("sha256").update(readFileSync(dbPath)).digest("hex");
 
-		await withUnifyMode("host-read", async () => {
-			const first = await projectTaskTranscript({
-				workRoot,
-				ticketId,
-				hostDbDir,
-				displayMessages: [],
-			});
-			assert.ok(first.ok);
-			assert.equal(first.tasks, 2);
-			assert.deepEqual(first.messages.map(textOf), [
-				"task1 开始",
-				"task2 开始",
-				"task2 完成",
-				"task1 完成",
-			]);
+		const first = await readTaskTranscript({ workRoot, ticketId, hostDbDir });
+		assert.ok(first.ok);
+		assert.equal(first.tasks, 2);
+		assert.deepEqual(first.messages.map(textOf), [
+			"task1 开始",
+			"task2 开始",
+			"task2 完成",
+			"task1 完成",
+		]);
 
-			// 假 storage（真实只读库外面套一层计数 Proxy）：证明投影链路零 commit。
-			let commits = 0;
-			let opened = 0;
-			const counted = async (path: string): Promise<Storage> => {
-				opened += 1;
-				const storage = await openReadOnlyHostStorage(path);
-				return new Proxy(storage, {
-					get(target, property) {
-						if (property === "commit") {
-							return (...args: Parameters<Storage["commit"]>) => {
-								commits += 1;
-								return target.commit(...args);
-							};
-						}
-						const value = Reflect.get(target, property, target);
-						return typeof value === "function" ? value.bind(target) : value;
-					},
-				}) as Storage;
-			};
-			const second = await projectTaskTranscript({
-				workRoot,
-				ticketId,
-				hostDbDir,
-				displayMessages: [],
-				deps: { openStorage: counted },
-			});
-			assert.ok(second.ok);
-			assert.equal(opened, 1);
-			assert.equal(commits, 0, "只读投影不应调用 Storage.commit");
+		// 假 storage（真实只读库外面套一层计数 Proxy）：证明投影链路零 commit。
+		let commits = 0;
+		let opened = 0;
+		const counted = async (path: string): Promise<Storage> => {
+			opened += 1;
+			const storage = await openReadOnlyHostStorage(path);
+			return new Proxy(storage, {
+				get(target, property) {
+					if (property === "commit") {
+						return (...args: Parameters<Storage["commit"]>) => {
+							commits += 1;
+							return target.commit(...args);
+						};
+					}
+					const value = Reflect.get(target, property, target);
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			}) as Storage;
+		};
+		const second = await readTaskTranscript({
+			workRoot,
+			ticketId,
+			hostDbDir,
+			deps: { openStorage: counted },
 		});
+		assert.ok(second.ok);
+		assert.equal(opened, 1);
+		assert.equal(commits, 0, "只读投影不应调用 Storage.commit");
 
 		const after = createHash("sha256").update(readFileSync(dbPath)).digest("hex");
 		assert.equal(after, before, "host 库文件内容不应变化");
@@ -744,29 +684,17 @@ test("真 host 库：writer 还开着时，只读投影能读到新提交（WAL 
 			seedTicket(workRoot, ticketId, [
 				{ dir: "01-task", session: { conversationId, runtime: "host" } },
 			]);
-			await withUnifyMode("host-read", async () => {
-				const first = await projectTaskTranscript({
-					workRoot,
-					ticketId,
-					hostDbDir,
-					displayMessages: [],
-				});
-				assert.ok(first.ok);
-				assert.deepEqual(first.messages.map(textOf), ["第一段"]);
+			const first = await readTaskTranscript({ workRoot, ticketId, hostDbDir });
+			assert.ok(first.ok);
+			assert.deepEqual(first.messages.map(textOf), ["第一段"]);
 
-				await conversation.submit(
-					{ type: "write", entry: assistantEntry("第二段", 2000) as never },
-					CTX,
-				);
-				const second = await projectTaskTranscript({
-					workRoot,
-					ticketId,
-					hostDbDir,
-					displayMessages: [],
-				});
-				assert.ok(second.ok);
-				assert.deepEqual(second.messages.map(textOf), ["第一段", "第二段"]);
-			});
+			await conversation.submit(
+				{ type: "write", entry: assistantEntry("第二段", 2000) as never },
+				CTX,
+			);
+			const second = await readTaskTranscript({ workRoot, ticketId, hostDbDir });
+			assert.ok(second.ok);
+			assert.deepEqual(second.messages.map(textOf), ["第一段", "第二段"]);
 		} finally {
 			await harness.close(CTX);
 		}

@@ -179,11 +179,11 @@ export function toolProjectionEnvEnabled(env: NodeJS.ProcessEnv = process.env): 
 }
 
 /**
- * 打手默认开关 `TOOL_PROJECTION_WORKER`（2026-11-16）：只管**本机内核打手**
- * （`chatKind === "worker"`：子任务 / 派单执行者）的默认是否整理工具结果。
+ * 打手默认开关 `TOOL_PROJECTION_WORKER`（2026-11-16）：保留函数与清单行兼容旧配置。
+ * **2026-12-17 起不再参与投影判定**（所有会话恒开，见 `projectionDecision`）。
  *
  * 外接 CLI 打手（CodeBuddy / Qoder / Claude Code / Codex / OpenCode）跑自己的工具、
- * 不经过本层包装器，因此**不受此开关影响**——这不是遗漏，是设计口径。
+ * 不经过本层包装器，因此本来就不受此开关影响。
  *
  * 缺省 / 空串 = 开；只有明确 `false` 才关（与 `TOOL_PROJECTION` 同口径）。
  */
@@ -192,29 +192,22 @@ export function toolProjectionWorkerEnabled(env: NodeJS.ProcessEnv = process.env
 }
 
 /**
- * 纯判定（§5.2 / §5.3；2026-11-16 收窄为「只管打手」）：
- * 1. env 总开关关 → false；
- * 2. 执事三态（1 开 / 0 关）压过一切默认；
- * 3. worker / 子单 / 验收子会话走 `workerDefault`（`TOOL_PROJECTION_WORKER`，默认开）；
- * 4. 其余默认一律 false：主人会话、执事会话（**带不带 domain 都一样**，执事基本不写代码）、
- *    聊天型伙伴都不整理；执事要用就在个人页把三态设成 1。
+ * 纯判定：**2026-12-17 起恒开**，只看 env 总闸 `TOOL_PROJECTION`。
+ *
+ * 用户拍板：原始工具结果人类看不了，结果整理必须一直开——执事三态 `partner.toolProjection`、
+ * 会话 `chatKind`、打手默认 `workerDefault` 均不再参与（字段保留只为签名兼容）。
+ * 回滚仍由 `TOOL_PROJECTION=false` 承担：关 = 全部会话逐字节透传内核原结果。
  */
 export function projectionDecision(input: {
 	envEnabled: boolean;
 	partnerId: string | null;
 	partner: ProjectionPartnerSlice | null;
 	chatKind: "chief" | "worker" | "task" | null;
-	/** 打手会话的默认值（`toolProjectionWorkerEnabled()`）；仅 `chatKind === "worker"` 时生效。 */
+	/** 保留入参（旧调用方兼容）；2026-12-17 起不再参与判定。 */
 	workerDefault: boolean;
 }): boolean {
 	if (!input.envEnabled) return false;
-	const partner = input.partner;
-	if (partner?.toolProjection === 1) return true;
-	if (partner?.toolProjection === 0) return false;
-	if (input.chatKind === "worker") return input.workerDefault;
-	// 2026-11-16：原「带 domain 的执事会话默认开」已删——执事与总管基本不写代码，
-	// 默认只管打手；执事需要时用三态 1 显式打开。
-	return false;
+	return true;
 }
 
 let deps: ProjectionDeps | null = null;
@@ -224,7 +217,7 @@ export function setProjectionDeps(next: ProjectionDeps): void {
 	deps = next;
 }
 
-/** 包装器 execute 入口问的挂载判定：env + 执事三态 + 会话 kind，逐条走纯函数。 */
+/** 包装器 execute 入口问的挂载判定；2026-12-17 起恒开，只看 `TOOL_PROJECTION` 总闸。 */
 export async function projectionEnabledFor(api: ToolExecutionApi): Promise<boolean> {
 	if (!deps) return false;
 	const conversationId = Number(api.conversationId);

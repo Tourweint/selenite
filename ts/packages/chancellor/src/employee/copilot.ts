@@ -15,6 +15,12 @@ import type {
   ExternalCliResult,
 } from "../types.ts";
 import type { CliStepEvent } from "./steps.ts";
+import {
+	createToolCallState,
+	toolFinishEvents,
+	toolInputDetail,
+	toolStartEvents,
+} from "./claude-stream.ts";
 import { emptyCliResult, readReportFile, resolveCliLauncher, runCliProcess } from "./cli.ts";
 import type { Employee, EmployeeOutcome, EmployeeTask } from "./index.ts";
 import { buildResumePrompt, readTaskPrompt } from "./task-prompt.ts";
@@ -51,7 +57,10 @@ export interface CopilotCall {
   /** 命令路径覆盖（2026-12-05）：优先于 env / 默认常量。 */
   bin?: string;
   signal?: AbortSignal;
-  /** 流式事件（本批不解析工具步骤；留字段与其它 CLI 同形，传了也不消费）。 */
+  /**
+   * 流式事件（2026-12-17）：`--output-format json` 本身就是实时 JSONL，
+   * 给回调时逐行消费 `tool.execution_start` / `tool.execution_complete`。
+   */
   onStep?: (step: CliStepEvent) => void;
 }
 
@@ -178,6 +187,72 @@ export function parseCopilotStdout(stdout: string, exitCode: number | null): Cop
   return { ok: true, sessionId, text, error: null };
 }
 
+/**
+ * 把 Copilot `--output-format json` 的一行映射成步骤（2026-12-17）：
+ * - `tool.execution_start {toolCallId, toolName, arguments}` → 工具开始（id + run）；
+ * - `tool.execution_complete {toolCallId, success}` → 同 id 的 done/failed；
+ * - `assistant.tool_call_delta` / `assistant.message` 不另出工具事件，避免重复；
+ * - 解析不到开始事件的失败保持旧行为（发 status）。
+ */
+export function parseCopilotStepLine(
+  line: string,
+  state = createToolCallState(),
+): CliStepEvent[] {
+  const event = parseJsonObject(line);
+  if (!event) return [];
+  const type = typeof event.type === "string" ? event.type : "";
+  const data = isRecord(event.data) ? event.data : event;
+  const steps: CliStepEvent[] = [];
+  if (type === "tool.execution_start") {
+    const id = firstString(data.toolCallId, data.callId, data.id, event.toolCallId, event.id);
+    const name =
+      firstString(data.toolName, data.tool_name, data.name, data.tool, event.toolName, event.name) ||
+      "tool";
+    const input =
+      data.arguments ?? data.args ?? data.input ?? event.arguments ?? event.args ?? event.input;
+    steps.push(...toolStartEvents(state, id, name, toolInputDetail(name, input)));
+    return steps;
+  }
+  if (type === "tool.execution_complete") {
+    const id = firstString(data.toolCallId, data.callId, data.id, event.toolCallId, event.id);
+    const failed =
+      data.success === false ||
+      data.isError === true ||
+      hasErrorValue(data.error) ||
+      event.success === false ||
+      event.isError === true ||
+      hasErrorValue(event.error);
+    const name =
+      firstString(data.toolName, data.tool_name, data.name, event.toolName, event.name) || "工具";
+    steps.push(...toolFinishEvents(state, id, failed, { name }));
+  }
+  return steps;
+}
+
+function firstString(...values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim() !== "") return value.trim();
+  }
+  return "";
+}
+
+function hasErrorValue(value: unknown): boolean {
+  if (value === true) return true;
+  if (typeof value === "string") return value.trim() !== "";
+  return isRecord(value);
+}
+
+function parseJsonObject(line: string): Record<string, unknown> | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const value: unknown = JSON.parse(trimmed);
+    return isRecord(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 /** 调一次 Copilot；进程级超时与 abort 都走统一底座。 */
 export async function runCopilot(call: CopilotCall): Promise<ExternalCliResult> {
   let launcher: { command: string; prefixArgs: string[] };
@@ -187,6 +262,8 @@ export async function runCopilot(call: CopilotCall): Promise<ExternalCliResult> 
     return emptyCliResult({ error: messageOf(error) });
   }
   const invocation = buildCopilotInvocation(call);
+  const onStep = call.onStep;
+  const stepState = createToolCallState();
   return runCliProcess({
     label: "copilot",
     command: launcher.command,
@@ -198,6 +275,13 @@ export async function runCopilot(call: CopilotCall): Promise<ExternalCliResult> 
     idleTimeoutMs: WORKER_IDLE_TIMEOUT_MS,
     maxTimeoutMs: WORKER_MAX_TIMEOUT_MS,
     signal: call.signal,
+    ...(onStep
+      ? {
+          onLine: (line: string) => {
+            for (const step of parseCopilotStepLine(line, stepState)) onStep(step);
+          },
+        }
+      : {}),
     interpret: (stdout, exitCode) => {
       const reading = parseCopilotStdout(stdout, exitCode);
       return {
@@ -230,6 +314,7 @@ export function createCopilotEmployee(
       timeoutMs: WORKER_TIMEOUT_MS,
       label: path.basename(task.dir),
       ...(sessionId ? { resumeSessionId: sessionId } : {}),
+      ...(task.onStep ? { onStep: task.onStep } : {}),
       signal,
     });
     return {

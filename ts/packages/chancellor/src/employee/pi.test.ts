@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { ExternalCliResult } from "../types.ts";
 import type { EmployeeTask } from "./index.ts";
+import type { CliStepEvent } from "./steps.ts";
 import {
   buildPiInvocation,
   createPiEmployee,
@@ -164,13 +165,16 @@ test("createPiEmployee：run 读 TASK.md，resume 只发回答并透传会话号
   assert.equal(employee.kind, "pi");
   assert.equal(PI_CAPABILITIES.resumeWithSession, true);
 
-  const task: EmployeeTask = {
-    instruction: "写一份材料。",
-    doneWhen: "REPORT.md 里说清了结论。",
-    upstream: "",
-    dir,
-    settings: { model: "openai/gpt-5.1", permission: "edit" },
-  };
+	const steps: CliStepEvent[] = [];
+	const onStep = (step: CliStepEvent) => steps.push(step);
+	const task: EmployeeTask = {
+		instruction: "写一份材料。",
+		doneWhen: "REPORT.md 里说清了结论。",
+		upstream: "",
+		dir,
+		settings: { model: "openai/gpt-5.1", permission: "edit" },
+		onStep,
+	};
 
   const first = await employee.run(task);
   const runCall = calls[0];
@@ -179,8 +183,9 @@ test("createPiEmployee：run 读 TASK.md，resume 只发回答并透传会话号
   assert.equal(runCall.resumeSessionId, undefined, "普通派活不带 --session");
   assert.equal(runCall.model, "openai/gpt-5.1");
   assert.equal(runCall.permission, "edit");
-  assert.equal(runCall.cwd, dir);
-  assert.equal(first.processOk, true);
+	assert.equal(runCall.cwd, dir);
+	assert.equal(runCall.onStep, onStep, "task.onStep 必须传进适配器调用");
+	assert.equal(first.processOk, true);
   assert.equal(first.reportRaw, REPORT, "产物仍只认 REPORT.md");
   assert.equal(first.sessionId, "sess-new");
 
@@ -190,7 +195,8 @@ test("createPiEmployee：run 读 TASK.md，resume 只发回答并透传会话号
   );
   const resumeCall = calls[1];
   assert.ok(resumeCall);
-  assert.equal(resumeCall.resumeSessionId, "sess-old", "会话号必须原样透传");
+	assert.equal(resumeCall.resumeSessionId, "sess-old", "会话号必须原样透传");
+	assert.equal(resumeCall.onStep, onStep, "续跑同样透传 onStep");
   assert.equal(resumeCall.prompt, "用户回复：就选 A 方案", "真续接只递人的回答");
   assert.ok(!resumeCall.prompt.includes("整份任务书"), "续接提示不许出现 TASK.md 正文");
   assert.equal(resumed.sessionId, "sess-old");

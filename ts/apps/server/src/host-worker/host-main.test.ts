@@ -67,7 +67,7 @@ const { Chats, ChatKinds } = await import("@lifediary/agent/agent/shared.ts");
 const { installWorkerExtension } = await import("@lifediary/agent/agent/worker-extension.ts");
 const llm = await import("@lifediary/llm");
 const { HostWorkerSupervisor, planHostTicketRoute } = await import("./host-worker.ts");
-const { taskSessionUnifyMode, hostTaskTranscriptEnabled, hostMainExecutionEnabled } = await import(
+const { taskSessionUnifyMode, hostMainExecutionEnabled } = await import(
 	"../task-session-unify.ts"
 );
 
@@ -205,10 +205,6 @@ test("TASK_SESSION_UNIFY：缺省 host-main，off / host-read / host-main 三档
 	assert.equal(hostMainExecutionEnabled({ TASK_SESSION_UNIFY: "host-main" }), true);
 	assert.equal(hostMainExecutionEnabled({ TASK_SESSION_UNIFY: "host-read" }), false);
 	assert.equal(hostMainExecutionEnabled({ TASK_SESSION_UNIFY: "off" }), false);
-	assert.equal(hostTaskTranscriptEnabled({}), true);
-	assert.equal(hostTaskTranscriptEnabled({ TASK_SESSION_UNIFY: "off" }), false);
-	assert.equal(hostTaskTranscriptEnabled({ TASK_SESSION_UNIFY: "host-read" }), true);
-	assert.equal(hostTaskTranscriptEnabled({ TASK_SESSION_UNIFY: "host-main" }), true);
 });
 
 test("选路：新单 task 新票走主 Harness；多 task / 旧票 / off / host-read 走旧库", () => {

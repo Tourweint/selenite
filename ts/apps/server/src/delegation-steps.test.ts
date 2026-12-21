@@ -211,11 +211,10 @@ test("isolation 快照：chancellor 把 worktree 写进 ticket.options；auto �
 
 // ── 外部 CLI 步骤事件（2026-11-23 流式事件）────────────────────────
 
-test("step 事件：只更新任务中心最近动作，不 mirror 进专线 / 模型上下文", async () => {
+test("step 事件：只更新任务中心最近动作，不写任务展示镜像 / 模型上下文", async () => {
 	const dbDir = mkdtempSync(join(tmpdir(), "steps-event-db-"));
 	try {
 		const emitted: Array<Record<string, unknown>> = [];
-		const mirrored: string[] = [];
 		const run = (
 			request: ChancellorRequest,
 			options: { onEvent?: (event: ChancellorEvent) => void },
@@ -244,9 +243,6 @@ test("step 事件：只更新任务中心最近动作，不 mirror 进专线 / �
 				emit: (_conversationId, event) => {
 					emitted.push(event as unknown as Record<string, unknown>);
 				},
-				mirror: (_ticketId, entry) => {
-					mirrored.push(entry.text);
-				},
 				autoReport: false,
 			},
 		);
@@ -259,9 +255,11 @@ test("step 事件：只更新任务中心最近动作，不 mirror 进专线 / �
 		assert.equal(stepEvent?.phase, "running");
 		assert.equal(stepEvent?.seq, undefined, "delegate 事件不带任务序号，保持既有契约");
 		assert.equal(
-			mirrored.some((text) => text.includes("读取 a.txt")),
+			emitted.some(
+				(event) => event.type === "agent_message" && JSON.stringify(event).includes("读取 a.txt"),
+			),
 			false,
-			"步骤不许 mirror 成专线消息（那会变成模型可见上下文）",
+			"步骤不许变成专线消息（那会变成模型可见上下文）",
 		);
 	} finally {
 		rmSync(dbDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

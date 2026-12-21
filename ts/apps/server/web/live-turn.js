@@ -31,10 +31,8 @@ import {
   addError,
   addNotice,
   attachUsage,
-  fileChangeCollector,
   hideChatErrorAfterDone,
   maybeNotify,
-  mountFileSummary,
   scrollToEnd,
   syncCtxMeter,
 } from "./chat-notice.js";
@@ -249,7 +247,6 @@ function createLiveTurn({ conversationId, root, options }) {
   let body = turn.body;
   flow.append(body);
 
-  const fileChanges = fileChangeCollector();
   const delegateRows = new Map();
   const noticedTickets = new Set();
   /**
@@ -415,7 +412,6 @@ function createLiveTurn({ conversationId, root, options }) {
         ensureWork().start(op.name, op.label, op.args);
       } else if (op.type === "tool-end") {
         ensureWork().end(op.name, op.ok !== false, op.output, op.diff);
-        if (op.diff) fileChanges.add(op.name, op.label, op.diff);
         // 父子会话组（2026-12-12 二期 E）：现场 delegate_batch 结束就挂共享面板，
         // 与历史回读同一份组件；组号只从工具结果认，不从前端猜。
         const groupId = groupIdFromToolOutput(op.name, op.output);
@@ -534,7 +530,6 @@ function createLiveTurn({ conversationId, root, options }) {
       const phase = errorSeen || work.running() ? "aborted" : "done";
       work.finish({ phase });
     }
-    mountFileSummary(turnRoot, fileChanges.list());
     // 没等到 done（断流 / 降级）、以及正常 done：压住的出站消息都在这里吐出来。
     // 必须在上面 closeSegment() 之后——A 版把行并进正文，提前画会被正文重渲染冲掉。
     flushDeferredAgentMessages();

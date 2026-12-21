@@ -61,7 +61,6 @@ const { installRealAgentDelegationPort } = await import("./agent-delegation-port
 installRealAgentDelegationPort();
 
 const lifecycle = await import("@lifediary/agent/agent/lifecycle.ts");
-const conversations = await import("./task-conversation.ts");
 const { directTaskRuntime } = await import("./direct-task.ts");
 const { startDelegation } = await import("./delegation-start-delegation.ts");
 
@@ -119,57 +118,165 @@ function seedMainHarnessTicket(ticketId: string): void {
 	);
 }
 
-test("直派任务跑完：任务专线 transcript 里有工人 report 结论（主 Harness 票）", async () => {
-	const ticketId = "T-direct-report";
-	seedMainHarnessTicket(ticketId);
-
-	const chat = await conversations.ensureTaskConversation(ticketId);
-	assert.ok(chat, "任务专线必须能建起来");
-
-	const workerReport = {
-		messageId: "m-direct-report",
-		threadId: ticketId,
-		from: { kind: "worker" as const, id: ticketId, name: "工人" },
-		to: { kind: "chief" as const, id: "chief", name: "总管" },
-		messageKind: "report" as const,
-		body: "结论：三处汇报丢失已修，单测通过。",
-		status: "delivered" as const,
-		createdAt: "2026-12-12T02:03:04.000Z",
-	};
-
-	const runtime = directTaskRuntime({
-		// 假 chancellor：与真实事件顺序一致——先出单号，工人 reply(report)，再终态 done。
-		run: (_request, options) => {
-			options.onEvent?.({ type: "ticket", ticketId, message: "已受理" });
-			options.onEvent?.({ type: "agent_message", ticketId, agentMessage: workerReport });
-			return Promise.resolve({
+test("外部运行时：输入行 + synthesized report 落主库 task-<id> 合成记录（无伪造步骤）", async () => {
+	{
+		const ticketId = "T-external-single";
+		const ticketDir = join(workRoot, ticketId);
+		mkdirSync(join(ticketDir, "01-task"), { recursive: true });
+		writeFileSync(
+			join(ticketDir, "ticket.json"),
+			JSON.stringify({
+				id: ticketId,
+				prompt: "外部票同步",
+				status: "running",
+				employee: "claude-code",
+				created_at: new Date(0).toISOString(),
+				updated_at: new Date(0).toISOString(),
+			}),
+			"utf8",
+		);
+		writeFileSync(
+			join(ticketDir, "01-task", "session.json"),
+			JSON.stringify({ session_id: "external-sess-1" }),
+			"utf8",
+		);
+		const synthReport = {
+			messageId: "m-ext-synth-1",
+			threadId: ticketId,
+			from: { kind: "worker" as const, id: ticketId, name: "工人" },
+			to: { kind: "chief" as const, id: "chief", name: "总管" },
+			messageKind: "report" as const,
+			body: "外部 CLI 终态输出",
+			status: "delivered" as const,
+			createdAt: "2026-12-15T03:04:05.000Z",
+			synthesized: true as const,
+		};
+		const runtime = directTaskRuntime({
+			run: (_request, options) => {
+				options.onEvent?.({ type: "ticket", ticketId, message: "已受理" });
+				options.onEvent?.({ type: "agent_message", ticketId, agentMessage: synthReport });
+				return Promise.resolve({
+					ticketId,
+					status: "done",
+					line: synthReport.body,
+					tasks: [],
+				} as TicketResult);
+			},
+			isCanceled: () => false,
+			log: () => undefined,
+		});
+		const { outcome } = startDelegation(
+			{
+				conversationId: 0,
+				domain: "",
+				requirement: "把外部 CLI 的输出记下来",
 				ticketId,
-				status: "done",
-				line: workerReport.body,
-				tasks: [],
-			} as TicketResult);
-		},
-		isCanceled: () => false,
-		log: () => undefined,
-	});
+				executor: { employee: "claude-code", profile: {} },
+				inputAuthor: { kind: "human", name: "主人" },
+				sender: { kind: "chief", name: "主人" },
+				skipMessageMirror: true,
+			},
+			runtime,
+		);
+		await outcome;
+		const session = await import("@lifediary/agent/agent/session.ts");
+		let chat: Awaited<ReturnType<typeof session.openChat>> = null;
+		let messages: Awaited<ReturnType<typeof session.readTranscript>> = [];
+		for (let attempt = 0; attempt < 40; attempt += 1) {
+			chat = await session.openChat(`task-${ticketId}`);
+			if (chat) {
+				messages = await session.readTranscript(chat, 50);
+				if (
+					messages.some((message) => message.agent?.messageId === synthReport.messageId) &&
+					messages.some((message) => message.role === "user")
+				) {
+					break;
+				}
+			}
+			await new Promise((resolve) => setTimeout(resolve, 25));
+		}
+		assert.ok(chat, "输入行 / 合成报告写入时应按需建会话");
+		const user = messages.find((message) => message.role === "user");
+		assert.equal(user?.text, "把外部 CLI 的输出记下来", "输入行落主库合成记录（human 不加来源头）");
+		const report = messages.find(
+			(message) => message.agent?.messageId === synthReport.messageId,
+		);
+		assert.ok(report, "synthesized report 落主库合成记录");
+		assert.equal(report!.synthesized, true);
+		assert.equal(report!.agent?.messageKind, "report");
+		assert.equal(report!.agent?.body, synthReport.body);
+		assert.equal(
+			messages.some((message) => (message.steps?.length ?? 0) > 0),
+			false,
+			"外部票不伪造工具步骤",
+		);
+		const { readTaskTranscript } = await import("./host-transcript.ts");
+		const read = await readTaskTranscript({ workRoot, ticketId, limit: 50 });
+		assert.ok(read.ok);
+		if (read.ok) {
+			assert.equal(read.store, "external");
+			assert.equal(
+				read.messages.filter((message) => message.agent?.messageId === synthReport.messageId)
+					.length,
+				1,
+			);
+		}
+	}
+});
 
-	const { outcome } = startDelegation(
-		{
-			conversationId: chat.internalId,
-			domain: "",
-			requirement: "修一处汇报丢失",
-			ticketId,
-			sender: { kind: "chief", name: "主人" },
-			skipMessageMirror: true,
-		},
-		runtime,
-	);
-	await outcome;
-	// appendTaskEvent 是排队异步写；让出几拍微任务让它落到 durable。
-	await new Promise((resolve) => setTimeout(resolve, 50));
+test("单一事实源：直派不预建主库展示会话 / 不预写 pi.user；执行会话自写 report 经统一投影可读一次", async () => {
+	{
+		const ticketId = "T-direct-single";
+		seedMainHarnessTicket(ticketId);
+		const { openChat, openOrCreateChat } = await import("@lifediary/agent/agent/session.ts");
+		const { readTaskTranscript } = await import("./host-transcript.ts");
+		const { agentMessageEntryOf } = await import("@lifediary/agent/agent-message.ts");
+		const { BACKGROUND_CONTEXT } = await import("@earendil-works/chord/context");
 
-	const messages = await conversations.readTaskMessages(ticketId);
-	const conclusion = messages.find((message) => message.body === workerReport.body);
-	assert.ok(conclusion, `任务会话里必须有这条 report；实际消息：${JSON.stringify(messages)}`);
-	assert.equal(conclusion?.body, workerReport.body, "结论正文不能丢");
+		// 不预建：主库没有 task-<票号> 会话。
+		assert.equal(await openChat(`task-${ticketId}`), null, "直派不预建主库展示会话");
+
+		// 模拟执行端：首条输入是 requirement（human，无来源前缀）+ 工人自写 report。
+		const chat = await openOrCreateChat(`task-${ticketId}`, undefined, "task");
+		const workerReport = {
+			messageId: "m-direct-single-report",
+			threadId: ticketId,
+			from: { kind: "worker" as const, id: ticketId, name: "工人" },
+			to: { kind: "chief" as const, id: "chief", name: "总管" },
+			messageKind: "report" as const,
+			body: "结论：直派单只留一份执行 transcript。",
+			status: "delivered" as const,
+			createdAt: "2026-12-15T02:03:04.000Z",
+		};
+		await chat.conversation.submit(
+			{
+				type: "write",
+				entry: {
+					kind: "pi.user",
+					model: [{ role: "user", content: "修一处汇报丢失", timestamp: 1000 }],
+				} as never,
+			},
+			BACKGROUND_CONTEXT,
+		);
+		const selfEntry = agentMessageEntryOf(workerReport, "out");
+		await chat.conversation.submit(
+			{ type: "write", entry: { kind: selfEntry.kind, data: selfEntry.data as never } },
+			BACKGROUND_CONTEXT,
+		);
+
+		const read = await readTaskTranscript({ workRoot, ticketId, limit: 50 });
+		assert.ok(read.ok);
+		if (!read.ok) return;
+		assert.equal(read.store, "main");
+		const reports = read.messages.filter(
+			(message) => message.agent?.messageId === workerReport.messageId,
+		);
+		assert.equal(reports.length, 1, "report 只出现一次");
+		assert.equal(reports[0]!.text, workerReport.body);
+		assert.ok(
+			read.messages.some(
+				(message) => message.text === "修一处汇报丢失" && message.author === undefined,
+			),
+		);
+	}
 });

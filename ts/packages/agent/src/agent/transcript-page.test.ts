@@ -386,7 +386,7 @@ test("agent 消息：入站自成一轮，author / agent 还原，正文只取�
 	assert.equal(letter.agent?.messageId, "m-3");
 	assert.equal(letter.agent?.from.kind, "worker");
 	assert.equal(letter.agent?.to.kind, "chief");
-	assert.equal(letter.id, undefined);
+	assert.equal(letter.id, "m-3", "2026-12-15：折叠层 agent.message 带可寻址 id = messageId");
 });
 
 test("agent 消息：入站没有模型正文时退回 agent.body，时间用 createdAt", async () => {

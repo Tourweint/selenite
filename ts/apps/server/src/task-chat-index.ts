@@ -6,29 +6,28 @@
  * 带上"谁派的"（宿主会话 → 执事 / 总管）交给侧栏分文件夹。行粒度 = 每张根单
  * 一条任务专线（与任务中心"父单顶一行、子单收在行内"同口径）。
  *
- * 事实源口径：
- * - **会话存在性**以 durable `Chats.byExternal` 的 `task-` 键为准——
- *   `TASK_AS_CONVERSATION` 关闭或 8g 前的旧单天然不出现，不用前端猜；
- * - **活动时间**走 `readConversationActivity`（user / assistant 都算），不是 `readChatStats`
- *   ——专线里的进度 / 汇报是系统写的 assistant，主人未必发过话；只数 user 会把整条
- *   专线判成空壳跳过（2026-11-30 修：执事派出的单侧栏一条都不显示）；
+ * 事实源口径（2026-12-15 档 2 起）：
+ * - **行存在性**以票目录为准（`runs/<票号>/ticket.json` 能定位），不再要求主库存在
+ *   `task-<票号>` 会话——pool / 旧 host / external 票无主库会话同样进侧栏；
+ * - **活动时间 / 首句**用票面（`updated_at` / `lastHeartbeat` / `created_at` 与
+ *   `ticket.prompt` 首行），不打开执行端库，也不逐会话读 durable；
  * - 归档排除与 listChats 同一份 chat-meta；
- * - 票在盘上找不到的孤儿会话跳过（终态单闲置后由自动归档收走，口径一致）；
- * - 标题用 ticket.prompt 首行（ticket.json intake 落盘），不用宿主对话标题——
+ * - 根单判定按 `parentTicketId` 是否存在同目录票（与"父单顶一行、子单收在行内"同口径）；
+ * - 标题优先用 `ticket.title`（2026-12-17 派新单后杂活模型生成的短标题），没有回落
+ *   `ticket.prompt` 首行（`ticket.json` intake 落盘），不用宿主对话标题——
  *   总管名下所有单的宿主都是同一条总管主会话，用宿主标题全是重名。
  *
  * 回滚：`SIDEBAR_TASK_GROUPS` 2026-11-21 退役，`tasks` 键恒下发；2026-12-12 P0 起为
  * 过渡期保留（旧前端还在读），P0b 前端切到 `chats[]` 后删除。
  */
 
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import type { Ticket } from "@lifediary/chancellor/types";
 import { externalChatIds } from "@lifediary/agent/agent/session.ts";
-import { getHarness } from "@lifediary/agent/agent/lifecycle.ts";
 import { readChatMeta } from "@lifediary/agent/agent/session-meta.ts";
-import { PARTNER_CONVERSATION_PREFIX, readConversationActivity } from "@lifediary/agent/agent/session-index.ts";
-import { Chats, CTX, TASK_CONVERSATION_PREFIX } from "@lifediary/agent/agent/shared.ts";
-import { findTicket } from "./delegation-mount.ts";
+import { TASK_CONVERSATION_PREFIX } from "@lifediary/agent/agent/shared.ts";
+import { ticketRunDirs } from "./ticket-locate.ts";
 import { applyCancelProjection, deadLetterStore } from "./delegation-jobs.ts";
 import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
@@ -146,33 +145,56 @@ export function taskChatEntryOf(detail: TaskChatDetail): TaskChatEntry {
 }
 
 /**
- * 任务专线详情（2026-12-12 智能体目录统一 P0）：在旧 tasks 行的字段上补会话活动
- * 与票面执行事实，供 `/agent/chats` 把任务会话并进 `chats[]`。
+ * 票目录枚举（2026-12-15 档 2 / 方案 §2.7）：事实源从「主库有 task-<id> 会话」
+ * 改为「票目录里存在票」。只读 `ticket.json`，不打开执行端库（host/pool sqlite）。
+ */
+function enumerateTickets(workRoot: string): Array<{ ticketId: string; ticket: Ticket; ticketDir: string }> {
+	const seen = new Set<string>();
+	const out: Array<{ ticketId: string; ticket: Ticket; ticketDir: string }> = [];
+	for (const runsDir of ticketRunDirs(workRoot)) {
+		let entries: import("node:fs").Dirent[];
+		try {
+			entries = readdirSync(runsDir, { withFileTypes: true });
+		} catch {
+			continue;
+		}
+		for (const entry of entries) {
+			if (!entry.isDirectory()) continue;
+			const ticketId = entry.name;
+			if (seen.has(ticketId)) continue;
+			const ticketDir = path.join(runsDir, ticketId);
+			let ticket: Ticket;
+			try {
+				ticket = JSON.parse(readFileSync(path.join(ticketDir, "ticket.json"), "utf8")) as Ticket;
+			} catch {
+				continue; // 坏票 / 墓碑目录：跳过该条，不让整张索引失败
+			}
+			if (!ticket || typeof ticket !== "object" || Array.isArray(ticket)) continue;
+			seen.add(ticketId);
+			out.push({ ticketId, ticket, ticketDir });
+		}
+	}
+	return out;
+}
+
+/**
+ * 任务专线详情（2026-12-12 智能体目录统一 P0；2026-12-15 档 2 改票目录枚举）：
+ * 在旧 tasks 行的字段上补票面活动与执行事实，供 `/agent/chats` 把任务会话并进 `chats[]`。
+ *
+ * 票存在即可见（pool / 旧 host 票没有主库会话也进侧栏）；lastAt / createdAt / firstText
+ * 取票面时间戳与 prompt 首行，不再逐会话读 durable（避免列表 N×SQLite），也不打开
+ * 执行端库。归档过滤仍走同一份 chat-meta。
  */
 export async function listTaskChatDetails(limit = 50): Promise<TaskChatDetail[]> {
 	if (!readLlmConfig()) return [];
-	const harness = await getHarness();
-	const chats = await harness.snapshot(Chats, CTX);
-	const byExternal = chats?.byExternal ?? {};
 	const archived = new Set(readChatMeta().archived);
-
 	const canceled = canceledTicketIds();
 	const externalByInternal = await externalChatIds();
 	const workRoot = chancellorWorkRoot();
 
-	// 先扫一遍拿到全部存在的任务专线键，根单判定要用（父单没有专线时孤儿子单顶一行）
-	const taskInternalIds = new Map<number, string>();
-	for (const [externalId, internalId] of Object.entries(byExternal)) {
-		if (!externalId.startsWith(TASK_CONVERSATION_PREFIX)) continue;
-		if (archived.has(externalId)) continue;
-		const id = Number(internalId);
-		if (Number.isFinite(id)) taskInternalIds.set(id, externalId);
-	}
-	const ticketIdsWithChat = new Set(
-		[...taskInternalIds.values()].map((externalId) =>
-			externalId.slice(TASK_CONVERSATION_PREFIX.length),
-		),
-	);
+	const tickets = enumerateTickets(workRoot);
+	// 根单判定：按票存在性（父单也在目录里 → 收进行内，不单列）。
+	const ticketIds = new Set(tickets.map((item) => item.ticketId));
 
 	const partnerNames = new Map<string, string | null>();
 	const partnerNameOf = (partnerId: string): string | null => {
@@ -204,19 +226,13 @@ export async function listTaskChatDetails(limit = 50): Promise<TaskChatDetail[]>
 	};
 
 	const entries: TaskChatDetail[] = [];
-	for (const [internalId, externalId] of taskInternalIds) {
-		const ticketId = externalId.slice(TASK_CONVERSATION_PREFIX.length);
-		if (!ticketId) continue;
+	for (const { ticketId, ticket, ticketDir } of tickets) {
+		const externalId = `${TASK_CONVERSATION_PREFIX}${ticketId}`;
+		if (archived.has(externalId)) continue;
 		try {
-			const activity = await readConversationActivity(harness, internalId);
-			if (!activity) continue;
-			const found = findTicket(workRoot, ticketId);
-			const ticket = found?.ticket;
-			// 孤儿会话（票已被清掉）：侧栏不露头，终态后由自动归档收走
-			if (!ticket || !found) continue;
-			// 根单口径：有父单且父单自己也有任务专线 → 收进行内，不单列
+			// 根单口径：有父单且父单也在票目录里 → 收进行内，不单列
 			const parentTicketId = typeof ticket.parentTicketId === "string" ? ticket.parentTicketId : "";
-			if (parentTicketId && ticketIdsWithChat.has(parentTicketId)) continue;
+			if (parentTicketId && ticketIds.has(parentTicketId)) continue;
 
 			const hostExternal = hostExternalOf(ticket, ticketId);
 			// 直派单特征（2026-12-08）：票的宿主就是这张单自己的任务专线。
@@ -224,41 +240,45 @@ export async function listTaskChatDetails(limit = 50): Promise<TaskChatDetail[]>
 			const { dispatchedBy, isPartnerHost } = dispatchOwnerOf(hostExternal, direct);
 			const projected = applyCancelProjection({ status: String(ticket.status) }, canceled.has(ticketId));
 			const worker = ticketWorkerView(ticket);
+			const ticketCreatedAt = isoMs(ticket.created_at);
+			const heartbeatAt = isoMs(ticket.lastHeartbeat);
+			const updatedAt = isoMs(ticket.updated_at);
+			const lastAt = Math.max(updatedAt ?? 0, heartbeatAt ?? 0, ticketCreatedAt ?? 0);
+			const title = taskChatTitle(ticket.prompt, ticket.title);
 			entries.push({
 				conversationId: externalId,
 				ticketId,
-				title: taskChatTitle(ticket.prompt),
+				title,
 				status: projected.status,
 				canceled: projected.canceled,
 				...(projected.originStatus ? { originStatus: projected.originStatus } : {}),
-				lastAt: activity.lastAt,
+				lastAt,
 				dispatchedBy,
 				dispatchedByName: isPartnerHost ? partnerNameOf(dispatchedBy) : null,
 				hostConversationId: hostExternal,
 				...(worker ? { worker } : {}),
-				firstText: activity.firstText,
-				createdAt: activity.createdAt,
-				ticketCreatedAt: isoMs(ticket.created_at),
+				// 票面活动（不再读 durable 条目）：firstText 用标题（ticket.title 或 prompt 首行），时间用票面时间戳。
+				firstText: title,
+				createdAt: ticketCreatedAt ?? lastAt,
+				ticketCreatedAt,
 				execution: {
 					status: projected.status,
 					error: trimmed(ticket.error),
 					lastAction: trimmed(ticket.lastAction),
-					lastHeartbeat: isoMs(ticket.lastHeartbeat),
+					lastHeartbeat: heartbeatAt,
 					waitingOn: trimmed(ticket.waitingOn),
 					groupId: trimmed(ticket.groupId),
 					parentConversationId: hostExternal,
-					productDirs: taskProductDirs(found.store.ticketDir(ticketId), ticketId),
+					productDirs: taskProductDirs(ticketDir, ticketId),
 				},
 			});
 		} catch (error) {
-			// 单个会话读失败不该让整张索引失败（listChats 同款口径）
+			// 单张票读失败不该让整张索引失败（listChats 同款口径）
 			console.warn(
-				`[task-chats] 读取任务会话 ${externalId} 失败: ${error instanceof Error ? error.message : String(error)}`,
+				`[task-chats] 读取任务行 ${externalId} 失败: ${error instanceof Error ? error.message : String(error)}`,
 			);
 		}
 	}
 
-	// 盘上管得着的目录也要兜住"票存在但没有任务专线"的缺口吗？不用：
-	// 本索引的事实源是"会话存在"，票存在而会话不存在的单（8g 前 / 开关关过）不进侧栏。
 	return entries.sort((a, b) => b.lastAt - a.lastAt).slice(0, Math.max(1, limit));
 }

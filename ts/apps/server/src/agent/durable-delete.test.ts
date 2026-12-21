@@ -58,7 +58,6 @@ const { openNodeSqliteDatabase } = await import("@earendil-works/pi-durable/stor
 const { Store } = await import("@lifediary/chancellor/store");
 const { findTicket } = await import("../ticket-locate.ts");
 const { DelegationReceipts } = await import("../delegation-receipts.ts");
-const taskConversation = await import("../task-conversation.ts");
 
 after(async () => {
   // 收尾把 Harness / 惰性单例的句柄都交出来（Windows 下不关干净 rmSync 会 EPERM）
@@ -125,7 +124,7 @@ function seedTicket(ticketId: string, status: string): void {
   }
 }
 
-/** 任务专线夹具：建 `task-<票号>` 会话 + 写一条正文，并让 task-conversation 缓存住它。 */
+/** 任务会话夹具：建 `task-<票号>` 主库会话 + 写一条正文。 */
 async function createTaskChat(
   ticketId: string,
 ): Promise<{ externalId: string; internalId: number }> {
@@ -133,9 +132,7 @@ async function createTaskChat(
   const chat = await session.openOrCreateChat(externalId);
   if (!chat) throw new Error("夹具建任务会话失败");
   await writeUserEntry(externalId, `任务会话 ${ticketId}`);
-  const resolved = await taskConversation.ensureTaskConversation(ticketId);
-  if (!resolved) throw new Error("任务专线缓存没建起来");
-  return { externalId, internalId: resolved.internalId };
+  return { externalId, internalId: chat.internalId };
 }
 
 /** 派单簿记夹具：回执 / 作废位 / 死信各留一条，删除后应全清。 */
@@ -395,18 +392,13 @@ test("预检 blocked：not-archived（门槛第一）；kind（chief / task- / p
 
 // ── 任务会话删除（2026-12-11 方案 B）────────────────────────
 
-test("任务会话删除：已结束可删，级联票据 / 回执 / 专线缓存，别家不动", async () => {
+test("任务会话删除：已结束可删，级联票据 / 回执，别家不动", async () => {
   const ticketId = "T-TASK-DONE-1";
   const otherId = "T-TASK-KEEP-1";
   seedTicket(ticketId, "done");
   seedTicket(otherId, "done");
   const receipts = seedReceipts(ticketId);
-  const { externalId, internalId } = await createTaskChat(ticketId);
-  assert.equal(
-    taskConversation.taskTicketIdOfConversation(internalId),
-    ticketId,
-    "预热：专线缓存里有这张单",
-  );
+  const { externalId } = await createTaskChat(ticketId);
   const other = await createTaskChat(otherId);
   session.archiveChat(externalId, 700);
 
@@ -419,13 +411,7 @@ test("任务会话删除：已结束可删，级联票据 / 回执 / 专线缓�
   assert.ok(result.ok, JSON.stringify(result));
   assert.equal(await session.openChat(externalId), null, "会话应已删");
 
-  // 1) 专线缓存清掉（2026-12-11：forgetTaskConversation）
-  assert.equal(
-    taskConversation.taskTicketIdOfConversation(internalId),
-    null,
-    "进程内 task-conversation 缓存必须清掉",
-  );
-  // 2) 票据目录与索引不可见；墓碑目录也收干净
+  // 1) 票据目录与索引不可见；墓碑目录也收干净
   assert.equal(findTicket(process.env.CHANCELLOR_WORK_ROOT!, ticketId), null);
   assert.equal(existsSync(join(process.env.CHANCELLOR_WORK_ROOT!, ticketId)), false);
   const tombstones = readdirSync(process.env.CHANCELLOR_WORK_ROOT!).filter((name) =>
@@ -440,21 +426,55 @@ test("任务会话删除：已结束可删，级联票据 / 回执 / 专线缓�
   } finally {
     store.close();
   }
-  // 3) 回执 / 作废位 / 死信全清
+  // 2b) 回执 / 作废位 / 死信全清
   assert.equal(receipts.lookup(`req:${ticketId}`), null, "回执清掉");
   assert.equal(receipts.isCanceled(ticketId), false, "作废位清掉");
   assert.deepEqual(receipts.listDeadLetters(ticketId), [], "死信清掉");
 
-  // 4) 别的任务会话与票据不受影响
+  // 2) 别的任务会话与票据不受影响
   assert.notEqual(await session.openChat(other.externalId), null);
-  assert.equal(
-    taskConversation.taskTicketIdOfConversation(other.internalId),
-    otherId,
-    "别家的缓存还在",
-  );
   session.archiveChat(other.externalId, 701);
   const otherResult = await durableDelete.deleteChatForever(other.externalId);
   assert.ok(otherResult.ok);
+});
+
+test("无主库会话的任务票：归档后可预览并删除（只清票目录 / 回执 / chat-meta）", async () => {
+  const ticketId = "T-TASK-NOSESSION-1";
+  const externalId = `task-${ticketId}`;
+  seedTicket(ticketId, "done");
+  const receipts = seedReceipts(ticketId);
+  assert.equal(await session.openChat(externalId), null, "夹具：主库没有 task-<id> 会话");
+
+  // 未归档 → not-archived 拦下（与有会话任务同口径）
+  const unarchived = await durableDelete.previewChatDeletion(externalId);
+  assert.ok(unarchived.ok, JSON.stringify(unarchived));
+  if (unarchived.ok) {
+    assert.equal(unarchived.preview.blocked?.reason, "not-archived");
+    assert.deepEqual(unarchived.preview.subtree, []);
+  }
+  session.archiveChat(externalId, 900);
+
+  const preview = await durableDelete.previewChatDeletion(externalId);
+  assert.ok(preview.ok, JSON.stringify(preview));
+  if (preview.ok) {
+    assert.equal(preview.preview.blocked, undefined);
+    assert.deepEqual(preview.preview.subtree, []);
+    assert.equal(preview.preview.estimate.conversations, 0);
+  }
+
+  const result = await durableDelete.deleteChatForever(externalId);
+  assert.ok(result.ok, JSON.stringify(result));
+  if (result.ok) {
+    assert.deepEqual(result.deleted, { conversations: 0, entries: 0, tasks: 0, submissions: 0 });
+  }
+  assert.equal(findTicket(process.env.CHANCELLOR_WORK_ROOT!, ticketId), null, "票目录不可见");
+  assert.equal(existsSync(join(process.env.CHANCELLOR_WORK_ROOT!, ticketId)), false);
+  assert.equal(receipts.lookup(`req:${ticketId}`), null, "回执清掉");
+  assert.equal(receipts.isCanceled(ticketId), false, "作废位清掉");
+  const meta = readMetaFile();
+  const archived = (meta.archived as string[]) ?? [];
+  assert.equal(archived.includes(externalId), false, "chat-meta 归档痕迹清掉");
+  assert.equal(await session.openChat(externalId), null, "不会为删除新建会话");
 });
 
 test("任务会话删除：还在办被拦；ticket 不存在的僵尸会话可删", async () => {
@@ -476,7 +496,7 @@ test("任务会话删除：还在办被拦；ticket 不存在的僵尸会话可�
   assert.ok(stillThere, "被拦时票据不动");
   stillThere.store.close();
 
-  // ticket 不存在的僵尸任务会话：允许删，只清会话与缓存
+  // ticket 不存在的僵尸任务会话：允许删，只清会话
   const zombieId = "T-TASK-ZOMBIE-1";
   const zombie = await createTaskChat(zombieId);
   session.archiveChat(zombie.externalId, 801);
@@ -488,7 +508,6 @@ test("任务会话删除：还在办被拦；ticket 不存在的僵尸会话可�
   const zombieResult = await durableDelete.deleteChatForever(zombie.externalId);
   assert.ok(zombieResult.ok, JSON.stringify(zombieResult));
   assert.equal(await session.openChat(zombie.externalId), null);
-  assert.equal(taskConversation.taskTicketIdOfConversation(zombie.internalId), null);
 });
 
 test("归档页永久删除：放行 side 副会话、清链接；有未归档子分支先拦", async () => {

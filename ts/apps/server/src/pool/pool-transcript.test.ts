@@ -29,7 +29,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Harness, createRegistry, type Storage } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createModels } from "@earendil-works/pi-ai";
-import { mergeTaskTranscript } from "../host-transcript.ts";
+import { mergeExecutionTranscripts } from "../host-transcript.ts";
 import { poolSessionReadEnabled } from "../task-session-unify.ts";
 import {
 	locatePoolSessions,
@@ -351,7 +351,7 @@ test("read：两个库、一个库两个会话，按 poolIndex 分组各打开�
 			["pool-0.sqlite", "pool-1.sqlite"],
 			"每个库只打开一次",
 		);
-		const merged = mergeTaskTranscript(result.messages, []);
+		const merged = mergeExecutionTranscripts(result.messages);
 		assert.deepEqual(
 			merged.map((message) => message.text),
 			["任务1 开始", "任务2 开始", "任务3 完成", "任务2 完成", "任务1 完成"],
@@ -359,7 +359,7 @@ test("read：两个库、一个库两个会话，按 poolIndex 分组各打开�
 		assert.equal(
 			result.messages.some((message) => message.agent !== undefined),
 			false,
-			"pool transcript 本身没有 agent.message（镜像在主库）",
+			"pool transcript 本身不含主库展示镜像",
 		);
 	});
 });

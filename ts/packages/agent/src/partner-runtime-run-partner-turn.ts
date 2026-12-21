@@ -673,8 +673,27 @@ const GREETING_REQUIREMENTS = [
 
 const GREETING_REQUEST = "请按上面的要求，现在写下这句开场问候。";
 
+/** 开场问候提示覆盖上限（UTF-8 字节，trim 后比较；2026-12-17）。 */
+const GREETING_PROMPT_LIMIT = 8192;
+
 export function partnerGreetingEnabled(): boolean {
 	return flagEnabled("PARTNER_GREETING_ENABLED");
+}
+
+/** 逐执事开场问候提示编辑开关（2026-12-17，缺省开）。 */
+export function partnerGreetingPromptEditEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return flagEnabled("PARTNER_GREETING_PROMPT_EDIT", env);
+}
+
+/** 开口提示有效正文：覆盖（trim）优先，空 / 缺失回 GREETING_REQUIREMENTS（原文一字不改）。 */
+export function resolvePartnerGreetingPrompt(override: string | null | undefined): string {
+	const prompt = override?.trim();
+	return prompt || GREETING_REQUIREMENTS;
+}
+
+/** 某执事（含总管）的有效开场问候提示：家目录 `GREETING.md` 覆盖优先。 */
+export function effectivePartnerGreetingPrompt(partnerId: string): string {
+	return resolvePartnerGreetingPrompt(partnersStore().readGreetingPromptFromHome(partnerId));
 }
 
 export type PartnerGreetingOutcome = "sent" | "existing" | "skipped" | "disabled";
@@ -683,4 +702,4 @@ export type OpenPartnerConversationResult =
 	| { ok: true; chat: ResolvedChat; greeting: PartnerGreetingOutcome }
 	| { ok: false; reason: "not_found" | "chief" | "inactive" | "unavailable" | "failed" };
 
-export { CTX, GREETING_REQUEST, GREETING_REQUIREMENTS, ensureFreshPartnerSession, openPartnerSession, partnerSkillsIndex, sessionOpenings, stepChain };
+export { CTX, GREETING_PROMPT_LIMIT, GREETING_REQUEST, GREETING_REQUIREMENTS, ensureFreshPartnerSession, openPartnerSession, partnerSkillsIndex, sessionOpenings, stepChain };

@@ -126,7 +126,7 @@ function isOneShotProbeKind(employee: string): employee is OneShotProbeKind {
 
 const ONE_SHOT_LABELS: Record<OneShotProbeKind, string> = {
 	copilot: "Copilot",
-	pi: "PI",
+	pi: "Pi",
 	amp: "Amp",
 };
 
@@ -363,14 +363,14 @@ async function listModels(employee: SelectableExecutorKind): Promise<ProbeResult
 		const captured = await captureCombined(
 			configuredBin(employee) || PI_BIN,
 			["--list-models"],
-			"PI",
+			"Pi",
 			PI_LIST_TIMEOUT_MS,
 		);
 		if (!captured.ok) {
 			return {
 				ok: false,
 				models: [],
-				message: "取不到 PI 模型清单：CLI 未安装或路径不对。",
+				message: "取不到 Pi 模型清单：CLI 未安装或路径不对。",
 			};
 		}
 		const models = parsePiModelList(captured.text);
@@ -379,8 +379,8 @@ async function listModels(employee: SelectableExecutorKind): Promise<ProbeResult
 			models,
 			message:
 				models.length > 0
-					? `已取到 ${models.length} 个 PI 模型（provider/model）；选一个再点检测可验证可用性。`
-					: "PI 没有返回模型清单。",
+					? `已取到 ${models.length} 个 Pi 模型（provider/model）；选一个再点检测可验证可用性。`
+					: "Pi 没有返回模型清单。",
 		};
 	}
 	if (employee === "amp") {
@@ -524,8 +524,8 @@ async function listModels(employee: SelectableExecutorKind): Promise<ProbeResult
 				models: [],
 				message:
 					employee === "qoder-intl"
-						? "Qoder 国际版未安装（配置里的路径不存在）；内部拆单已不再依赖它，工人要用请重装。"
-						: "Qoder 国内版未安装（配置里的路径不存在）。",
+						? "Qoder 未安装（配置里的路径不存在）；内部拆单已不再依赖它，工人要用请重装。"
+						: "QoderCN 未安装（配置里的路径不存在）。",
 			};
 		}
 		const fallback = employee === "qoder-cn" ? QODER_CN_MODEL : MODEL;

@@ -26,8 +26,7 @@ import {
 import { CHIEF_PARTNER_ID } from "@lifediary/agent/partner-contract.ts";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
 import { watchAllDelegationEvents } from "./delegation-delegation-kickoff.ts";
-import type { DelegationEvent, DelegationMirrorEntry } from "./delegation-delegation-kickoff.ts";
-import { isMainTaskConversation, taskConversationMirror } from "./task-conversation.ts";
+import type { DelegationEvent } from "./delegation-delegation-kickoff.ts";
 
 /** 缺省收件人：总管。与 P1 结算路径同一口径（id 用 `CHIEF_PARTNER_ID`）。 */
 export function defaultMessageOwner(): AgentParty {
@@ -68,7 +67,7 @@ export function ownerPartyOf(conversationId: number): AgentParty {
  */
 export function workerMessageOf(input: {
 	ticketId: string;
-	messageKind: "progress" | "report";
+	messageKind: "progress" | "report" | "question";
 	body: string;
 	owner?: AgentParty;
 	messageId?: string;
@@ -92,13 +91,11 @@ export interface WorkerMessageDeps {
 		conversationId: number,
 		input: { agent: AgentMessage; direction: "in"; synthesized?: boolean },
 	) => Promise<boolean>;
-	mirror: (ticketId: string, entry: DelegationMirrorEntry) => void;
 	log: (line: string) => void;
 }
 
 export const defaultWorkerMessageDeps: WorkerMessageDeps = {
 	writeOwner: (conversationId, input) => writeAgentMessageInConversation(conversationId, input),
-	mirror: (ticketId, entry) => taskConversationMirror(ticketId, entry),
 	log: (line) => console.warn(line),
 };
 
@@ -149,27 +146,22 @@ export async function handleWorkerAgentMessage(
 		settleDelivery = resolveDelivery;
 	}
 
-	// owner 会话 == 这张票的主 Harness 执行会话（B3b）：消息本来就在工人的
-	// transcript 里，再按「入站消息」写一条 model 消息只会让工人看见自己的话
-	// 被当成别人说的；只保留下面任务专线的展示投影（不带 model）。
-	const ownerIsExecution = await isMainTaskConversation(conversationId, message.threadId).catch(
-		() => false,
-	);
+	// 2026-12-15 档 1 / 档 4：工人已把这条消息写进自己的执行会话，这里只负责投递给
+	// 真实 owner 会话（总管 / 执事）；不再写任务展示镜像。owner 不存在（直派 / 已被删）
+	// 按无需投递处理、不阻 settle 复用；存储异常按未交付交给 settle 兜底。
 	let ownerWritten = true;
-	// owner 会话：失败（会话不存在 / 存储异常）只告警；投递结果交给 settle 兜底。
 	try {
-		if (!ownerIsExecution) {
-			const written = await deps.writeOwner(conversationId, {
-				agent: message,
-				direction: "in",
-				...(synthesized ? { synthesized: true } : {}),
-			});
-			if (!written) {
-				ownerWritten = false;
-				deps.log(
-					`[worker-message] owner 会话 ${conversationId} 不存在，消息未落库 ticket=${short(message.threadId)}`,
-				);
-			}
+		const written = await deps.writeOwner(conversationId, {
+			agent: message,
+			direction: "in",
+			...(synthesized ? { synthesized: true } : {}),
+		});
+		if (!written) {
+			// owner 会话不存在（直派 / 已被删）：无需投递，不阻 settle 复用。
+			ownerWritten = true;
+			deps.log(
+				`[worker-message] owner 会话 ${conversationId} 不存在，消息未落库 ticket=${short(message.threadId)}`,
+			);
 		}
 	} catch (error) {
 		ownerWritten = false;
@@ -179,32 +171,7 @@ export async function handleWorkerAgentMessage(
 			}`,
 		);
 	}
-
-	let mirrorWritten = true;
-	// 任务专线：同一组条目的人类可读投影；方向相对专线是 out（工人说的话）。
-	try {
-		deps.mirror(message.threadId, {
-			kind: "message",
-			text: message.body,
-			entryKind: "agent.message",
-			data: {
-				...message,
-				direction: "out",
-				...(synthesized ? { synthesized: true } : {}),
-			},
-		});
-	} catch (error) {
-		mirrorWritten = false;
-		deps.log(
-			`[worker-message] 写任务专线失败 ticket=${short(message.threadId)}: ${
-				error instanceof Error ? error.message.slice(0, 120) : "unknown"
-			}`,
-		);
-	}
-
-	// 「送到父会话」的口径：owner 不是执行会话时看 owner 写入；owner 就是执行
-	// 会话时那条话本来就在工人上下文里，看任务专线投影。任一失败 = 未交付。
-	settleDelivery?.(ownerIsExecution ? mirrorWritten : ownerWritten);
+	settleDelivery?.(ownerWritten);
 }
 
 function short(ticketId: string): string {

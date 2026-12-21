@@ -8,12 +8,16 @@
  * 三段与数据来源（全部已有端点，零新接口）：
  *   人设：GET /partners/:id（soul/soulVersion/avatar/name/domain）→ 一次 PATCH 打包存
  *   人格：GET/PUT /partners/:id/persona（2026-11-14 批1：预设 + 八个开关 + 静态内容）
- *   岗位：PUT /partners/:id/contract（版本化）+ PATCH currentGoal / tool_projection
+ *   岗位：PUT /partners/:id/contract（版本化）+ PATCH currentGoal
  *        （接派单卡 2026-11-15 退役：领域这套没用起来；机制与 env 总闸不动，想找回走 PATCH；
  *        diary 字段随日记功能线退役 2026-11-26）
  *   能力：mountChainEditor（备选链）+ routines 列表/新建 + skills 只读
  *   偏好读取（2026-11-23 从「注入 → 偏好」搬来）：GET /agent/user-profile 取总闸与本人状态，
  *        PUT /agent/user-profile/agents/:id 即时落库（不进页面草稿）；正文仍在注入 → 偏好改。
+ *
+ * 草稿（2026-12-18 统一保存条）：身份字段、人格模块 / 子开关、右栏内联口吻 / 在乎什么 / 处境 /
+ *    契约 / 目标、开场问候、纪律七节、负责项目都只在内存改草稿；底部 #pf-savebar 统一保存 / 撤销，
+ *    离开页面（beforeunload / setRouteGuard / pfPromptLeave）以统一 pageDirty 拦截。
  *
  * 刻意不做：不在这一页做删除执事（列表页才有）、不把记忆的增删搬来（设置 → 注入 → 索引是唯一真相）、
  * 不再显示这个人的履历 / 记忆（统一去设置 → 注入 → 索引看）。
@@ -398,11 +402,6 @@ function pfMarkup(partnerId, partner, detail) {
           <textarea class="pf-soul" id="pf-soul" spellcheck="false" aria-label="人设正文"
                     placeholder="例：你是这个家的总管。先给结论，再给理由；不确定就说不知道。">${esc(soul)}</textarea>
 
-          <div class="pf-foot" id="pf-identity-foot" hidden>
-            <div class="pf-state" id="pf-state"><i aria-hidden="true"></i><span>没有改动</span></div>
-            <button class="ghost" type="button" id="pf-reset" disabled>撤销</button>
-            <button class="btn-primary" type="button" id="pf-save" disabled>保存</button>
-          </div>
           <p class="pf-hint" id="pf-hint"></p>
         </div>
       </div>
@@ -415,11 +414,11 @@ function pfMarkup(partnerId, partner, detail) {
       <section class="pf-sec" id="pf-injected"><div class="pf-mod-cards" id="pf-injected-cards"></div></section>
       <section class="pf-sec" id="pf-oneshot"><div class="pf-mod-cards" id="pf-oneshot-cards"></div></section>
       <section class="pf-sec" id="pf-recall"><div class="pf-mod-cards" id="pf-recall-cards"></div></section>
-      <section class="pf-sec" id="pf-advanced"><div class="pf-mod-cards" id="pf-advanced-cards"></div></section>
       <section class="pf-sec" id="pf-tools"><div class="pf-mod-cards" id="pf-tools-cards"></div></section>
     </div>
 
-    <!-- 统一保存条（2026-11-16）：人格模块 / 高级开关只改草稿，点这里才落库；
+    <!-- 统一保存条（2026-11-16；2026-12-18 扩为页面统一草稿条）：身份 / 人格开关 / 内联内容 /
+         开场问候 / 纪律 / 负责项目都只改草稿，点这里才落库；
          离开页面前还有未保存改动会弹「保存并退出 / 不保存退出 / 取消」。 -->
     <div class="pf-savebar" id="pf-savebar" hidden>
       <div class="pf-savebar-row">
@@ -440,10 +439,6 @@ function pfMarkup(partnerId, partner, detail) {
 function pfWireIdentity(root, partnerId, partner, detail, onDirty) {
   const nameInput = root.querySelector("#pf-name");
   const soulArea = root.querySelector("#pf-soul");
-  const save = root.querySelector("#pf-save");
-  const reset = root.querySelector("#pf-reset");
-  const foot = root.querySelector("#pf-identity-foot");
-  const stateNode = root.querySelector("#pf-state");
   const hint = root.querySelector("#pf-hint");
   const note = root.querySelector("#pf-soul-note");
   const title = root.querySelector("#pf-title");
@@ -473,12 +468,6 @@ function pfWireIdentity(root, partnerId, partner, detail, onDirty) {
     Object.keys(base).filter((key) => draft[key] !== base[key]).length;
 
   const refresh = () => {
-    const dirty = dirtyCount();
-    save.disabled = saving || decoding || dirty === 0;
-    reset.disabled = saving || decoding || dirty === 0;
-    stateNode.classList.toggle("is-dirty", dirty > 0);
-    stateNode.querySelector("span").textContent = dirty ? `${dirty} 处改动未保存` : "没有改动";
-    if (foot) foot.hidden = dirty === 0;
     if (note) note.textContent = `${soulArea.value.length} 字`;
     avatarBtn.disabled = saving;
     onDirty?.();
@@ -570,6 +559,7 @@ function pfWireIdentity(root, partnerId, partner, detail, onDirty) {
       base.avatar = data.partner?.avatar ?? null;
       base.soul = draft.soul;
       Object.assign(draft, base);
+      if (detail) detail.soul = base.soul;
       nameInput.value = base.name;
       paintAvatarNow();
       title.textContent = base.name;
@@ -592,6 +582,7 @@ function pfWireIdentity(root, partnerId, partner, detail, onDirty) {
       showRollbackOffer(hint, partnerId, (restored) => {
         base.soul = restored;
         draft.soul = restored;
+        if (detail) detail.soul = restored;
         soulArea.value = restored;
         if (note) note.textContent = `${restored.length} 字`;
         toast("已回到上一版");
@@ -606,11 +597,6 @@ function pfWireIdentity(root, partnerId, partner, detail, onDirty) {
       refresh();
     }
   };
-
-  reset.addEventListener("click", resetDraft);
-  save.addEventListener("click", () => {
-    void saveNow();
-  });
 
   return {
     isDirty: () => dirtyCount() > 0,
@@ -705,7 +691,7 @@ function pfSerializeDisciplineSource(sections) {
   return blocks.join("\n\n");
 }
 
-function pfDisciplineRowMarkup(section, value, hasOverride) {
+function pfDisciplineRowMarkup(section, value, hasOverride, { editable = true, restoreDisabled = false } = {}) {
   const chars = value.length;
   return `<section class="pf-disc-section" data-pf-disc-key="${esc(section.key)}" data-pf-disc-title="${esc(section.title)}">
       <div class="pf-disc-head">
@@ -713,32 +699,11 @@ function pfDisciplineRowMarkup(section, value, hasOverride) {
         <span class="pf-disc-state">${hasOverride ? "覆盖" : "默认"} · ${chars} 字</span>
       </div>
       <textarea class="pf-contract pf-disc-text" rows="4" spellcheck="false" aria-label="${esc(section.title)}"
-        placeholder="写这一节的正文">${esc(value)}</textarea>
+        placeholder="写这一节的正文"${editable ? "" : " readonly"}>${esc(value)}</textarea>
       <div class="pf-disc-actions">
-        <button class="pf-mini" type="button" data-pf-disc-restore${hasOverride ? "" : " disabled"}>恢复这一节默认</button>
-        <button class="modal-primary pf-disc-save" type="button" data-pf-disc-save disabled>保存这一节</button>
+        <button class="pf-mini" type="button" data-pf-disc-restore${restoreDisabled || !editable ? " disabled" : ""}>恢复这一节默认</button>
       </div>
     </section>`;
-}
-
-function pfUpdateDisciplineRow(row, value, hasOverride, saving, keepOriginal = false) {
-  const area = row.querySelector("textarea");
-  if (!area) return;
-  area.value = value;
-  if (!keepOriginal) row._pfOriginal = value;
-  const state = row.querySelector(".pf-disc-state");
-  if (state) state.textContent = `${hasOverride ? "覆盖" : "默认"} · ${value.length} 字`;
-  const restore = row.querySelector("[data-pf-disc-restore]");
-  if (restore) restore.disabled = saving || !hasOverride;
-  const save = row.querySelector("[data-pf-disc-save]");
-  if (save) save.disabled = saving || area.value === row._pfOriginal;
-}
-
-function pfRefreshDisciplineRow(row, saving) {
-  const area = row.querySelector("textarea");
-  if (!area) return;
-  const save = row.querySelector("[data-pf-disc-save]");
-  if (save) save.disabled = saving || area.value === row._pfOriginal;
 }
 
 function pfDisciplineRedMarkup(redLine) {
@@ -751,250 +716,319 @@ function pfDisciplineRedMarkup(redLine) {
     </section>`;
 }
 
-/** 纪律逐节编辑弹层：七个行为节 + 主人数据红线（只读）同在一列，整体交给弹层滚。 */
-function pfOpenDisciplineEditor(partnerId, onChanged, host) {
-  pfOpenInto(host, "纪律", (body) => {
-    body.innerHTML = `
-      <div id="pf-discipline-loading" class="modal-hint">读取中…</div>
-      <div id="pf-discipline-editor" hidden>
-        <div class="pf-disc-list" id="pf-discipline-sections"></div>
-        <p class="modal-hint" id="pf-discipline-hint"></p>
-      </div>
-      <div class="modal-actions">
-        <button class="ghost" type="button" data-modal-cancel>关闭</button>
-        <button class="modal-primary" type="button" id="pf-discipline-save-all" disabled>保存</button>
-      </div>`;
-    const loading = body.querySelector("#pf-discipline-loading");
-    const editor = body.querySelector("#pf-discipline-editor");
-    const list = body.querySelector("#pf-discipline-sections");
-    const hint = body.querySelector("#pf-discipline-hint");
-    const saveAllButton = body.querySelector("#pf-discipline-save-all");
-    let defaults = new Map();
-    let overrides = new Map();
-    let redLine = "";
-    let saving = false;
+let pfDisciplineRootSeq = 0;
 
-    const refreshSaveAll = () => {
-      if (!saveAllButton) return;
-      saveAllButton.disabled =
-        saving ||
-        ![...list.querySelectorAll("[data-pf-disc-key]")].some((row) => {
-          const area = row.querySelector("textarea");
-          return area && area.value !== row._pfOriginal;
-        });
-    };
+/**
+ * 纪律草稿控制器（2026-12-18 统一保存条）：基线 = 服务端 defaults / overrides / redLine；
+ * 七节当前值作为草稿，输入只改内存，保存统一走底部条（合并覆盖后一次 PUT）。
+ * 保存合并规则：未改节保持原 overrides；改过的节写 trim 后正文；清空 = 写空节删掉该条；
+ * 恢复为默认正文 = 原先是 override 就删掉该 override，否则不写。
+ */
+function pfCreateDisciplineController(partnerId, { onChange, onError, onSaved } = {}) {
+  let loaded = false;
+  let loading = false;
+  let loadError = "";
+  let defaults = new Map();
+  let overrides = new Map();
+  let redLine = "";
+  let editable = true;
+  let drafts = new Map();
+  let hint = { text: "", isError: false };
+  let view = null;
+  let saving = false;
 
-    body.querySelector("[data-modal-cancel]")?.addEventListener("click", () => closeModal());
-    saveAllButton?.addEventListener("click", () => {
-      void saveAllSections();
-    });
+  const notify = () => onChange?.();
+  const baselineOf = (title) =>
+    overrides.has(title) ? String(overrides.get(title) ?? "") : String(defaults.get(title) ?? "");
+  const draftOf = (title) => (drafts.has(title) ? String(drafts.get(title) ?? "") : baselineOf(title));
+  const dirtySections = () => {
+    if (!loaded) return [];
+    return PF_DISCIPLINE_SECTIONS.filter((section) => draftOf(section.title) !== baselineOf(section.title));
+  };
+  const dirtyCount = () => dirtySections().length;
+  const dirtyParts = () => (dirtyCount() > 0 ? [{ kind: "discipline", id: "discipline", count: dirtyCount() }] : []);
+  const setHint = (text = "", isError = false) => {
+    hint = { text: text || "", isError: Boolean(isError && text) };
+    view?.applyHint?.();
+  };
+  const reportError = (message) => {
+    setHint(message, true);
+    onError?.(message);
+  };
 
-    const renderRows = () => {
-      const rows = PF_DISCIPLINE_SECTIONS.map((section) => {
-        const hasOverride = overrides.has(section.title);
-        const value = hasOverride ? overrides.get(section.title) || "" : defaults.get(section.title) || "";
-        return pfDisciplineRowMarkup(section, value, hasOverride);
-      }).join("");
-      list.innerHTML = `${rows}${redLine.trim() ? pfDisciplineRedMarkup(redLine) : ""}`;
-      for (const row of list.querySelectorAll("[data-pf-disc-key]")) {
-        const area = row.querySelector("textarea");
-        if (!area) continue;
-        row._pfOriginal = area.value;
-        area.addEventListener("input", () => {
-          pfRefreshDisciplineRow(row, saving);
-          refreshSaveAll();
-        });
-      }
-      refreshSaveAll();
-    };
-
-    const rowOf = (target) => target?.closest?.("[data-pf-disc-key]") || null;
-    const putSource = async (nextSource, title, successText, { updateAll = false } = {}) => {
+  const load = async (force = false) => {
+    if (loading) return;
+    if (loaded && !force) return;
+    if (loadError && !force) return;
+    loading = true;
+    loadError = "";
+    view?.paint?.();
+    try {
       const response = await request(
         `/api/v1/partners/${encodeURIComponent(partnerId)}/discipline`,
-        { method: "PUT", body: JSON.stringify({ discipline: nextSource }) },
+        { cache: "no-store" },
       );
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.ok) {
         throw new Error(data.message || data.error || `HTTP ${response.status}`);
       }
-      overrides = pfParseDisciplineSource(data.override || "");
+      const previousDrafts = loaded ? new Map(drafts) : new Map();
       defaults = pfParseDisciplineSource(data.defaultDiscipline || "");
-      if (updateAll) {
-        for (const row of list.querySelectorAll("[data-pf-disc-key]")) {
-          const rowTitle = row.dataset.pfDiscTitle;
-          const value = overrides.has(rowTitle) ? overrides.get(rowTitle) || "" : defaults.get(rowTitle) || "";
-          pfUpdateDisciplineRow(row, value, overrides.has(rowTitle), saving);
-        }
-      } else {
-        const row = list.querySelector(`[data-pf-disc-title="${esc(title)}"]`);
-        const value = overrides.has(title) ? overrides.get(title) || "" : defaults.get(title) || "";
-        if (row) pfUpdateDisciplineRow(row, value, overrides.has(title), saving);
-      }
-      setModalHint(hint, successText, false);
-      refreshSaveAll();
-      if (typeof onChanged === "function") onChanged();
-    };
+      overrides = pfParseDisciplineSource(data.override || "");
+      redLine = String(data.redLine ?? "");
+      editable = data.editable !== false;
+      drafts = previousDrafts;
+      hint = editable
+        ? { text: "", isError: false }
+        : { text: "纪律覆盖当前由服务端关掉了，只能看默认。", isError: false };
+      loaded = true;
+      loading = false;
+      view?.paint?.();
+      notify();
+    } catch (error) {
+      loading = false;
+      loadError = error.message === "forbidden" ? "无权查看" : error.message;
+      view?.paint?.();
+    }
+  };
 
-    const saveSection = async (row) => {
-      if (saving) return;
-      const title = row?.dataset.pfDiscTitle || "";
-      const area = row?.querySelector("textarea");
-      if (!title || !area || area.value === row._pfOriginal) return;
-      const next = new Map(overrides);
-      next.set(title, area.value.trim());
-      const drafts = new Map();
-      for (const item of list.querySelectorAll("[data-pf-disc-key]")) {
-        const textarea = item.querySelector("textarea");
-        if (textarea) drafts.set(item.dataset.pfDiscTitle, textarea.value);
-      }
-      let ok = false;
-      saving = true;
-      setModalHint(hint, "保存中…", false);
-      for (const item of list.querySelectorAll("[data-pf-disc-save], [data-pf-disc-restore]")) item.disabled = true;
-      if (saveAllButton) saveAllButton.disabled = true;
-      try {
-        await putSource(pfSerializeDisciplineSource(next), title, "已保存这一节，下一轮起用。");
-        ok = true;
-        toast(`已保存「${title}」`);
-      } catch (error) {
-        if (error.message !== "forbidden") setModalHint(hint, `没存成：${error.message}`, true);
-      } finally {
-        saving = false;
-        for (const item of list.querySelectorAll("[data-pf-disc-key]")) {
-          const rowTitle = item.dataset.pfDiscTitle;
-          const keep = !ok || rowTitle !== title;
-          const value = keep
-            ? drafts.get(rowTitle) ?? item.querySelector("textarea")?.value ?? ""
-            : overrides.has(rowTitle)
-              ? overrides.get(rowTitle) || ""
-              : defaults.get(rowTitle) || "";
-          pfUpdateDisciplineRow(item, value, overrides.has(rowTitle), saving, keep);
-        }
-        refreshSaveAll();
-      }
-    };
-
-    const restoreSection = async (row) => {
-      if (saving) return;
-      const title = row?.dataset.pfDiscTitle || "";
-      if (!title || !overrides.has(title)) return;
-      const next = new Map(overrides);
-      next.delete(title);
-      const drafts = new Map();
-      for (const item of list.querySelectorAll("[data-pf-disc-key]")) {
-        const textarea = item.querySelector("textarea");
-        if (textarea) drafts.set(item.dataset.pfDiscTitle, textarea.value);
-      }
-      let ok = false;
-      saving = true;
-      setModalHint(hint, "恢复中…", false);
-      for (const item of list.querySelectorAll("[data-pf-disc-save], [data-pf-disc-restore]")) item.disabled = true;
-      if (saveAllButton) saveAllButton.disabled = true;
-      try {
-        await putSource(pfSerializeDisciplineSource(next), title, "已恢复这一节默认，下一轮起用。");
-        ok = true;
-        toast(`已恢复「${title}」默认`);
-      } catch (error) {
-        if (error.message !== "forbidden") setModalHint(hint, `没恢复成：${error.message}`, true);
-      } finally {
-        saving = false;
-        for (const item of list.querySelectorAll("[data-pf-disc-key]")) {
-          const rowTitle = item.dataset.pfDiscTitle;
-          const keep = !ok || rowTitle !== title;
-          const value = keep
-            ? drafts.get(rowTitle) ?? item.querySelector("textarea")?.value ?? ""
-            : overrides.has(rowTitle)
-              ? overrides.get(rowTitle) || ""
-              : defaults.get(rowTitle) || "";
-          pfUpdateDisciplineRow(item, value, overrides.has(rowTitle), saving, keep);
-        }
-        refreshSaveAll();
-      }
-    };
-
-    /** 底部「保存」：把所有改过的节合并成一次 PUT；单节保存仍可用。 */
-    const saveAllSections = async () => {
-      if (saving) return;
-      const next = new Map(overrides);
-      let changed = 0;
-      for (const row of list.querySelectorAll("[data-pf-disc-key]")) {
-        const area = row.querySelector("textarea");
-        if (!area || area.value === row._pfOriginal) continue;
-        next.set(row.dataset.pfDiscTitle || "", area.value.trim());
-        changed += 1;
-      }
-      if (!changed) return;
-      saving = true;
-      setModalHint(hint, "保存中…", false);
-      for (const item of list.querySelectorAll("[data-pf-disc-save], [data-pf-disc-restore]")) item.disabled = true;
-      if (saveAllButton) saveAllButton.disabled = true;
-      let ok = false;
-      try {
-        await putSource(pfSerializeDisciplineSource(next), "", "已保存全部改动，下一轮起用。", { updateAll: true });
-        ok = true;
-        toast("纪律已保存");
-      } catch (error) {
-        if (error.message !== "forbidden") setModalHint(hint, `没存成：${error.message}`, true);
-      } finally {
-        saving = false;
-        for (const row of list.querySelectorAll("[data-pf-disc-key]")) {
-          const rowTitle = row.dataset.pfDiscTitle;
-          if (ok) {
-            const value = overrides.has(rowTitle) ? overrides.get(rowTitle) || "" : defaults.get(rowTitle) || "";
-            pfUpdateDisciplineRow(row, value, overrides.has(rowTitle), saving);
-          } else {
-            // 没存成：保留用户草稿，只把按钮恢复到可再试
-            pfRefreshDisciplineRow(row, saving);
-            const restore = row.querySelector("[data-pf-disc-restore]");
-            if (restore) restore.disabled = !overrides.has(rowTitle);
-          }
-        }
-        refreshSaveAll();
-      }
-    };
-
-    list.addEventListener("click", (event) => {
-      const row = rowOf(event.target);
-      if (!row) return;
-      if (event.target.closest("[data-pf-disc-save]")) {
-        event.preventDefault();
-        void saveSection(row);
-      } else if (event.target.closest("[data-pf-disc-restore]")) {
-        event.preventDefault();
-        void restoreSection(row);
-      }
+  const rowModel = () =>
+    PF_DISCIPLINE_SECTIONS.map((section) => {
+      const title = section.title;
+      const baseline = baselineOf(title);
+      const value = draftOf(title);
+      const defaultText = String(defaults.get(title) ?? "");
+      return {
+        section,
+        title,
+        value,
+        baseline,
+        defaultText,
+        hasOverride: overrides.has(title),
+        dirty: value !== baseline,
+      };
     });
 
-    void (async () => {
-      try {
-        const response = await request(
-          `/api/v1/partners/${encodeURIComponent(partnerId)}/discipline`,
-          { cache: "no-store" },
-        );
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok || !data.ok) {
-          throw new Error(data.message || data.error || `HTTP ${response.status}`);
-        }
-        if (!editor.isConnected) return;
-        defaults = pfParseDisciplineSource(data.defaultDiscipline || "");
-        overrides = pfParseDisciplineSource(data.override || "");
-        redLine = String(data.redLine || "");
-        renderRows();
-        if (loading) loading.hidden = true;
-        editor.hidden = false;
-        if (!data.editable) setModalHint(hint, "纪律覆盖当前由服务端关掉了，只能看默认。", true);
-        else setModalHint(hint, "", false);
-      } catch (error) {
-        if (error.message === "forbidden") return;
-        if (!body.isConnected) return;
-        if (loading) loading.textContent = `读不到：${error.message}`;
+  const setDraft = (title, value) => {
+    if (!loaded || !editable) return;
+    drafts.set(title, String(value ?? ""));
+    if (hint.isError) {
+      hint = { text: "", isError: false };
+      view?.applyHint?.();
+    }
+    notify();
+  };
+
+  const restoreDefault = (title) => {
+    if (!loaded || !editable) return;
+    if (!PF_DISCIPLINE_SECTIONS.some((section) => section.title === title)) return;
+    drafts.set(title, String(defaults.get(title) ?? ""));
+    if (hint.isError) hint = { text: "", isError: false };
+    view?.paint?.();
+    notify();
+  };
+
+  const save = async () => {
+    if (saving) return false;
+    if (!loaded) return true;
+    const changed = dirtySections();
+    if (!changed.length) return true;
+    if (!editable) {
+      reportError("纪律覆盖当前由服务端关掉了，只能看默认。");
+      return false;
+    }
+    saving = true;
+    const submitted = new Map();
+    for (const section of PF_DISCIPLINE_SECTIONS) submitted.set(section.title, draftOf(section.title));
+    const next = new Map(overrides);
+    for (const section of PF_DISCIPLINE_SECTIONS) {
+      const title = section.title;
+      const base = baselineOf(title);
+      const value = submitted.get(title) ?? "";
+      if (value === base) continue;
+      const trimmed = value.trim();
+      const defaultText = String(defaults.get(title) ?? "");
+      if (trimmed === defaultText.trim()) {
+        // 恢复默认正文：原先有 override 就删掉，没有就不写
+        next.delete(title);
+        continue;
       }
-    })();
+      if (!trimmed) {
+        // 清空 = 显式写空节，服务端按「删掉这一条」处理
+        next.set(title, "");
+        continue;
+      }
+      next.set(title, trimmed);
+    }
+    const source = pfSerializeDisciplineSource(next);
+    setHint("保存中…", false);
+    try {
+      const response = await request(
+        `/api/v1/partners/${encodeURIComponent(partnerId)}/discipline`,
+        { method: "PUT", body: JSON.stringify({ discipline: source }) },
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        throw new Error(data.message || data.error || `HTTP ${response.status}`);
+      }
+      const liveDrafts = new Map();
+      for (const section of PF_DISCIPLINE_SECTIONS) {
+        const title = section.title;
+        const live = drafts.has(title) ? String(drafts.get(title) ?? "") : baselineOf(title);
+        if (live !== submitted.get(title)) liveDrafts.set(title, live);
+      }
+      overrides = pfParseDisciplineSource(data.override || "");
+      defaults = pfParseDisciplineSource(data.defaultDiscipline || "");
+      drafts = liveDrafts;
+      hint = editable
+        ? { text: "", isError: false }
+        : { text: "纪律覆盖当前由服务端关掉了，只能看默认。", isError: false };
+      saving = false;
+      view?.paint?.();
+      toast("纪律已保存");
+      notify();
+      onSaved?.();
+      return true;
+    } catch (error) {
+      saving = false;
+      if (error.message === "forbidden") setHint("", false);
+      else reportError(`没存成：${error.message}`);
+      return false;
+    }
+  };
+
+  const discard = () => {
+    drafts = new Map();
+    hint = editable
+      ? { text: "", isError: false }
+      : { text: "纪律覆盖当前由服务端关掉了，只能看默认。", isError: false };
+    view?.paint?.();
+    notify();
+  };
+
+  const mount = (body, token, { modal = false } = {}) => {
+    const rootToken = String(token ?? ++pfDisciplineRootSeq);
+    const rootAlive = () =>
+      body.isConnected && Boolean(body.querySelector(`[data-pf-disc-root="${rootToken}"]`));
+    const applyHint = () => {
+      if (!rootAlive()) return;
+      const node = body.querySelector("#pf-discipline-hint");
+      if (!node) return;
+      const display = hint.text
+        ? hint
+        : { text: "", isError: false };
+      node.textContent = display.text || "";
+      node.classList.toggle("is-error", Boolean(display.isError && display.text));
+    };
+    const paintNow = () => {
+      if (!body.isConnected) return;
+      if (loadError) {
+        body.innerHTML = `<div data-pf-disc-root="${rootToken}"><p class="modal-hint is-error" id="pf-discipline-loading">读不到：${esc(loadError)}</p></div>`;
+        return;
+      }
+      if (loading || !loaded) {
+        body.innerHTML = `<div data-pf-disc-root="${rootToken}"><p class="modal-hint" id="pf-discipline-loading">读取中…</p></div>`;
+        return;
+      }
+      const model = rowModel();
+      const rows = model
+        .map((item) =>
+          pfDisciplineRowMarkup(item.section, item.value, item.hasOverride, {
+            editable,
+            restoreDisabled: !editable || item.value === item.defaultText,
+          }),
+        )
+        .join("");
+      const modalFooter = modal
+        ? `<div class="modal-actions">
+             <button class="ghost" type="button" data-modal-cancel>关闭</button>
+             <button class="ghost" type="button" data-pf-disc-modal-reset>撤销</button>
+             <button class="modal-primary" type="button" data-pf-disc-modal-save>保存</button>
+           </div>`
+        : "";
+      body.innerHTML = `<div class="pf-discipline-editor" data-pf-disc-root="${rootToken}">
+        <div class="pf-disc-list" id="pf-discipline-sections">${rows}${redLine.trim() ? pfDisciplineRedMarkup(redLine) : ""}</div>
+        <p class="modal-hint" id="pf-discipline-hint"></p>
+        ${modalFooter}
+      </div>`;
+      const list = body.querySelector("#pf-discipline-sections");
+      list?.addEventListener("input", (event) => {
+        if (!editable) return;
+        const area = event.target.closest?.("textarea");
+        const row = area?.closest?.("[data-pf-disc-key]");
+        if (!area || !row) return;
+        const title = row.dataset.pfDiscTitle || "";
+        setDraft(title, area.value);
+        const item = rowModel().find((entry) => entry.title === title);
+        if (item) {
+          const stateNode = row.querySelector(".pf-disc-state");
+          if (stateNode) stateNode.textContent = `${item.hasOverride ? "覆盖" : "默认"} · ${area.value.length} 字`;
+          const restore = row.querySelector("[data-pf-disc-restore]");
+          if (restore) restore.disabled = !editable || area.value === item.defaultText;
+        }
+      });
+      list?.addEventListener("click", (event) => {
+        if (!editable) return;
+        const restore = event.target.closest?.("[data-pf-disc-restore]");
+        if (!restore) return;
+        const row = restore.closest("[data-pf-disc-key]");
+        const title = row?.dataset.pfDiscTitle;
+        if (!title) return;
+        event.preventDefault();
+        restoreDefault(title);
+      });
+      body.querySelector("[data-modal-cancel]")?.addEventListener("click", () => closeModal());
+      const modalSave = body.querySelector("[data-pf-disc-modal-save]");
+      modalSave?.addEventListener("click", async () => {
+        if (modalSave.disabled) return;
+        modalSave.disabled = true;
+        const ok = await save();
+        modalSave.disabled = false;
+        if (ok) closeModal();
+      });
+      body.querySelector("[data-pf-disc-modal-reset]")?.addEventListener("click", () => discard());
+      applyHint();
+    };
+    view = {
+      alive: rootAlive,
+      paint: () => {
+        if (rootAlive()) paintNow();
+      },
+      applyHint,
+    };
+    paintNow();
+    if (!loaded && !loading && !loadError) void load();
+  };
+
+  return {
+    dirtyCount,
+    dirtyParts,
+    save,
+    discard,
+    rowModel,
+    setDraft,
+    restoreDefault,
+    mount,
+    discardDraft: discard,
+  };
+}
+
+/** 纪律逐节编辑：七个行为节 + 主人数据红线（只读）同在一列；页面走底部统一保存条，弹层旧调用兼容。 */
+function pfOpenDisciplineEditor(partnerId, onChanged, host, sharedCtl = null) {
+  const ctl =
+    sharedCtl ||
+    pfCreateDisciplineController(partnerId, {
+      onError: (message) => toast(message),
+      onSaved: () => {
+        if (typeof onChanged === "function") onChanged();
+      },
+    });
+  pfOpenInto(host, "纪律", (body) => {
+    ctl.mount(body, ++pfDisciplineRootSeq, { modal: !host });
   }, { className: "modal-wide" });
 }
 
-/** 注入预览入口：纪律走编辑弹层，记忆走说明，在办 / 履历走原文。 */
+/** 注入预览入口：纪律走编辑层（兼容弹层旧调用），记忆走说明，在办 / 履历走原文。 */
 function pfOpenInjectionViewer(partnerId, kind, onChanged) {
   if (kind === "discipline") {
     pfOpenDisciplineEditor(partnerId, onChanged);
@@ -1068,96 +1102,387 @@ function pfOpenInjectionViewer(partnerId, kind, onChanged) {
   );
 }
 
+let pfGreetingRootSeq = 0;
+
 /**
- * 开场问候弹层（2026-11-24）：不画第二份请求正文，只解释 + 指路。
- *
- * 问候跑在隐藏会话 `task-greeting-…` 里；侧栏与上下文页的会话下拉都不列 `task-`，
- * 所以从人设页给一个入口。请求的系统提示词 / 消息 / 用量由上下文页按 id 读——
- * 深链 `#/settings/context?chat=&label=`，与普通会话同一条只读链路。
+ * 开场问候草稿控制器（2026-12-18 统一保存条）：
+ * prompt 的已保存值与草稿放共享状态，切 pane 再回来草稿还在；GET 只在首次 / 重试时做。
+ * 保存统一走底部条：trim 后为空或等于 defaultPrompt.trim() → PUT {prompt:""}，否则提交当前草稿。
+ * 请求原文由 /greeting 只查是否已生成；旧弹层调用保留只读说明 + 本地保存。
  */
-function pfOpenGreetingRecord(partnerId, host) {
-  pfOpenInto(host, "一次性请求 · 开场问候", (body) => {
-    body.innerHTML = `
-      <p class="modal-desc">这不在每轮注入里：新建执事后第一次打开专线时，服务端会另起一条隐藏会话，用「人设正文 + 问候要求」跑一次模型，再把结果写回正式会话。这次请求不在侧栏，也不在上下文页的会话列表里；这里给你它的入口。</p>
-      <p class="modal-desc">它像定时任务到点让助手自己跑一轮：服务端替助手发起，不是你说了什么。首条请求的前缀从没被缓存过（和正式会话的缓存互不影响），第一次打开会多等一会儿；整条请求只跑这一次。</p>
-      <p class="pf-hint" id="pf-greeting-hint">读取中…</p>
-      <div class="modal-actions">
-        <button class="ghost" type="button" data-modal-cancel>关闭</button>
-        <button class="modal-primary" type="button" id="pf-greeting-open" hidden>在上下文页看这次请求</button>
-      </div>`;
-    const hint = body.querySelector("#pf-greeting-hint");
-    const open = body.querySelector("#pf-greeting-open");
-    body.querySelector("[data-modal-cancel]")?.addEventListener("click", () => closeModal());
-    open?.addEventListener("click", () => {
-      const chat = open.dataset.chat || "";
-      if (!chat) return;
-      closeModal();
-      location.hash = `#/settings/context?chat=${encodeURIComponent(chat)}&label=${encodeURIComponent("开场问候")}`;
-    });
-    void (async () => {
-      try {
-        const response = await request(
-          `/api/v1/partners/${encodeURIComponent(partnerId)}/greeting`,
-          { cache: "no-store" },
-        );
-        const data = await response.json().catch(() => ({}));
-        if (!body.isConnected) return; // 用户已经关掉弹层
-        if (response.status === 404) {
-          hint.textContent = "上下文检查当前关着（CHAT_CONTEXT_INSPECT=false），这次请求的原文看不到。";
-          return;
-        }
-        if (!response.ok || !data.ok) {
-          throw new Error(data.message || data.error || `HTTP ${response.status}`);
-        }
-        if (data.conversationId) {
-          hint.textContent = data.enabled
-            ? "已经生成过：那次请求在一个隐藏会话里，点下面的按钮看它的固定前缀、消息与用量。"
-            : "问候开关当前关着（PARTNER_GREETING_ENABLED=false），不会再生成；已经生成过的这一次仍可查看。";
-          if (open) {
-            open.dataset.chat = data.conversationId;
-            open.hidden = false;
-          }
-          return;
-        }
-        hint.textContent = data.enabled
-          ? "还没生成过开场问候。新执事的问候在第一次打开专线时生成；如果已经打开过仍没有，可能是当时生成失败。"
-          : "问候开关当前关着（PARTNER_GREETING_ENABLED=false），不会生成开场问候。";
-      } catch (error) {
-        if (!body.isConnected) return;
-        hint.textContent =
-          error.message === "forbidden" ? "这个令牌没被接受。" : `读不到：${error.message}`;
+function pfCreateGreetingController(partnerId, { getSoul, onChange, onError, onSaved } = {}) {
+  let loaded = false;
+  let loading = false;
+  let loadError = "";
+  let saved = null;
+  let draft = "";
+  let greeting = null;
+  let greetingRequested = false;
+  let hint = { text: "", isError: false };
+  let view = null;
+  let saving = false;
+
+  const notify = () => onChange?.();
+  const dirtyCount = () => (loaded && saved && saved.editable !== false && draft !== saved.prompt ? 1 : 0);
+  const dirtyParts = () => (dirtyCount() > 0 ? [{ kind: "greeting", id: "greeting" }] : []);
+  const currentHint = () => {
+    if (hint.text) return hint;
+    if (loaded && saved && saved.editable === false) {
+      return { text: "开场提示编辑已关闭（PARTNER_GREETING_PROMPT_EDIT=false）", isError: false };
+    }
+    return { text: "", isError: false };
+  };
+  const setHint = (text = "", isError = false) => {
+    hint = { text: text || "", isError: Boolean(isError && text) };
+    view?.applyHint?.();
+  };
+  const reportError = (message) => {
+    setHint(message, true);
+    onError?.(message);
+  };
+
+  const load = async (force = false) => {
+    if (loading) return;
+    if (loaded && !force) return;
+    if (loadError && !force) return;
+    loading = true;
+    loadError = "";
+    view?.paint?.();
+    try {
+      const response = await request(
+        `/api/v1/partners/${encodeURIComponent(partnerId)}/greeting-prompt`,
+        { cache: "no-store" },
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        throw new Error(data.message || data.error || `HTTP ${response.status}`);
       }
-    })();
+      const hadLoaded = Boolean(saved);
+      saved = {
+        prompt: String(data.prompt ?? ""),
+        defaultPrompt: String(data.defaultPrompt ?? ""),
+        isDefault: data.isDefault === true,
+        editable: data.editable !== false,
+        request: String(data.request ?? ""),
+      };
+      if (!hadLoaded) draft = saved.prompt;
+      loaded = true;
+      loading = false;
+      hint = saved.editable === false
+        ? { text: "开场提示编辑已关闭（PARTNER_GREETING_PROMPT_EDIT=false）", isError: false }
+        : { text: "", isError: false };
+      view?.paint?.();
+      notify();
+    } catch (error) {
+      loading = false;
+      loadError = error.message === "forbidden" ? "无权查看" : error.message;
+      loaded = false;
+      view?.paint?.();
+    }
+  };
+
+  const loadGreeting = async () => {
+    if (greetingRequested) return;
+    greetingRequested = true;
+    try {
+      const response = await request(
+        `/api/v1/partners/${encodeURIComponent(partnerId)}/greeting`,
+        { cache: "no-store" },
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        greetingRequested = false;
+        return;
+      }
+      greeting = data;
+    } catch {
+      // 404 / 读取失败：只是不显示查看入口，不当错误（下次挂载可再试）
+      greetingRequested = false;
+    }
+    view?.refreshStatus?.();
+  };
+
+  const setDraft = (value) => {
+    if (loaded && saved?.editable === false) return;
+    draft = String(value ?? "");
+    if (hint.isError) {
+      hint = { text: "", isError: false };
+      view?.applyHint?.();
+    }
+    notify();
+  };
+
+  const save = async () => {
+    if (saving) return false;
+    if (!loaded || !saved) return true;
+    if (saved.editable === false || draft === saved.prompt) return true;
+    const submitted = draft;
+    const trimmed = submitted.trim();
+    const next = trimmed === "" || trimmed === saved.defaultPrompt.trim() ? "" : submitted;
+    saving = true;
+    setHint("保存中…", false);
+    try {
+      const response = await request(
+        `/api/v1/partners/${encodeURIComponent(partnerId)}/greeting-prompt`,
+        { method: "PUT", body: JSON.stringify({ prompt: next }) },
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        throw new Error(data.message || data.error || `HTTP ${response.status}`);
+      }
+      saved = {
+        ...saved,
+        prompt: String(data.prompt ?? ""),
+        defaultPrompt: String(data.defaultPrompt ?? saved.defaultPrompt),
+        isDefault: data.isDefault === true,
+        editable: data.editable !== false,
+        request: data.request !== undefined ? String(data.request ?? "") : saved.request,
+      };
+      if (draft === submitted) draft = saved.prompt;
+      hint = saved.editable === false
+        ? { text: "开场提示编辑已关闭（PARTNER_GREETING_PROMPT_EDIT=false）", isError: false }
+        : { text: "", isError: false };
+      saving = false;
+      view?.paint?.();
+      toast("已保存");
+      notify();
+      onSaved?.();
+      return true;
+    } catch (error) {
+      saving = false;
+      if (error.message === "forbidden") setHint("", false);
+      else reportError(`保存失败：${error.message}`);
+      return false;
+    }
+  };
+
+  const discard = () => {
+    if (saved) draft = saved.prompt;
+    hint = saved?.editable === false
+      ? { text: "开场提示编辑已关闭（PARTNER_GREETING_PROMPT_EDIT=false）", isError: false }
+      : { text: "", isError: false };
+    view?.paint?.();
+    notify();
+  };
+
+  const mount = (body, token, { modal = false } = {}) => {
+    const rootToken = String(token ?? ++pfGreetingRootSeq);
+    const soulText = String(getSoul?.() ?? "");
+    const rootAlive = () =>
+      body.isConnected && Boolean(body.querySelector(`[data-pf-greeting-root="${rootToken}"]`));
+    const closeMarkup = modal
+      ? `<div class="modal-actions"><button class="ghost" type="button" data-modal-cancel>关闭</button></div>`
+      : "";
+    const wireClose = () => {
+      body.querySelector("[data-modal-cancel]")?.addEventListener("click", () => closeModal());
+    };
+    const applyHint = () => {
+      if (!rootAlive()) return;
+      const node = body.querySelector("#pf-greeting-hint");
+      if (!node) return;
+      const display = currentHint();
+      node.textContent = display.text || "";
+      node.classList.toggle("is-error", Boolean(display.isError && display.text));
+    };
+    const syncPreview = () => {
+      if (!rootAlive()) return;
+      const area = body.querySelector("#pf-greeting-prompt");
+      const sys = body.querySelector("#pf-greeting-sys");
+      const user = body.querySelector("#pf-greeting-user");
+      if (sys) sys.textContent = [soulText, area ? area.value : draft].join("\n\n");
+      if (user && saved) user.textContent = saved.request || "";
+    };
+    const syncButtons = () => {
+      if (!rootAlive()) return;
+      const restore = body.querySelector("#pf-greeting-default");
+      if (restore) restore.disabled = loading || !saved || saved.editable === false;
+    };
+    const paintStatus = () => {
+      if (!rootAlive()) return;
+      const status = body.querySelector("#pf-greeting-status");
+      if (!status) return;
+      if (!greeting) {
+        status.textContent = "";
+        return;
+      }
+      if (greeting.conversationId) {
+        status.innerHTML = `已经生成过 <button class="ghost" type="button" data-pf-greeting-open>在上下文页看这次请求</button>`;
+        status.querySelector("[data-pf-greeting-open]")?.addEventListener("click", () => {
+          if (modal) closeModal();
+          location.hash = `#/settings/context?chat=${encodeURIComponent(greeting.conversationId)}&label=${encodeURIComponent("开场问候")}`;
+        });
+        return;
+      }
+      status.textContent =
+        greeting.enabled === false
+          ? "问候开关关着（PARTNER_GREETING_ENABLED=false）"
+          : "还没生成过";
+    };
+    const renderEditor = () => {
+      if (!saved) return;
+      const canEdit = saved.editable !== false;
+      body.innerHTML = `
+        <div class="pf-greeting-editor" data-pf-greeting-root="${rootToken}">
+          <div class="pf-soul-head"><span class="pf-block-title">开场提示</span></div>
+          <textarea class="pf-soul" id="pf-greeting-prompt" spellcheck="false" aria-label="开场提示"${canEdit ? "" : " readonly"}>${esc(draft)}</textarea>
+          <div class="pf-greeting-actions">
+            <button class="ghost" type="button" id="pf-greeting-default"${canEdit ? "" : " disabled"}>恢复默认</button>
+            <span class="pf-hint" id="pf-greeting-hint"></span>
+          </div>
+          <div class="pf-greeting-section">
+            <div class="pf-soul-head"><span class="pf-block-title">这次请求</span></div>
+            <p class="pf-greeting-label">系统提示词</p>
+            <pre class="pf-pane-pre" id="pf-greeting-sys"></pre>
+            <p class="pf-greeting-label">用户消息</p>
+            <pre class="pf-pane-pre" id="pf-greeting-user"></pre>
+            <p class="pf-hint pf-greeting-status" id="pf-greeting-status"></p>
+          </div>
+          ${modal ? `<div class="modal-actions">
+            <button class="ghost" type="button" data-modal-cancel>关闭</button>
+            <button class="modal-primary" type="button" data-pf-greeting-modal-save>保存</button>
+          </div>` : ""}
+        </div>`;
+      wireClose();
+      const area = body.querySelector("#pf-greeting-prompt");
+      area?.addEventListener("input", () => {
+        setDraft(area.value);
+        syncPreview();
+        syncButtons();
+      });
+      body.querySelector("#pf-greeting-default")?.addEventListener("click", () => {
+        if (!area || !saved || saved.editable === false) return;
+        const value = String(saved.defaultPrompt ?? "");
+        area.value = value;
+        setDraft(value);
+        syncPreview();
+        syncButtons();
+        area.focus();
+      });
+      const modalSave = body.querySelector("[data-pf-greeting-modal-save]");
+      modalSave?.addEventListener("click", async () => {
+        if (modalSave.disabled) return;
+        modalSave.disabled = true;
+        const ok = await save();
+        modalSave.disabled = false;
+        if (ok) closeModal();
+      });
+      applyHint();
+      syncPreview();
+      syncButtons();
+      paintStatus();
+    };
+    const paintNow = () => {
+      if (!body.isConnected) return;
+      if (loadError) {
+        body.innerHTML = `
+          <div class="pf-greeting-editor" data-pf-greeting-root="${rootToken}">
+            <p class="pf-hint is-error">读不到开场提示：${esc(loadError)}</p>
+            <div class="pf-greeting-actions">
+              <button class="ghost" type="button" data-pf-greeting-retry>重试</button>
+            </div>
+            ${closeMarkup}
+          </div>`;
+        wireClose();
+        body.querySelector("[data-pf-greeting-retry]")?.addEventListener("click", () => {
+          void load(true);
+        });
+        return;
+      }
+      if (loading || !saved) {
+        body.innerHTML = `
+          <div class="pf-greeting-editor" data-pf-greeting-root="${rootToken}">
+            <p class="pf-hint">读取中…</p>
+            ${closeMarkup}
+          </div>`;
+        wireClose();
+        return;
+      }
+      renderEditor();
+    };
+    view = {
+      alive: rootAlive,
+      paint: () => {
+        if (rootAlive()) paintNow();
+      },
+      applyHint,
+      refreshStatus: () => {
+        if (rootAlive()) paintStatus();
+      },
+    };
+    paintNow();
+    if (!loaded && !loading && !loadError) void load();
+    void loadGreeting();
+  };
+
+  return {
+    dirtyCount,
+    dirtyParts,
+    save,
+    discard,
+    mount,
+    setDraft,
+    defaultPrompt: () => String(saved?.defaultPrompt ?? ""),
+  };
+}
+
+function pfOpenGreetingRecord(partnerId, host, soul = "", sharedCtl = null) {
+  const ctl =
+    sharedCtl ||
+    pfCreateGreetingController(partnerId, {
+      getSoul: () => String(soul ?? ""),
+      onError: (message) => toast(message),
+    });
+  pfOpenInto(host, "一次性请求 · 开场问候", (body) => {
+    ctl.mount(body, ++pfGreetingRootSeq, { modal: !host });
   }, { className: "modal-wide" });
 }
 
-/** 负责项目弹层（2026-11-15 多挂载：单选下拉改勾选清单；PARTNER_PROJECT_MEMORY 关时卡片不渲染）。 */
-async function pfOpenProjectEditor(partnerId, partner, onChanged, host) {
-  if (!("projectIds" in partner)) {
-    toast("项目记忆未启用（PARTNER_PROJECT_MEMORY=false）");
-    return;
-  }
-  const attached = Array.isArray(partner.projectIds) ? partner.projectIds : [];
-  pfOpenInto(host, "负责项目", async (body) => {
-    body.innerHTML = `
-      <p class="modal-desc">挂上项目只影响记忆，不限定他能改哪些目录：①他每轮固定收到一行「你负责的项目：…」（和纪律一样，100% 每句话都带）；②这些项目的记忆进召回池，按你这轮说的话打分，够相关的才浮出；往项目记忆里写也只写进挂上的这些项目。执事自己的私人记忆照旧。</p>
-      <p class="modal-hint">总管 / 执事对所有已登记的工作区 / 项目本来就能读写（文件边界是登记根并集）；派出去的 worker 才由单子绑定的项目限定，一个单子只在一个项目里动。</p>
-      <p class="modal-hint" id="pf-project-line" hidden></p>
-      <div class="export-list" id="pf-project-list"><label class="export-part"><input type="checkbox" disabled /><span class="export-part-main"><span class="export-part-name">读取中…</span></span></label></div>
-      <p class="modal-hint" id="pf-project-hint"></p>
-      <div class="modal-actions">
-        <button class="ghost" type="button" data-modal-cancel>关闭</button>
-        <button class="modal-primary" id="pf-project-save" type="button">保存</button>
-      </div>`;
-    const list = body.querySelector("#pf-project-list");
-    const hint = body.querySelector("#pf-project-hint");
-    const save = body.querySelector("#pf-project-save");
-    body.querySelector("[data-modal-cancel]")?.addEventListener("click", () => closeModal());
-    // 项目列表现拉（同模型菜单口径）：项目可能刚建 / 归档，或另一台设备改的。
-    // 已归档的项目只在现挂着时补进清单（取消勾选就回不来，别给选项）。
+let pfProjectRootSeq = 0;
+
+/**
+ * 负责项目草稿控制器（2026-12-18 统一保存条）：项目列表异步加载一次后，
+ * 勾选只改草稿并通知底部条；保存统一走底部条 PATCH {projectIds}。
+ * 已归档项目只在现挂时补进清单；已移除项目占位勾死、不进提交。
+ */
+function pfCreateProjectController(partnerId, partner, { onChange, onError, onSaved } = {}) {
+  let loaded = false;
+  let loading = false;
+  let loadError = "";
+  let rows = [];
+  let baselineIds = new Set();
+  let draftIds = new Set();
+  let hint = { text: "", isError: false };
+  let view = null;
+  let saving = false;
+
+  const notify = () => onChange?.();
+  const sameSet = (a, b) => a.size === b.size && [...a].every((id) => b.has(id));
+  const dirtyCount = () => (loaded && !sameSet(draftIds, baselineIds) ? 1 : 0);
+  const dirtyParts = () => (dirtyCount() > 0 ? [{ kind: "project", id: "project" }] : []);
+  const setHint = (text = "", isError = false) => {
+    hint = { text: text || "", isError: Boolean(isError && text) };
+    view?.applyHint?.();
+  };
+  const reportError = (message) => {
+    setHint(message, true);
+    onError?.(message);
+  };
+
+  const load = async (force = false) => {
+    if (loading) return;
+    if (loaded && !force) return;
+    if (loadError && !force) return;
+    loading = true;
+    loadError = "";
+    hint = { text: "", isError: false };
+    view?.paint?.();
     try {
       const response = await request("/api/v1/projects?includeArchived=1", { cache: "no-store" });
       const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.message || data.error || `HTTP ${response.status}`);
+      }
+      const attached = Array.isArray(partner.projectIds) ? partner.projectIds : [];
       const projects = (Array.isArray(data.projects) ? data.projects : [])
         .filter((project) => project && typeof project.id === "string")
         .filter((project) => !project.archived || attached.includes(project.id))
@@ -1166,17 +1491,164 @@ async function pfOpenProjectEditor(partnerId, partner, onChanged, host) {
           name: project.name || project.id,
           archived: project.archived === true,
         }));
-      // 现挂的项目已从库里移除：补一行占位（勾死），保存时不送这个 id——
-      // 服务端对登记外的 uuid 一律 400，留着只会让保存永远失败。
-      const rows = [...projects];
+      const nextRows = [...projects];
       for (const id of attached) {
-        if (!rows.some((project) => project.id === id)) {
-          rows.push({ id, name: "（已移除的项目）", archived: false, removed: true });
+        if (!nextRows.some((project) => project.id === id)) {
+          nextRows.push({ id, name: "（已移除的项目）", archived: false, removed: true });
         }
       }
-      list.innerHTML = rows
+      rows = nextRows;
+      const removedIds = new Set(rows.filter((row) => row.removed).map((row) => row.id));
+      const savedIds = Array.isArray(partner.projectIds) ? partner.projectIds : attached;
+      baselineIds = new Set(savedIds.filter((id) => !removedIds.has(id)));
+      draftIds = new Set(baselineIds);
+      loaded = true;
+      loading = false;
+      view?.paint?.();
+      notify();
+    } catch (error) {
+      loading = false;
+      loadError = "读不到项目接口，重启服务后再试";
+      hint = { text: loadError, isError: true };
+      view?.paint?.();
+    }
+  };
+
+  const setChecked = (id, checked) => {
+    if (!loaded) return;
+    const row = rows.find((item) => item.id === id);
+    if (!row || row.removed) return;
+    if (checked) draftIds.add(id);
+    else draftIds.delete(id);
+    if (hint.isError) {
+      hint = { text: "", isError: false };
+      view?.applyHint?.();
+    }
+    notify();
+  };
+
+  const save = async () => {
+    if (saving) return false;
+    if (!loaded || !dirtyCount()) return true;
+    saving = true;
+    const submitted = new Set(draftIds);
+    const next = rows
+      .filter((row) => !row.removed && submitted.has(row.id))
+      .map((row) => row.id);
+    setHint("保存中…", false);
+    try {
+      const data = await pfPatchPartner(partnerId, { projectIds: next });
+      const saved = Array.isArray(data.partner?.projectIds) ? data.partner.projectIds : next;
+      partner.projectIds = saved;
+      const cached = state.partners.find((item) => item.id === partnerId);
+      if (cached) cached.projectIds = saved;
+      onSaved?.(saved);
+      const live = new Set(draftIds);
+      const keepLive = !sameSet(live, submitted);
+      rows = rows.filter((row) => !row.removed || saved.includes(row.id));
+      const removedIds = new Set(rows.filter((row) => row.removed).map((row) => row.id));
+      baselineIds = new Set(saved.filter((id) => !removedIds.has(id)));
+      draftIds = keepLive
+        ? new Set([...live].filter((id) => !rows.some((row) => row.removed && row.id === id)))
+        : new Set(baselineIds);
+      hint = { text: "", isError: false };
+      saving = false;
+      view?.paint?.();
+      toast("负责项目已更新");
+      notify();
+      return true;
+    } catch (error) {
+      saving = false;
+      if (error.message === "forbidden") setHint("", false);
+      else reportError(`没存成：${error.message}`);
+      return false;
+    }
+  };
+
+  const discard = () => {
+    draftIds = new Set(baselineIds);
+    hint = { text: "", isError: false };
+    view?.paint?.();
+    notify();
+  };
+
+  const mount = (body, token, { modal = false } = {}) => {
+    const rootToken = String(token ?? ++pfProjectRootSeq);
+    const rootAlive = () =>
+      body.isConnected && Boolean(body.querySelector(`[data-pf-project-root="${rootToken}"]`));
+    const desc = `<p class="modal-desc">挂上项目只影响记忆，不限定他能改哪些目录：①他每轮固定收到一行「你负责的项目：…」（和纪律一样，100% 每句话都带）；②这些项目的记忆进召回池，按你这轮说的话打分，够相关的才浮出；往项目记忆里写也只写进挂上的这些项目。执事自己的私人记忆照旧。</p>
+      <p class="modal-hint">总管 / 执事对所有已登记的工作区 / 项目本来就能读写（文件边界是登记根并集）；派出去的 worker 才由单子绑定的项目限定，一个单子只在一个项目里动。</p>`;
+    const applyHint = () => {
+      if (!rootAlive()) return;
+      const node = body.querySelector("#pf-project-hint");
+      if (!node) return;
+      node.textContent = hint.text || "";
+      node.classList.toggle("is-error", Boolean(hint.isError && hint.text));
+    };
+    const refreshLine = () => {
+      if (!rootAlive()) return;
+      const line = body.querySelector("#pf-project-line");
+      const list = body.querySelector("#pf-project-list");
+      if (!line || !list) return;
+      const names = [...list.querySelectorAll("input[data-project-id]:checked")]
+        .map((input) => rows.find((row) => row.id === input.dataset.projectId)?.name)
+        .filter(Boolean);
+      line.hidden = false;
+      line.textContent = names.length
+        ? `他现在每轮固定收到：你负责的项目：${names.join("、")}。`
+        : "现在没挂项目：这一行不出现。";
+    };
+    const wireClose = () => {
+      body.querySelector("[data-modal-cancel]")?.addEventListener("click", () => closeModal());
+    };
+    const modalFooter = modal
+      ? `<div class="modal-actions">
+           <button class="ghost" type="button" data-modal-cancel>关闭</button>
+           <button class="ghost" type="button" data-pf-project-modal-reset>撤销</button>
+           <button class="modal-primary" type="button" data-pf-project-modal-save>保存</button>
+         </div>`
+      : "";
+    const wireModal = () => {
+      wireClose();
+      const modalSave = body.querySelector("[data-pf-project-modal-save]");
+      modalSave?.addEventListener("click", async () => {
+        if (modalSave.disabled) return;
+        modalSave.disabled = true;
+        const ok = await save();
+        modalSave.disabled = false;
+        if (ok) closeModal();
+      });
+      body.querySelector("[data-pf-project-modal-reset]")?.addEventListener("click", () => discard());
+    };
+    const paintNow = () => {
+      if (!body.isConnected) return;
+      if (loadError) {
+        body.innerHTML = `<div data-pf-project-root="${rootToken}">
+          ${desc}
+          <div class="export-list" id="pf-project-list"><p class="modal-hint">读不到项目接口，重启服务后再试</p></div>
+          <p class="modal-hint is-error" id="pf-project-hint"></p>
+          <div class="pf-greeting-actions"><button class="ghost" type="button" data-pf-project-retry>重试</button></div>
+          ${modalFooter}
+        </div>`;
+        wireModal();
+        body.querySelector("[data-pf-project-retry]")?.addEventListener("click", () => void load(true));
+        applyHint();
+        return;
+      }
+      if (loading || !loaded) {
+        body.innerHTML = `<div data-pf-project-root="${rootToken}">
+          ${desc}
+          <p class="modal-hint" id="pf-project-line" hidden></p>
+          <div class="export-list" id="pf-project-list"><label class="export-part"><input type="checkbox" disabled /><span class="export-part-main"><span class="export-part-name">读取中…</span></span></label></div>
+          <p class="modal-hint" id="pf-project-hint"></p>
+          ${modalFooter}
+        </div>`;
+        wireModal();
+        return;
+      }
+      const rowsHtml = rows
         .map((project) => {
-          const checked = project.removed || attached.includes(project.id);
+          const checked = project.removed || draftIds.has(project.id);
           const label = project.archived ? `${project.name}（已归档）` : project.name;
           return `<label class="export-part${project.removed ? " export-part-sub" : ""}">
             <input type="checkbox" data-project-id="${attr(project.id)}"${checked ? " checked" : ""}${project.removed ? " disabled" : ""} />
@@ -1184,57 +1656,56 @@ async function pfOpenProjectEditor(partnerId, partner, onChanged, host) {
           </label>`;
         })
         .join("");
-      if (rows.length === 0) {
-        list.innerHTML = `<p class="modal-hint">还没有登记项目。先到 设置 →项目 里登记。</p>`;
-        save.disabled = true;
-      }
-      // 「每轮会收到哪一行」实时跟着勾选走（100% 注入那半，别让人只在文档里听说）
-      const line = body.querySelector("#pf-project-line");
-      const refreshLine = () => {
-        if (!line) return;
-        const names = [...list.querySelectorAll("input[data-project-id]:checked")]
-          .map((input) => rows.find((row) => row.id === input.dataset.projectId)?.name)
-          .filter(Boolean);
-        line.hidden = false;
-        line.textContent = names.length
-          ? `他现在每轮固定收到：你负责的项目：${names.join("、")}。`
-          : "现在没挂项目：这一行不出现。";
-      };
+      const listHtml = rows.length
+        ? rowsHtml
+        : `<p class="modal-hint">还没有登记项目。先到 设置 →项目 里登记。</p>`;
+      body.innerHTML = `<div data-pf-project-root="${rootToken}">
+        ${desc}
+        <p class="modal-hint" id="pf-project-line" hidden></p>
+        <div class="export-list" id="pf-project-list">${listHtml}</div>
+        <p class="modal-hint" id="pf-project-hint"></p>
+        ${modalFooter}
+      </div>`;
+      wireModal();
+      applyHint();
       refreshLine();
-      list.addEventListener("change", refreshLine);
-    } catch (error) {
-      if (error.message === "forbidden") return;
-      setModalHint(hint, "读不到项目接口，重启服务后再试", true);
-      save.disabled = true;
-    }
-    save.addEventListener("click", async () => {
-      if (save.disabled) return;
-      save.disabled = true;
-      setModalHint(hint, "保存中…", false);
-      try {
-        const next = [...list.querySelectorAll("input[data-project-id]:checked")].map(
-          (input) => input.dataset.projectId,
-        );
-        const data = await pfPatchPartner(partnerId, { projectIds: next });
-        const saved = Array.isArray(data.partner?.projectIds) ? data.partner.projectIds : [];
-        partner.projectIds = saved;
-        const cached = state.partners.find((item) => item.id === partnerId);
-        if (cached) cached.projectIds = saved;
-        setModalHint(
-          hint,
-          saved.length
-            ? `已挂 ${saved.length} 个：他够得着这些项目的记忆，下一轮起生效。`
-            : "已清空：不再带项目记忆。",
-          false,
-        );
-        toast("负责项目已更新");
-        save.disabled = false;
-        if (typeof onChanged === "function") onChanged(saved);
-      } catch (error) {
-        if (error.message !== "forbidden") setModalHint(hint, `没存成：${error.message}`, true);
-        save.disabled = false;
-      }
+      body.querySelector("#pf-project-list")?.addEventListener("change", (event) => {
+        const input = event.target.closest?.("input[data-project-id]");
+        if (!input || input.disabled) return;
+        setChecked(input.dataset.projectId, input.checked);
+        refreshLine();
+      });
+    };
+    view = {
+      alive: rootAlive,
+      paint: () => {
+        if (rootAlive()) paintNow();
+      },
+      applyHint,
+    };
+    paintNow();
+    if (!loaded && !loading && !loadError) void load();
+  };
+
+  return { dirtyCount, dirtyParts, save, discard, mount };
+}
+
+/** 负责项目编辑（2026-11-15 多挂载：勾选清单；页面走底部统一保存条，弹层旧调用兼容）。 */
+async function pfOpenProjectEditor(partnerId, partner, onChanged, host, sharedCtl = null) {
+  if (!("projectIds" in partner)) {
+    toast("项目记忆未启用（PARTNER_PROJECT_MEMORY=false）");
+    return;
+  }
+  const ctl =
+    sharedCtl ||
+    pfCreateProjectController(partnerId, partner, {
+      onError: (message) => toast(message),
+      onSaved: () => {
+        if (typeof onChanged === "function") onChanged();
+      },
     });
+  pfOpenInto(host, "负责项目", (body) => {
+    ctl.mount(body, ++pfProjectRootSeq, { modal: !host });
   });
 }
 
@@ -2296,13 +2767,12 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   const injectedBox = root.querySelector("#pf-injected-cards");
   const oneshotBox = root.querySelector("#pf-oneshot-cards");
   const recallBox = root.querySelector("#pf-recall-cards");
-  const advancedBox = root.querySelector("#pf-advanced-cards");
   const hint = root.querySelector("#pf-persona-hint");
   const navList = root.querySelector("#pf-nav-list");
   const paneTitle = root.querySelector("#pf-pane-title");
   const paneBody = root.querySelector("#pf-pane-body");
   const identityBox = root.querySelector("#pf-identity");
-  if (!section || !dimsBox || !cardsBox || !hint || !injectedBox || !oneshotBox || !recallBox || !advancedBox) return;
+  if (!section || !dimsBox || !cardsBox || !hint || !injectedBox || !oneshotBox || !recallBox) return;
 
   /** 端点形状与 shared 的 PartnerPersonaView 一致；这里只留界面要用的三样。
    *  persona = null 时（还没读到 / 总开关关）只画岗位动作卡与能力卡（2026-11-15 并入口径）。 */
@@ -2311,9 +2781,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   let saving = false;
   /** 上一次服务端确认的 persona（草稿的对照）；页面级保存成功后整体替换。 */
   let baseline = null;
-  const baselinePartner = {
-    toolProjection: partner.toolProjection ?? null,
-  };
   const MODULE_IDS = PF_PERSONA_MODULES.map((module) => module.id);
   const SWITCH_IDS = ["moodAffectTone", "nudgeEnabled", "memoryRecallEnabled"];
   const moduleDirty = (id) =>
@@ -2321,16 +2788,22 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   const switchDirty = (key) =>
     Boolean(persona && baseline) &&
     Boolean(persona.switches?.[key]) !== Boolean(baseline.switches?.[key]);
+  const notify = () => onDraftChange?.();
+  // 统一草稿控制器（2026-12-18）：身份字段之外的页面草稿都从这里计数 / 保存 / 撤销；
+  // dirtyCount 在下方 inline 与控制器定义完成后才被调用（初始 paint 之前）。
   const dirtyCount = () => {
-    if (!persona || !baseline) return 0;
     let count = 0;
-    if (persona.preset !== baseline.preset) count += 1;
-    for (const id of MODULE_IDS) if (moduleDirty(id)) count += 1;
-    for (const key of SWITCH_IDS) if (switchDirty(key)) count += 1;
-    if ((partner.toolProjection ?? null) !== baselinePartner.toolProjection) count += 1;
+    if (persona && baseline) {
+      if (persona.preset !== baseline.preset) count += 1;
+      for (const id of MODULE_IDS) if (moduleDirty(id)) count += 1;
+      for (const key of SWITCH_IDS) if (switchDirty(key)) count += 1;
+    }
+    for (const key of INLINE_EDITOR_KEYS) if (inlineDirty(key)) count += 1;
+    count += greetingCtl.dirtyCount();
+    count += disciplineCtl.dirtyCount();
+    count += projectCtl.dirtyCount();
     return count;
   };
-  const notify = () => onDraftChange?.();
   // 跨层父子门（2026-11-16）：人设页的子开关不在 FLAG_DEFS 里，只能读插件页返回的
   // effectiveValue / lockedBy，再决定控件锁不锁。读不到就按旧行为（不锁），不挡页面。
   // 插件锁态与偏好读取并行拉：两个都是页面骨架之外的小请求，别串成两跳。
@@ -2341,7 +2814,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   const PF_PARENT_LABELS = {
     MEMORY_ENABLED: "记忆总闸",
     PARTNER_MEMORY_RECALL: "记忆召回（总闸）",
-    TOOL_PROJECTION: "工具结果整理",
     COMPANIONS_ENABLED: "执事体系",
   };
   const flagRowOf = (key) => pluginFlags.get(key);
@@ -2353,12 +2825,32 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   const flagNameOf = (key) => PF_PARENT_LABELS[key] || key;
   const memoryRecallLock = flagLockOf("PARTNER_MEMORY_RECALL");
   const memoryLock = flagLockOf("MEMORY_ENABLED");
-  const projectionLock = flagLockOf("TOOL_PROJECTION");
 
   const setHint = (text, isError = false) => {
     hint.textContent = text || "";
     hint.classList.toggle("is-error", Boolean(isError && text));
   };
+
+  const reportDraftError = (message) => {
+    setHint(message, true);
+    toast(message);
+  };
+  const greetingCtl = pfCreateGreetingController(partnerId, {
+    getSoul: () => String(detail?.soul ?? ""),
+    onChange: notify,
+    onError: reportDraftError,
+  });
+  const disciplineCtl = pfCreateDisciplineController(partnerId, {
+    onChange: notify,
+    onError: reportDraftError,
+  });
+  const projectCtl = pfCreateProjectController(partnerId, partner, {
+    onChange: notify,
+    onError: reportDraftError,
+    onSaved: (saved) => {
+      if (detail && detail.partner) detail.partner.projectIds = saved;
+    },
+  });
 
   /* ── 卡片定义 ──
      persona 模块卡：开关 = persona.modules[id]；contract/goal 带编辑弹层，
@@ -2417,41 +2909,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     return card;
   };
 
-  const rowCard = (def) => {
-    const card = document.createElement("div");
-    card.className = "pf-mod-card is-clickable";
-    card.dataset.pfRow = def.id;
-    // 结果整理的父闸 = 插件页 TOOL_PROJECTION；关着时这张行也显示关、不能单独开。
-    const lock = def.id === "projection" ? projectionLock : null;
-    if (lock) {
-      card.classList.add("is-off");
-      card.dataset.pfLocked = "1";
-      card.setAttribute("aria-disabled", "true");
-    }
-    const label = document.createElement("div");
-    label.className = "pf-mod-label";
-    const name = document.createElement("span");
-    name.className = "pf-mod-name";
-    name.dataset.tip = lock
-      ? `${def.tip} 当前「${flagNameOf(lock)}」关着：显示关、不能单独打开；原设置保留，总闸重开后恢复。`
-      : def.tip;
-    name.textContent = def.name;
-    label.append(name);
-    const toggle = document.createElement("button");
-    toggle.type = "button";
-    toggle.className = "switch";
-    toggle.setAttribute("role", "switch");
-    toggle.setAttribute("aria-label", def.name);
-    toggle.setAttribute("aria-checked", String(lock ? false : def.checked() === true));
-    if (lock) {
-      toggle.disabled = true;
-      toggle.setAttribute("aria-disabled", "true");
-    }
-    toggle.innerHTML = `<span class="switch-thumb" aria-hidden="true"></span>`;
-    card.append(label, toggle);
-    return card;
-  };
-
   const plainCard = (def) => {
     const card = document.createElement("div");
     card.className = "pf-mod-card is-clickable";
@@ -2499,19 +2956,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     return card;
   };
 
-  const ROW_DEFS = {
-    // 结果整理（2026-11-15 打磨：原「结果契约」改名 + 三态循环改两态）。
-    // 全局 TOOL_PROJECTION 默认开；这张卡只做"对他一个人强制关"的例外，
-    // 所以界面上就两态：开（跟随全局默认）↔ 关（只他一个回原始结果）。
-    projection: {
-      id: "projection",
-      name: "结果整理",
-      tip: "他汇报干活结果时，把工具的原始输出整理成人能读的文件卡 / 改动摘要。子开关，只管他一个：关了就他自己回原始结果；总闸在 设置 → 插件（TOOL_PROJECTION）。",
-      checked: () => partner.toolProjection !== 0,
-    },
-    // 日记执事卡已随日记功能线退役（2026-11-26）。
-  };
-
   // 每轮固定注入（2026-11-15 打磨二轮命名）：100% 每句话都带，不带筛。
   // 纪律：宿主默认可看、行为纪律可写覆盖；主人数据红线固定。在办 / 履历现查现拼，
   // 点卡看实际注入原文；负责项目在这一区，是因为挂载会让他每轮收到一行项目索引（100%），
@@ -2520,7 +2964,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     {
       id: "discipline",
       name: "纪律",
-      tip: "宿主给了一份默认行为纪律；验证铁律、裁决口径、干活期间的安静、提问纪律等七节在弹层里逐节改，每节单独保存。主人数据红线固定注入，不可覆盖。点开编辑或看默认原文。",
+      tip: "宿主给了一份默认行为纪律；验证铁律、裁决口径、干活期间的安静、提问纪律等七节在右栏逐节改，改完统一走底部保存条。主人数据红线固定注入，不可覆盖。点开编辑或看默认原文。",
       switchKind: "module",
       switchKey: "discipline",
       checked: () => persona?.modules?.discipline === true,
@@ -2537,12 +2981,11 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     },
   ];
 
-  // 一次性请求（2026-11-24）：开场问候只在第一次打开专线时跑一次，跑在隐藏会话
-  // `task-greeting-…` 里，不属于每轮注入。卡只做入口，请求原文在上下文页的深链里看。
+  // 一次性请求（2026-11-24；2026-12-17 右栏可改开场提示并预览这次请求）
   const GREETING_DEF = {
     id: "greeting",
     name: "开场问候",
-    tip: "新建执事后第一次打开专线时生成一次，跑在隐藏会话里，不属于每轮注入。首条请求是冷前缀（没有缓存可命中），第一次打开会等它写完；只跑这一次。点开看那次请求的系统提示词、消息与用量入口。",
+    tip: "新建执事后第一次打开专线时生成一次，跑在隐藏会话里，不属于每轮注入。点开可改开场提示，并查看这次请求的系统提示词与用户消息。",
   };
 
   // 按相关度召回（2026-11-15 打磨二轮）：记忆四类 + 挂载项目的记忆。先打分再决定进不进，
@@ -2737,7 +3180,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
           label: "干活的规矩",
           keys: ["contract", "goal", "discipline", "currentWork", "workHistory", "project"],
         },
-        { label: "他读到什么", keys: ["pref", "memory", "projection"] },
+        { label: "他读到什么", keys: ["pref", "memory"] },
         { label: "他会什么", keys: ["skills", "tools", "chain", "routines", "profiles"] },
       ],
     },
@@ -2749,7 +3192,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
           label: "偶尔改",
           keys: ["scenario", "contract", "learning", "proactivity", "nudge", "memory", "currentWork", "workHistory"],
         },
-        { label: "少碰", keys: ["identity", "profiles", "chain", "routines", "skills", "tools", "projection", "greeting"] },
+        { label: "少碰", keys: ["identity", "profiles", "chain", "routines", "skills", "tools", "greeting"] },
       ],
     },
     inject: {
@@ -2758,16 +3201,15 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       groups: [
         {
           label: "系统提示词",
-          keys: ["identity", "expression", "values", "scenario", "pref", "skills"],
+          keys: ["identity", "expression", "values", "scenario", "pref", "skills", "contract", "goal", "discipline"],
         },
-        { label: "工具定义", keys: ["tools", "memory", "projection", "skills"] },
+        { label: "工具定义", keys: ["tools"] },
         {
           label: "每轮用户上下文",
-          keys: ["contract", "goal", "discipline", "currentWork", "workHistory", "project", "impression",
-            "mood", "heart", "learning", "proactivity", "nudge", "memory"],
+          keys: ["currentWork", "workHistory", "project", "impression", "mood", "heart", "learning", "proactivity", "memory"],
         },
         { label: "一次性请求", keys: ["greeting"] },
-        { label: "不进上下文", keys: ["profiles", "chain", "routines"] },
+        { label: "不进上下文", keys: ["profiles", "chain", "routines", "nudge"] },
       ],
     },
   };
@@ -2780,7 +3222,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     pref: "偏好", discipline: "纪律", currentWork: "在办状态", workHistory: "履历摘要",
     project: "负责项目", memory: "记忆召回",
     chain: "备选模型", routines: "定时任务", skills: "技能", tools: "工具",
-    projection: "结果整理", greeting: "开场问候",
+    greeting: "开场问候",
   };
 
   // 每套分组都必须覆盖 NAV_NAMES 全部条目：topic / freq 恰好一次；inject 按分层口径允许一条落多组，只校验覆盖。
@@ -2829,7 +3271,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     routines: "到点让他自己跑一轮：内容、时间、暂停都能改。每晚「整理记忆」单独调度，不在这张表里。",
     skills: "技能 = 操作手册，按人开或关。右边按钮会跳到「设置 → 注入 → 技能」，已经带着他预选。",
     tools: "右边按钮会跳到「设置 → 注入 → 工具」：按人三态调（常驻 / 按需 / 关），只影响他一个人。",
-    projection: "他汇报干活结果时，把工具原始输出整理成人能读的改动摘要。全局默认开；关掉只是他一个人回原始结果。",
     greeting: "新建执事后第一次打开专线时，服务端另起一条隐藏会话跑一次，不在侧栏也不在会话列表里。首条请求没有缓存可命中。它和口吻里的「开场白」不是一回事：开场白是常驻的说话起头习惯，这里是一次性的问候请求。",
   };
 
@@ -2855,7 +3296,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     }
     if (sw.kind === "module") button.dataset.pfMod = sw.key;
     else if (sw.kind === "switch") button.dataset.pfSwitch = sw.key;
-    else if (sw.kind === "row") button.dataset.pfRow = sw.key;
     else if (sw.kind === "pref") button.dataset.pfPref = "1";
     button.innerHTML = `<span class="switch-thumb" aria-hidden="true"></span>`;
     return button;
@@ -2885,7 +3325,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
         if (key === "nudge") sw = { kind: "switch", key: "nudgeEnabled", checked: persona?.switches?.nudgeEnabled === true, label: "挂念" };
         else if (key === "pref" && prefState) sw = { kind: "pref", checked: prefState.enabled && prefState.read === true, disabled: !prefState.enabled, label: "读偏好" };
         else if (key === "memory") sw = { kind: "switch", key: "memoryRecallEnabled", checked: persona?.switches?.memoryRecallEnabled !== false, disabled: Boolean(memoryRecallLock), label: "记忆召回" };
-        else if (key === "projection") sw = { kind: "row", key: "projection", checked: partner.toolProjection !== 0, disabled: Boolean(projectionLock), label: "结果整理" };
         else if (MODULE_SWITCH_KEYS.has(key)) sw = moduleSwitch(key);
         rows.push({
           type: "item",
@@ -2974,17 +3413,19 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
 
   const emptyLine = (text) => `<p class="pf-pane-empty">${esc(text)}</p>`;
 
-  /* ── 右栏就地编辑（2026-11-28）────────────────────────────────
-     用户口径：这一页不再弹浮起来的小卡片。点条目 = 右栏直接摊开正文，
-     能改的就是表单，底下出「撤销 / 保存」，改完就地落库。
-     输入草稿按条目 key 存在 inlineDrafts 里（切走再回来不丢），保存成功才清。 */
+  /* ── 右栏就地编辑（2026-11-28；2026-12-18 统一保存条）──────────
+     条目仍在右栏直接摊开正文，但不再有 pane 内「撤销 / 保存」——输入只更新 inlineDrafts，
+     pane 底部保存条统一保存 / 撤销；切 pane 重画后从草稿状态恢复，保存从草稿快照读值。 */
 
   const INLINE_STATIC = { expression: "style", values: "values", scenario: "scenario" };
+  const INLINE_EDITOR_KEYS = ["expression", "values", "scenario", "contract", "goal"];
   /** 空契约只在这一次进页面时预填一次系统模板；撤销 / 存空之后不再回填。 */
   let contractSeedDone = false;
 
   /** 未保存的就地输入：静态模块存「字段 → 表单原文」，契约 / 目标存 {contract} / {currentGoal}。 */
   const inlineDrafts = new Map();
+  /** 每个编辑器的可见提示 / 错误（保存失败、校验不通过时保留到下次编辑）。 */
+  const inlineHints = new Map();
 
   /** 服务端字段值 → 表单原文（行文本、数字、下拉默认「不限」都对齐渲染时的样子）。 */
   const pfFieldRaw = (field, value) => {
@@ -3046,6 +3487,26 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     return raw;
   };
 
+  /** 草稿快照（不依赖当前 DOM）：有草稿用草稿，否则回落到服务端当前值。 */
+  const inlineDraft = (key) => {
+    const saved = inlineSaved(key);
+    if (key === "contract") {
+      const draft = inlineDrafts.get("contract");
+      return { contract: String(draft && "contract" in draft ? draft.contract : saved.contract) };
+    }
+    if (key === "goal") {
+      const draft = inlineDrafts.get("goal");
+      return { currentGoal: String(draft && "currentGoal" in draft ? draft.currentGoal : saved.currentGoal) };
+    }
+    const draft = inlineDrafts.get(key);
+    if (!draft) return saved;
+    const out = {};
+    for (const field of PF_PERSONA_EDITORS[INLINE_STATIC[key]].fields) {
+      out[field.key] = field.key in draft ? draft[field.key] : saved[field.key];
+    }
+    return out;
+  };
+
   /** 数组字段的空行只是「还没填」的占位：判脏时两侧都剔掉，避免空行把保存按钮点亮。 */
   const pfDraftCompare = (key, raw) => {
     const conf = PF_PERSONA_EDITORS[INLINE_STATIC[key]];
@@ -3058,17 +3519,60 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     return out;
   };
 
-  const inlineDirty = (key) =>
-    JSON.stringify(pfDraftCompare(key, inlineSnapshot(key))) !== JSON.stringify(pfDraftCompare(key, inlineSaved(key)));
+  const inlineDirty = (key) => {
+    if (key === "contract") return inlineDraft(key).contract !== inlineSaved(key).contract;
+    if (key === "goal") return inlineDraft(key).currentGoal !== inlineSaved(key).currentGoal;
+    return JSON.stringify(pfDraftCompare(key, inlineDraft(key))) !== JSON.stringify(pfDraftCompare(key, inlineSaved(key)));
+  };
 
-  /** 输入 / 换内容后刷按钮；契约的「套用模板」只在正文空着时露出。 */
+  /** 提示 / 错误：写进 inlineHints 并同步当前 pane（重画后也能带回）。 */
+  const syncInlineHintDom = (key) => {
+    const box = paneBody.querySelector(`[data-pf-inline="${key}"]`);
+    const node = box?.querySelector("[data-pf-inline-hint]");
+    if (!node) return;
+    const state = inlineHints.get(key);
+    node.textContent = state?.text || "";
+    node.classList.toggle("is-error", Boolean(state?.isError && state.text));
+  };
+  const sayInline = (key, text, isError = false) => {
+    if (text) inlineHints.set(key, { text, isError: Boolean(isError) });
+    else inlineHints.delete(key);
+    syncInlineHintDom(key);
+  };
+  const clearInlineHint = (key) => {
+    if (!inlineHints.has(key)) return;
+    inlineHints.delete(key);
+    syncInlineHintDom(key);
+  };
+
+  /** 把校验 / 保存错误说到看得见的地方：pane 开着写 pane hint；校验失败且 pane 没开就切过去。 */
+  const reportInlineError = (key, message, { focusField = null, autoSwitch = false } = {}) => {
+    sayInline(key, message, true);
+    if (autoSwitch && selectedKey !== key) {
+      selectedKey = key;
+      paint();
+    }
+    if (selectedKey === key) {
+      const box = paneBody.querySelector(`[data-pf-inline="${key}"]`);
+      if (box && focusField) {
+        box
+          .querySelector(
+            pfIsMulti(focusField)
+              ? `[data-pf-rows="${focusField.key}"] [data-pf-row-input]`
+              : `[data-pf-field="${focusField.key}"]`,
+          )
+          ?.focus();
+      }
+      return;
+    }
+    setHint(message, true);
+    toast(message);
+  };
+
+  /** 契约的「套用模板」只在正文空着时露出（pane 内已无独立保存/撤销按钮）。 */
   const syncInlineActions = () => {
     const box = paneBody.querySelector("[data-pf-inline]");
     if (!box) return;
-    const dirty = inlineDirty(box.dataset.pfInline);
-    box.querySelectorAll("[data-pf-inline-save], [data-pf-inline-reset]").forEach((button) => {
-      button.disabled = !dirty;
-    });
     const tpl = box.querySelector("[data-pf-inline-tpl]");
     const area = box.querySelector("#pf-inline-contract");
     if (tpl && area) tpl.hidden = Boolean(area.value.trim());
@@ -3104,15 +3608,16 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     }
   };
 
-  const inlineShell = (key, bodyHtml) => `
-    <div class="pf-edit" data-pf-inline="${attr(key)}">
+  const inlineShell = (key, bodyHtml) => {
+    const state = inlineHints.get(key);
+    const hintHtml = state?.text
+      ? `<p class="pf-pane-hint${state.isError ? " is-error" : ""}" data-pf-inline-hint>${esc(state.text)}</p>`
+      : `<p class="pf-pane-hint" data-pf-inline-hint></p>`;
+    return `<div class="pf-edit" data-pf-inline="${attr(key)}">
       ${bodyHtml}
-      <p class="pf-pane-hint" data-pf-inline-hint></p>
-      <div class="pf-pane-actions">
-        <button class="ghost" type="button" data-pf-inline-reset disabled>撤销</button>
-        <button class="modal-primary" type="button" data-pf-inline-save disabled>保存</button>
-      </div>
+      ${hintHtml}
     </div>`;
+  };
 
   /** 口吻 / 里子 / 处境：字段表单就地摊开。口吻走 B 版（只露四项，其余进「更多」）。 */
   const inlineStatic = (key) => {
@@ -3194,6 +3699,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       contractSeedDone = true;
       draft = { contract: CS_CONTRACT_TEMPLATE };
       inlineDrafts.set("contract", draft);
+      notify();
     }
     const text = draft ? draft.contract : saved;
     // 提示跟着「还是模板原文」走，不跟着种模板那一帧走：改了模板就收起来，重画也还在。
@@ -3230,89 +3736,83 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     );
   };
 
-  /** 就地保存：静态模块 / 契约 / 目标各走原端点；成功才清草稿并重画右栏。 */
+  /**
+   * 就地保存（统一走底部保存条）：从草稿快照读值，不依赖当前 pane / DOM；
+   * 成功清对应 inlineDrafts 并更新服务端基线，失败保留草稿并给可见错误。
+   */
   const saveInline = async (key) => {
-    const box = paneBody.querySelector(`[data-pf-inline="${key}"]`);
-    if (!box || !key) return;
-    const hint = box.querySelector("[data-pf-inline-hint]");
-    const say = (text, isError = false) => {
-      if (!hint) return;
-      hint.textContent = text;
-      hint.classList.toggle("is-error", Boolean(isError && text));
-    };
-    box.querySelectorAll("[data-pf-inline-save], [data-pf-inline-reset]").forEach((button) => {
-      button.disabled = true;
-    });
+    if (!INLINE_EDITOR_KEYS.includes(key)) return true;
+    if (!inlineDirty(key)) return true;
 
     if (key === "contract") {
-      const area = box.querySelector("#pf-inline-contract");
-      say("保存中…");
+      if (!("contract" in detail)) {
+        reportInlineError("contract", "岗位契约未启用（PARTNER_CONTRACT=false）。");
+        return false;
+      }
+      const submitted = inlineDraft("contract").contract;
+      sayInline("contract", "保存中…");
       try {
         const response = await request(`/api/v1/partners/${encodeURIComponent(partnerId)}/contract`, {
           method: "PUT",
-          body: JSON.stringify({ contract: area.value }),
+          body: JSON.stringify({ contract: submitted }),
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) {
-          say(data.message || data.error || `没存成：HTTP ${response.status}`, true);
-          syncInlineActions();
-          return;
+          reportInlineError("contract", data.message || data.error || `没存成：HTTP ${response.status}`);
+          return false;
         }
-        detail.contract = data.contract ?? area.value;
+        const current = inlineDraft("contract").contract;
+        detail.contract = data.contract ?? submitted;
         detail.contractVersion = data.contractVersion ?? detail.contractVersion;
-        inlineDrafts.delete(key);
-        syncPane();
+        if (current === submitted) inlineDrafts.delete("contract");
+        sayInline("contract", "");
         setHint("岗位契约已保存，下一轮起用。");
         toast("岗位契约已保存");
+        return true;
       } catch (error) {
-        if (error.message !== "forbidden") say(`没存成：${error.message}`, true);
-        syncInlineActions();
+        if (error.message !== "forbidden") reportInlineError("contract", `没存成：${error.message}`);
+        return false;
       }
-      return;
     }
 
     if (key === "goal") {
-      const area = box.querySelector("#pf-inline-goal");
-      say("保存中…");
+      const submitted = inlineDraft("goal").currentGoal;
+      sayInline("goal", "保存中…");
       try {
-        const data = await pfPatchPartner(partnerId, { currentGoal: area.value });
-        detail.currentGoal = data.partner?.currentGoal ?? area.value;
+        const data = await pfPatchPartner(partnerId, { currentGoal: submitted });
+        const current = inlineDraft("goal").currentGoal;
+        detail.currentGoal = data.partner?.currentGoal ?? submitted;
         detail.goal = data.goal ?? null;
-        inlineDrafts.delete(key);
-        syncPane();
-        setHint(area.value.trim() ? "当前目标已保存，下次对话起生效。" : "已清除目标。");
+        if (current === submitted) inlineDrafts.delete("goal");
+        sayInline("goal", "");
+        setHint(submitted.trim() ? "当前目标已保存，下次对话起生效。" : "已清除目标。");
         toast("当前目标已更新");
+        return true;
       } catch (error) {
-        if (error.message !== "forbidden") say(`没存成：${error.message}`, true);
-        syncInlineActions();
+        if (error.message !== "forbidden") reportInlineError("goal", `没存成：${error.message}`);
+        return false;
       }
-      return;
     }
 
     // 静态模块：先按 shared 的上限逐字段校验，过了再发（服务端仍全量复核）。
     const conf = PF_PERSONA_EDITORS[INLINE_STATIC[key]];
+    const draft = inlineDraft(key);
     const values = {};
     for (const field of conf.fields) {
-      const raw = pfIsMulti(field)
-        ? [...box.querySelectorAll(`[data-pf-rows="${field.key}"] [data-pf-row-input]`)].map((node) => node.value)
-        : box.querySelector(`[data-pf-field="${field.key}"]`)?.value;
+      const raw = draft[field.key];
       if (raw === undefined) continue;
       const parsed = pfPersonaValue(field, raw);
       if (parsed.problem) {
-        say(parsed.problem, true);
-        box
-          .querySelector(
-            pfIsMulti(field)
-              ? `[data-pf-rows="${field.key}"] [data-pf-row-input]`
-              : `[data-pf-field="${field.key}"]`,
-          )
-          ?.focus();
-        syncInlineActions();
-        return;
+        reportInlineError(key, parsed.problem, { focusField: field, autoSwitch: true });
+        return false;
       }
       values[field.key] = parsed.value;
     }
-    say("保存中…");
+    if (!persona) {
+      reportInlineError(key, "人格模块总开关关着，这一页只读，不在页面上改。", { autoSwitch: true });
+      return false;
+    }
+    sayInline(key, "保存中…");
     try {
       const response = await request(`/api/v1/partners/${encodeURIComponent(partnerId)}/persona`, {
         method: "PUT",
@@ -3320,18 +3820,20 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok || data.ok === false) {
-        say(data.message || data.error || `没存成：HTTP ${response.status}`, true);
-        syncInlineActions();
-        return;
+        reportInlineError(key, data.message || data.error || `没存成：HTTP ${response.status}`);
+        return false;
       }
+      const current = inlineDraft(key);
       persona.contents = data.contents || persona.contents;
-      inlineDrafts.delete(key);
-      syncPane();
+      if (baseline && data.contents) baseline.contents = JSON.parse(JSON.stringify(data.contents));
+      if (JSON.stringify(current) === JSON.stringify(draft)) inlineDrafts.delete(key);
+      sayInline(key, "");
       setHint(`${conf.title}已保存。`);
       toast(`${conf.title}已保存`);
+      return true;
     } catch (error) {
-      if (error.message !== "forbidden") say(`没存成：${error.message}`, true);
-      syncInlineActions();
+      if (error.message !== "forbidden") reportInlineError(key, `没存成：${error.message}`);
+      return false;
     }
   };
 
@@ -3463,7 +3965,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       return;
     }
     if (key === "discipline") {
-      pfOpenDisciplineEditor(partnerId, () => paint(), paneBody);
+      pfOpenDisciplineEditor(partnerId, () => paint(), paneBody, disciplineCtl);
       return;
     }
     if (key === "project") {
@@ -3471,7 +3973,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
         paneBody.innerHTML = emptyLine("项目记忆未启用（PARTNER_PROJECT_MEMORY=false）。");
         return;
       }
-      void pfOpenProjectEditor(partnerId, partner, () => paint(), paneBody);
+      void pfOpenProjectEditor(partnerId, partner, () => paint(), paneBody, projectCtl);
       return;
     }
     if (key === "chain") {
@@ -3485,7 +3987,9 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       void pfOpenRoutinesModal(partnerId, () => {}, paneBody);
       return;
     }
-    if (key === "greeting") pfOpenGreetingRecord(partnerId, paneBody);
+    if (key === "greeting") {
+      pfOpenGreetingRecord(partnerId, paneBody, detail?.soul ?? "", greetingCtl);
+    }
   };
 
   const paneView = (key) => {
@@ -3552,7 +4056,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     }
     // 编辑块直接挂进右栏（原来是弹层）：挂完再点亮保存态。
     if (INLINE_MOUNT.has(selectedKey)) mountInline(selectedKey);
-    // 草稿还在（切走再回来 / 后台计数回来重画）：保存按钮按脏态点亮。
+    // 草稿还在（切走再回来 / 后台计数回来重画）：从 inlineDrafts 恢复输入与提示，底部条计数同步。
     syncInlineActions();
     syncCounts();
     syncAltStyle();
@@ -3598,7 +4102,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     for (const id of ["expression", "values", "scenario"]) cardsBox.append(moduleCard(mod(id)));
 
     // 岗位组（2026-11-15 打磨）：纪律 / 履历 / 在办搬去下面的「注入的内容」，
-    // 接派单退役（领域这套没用起来；机制与 env 总闸不动），结果整理 / 日记执事挪「高级开关」。
+    // 接派单退役（领域这套没用起来；机制与 env 总闸不动）。
     // 岗位组：契约 / 目标（负责项目已移到下面「每轮固定注入」——它是 100% 注入的一行索引）
     groupTitle("岗位");
     for (const id of ["contract", "goal"]) cardsBox.append(moduleCard(mod(id)));
@@ -3639,9 +4143,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     recallBox.replaceChildren();
     for (const def of RECALL_DEFS) recallBox.append(viewCard({ ...def, recall: true }));
 
-    // 高级开关区（默认全开，只做"对他一个人"的例外）
-    advancedBox.replaceChildren();
-    advancedBox.append(rowCard(ROW_DEFS.projection));
     syncLayout();
   };
 
@@ -3710,20 +4211,32 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     }
   };
 
-  /** 页面级保存：一次把人设草稿与高级行开关落库；成功才算干净。 */
+  /**
+   * 页面级统一保存（2026-12-18）：preset/modules/switches → inline 内容 →
+   * greeting → discipline → project；各项独立成败，成功项更新基线并清草稿，
+   * 失败项保留草稿并给可见错误；有任一项失败返回 false。
+   */
   const savePage = async () => {
-    if (saving || !persona || !baseline) return false;
+    if (saving) return false;
     const personaDirty =
-      persona.preset !== baseline.preset ||
-      MODULE_IDS.some((id) => moduleDirty(id)) ||
-      SWITCH_IDS.some((key) => switchDirty(key));
-    const projectionChanged = (partner.toolProjection ?? null) !== baselinePartner.toolProjection;
-    if (!personaDirty && !projectionChanged) return true;
+      Boolean(persona && baseline) &&
+      (persona.preset !== baseline.preset ||
+        MODULE_IDS.some((id) => moduleDirty(id)) ||
+        SWITCH_IDS.some((key) => switchDirty(key)));
+    const hasWork =
+      personaDirty ||
+      INLINE_EDITOR_KEYS.some((key) => inlineDirty(key)) ||
+      greetingCtl.dirtyCount() > 0 ||
+      disciplineCtl.dirtyCount() > 0 ||
+      projectCtl.dirtyCount() > 0;
+    if (!hasWork) return true;
 
     saving = true;
-    setHint("保存中…");
-    try {
-      if (personaDirty) {
+    let ok = true;
+    let firstError = "";
+    if (personaDirty) {
+      setHint("保存中…");
+      try {
         const response = await request(`/api/v1/partners/${encodeURIComponent(partnerId)}/persona`, {
           method: "PUT",
           body: JSON.stringify({
@@ -3734,42 +4247,52 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok || data.ok === false) {
-          setHint(data.message || data.error || `没存成：HTTP ${response.status}`, true);
-          return false;
+          firstError = data.message || data.error || `没存成：HTTP ${response.status}`;
+          setHint(firstError, true);
+          ok = false;
+        } else {
+          applyServerPersona(data);
         }
-        applyServerPersona(data);
+      } catch (error) {
+        if (error.message !== "forbidden") {
+          firstError = `没存成：${error.message}`;
+          setHint(firstError, true);
+        }
+        ok = false;
       }
-      if (projectionChanged) {
-        const patch = { tool_projection: partner.toolProjection ?? null };
-        const data = await pfPatchPartner(partnerId, patch);
-        if (data.partner) {
-          partner.toolProjection = data.partner.toolProjection ?? null;
-        }
-        baselinePartner.toolProjection = partner.toolProjection ?? null;
-        const cached = state.partners.find((item) => item.id === partnerId);
-        if (cached) {
-          cached.toolProjection = partner.toolProjection;
-        }
-      }
-      paint();
-      setHint("已保存，下一轮起用。");
-      return true;
-    } catch (error) {
-      if (error.message !== "forbidden") setHint(`没存成：${error.message}`, true);
-      return false;
-    } finally {
-      saving = false;
-      notify();
     }
+    for (const key of INLINE_EDITOR_KEYS) {
+      if (!inlineDirty(key)) continue;
+      const saved = await saveInline(key);
+      if (!saved) {
+        ok = false;
+        if (!firstError) firstError = inlineHints.get(key)?.text || "有一项内联内容没存成";
+      }
+    }
+    if (greetingCtl.dirtyCount() > 0 && !(await greetingCtl.save())) ok = false;
+    if (disciplineCtl.dirtyCount() > 0 && !(await disciplineCtl.save())) ok = false;
+    if (projectCtl.dirtyCount() > 0 && !(await projectCtl.save())) ok = false;
+    saving = false;
+    if (ok && personaDirty) setHint("已保存，下一轮起用。");
+    else if (!ok && firstError) setHint(firstError, true);
+    paint();
+    notify();
+    return ok;
   };
 
-  /** 撤销草稿：开关 / 预设 / 高级行回到上次保存的状态；弹层里已保存的内容不动。 */
+  /** 撤销草稿：开关 / 预设 / 内联内容 / 问候 / 纪律 / 项目全部回到服务端已保存值。 */
   const discardPage = () => {
-    if (!persona || !baseline) return;
-    persona.preset = baseline.preset;
-    persona.modules = { ...baseline.modules };
-    persona.switches = { ...baseline.switches };
-    partner.toolProjection = baselinePartner.toolProjection;
+    if (persona && baseline) {
+      persona.preset = baseline.preset;
+      persona.modules = { ...baseline.modules };
+      persona.switches = { ...baseline.switches };
+    }
+    inlineDrafts.clear();
+    inlineHints.clear();
+    greetingCtl.discard();
+    disciplineCtl.discard();
+    projectCtl.discard();
+    setHint("");
     paint();
     notify();
   };
@@ -3805,27 +4328,36 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   // 统一委托（2026-11-15 打磨：挂到整页容器上，三个区共用）：
   // 人格子开关（挂念 / 记忆）→ 模块开关（含注入区的纪律）→ 行开关（高级区）→ 注入内容卡 → 无开关卡 → 模块卡本体
   const page = section.closest(".pf") || section;
-  // 右栏就地编辑（2026-11-28）：输入即记草稿（切走再回来不丢），并刷新保存按钮。
+  // 右栏就地编辑（2026-11-28；2026-12-18 统一保存条）：输入即记草稿（切走再回来不丢），
+  // 并通知底部条刷新计数与按钮。
   page.addEventListener("input", (event) => {
     const box = event.target.closest?.("[data-pf-inline]");
     if (!box) return;
-    inlineDrafts.set(box.dataset.pfInline, inlineSnapshot(box.dataset.pfInline));
+    const key = box.dataset.pfInline;
+    if (!INLINE_EDITOR_KEYS.includes(key)) return;
+    inlineDrafts.set(key, inlineSnapshot(key));
+    clearInlineHint(key);
     syncInlineActions();
     syncCounts();
     syncAltStyle();
     const rowsBox = event.target.closest?.("[data-pf-rows]");
     if (rowsBox) syncRowsUi(rowsBox.dataset.pfRows);
+    notify();
   });
   /* chip 输入失焦还是空的：这颗空胶囊不该留下（示例对话的空 textarea 行不动）。 */
   page.addEventListener("focusout", (event) => {
     const input = event.target.closest?.("[data-pf-row-input]");
     const chip = input?.closest(".pf-chip");
     if (!chip || String(input.value ?? "").trim()) return;
-    const key = chip.closest("[data-pf-rows]")?.dataset.pfRows;
+    const boxKey = chip.closest("[data-pf-inline]")?.dataset.pfInline || selectedKey;
+    const rowsKey = chip.closest("[data-pf-rows]")?.dataset.pfRows;
     chip.remove();
-    if (key) syncRowsUi(key);
-    inlineDrafts.set(selectedKey, inlineSnapshot(selectedKey));
+    if (rowsKey) syncRowsUi(rowsKey);
+    if (!INLINE_EDITOR_KEYS.includes(boxKey)) return;
+    inlineDrafts.set(boxKey, inlineSnapshot(boxKey));
+    clearInlineHint(boxKey);
     syncInlineActions();
+    notify();
   });
   page.addEventListener("click", async (event) => {
     // 印象 / 心情 / 内心生活是只读页：手改收在标题 ⋯ 里，点开走原来的编辑弹层（2026-11-28）
@@ -3837,7 +4369,7 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
           label: "手动修正",
           run: () => {
             if (!persona?.living) {
-              say("还没读到他的状态。", true);
+              setHint("还没读到他的状态。", true);
               return;
             }
             pfOpenLivingEditor(partnerId, persona, kind, reloadLivingInline);
@@ -3876,23 +4408,6 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       persona.modules[id] = next;
       // 改任一开关都按最终表推导预设（与服务端保存时同一口径），页面上的高亮不会说谎。
       persona.preset = pfDerivePreset(persona.modules);
-      paint();
-      notify();
-      return;
-    }
-    const rowEl = event.target.closest("[data-pf-row]");
-    if (rowEl) {
-      if (rowEl.dataset.pfLocked === "1") {
-        setHint(`「${flagNameOf(projectionLock)}」关闭时，结果整理显示关且不能单独打开；原设置保留。`, true);
-        return;
-      }
-      const def = ROW_DEFS[rowEl.dataset.pfRow];
-      if (!def) return;
-      // 草稿模式（2026-11-16）：先只改本地值，点底部保存才 PATCH。
-      if (def.id === "projection") {
-        // 两态：开（跟随全局默认）↔ 关（只他一个回原始结果）；行上仍是三态值：关 = 0，开回 null。
-        partner.toolProjection = partner.toolProjection === 0 ? null : 0;
-      }
       paint();
       notify();
       return;
@@ -3985,8 +4500,8 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       syncPane();
       return;
     }
-    // 右栏就地编辑（2026-11-28）：保存 / 撤销 / 套模板 / 目标动作，全在同一个表单里。
-    // 硬限制列表的加 / 删也走这里：只动 DOM，条数由 syncRowsUi 回写计数与按钮态。
+    // 右栏就地编辑（2026-11-28）：模板 / 目标动作留在这里；保存与撤销统一走底部条。
+    // 硬限制列表的加 / 删也走这里：只动 DOM，条数由 syncRowsUi 回写计数，草稿快照进 inlineDrafts。
     const rowAdd = event.target.closest("[data-pf-row-add]");
     if (rowAdd) {
       const field = PF_PERSONA_EDITORS[INLINE_STATIC[selectedKey]]?.fields.find((item) => item.key === rowAdd.dataset.pfRowAdd);
@@ -4002,7 +4517,9 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
           ?.focus();
         syncRowsUi(field.key);
         inlineDrafts.set(selectedKey, inlineSnapshot(selectedKey));
+        clearInlineHint(selectedKey);
         syncInlineActions();
+        notify();
       }
       return;
     }
@@ -4013,22 +4530,9 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       rowDel.closest(".pf-row, .pf-chip")?.remove();
       if (key) syncRowsUi(key);
       inlineDrafts.set(selectedKey, inlineSnapshot(selectedKey));
+      clearInlineHint(selectedKey);
       syncInlineActions();
-      return;
-    }
-    const inlineSave = event.target.closest("[data-pf-inline-save]");
-    if (inlineSave) {
-      void saveInline(inlineSave.closest("[data-pf-inline]")?.dataset.pfInline);
-      return;
-    }
-    const inlineReset = event.target.closest("[data-pf-inline-reset]");
-    if (inlineReset) {
-      const key = inlineReset.closest("[data-pf-inline]")?.dataset.pfInline;
-      if (key) {
-        inlineDrafts.delete(key);
-        // 撤销后契约就是空文本域（不再有预览态）；空契约不会被模板回填。
-        syncPane();
-      }
+      notify();
       return;
     }
     const inlineTpl = event.target.closest("[data-pf-inline-tpl]");
@@ -4037,7 +4541,9 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
       if (area) {
         area.value = CS_CONTRACT_TEMPLATE;
         inlineDrafts.set("contract", { contract: area.value });
+        clearInlineHint("contract");
         syncInlineActions();
+        notify();
       }
       return;
     }
@@ -4116,25 +4622,35 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
   return {
     isDirty: () => dirtyCount() > 0,
     dirtyCount,
-    /** 草稿影响分类用：模块 / 子开关 / 高级行各返回一条，静态模块带「有没有内容」。 */
+    /** 草稿影响分类用：模块 / 子开关 / 内联内容 / 问候 / 纪律 / 项目草稿各一条。 */
     dirtyParts: () => {
       const parts = [];
-      if (!persona || !baseline) return parts;
-      for (const id of MODULE_IDS) {
-        if (!moduleDirty(id)) continue;
-        const contentKey = PF_PERSONA_MODULES.find((module) => module.id === id)?.editable;
-        parts.push({
-          kind: "module",
-          id,
-          hasContent: contentKey ? pfStaticSummary(contentKey, persona.contents) !== "没填" : false,
-        });
+      if (persona && baseline) {
+        for (const id of MODULE_IDS) {
+          if (!moduleDirty(id)) continue;
+          const contentKey = PF_PERSONA_MODULES.find((module) => module.id === id)?.editable;
+          parts.push({
+            kind: "module",
+            id,
+            hasContent: contentKey ? pfStaticSummary(contentKey, persona.contents) !== "没填" : false,
+          });
+        }
+        for (const key of SWITCH_IDS) {
+          if (switchDirty(key)) parts.push({ kind: "switch", id: key });
+        }
       }
-      for (const key of SWITCH_IDS) {
-        if (switchDirty(key)) parts.push({ kind: "switch", id: key });
+      for (const key of INLINE_EDITOR_KEYS) {
+        if (!inlineDirty(key)) continue;
+        if (key === "contract") parts.push({ kind: "content", id: "contract", label: "岗位契约" });
+        else if (key === "goal") parts.push({ kind: "content", id: "goal", label: "当前目标" });
+        else {
+          const title = PF_PERSONA_EDITORS[INLINE_STATIC[key]]?.title || key;
+          parts.push({ kind: "content", id: key, label: `${title}内容` });
+        }
       }
-      if ((partner.toolProjection ?? null) !== baselinePartner.toolProjection) {
-        parts.push({ kind: "row", id: "projection" });
-      }
+      parts.push(...greetingCtl.dirtyParts());
+      parts.push(...disciplineCtl.dirtyParts());
+      parts.push(...projectCtl.dirtyParts());
       return parts;
     },
     save: savePage,
@@ -4380,24 +4896,25 @@ async function pfWireTools(root, partnerId) {
 
 /* ── 页面装配 ─────────────────────────────────────────────── */
 
-/* ── 草稿影响分类（2026-11-23）────────────────────────────────
+/* ── 草稿影响分类（2026-11-23；2026-12-18 固定段进系统提示词）────
    底部保存条与「还没保存」弹层共用。判据以代码为准：
    - 重建固定前缀（system 提示词 + 工具定义）：
      总管 SOUL → lifecycle persona 段；执事 SOUL / 口吻 / 里子 / 处境 →
      专线 instructions（partner-runtime-run-partner-turn.ts 的 renderPartnerIdentity）；
-   - 只追加到本轮尾部：契约 / 目标 / 纪律 / 在办 / 履历 / 活模块 / 学习 / 主动性
-     （partner_context）、记忆召回（memory_recall）——全部走 message 注入；
-   - 不进提示词：名字 / 头像 / 结果整理 / 日记执事 / 人设库 / 挂念。
+     岗位契约 / 当前目标 / 纪律（模块开关与内容草稿）→
+     partnerFixedSystemBlocks 逐节 system 段（2026-12-18 起），改了一并重建前缀；
+   - 只追加到本轮尾部：在办 / 履历 / 活模块 / 学习 / 主动性（partner_context）、
+     负责项目（project_index）、记忆召回（memory_recall）——走 message 注入；
+   - 不进提示词：名字 / 头像 / 人设库 / 挂念 / 开场问候（一次性请求，不属于每轮注入）。
    工具勾选、偏好读取是点了立即保存的另一条路，不在草稿里，因此不在这张表内。 */
 const PF_IMPACT_SWITCH_LABELS = {
   moodAffectTone: "心情影响口吻",
   nudgeEnabled: "挂念",
   memoryRecallEnabled: "记忆召回",
 };
-const PF_IMPACT_ROW_LABELS = {
-  projection: "结果整理",
-};
 const PF_IMPACT_PREFIX_MODULES = new Set(["expression", "values", "scenario"]);
+/** 固定段模块（2026-12-18 起进系统提示词）：开关一动就重建前缀，不分总管 / 执事。 */
+const PF_IMPACT_FIXED_PREFIX_MODULES = new Set(["contract", "goal", "discipline"]);
 const PF_IMPACT_IDENTITY_LABELS = {
   soul: "人设正文",
   name: "名字",
@@ -4424,7 +4941,10 @@ function pfDraftImpact(partnerId, identityCtl, personaCtl) {
   for (const item of personaCtl?.dirtyParts?.() ?? []) {
     if (item.kind === "module") {
       const name = PF_PERSONA_MODULES.find((module) => module.id === item.id)?.name || item.id;
-      if (PF_IMPACT_PREFIX_MODULES.has(item.id) && !isChief && item.hasContent) {
+      // 固定段模块（契约 / 目标 / 纪律）无论总管还是执事都在系统提示词里，开关即重建前缀。
+      if (PF_IMPACT_FIXED_PREFIX_MODULES.has(item.id)) {
+        prefix.push(`${name}开关`);
+      } else if (PF_IMPACT_PREFIX_MODULES.has(item.id) && !isChief && item.hasContent) {
         prefix.push(`${name}开关`);
       } else if (PF_IMPACT_PREFIX_MODULES.has(item.id) && !isChief) {
         none.push(`${name}开关（内容为空）`);
@@ -4441,7 +4961,28 @@ function pfDraftImpact(partnerId, identityCtl, personaCtl) {
       else append.push(label);
       continue;
     }
-    if (item.kind === "row") none.push(PF_IMPACT_ROW_LABELS[item.id] || item.id);
+    if (item.kind === "content") {
+      const label = item.label || item.id;
+      // 契约 / 目标 / 纪律内容进了系统提示词；口吻 / 在乎什么 / 处境是静态人格（总管主对话按原口径不进）。
+      if (item.id === "contract" || item.id === "goal") prefix.push(label);
+      else if (isChief) none.push(label);
+      else prefix.push(label);
+      continue;
+    }
+    if (item.kind === "discipline") {
+      prefix.push("纪律");
+      continue;
+    }
+    if (item.kind === "greeting") {
+      none.push(item.label || "开场问候");
+      continue;
+    }
+    if (item.kind === "project") {
+      const label = item.label || "负责项目";
+      if (isChief) none.push(label);
+      else append.push(label);
+      continue;
+    }
   }
   return { prefix, append, none };
 }
@@ -4662,10 +5203,25 @@ async function renderPartnerProfilePage(partnerId) {
     savingAll = true;
     refreshBar();
     let ok = true;
-    if (identityCtl?.isDirty()) ok = await identityCtl.save();
-    if (ok && personaCtl?.isDirty()) ok = await personaCtl.save();
-    savingAll = false;
-    refreshBar();
+    try {
+      // 依次保存：身份 → 人格（模块 / 子开关 → 内联 → 问候 → 纪律 → 项目）。
+      // 失败项保留草稿并提示，成功项各自更新基线；任一失败返回 false。
+      if (identityCtl?.isDirty()) {
+        if (!(await identityCtl.save())) ok = false;
+      }
+      if (personaCtl?.isDirty()) {
+        if (!(await personaCtl.save())) ok = false;
+      }
+    } catch (error) {
+      if (error?.message !== "forbidden") {
+        toast(`没存成：${error instanceof Error ? error.message : String(error)}`);
+      }
+      ok = false;
+    } finally {
+      if (!ok) toast("有改动没存成，草稿还留着，检查后再试");
+      savingAll = false;
+      refreshBar();
+    }
     return ok;
   };
   const discardDraft = () => {

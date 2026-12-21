@@ -10,7 +10,7 @@ import { findTicket, readTicket } from "./ticket-locate.ts";
 import { bashJobsDir, listBgJobs } from "./bash-background.ts";
 import { DelegationReceipts } from "./delegation-receipts.ts";
 import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
-import { appendTaskEvent, getTaskConversation, setTaskBaselineProvider } from "./task-conversation.ts";
+import { getTaskConversation } from "./task-conversation.ts";
 import { Hono } from "hono";
 import fs from "node:fs";
 import path from "node:path";
@@ -25,7 +25,6 @@ import { cancelTicketAction, continueTaskReplyAction, defaultRetryRuntime, forwa
 import { createDirectTask } from "./direct-task.ts";
 import { CreateDirectTaskSchema } from "@lifediary/shared";
 import { chancellorRuntimeEnabled } from "@lifediary/core";
-import { readTaskWork } from "./task-work-log.ts";
 import { readChatMeta } from "@lifediary/agent/agent/session-meta.ts";
 import { TASK_CONVERSATION_PREFIX } from "@lifediary/agent/agent/shared.ts";
 import { chiefChatReportEnabled, deliverReportToVisibleChiefChat } from "@lifediary/agent/agent/chief-chat-report.ts";
@@ -35,36 +34,8 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 	// 与只读投影同一个懒建口径：注入了就用注入的，否则用进程内单例。
 	const storeOf = (): DelegationReceipts => opts.store ?? deadLetterStore();
 
-	// 键控基线的票面来源（2026-11-10 批 21 §四）：验收标准 = ticket.json 的 steps
-	// + plan.json 里各任务的 writes。专线模块不 import 任务中心，由这里注入。
-	// 任何读取失败都返回 null（不写基线），绝不挡专线本身的写入。
-	setTaskBaselineProvider((ticketId) => {
-		try {
-			const found = findTicket(workRootOf(), ticketId);
-			if (!found) return null;
-			try {
-				const steps = Array.isArray(found.ticket.steps) ? found.ticket.steps : [];
-				let writes: string[] = [];
-				try {
-					const plan = JSON.parse(
-						fs.readFileSync(path.join(found.store.ticketDir(ticketId), "plan.json"), "utf8"),
-					) as { tasks?: Array<{ writes?: unknown }> };
-					writes = (plan.tasks ?? []).flatMap((task) =>
-						Array.isArray(task.writes)
-							? task.writes.filter((item): item is string => typeof item === "string")
-							: [],
-					);
-				} catch {
-					// 还没规划 / 坏文件：只写 steps
-				}
-				return { id: ticketId, steps, writes: [...new Set(writes)] };
-			} finally {
-				found.store.close();
-			}
-		} catch {
-			return null;
-		}
-	});
+	// 键控基线（2026-11-10 批 21 §四）随任务展示镜像在 2026-12-15 档 4 退役：
+	// 单一事实源下执行会话自写真实过程，不再补写回声会话基线。
 
 	// 前端直派任务（2026-11-22）：新建任务不再先开宿主助手会话；直接建票 + 本机运行时。
 	// 2026-12-05 四档开关：执行器按 WORKER_RUNTIME 解析；`DIRECT_TASK_POOL=false` →
@@ -368,16 +339,6 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 					text,
 					opts.sayRuntime?.() ?? defaultRetryRuntime(storeOf()),
 				);
-				if (result.status === 400 && result.body.error === "continue_rejected") {
-					void appendTaskEvent(
-						ticketId,
-						{
-							kind: "notice",
-							text: "【系统】这张单没能续跑：原单没有可用的工人会话或任务计划。",
-						},
-						{ force: true },
-					);
-				}
 				return c.json(result.body, result.status);
 			} finally {
 				found.store.close();
@@ -480,21 +441,6 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 					}`,
 				);
 				return c.json({ ok: false, error: "internal" }, 500);
-			}
-		});
-
-		// 工人工作过程（2026-12-01，方案《工人工作可见与续跑》Phase 1）：
-		// 只读旁路日志，任务线程 2s 轮询 `?after=<n>`。开关关着 = 空数组、无 plan；
-		// 不存在 / 非法票号 404。工作事件不写专线、不进模型上下文。
-		app.get("/api/v1/tickets/:id/work", (c) => {
-			const found = findTicket(workRootOf(), c.req.param("id"));
-			if (!found) return c.json({ ok: false, error: "not_found" }, 404);
-			const rawAfter = Number(c.req.query("after") ?? 0);
-			const after = Number.isFinite(rawAfter) && rawAfter > 0 ? Math.floor(rawAfter) : 0;
-			try {
-				return c.json({ ok: true, ticketId: found.ticket.id, ...readTaskWork(found.ticket.id, after) });
-			} finally {
-				found.store.close();
 			}
 		});
 	}

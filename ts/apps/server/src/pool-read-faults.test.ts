@@ -4,9 +4,9 @@
  * 覆盖：pool 库缺失 / 被删除 / schema 不兼容 / 会话缺失 / 打开失败 / 读失败 /
  * WAL hot / 整体超时 / 部分 session 缺失 / mixed store。
  *
- * 验收口径：
- * - 所有失败都返回明确原因码，调用方回退旧镜像，不抛、不 500；
- * - `/messages` 有展示会话时始终 200（回退展示镜像），无展示会话时 404（旧行为）；
+ * 验收口径（2026-12-15 档 4 后不再合并旧展示镜像）：
+ * - 所有失败都返回明确原因码，不抛、不 500；
+ * - `/messages` 只读执行源，读取失败返回 404 + 原因码；
  * - 日志只记原因码 + 任务数，不记票号 / 正文，同一票同一原因 warn-once。
  *
  * 临时目录 seed 真 durable 库；不碰真实 `.data`。
@@ -58,11 +58,8 @@ installRealAgentDelegationPort();
 
 const { Hono } = await import("hono");
 const { mountAgentChatReadApi } = await import("./agent-chat-api.ts");
-const { ensureTaskConversation, appendTaskEvent } = await import(
-	"./task-conversation.ts"
-);
 const {
-	projectTaskTranscript,
+	readTaskTranscript,
 	resetHostTranscriptWarningsForTest,
 } = await import("./host-transcript.ts");
 const {
@@ -101,34 +98,18 @@ function makeApp(): InstanceType<typeof Hono> {
 	return app;
 }
 
-async function seedDisplay(ticketId: string, text: string): Promise<void> {
-	const chat = await ensureTaskConversation(ticketId);
-	assert.ok(chat, "夹具应能建展示会话");
-	await appendTaskEvent(ticketId, { kind: "notice", text });
-}
-
-async function getMessages(ticketId: string): Promise<{
-	status: number;
-	texts: string[];
-}> {
-	const app = makeApp();
-	const response = await app.request(
-		`/api/v1/agent/chat/task-${ticketId}/messages?limit=50`,
-	);
-	const payload = (await response.json()) as {
-		messages?: Array<{ text?: string }>;
-	};
-	return {
-		status: response.status,
-		texts: (payload.messages ?? [])
-			.map((message) => message.text ?? "")
-			.filter((text) => text !== ""),
-	};
+async function seedMainEntry(ticketId: string, entries: Array<Record<string, unknown>>): Promise<void> {
+	const session = await import("@lifediary/agent/agent/session.ts");
+	const chat = await session.openOrCreateChat(`task-${ticketId}`, undefined, "task");
+	for (const entry of entries) {
+		await chat.conversation.submit({ type: "write", entry: entry as never }, CTX);
+	}
 }
 
 async function getMessagesPayload(ticketId: string): Promise<{
 	status: number;
 	messages: Array<Record<string, unknown>>;
+	reason?: string;
 }> {
 	const app = makeApp();
 	const response = await app.request(
@@ -136,8 +117,13 @@ async function getMessagesPayload(ticketId: string): Promise<{
 	);
 	const payload = (await response.json()) as {
 		messages?: Array<Record<string, unknown>>;
+		reason?: string;
 	};
-	return { status: response.status, messages: payload.messages ?? [] };
+	return {
+		status: response.status,
+		messages: payload.messages ?? [],
+		...(payload.reason ? { reason: payload.reason } : {}),
+	};
 }
 
 // ── 读取失败原因码矩阵 ────────────────────────────────────────────────────
@@ -148,11 +134,10 @@ test("故障矩阵：缺库 / 删库 / schema / 会话缺失 / 打开失败 / �
 		mkdirSync(poolDir, { recursive: true });
 		const work = join(dir, "runs");
 		const project = (ticketId: string) =>
-			projectTaskTranscript({
+			readTaskTranscript({
 				workRoot: work,
 				ticketId,
 				poolDbDir: poolDir,
-				displayMessages: [],
 			});
 
 		// 1. pool 进程从未启动 / 库缺失。
@@ -264,11 +249,10 @@ test("故障矩阵：缺库 / 删库 / schema / 会话缺失 / 打开失败 / �
 			tasks: [{ dir: "01-task", session: { conversationId: liveIds[0], poolIndex: 0 } }],
 		});
 		assert.deepEqual(
-			await projectTaskTranscript({
+			await readTaskTranscript({
 				workRoot: work,
 				ticketId: readFailed,
 				poolDbDir: poolDir,
-				displayMessages: [],
 				deps: {
 					openHarness: async () => ({
 						conversation: async () => {
@@ -332,11 +316,10 @@ test("WAL hot：写进程还开着时只读投影成功，db / -wal 不变", asy
 
 			const before = { db: hashFile(dbPath), wal: hashFile(`${dbPath}-wal`) };
 			assert.ok(before.wal, "写进程活着时 -wal 应存在");
-			const result = await projectTaskTranscript({
+			const result = await readTaskTranscript({
 				workRoot: work,
 				ticketId,
 				poolDbDir: poolDir,
-				displayMessages: [],
 			});
 			assert.ok(result.ok, "WAL hot 应能读");
 			assert.deepEqual(
@@ -374,11 +357,10 @@ test("故障注入：超时 / 部分 session 缺失 / mixed store 全部回退�
 		});
 		await withEnv({ TASK_SESSION_POOL_READ_TIMEOUT_MS: "20" }, async () => {
 			const started = Date.now();
-			const result = await projectTaskTranscript({
+			const result = await readTaskTranscript({
 				workRoot: work,
 				ticketId: slow,
 				poolDbDir: poolDir,
-				displayMessages: [],
 				deps: {
 					openStorage: async (dbPath) => {
 						await new Promise((resolve) => setTimeout(resolve, 80));
@@ -404,11 +386,10 @@ test("故障注入：超时 / 部分 session 缺失 / mixed store 全部回退�
 			],
 		});
 		assert.deepEqual(
-			await projectTaskTranscript({
+			await readTaskTranscript({
 				workRoot: work,
 				ticketId: partial,
 				poolDbDir: poolDir,
-				displayMessages: [],
 			}),
 			{ ok: false, reason: "partial_session", tasks: 0 },
 		);
@@ -423,11 +404,10 @@ test("故障注入：超时 / 部分 session 缺失 / mixed store 全部回退�
 			],
 		});
 		assert.deepEqual(
-			await projectTaskTranscript({
+			await readTaskTranscript({
 				workRoot: work,
 				ticketId: mixed,
 				poolDbDir: poolDir,
-				displayMessages: [],
 			}),
 			{ ok: false, reason: "mixed_store", tasks: 0 },
 		);
@@ -454,17 +434,15 @@ test("日志：只记 reason + tasks，不记票号 / 正文；同票同原因 w
 		};
 		try {
 			resetHostTranscriptWarningsForTest();
-			await projectTaskTranscript({
+			await readTaskTranscript({
 				workRoot: work,
 				ticketId,
 				poolDbDir: poolDir,
-				displayMessages: [],
 			});
-			await projectTaskTranscript({
+			await readTaskTranscript({
 				workRoot: work,
 				ticketId,
 				poolDbDir: poolDir,
-				displayMessages: [],
 			});
 		} finally {
 			console.warn = original;
@@ -476,50 +454,38 @@ test("日志：只记 reason + tasks，不记票号 / 正文；同票同原因 w
 		assert.equal(warnings[0]!.includes("01-task"), false, "不记任务目录");
 		assert.equal(warnings[0]!.includes("消息"), false, "不记正文");
 
-		// 正常形态不告警：main_store / pool_read_disabled / switch_off。
-		const mainTicket = "t-20261212-000000-ft-log-main";
-		seedTicket(work, mainTicket, {
-			employee: "host",
-			tasks: [{ dir: "01-task", session: { conversationId: 2, store: "main" } }],
-		});
+		// 正常开关选择不告警：pool_read_disabled（pool 开关关 / 总开关关）。只统计 task-unify 告警，避免别的模块噪声。
 		const quiet: string[] = [];
 		console.warn = (...args: unknown[]) => {
-			quiet.push(args.map((value) => String(value)).join(" "));
+			const line = args.map((value) => String(value)).join(" ");
+			if (line.startsWith("[task-unify]")) quiet.push(line);
 		};
 		try {
 			resetHostTranscriptWarningsForTest();
-			await projectTaskTranscript({
-				workRoot: work,
-				ticketId: mainTicket,
-				poolDbDir: poolDir,
-				displayMessages: [],
-			});
 			await withEnv({ TASK_SESSION_POOL_READ: "off" }, async () => {
-				await projectTaskTranscript({
+				await readTaskTranscript({
 					workRoot: work,
 					ticketId,
 					poolDbDir: poolDir,
-					displayMessages: [],
 				});
 			});
 			await withEnv({ TASK_SESSION_UNIFY: "off", TASK_SESSION_POOL_READ: "on" }, async () => {
-				await projectTaskTranscript({
+				await readTaskTranscript({
 					workRoot: work,
 					ticketId,
 					poolDbDir: poolDir,
-					displayMessages: [],
 				});
 			});
 		} finally {
 			console.warn = original;
 		}
-		assert.deepEqual(quiet, [], "main_store / pool_read_disabled / switch_off 不告警");
+		assert.deepEqual(quiet, [], "pool_read_disabled 不告警");
 	});
 });
 
 // ── 端点降级：有展示会话就必须 200 ─────────────────────────────────────────
 
-test("GET /messages 故障降级：缺库 / schema / 部分缺失 / mixed 都 200 回旧镜像", async () => {
+test("GET /messages 故障降级：缺库 / schema / 部分缺失 / mixed → 404 + 原因码，不合并旧镜像", async () => {
 	// 准备一个正常 pool 库（部分缺失用）。
 	const liveIds = await seedDurableDb(join(poolDbDir, "pool-0.sqlite"), [
 		[{ kind: "assistant", text: "pool 活会话", at: 1000 }],
@@ -565,80 +531,54 @@ test("GET /messages 故障降级：缺库 / schema / 部分缺失 / mixed 都 20
 	});
 
 	resetHostTranscriptWarningsForTest();
-	for (const [ticketId, marker] of [
-		[missingTicket, "旧镜像-缺库"],
-		[schemaTicket, "旧镜像-schema"],
-		[partialTicket, "旧镜像-部分"],
-		[mixedTicket, "旧镜像-混合"],
+	for (const [ticketId, reason] of [
+		[missingTicket, "db_missing"],
+		[schemaTicket, "schema_incompatible"],
+		[partialTicket, "partial_session"],
+		[mixedTicket, "mixed_store"],
 	] as const) {
-		await seedDisplay(ticketId, marker);
-		const result = await getMessages(ticketId);
-		assert.equal(result.status, 200, `${marker} 不能 500 / 白屏`);
-		assert.ok(
-			result.texts.some((text) => text.includes(marker)),
-			`${marker} 应回退展示镜像`,
-		);
+		const result = await getMessagesPayload(ticketId);
+		assert.equal(result.status, 404, `${reason} 不 500 / 不白屏`);
+		assert.equal(result.reason, reason, "404 带原因码（枚举）");
 	}
 
-	// 没有展示会话：回到旧行为 404，不是 500。
+	// 没有展示会话：旧行为 404，不是 500。
 	const noDisplayTicket = "t-20261212-000000-api-nodisplay";
 	seedTicket(workRoot, noDisplayTicket, {
 		employee: "pool",
 		tasks: [{ dir: "01-task", session: { conversationId: 1, poolIndex: 12 } }],
 	});
-	assert.equal((await getMessages(noDisplayTicket)).status, 404);
-
-	// 展示会话有 report 镜像时也只出现一次（回退不放大）。
-	const reportTicket = "t-20261212-000000-api-report";
-	seedTicket(workRoot, reportTicket, {
-		employee: "pool",
-		tasks: [{ dir: "01-task", session: { conversationId: 1, poolIndex: 13 } }],
-	});
-	await seedDisplay(reportTicket, "旧镜像-报告");
-	await appendTaskEvent(reportTicket, {
-		kind: "report",
-		text: "报告正文",
-		entryKind: "agent.message",
-		data: {
-			...agentMessage("m-fault-report", "report", "报告正文", 2000),
-			direction: "out",
-		},
-	});
-	const report = await getMessages(reportTicket);
-	assert.equal(report.status, 200);
-	assert.equal(
-		report.texts.filter((text) => text.includes("报告正文")).length,
-		1,
-		"回退旧镜像也不能出现两遍报告",
-	);
+	assert.equal((await getMessagesPayload(noDisplayTicket)).status, 404);
 });
 
-test("外部运行时合成：/messages 回退旧镜像时仍透传 synthesized，普通消息不带", async () => {
-	// 外部 CLI 票（session_id）整单回退；对外合成的终态 report 只在展示镜像里。
+test("外部运行时合成：/messages 读主库合成记录并透传 synthesized，普通消息不带", async () => {
+	// 外部 CLI 票（session_id）：读主库 task-<id> 合成记录，不读任何执行库。
 	const synthesizedTicket = "t-20261212-000000-api-synth";
 	seedTicket(workRoot, synthesizedTicket, {
 		employee: "cli",
 		tasks: [{ dir: "01-task", session: { session_id: "external-1" } }],
 	});
-	await appendTaskEvent(synthesizedTicket, {
-		kind: "report",
-		text: "外部报告",
-		entryKind: "agent.message",
-		data: {
-			...agentMessage("m-synth", "report", "外部报告", 3000),
-			direction: "out",
-			synthesized: true,
+	await seedMainEntry(synthesizedTicket, [
+		{
+			kind: "pi.user",
+			model: [{ role: "user", content: "外部票输入", timestamp: 1000 }],
 		},
-	});
-	await appendTaskEvent(synthesizedTicket, {
-		kind: "report",
-		text: "普通报告",
-		entryKind: "agent.message",
-		data: {
-			...agentMessage("m-plain", "report", "普通报告", 4000),
-			direction: "out",
+		{
+			kind: "agent.message",
+			data: {
+				...agentMessage("m-synth", "report", "外部报告", 3000),
+				direction: "out",
+				synthesized: true,
+			},
 		},
-	});
+		{
+			kind: "agent.message",
+			data: {
+				...agentMessage("m-plain", "report", "普通报告", 4000),
+				direction: "out",
+			},
+		},
+	]);
 	const payload = await getMessagesPayload(synthesizedTicket);
 	assert.equal(payload.status, 200);
 	const synthesized = payload.messages.find(

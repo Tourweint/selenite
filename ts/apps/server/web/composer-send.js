@@ -10,7 +10,7 @@
 import { renderApprovalCard } from "./approval-card.js";
 import { nestOutboundRows } from "./agent-message.js";
 import { freezeChatProjectLabel } from "./chat-project.js";
-import { addError, addNotice, attachUsage, fileChangeCollector, hideChatError, hideChatErrorAfterDone, maybeNotify, mountFileSummary, scrollToEnd, syncCtxMeter } from "./chat-notice.js";
+import { addError, addNotice, attachUsage, hideChatError, hideChatErrorAfterDone, maybeNotify, scrollToEnd, syncCtxMeter } from "./chat-notice.js";
 import { addMessage, stampMessageClock, syncEditEntry } from "./chat-thread.js";
 import { renderAgentMessageEvent, startChatLiveWatch, stopRunningWatch, syncChatLiveIndicator, watchRunningTurn } from "./chat-open.js";
 import { stopLiveTurn } from "./live-turn.js";
@@ -26,7 +26,7 @@ import { resize } from "./plus-menu.js";
 import { currentThinking, setThinkingLevel, thinkingTouched } from "./shell.js";
 import { state } from "./state.js";
 import { createStreamRevealer } from "./stream-reveal.js";
-import { isTaskConversation, sendTaskMessage } from "./task-thread.js";
+import { isTaskConversation, sendTaskMessage } from "./task-actions.js";
 import { applyTicketEvent } from "./tasks-live.js";
 import { loadPendingApprovals, scheduleTurnReconcile } from "./turn-reconcile.js";
 import { noMotion, toast } from "./ui-atoms.js";
@@ -235,8 +235,8 @@ async function send(text, images = [], files = []) {
   stopRunningWatch();
   // 刷新续看同理：本地流接管屏幕，别让两条消费器同时往这一轮里写（2026-12-07 P2）
   stopLiveTurn();
-  // 任务线程（2026-11-22）：话直接送执行端（steer / 续跑），不跑宿主助手。
-  // 失败把原文放回输入框；成功由 task-thread 自己补用户气泡。
+  // 任务会话（2026-11-22；2026-12-15 并入通用链）：话直接送执行端（steer / 续跑），不跑宿主助手。
+  // 失败把原文放回输入框；成功由 task-actions 补乐观用户气泡，live watch 按 pending 去重。
   if (isTaskConversation(state.conversationId)) {
     const ok = await sendTaskMessage(text);
     if (ok) mainDrafts.clearIfMatches(draftKey, text);
@@ -381,12 +381,6 @@ async function send(text, images = [], files = []) {
     if (!closeSegment()) return;
     work.breakGroup();
   };
-  /**
-   * 文件变更收集（批 33，学 ZCode 的「改了 N 个文件」）：只认 edit / write，
-   * 按路径聚合 +/- 行数（diff 统计）。bash 改的文件不进来——事件里没有路径，
-   * 编不出来；write 覆盖全文件也没有 diff，只列路径不带数字，不编数。
-   */
-  const fileChanges = fileChangeCollector();
   // 派活行（2026-11-07 修）：按 ticketId 一单一行，进度帧更新、终态帧收行。
   // 轮收尾还在跑的由 finally 里 handoff 画「已转后台」——chancellor 比轮活得久。
   const delegateRows = new Map();
@@ -705,7 +699,6 @@ async function send(text, images = [], files = []) {
                 ensureWork().start(event.name, event.label, event.args);
               } else {
                 ensureWork().end(event.name, event.ok !== false, event.output, event.diff);
-                if (event.diff) fileChanges.add(event.name, event.label, event.diff);
               }
             }
             if (state.stick) scrollToEnd();
@@ -934,9 +927,6 @@ async function send(text, images = [], files = []) {
       const aborted = errorSeen || work.running();
       work.finish({ phase: aborted ? "aborted" : "done" });
     }
-    // 一轮收尾：动过文件就在正文下方挂一张「改了 N 个文件」汇总卡（批 33，
-    // 学 ZCode ConversationFileSummaryPanel——折叠区收掉之后，动了哪些文件还留得住）
-    mountFileSummary(turn.root, fileChanges.list());
     // 忙时排队的那些话由服务端按序消费（扫尾批 8a），这里不再有轮末补发：
     // 它们要么已经作为插话落进这一轮，要么在 durable 的 inbox 里等下一轮。
     // 断流 / 中止没等到 done、以及正常 done：压住的出站消息都在这里吐出来。
