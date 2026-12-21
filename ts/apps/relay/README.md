@@ -20,6 +20,7 @@
    | 变量 | 默认 | 说明 |
    | --- | --- | --- |
    | `RELAY_PORT` | `8084` | 监听端口 |
+   | `RELAY_HOST` | 空（全部网卡） | 监听地址。前面有 TLS 反代（同机）时设 `127.0.0.1`，8084 就不对公网（2026-12-22） |
    | `RELAY_STORE_PATH` | `.data/relay-state.json` | 名册落点（码与令牌只存 sha256） |
    | `RELAY_OWNER_TOKEN` | 空（仅本机可管理） | **公网部署必配**：签发加入码 / 撤销设备 / 设主机位都要它。2026-11-14 起本机判定改用真实对端地址（不再信任 `x-forwarded-for`），不配令牌 = 只有服务器自己（loopback）能管，电脑端「接入中继」「添加手机」会 403 |
    | `RELAY_CODE_TTL_SECONDS` | `300` | 配对码有效期 |
@@ -77,7 +78,7 @@
 
 ```ini
 RELAY_ENABLED=1
-RELAY_URL=ws://<vps-ip>:8084
+RELAY_URL=ws://<vps-ip>:8084      # 走反代（HTTPS）时写 wss://<主机名>，二维码跟着变 https
 RELAY_TOKEN=<中继签发的 deviceToken>
 RELAY_DEVICE_NAME=书房主机
 ```
@@ -103,3 +104,69 @@ curl -s -X POST http://127.0.0.1:8084/api/relay/join \
 - 名册 / 设备列表：`GET /api/relay/devices`；改名 / 撤销 / 设主机位见 `src/server.ts` 路由表。
 - 加错或换机：撤销旧设备（令牌立即失效 + 踢下线），重新出码。
 - 名册文件可随迁移搬迁（只存 sha256，不含明文凭据）。
+
+## HTTPS（反代，2026-12-22）
+
+中继本体只跑明文 HTTP（`:8084`，WS 与 REST 同端口）。对公网用就把 TLS 终结放在它前面：
+
+```
+手机 ──https/wss(443)──→ nginx ──http──→ relay(127.0.0.1:8084)
+```
+
+为什么：明文下手机→中继链路里的 `Authorization` 与消息内容可被抓包看到（见 `docs/基线文档/系统架构.md` §7）。
+
+### 1. 一个主机名
+
+- 自己的域名（推荐）：A 记录指向 VPS IP；
+- 没域名：`sslip.io` 这类「把 IP 写进域名」的免费解析——`1.2.3.4.sslip.io` 就解析到 `1.2.3.4`。
+
+### 2. nginx 反代
+
+配置样例：`deploy/nginx-relay.conf.example`。把 `RELAY_DOMAIN` 换成你的主机名：
+
+```bash
+apt-get install -y nginx
+cp deploy/nginx-relay.conf.example /etc/nginx/sites-available/lifediary-relay
+sed -i 's/RELAY_DOMAIN/你的主机名/g' /etc/nginx/sites-available/lifediary-relay
+ln -sf /etc/nginx/sites-available/lifediary-relay /etc/nginx/sites-enabled/lifediary-relay
+rm -f /etc/nginx/sites-enabled/default
+nginx -t && systemctl reload nginx
+```
+
+三样不能少：`Upgrade`/`Connection` 头（WebSocket）、`proxy_buffering off`（SSE 流式）、
+`proxy_read_timeout` 拉长（长连接）。`X-Forwarded-For` 用 `$remote_addr` 覆盖——中继拿它做加入码限流
+（只取第一段，不能把客户端自带的头透进去）。
+
+### 3. 证书（Let's Encrypt）
+
+常规：`certbot --nginx -d <主机名>`（HTTP-01，**要求 80 端口公网可达**）。
+
+国内云主机若 80 未备案被拦 / 跨网连接被重置（常见：部分节点 200 部分「Connection reset by peer」），
+HTTP-01 过不了——改走 **TLS-ALPN-01（443 端口）**，用 acme.sh（Certbot 不支持 ALPN）：
+
+```bash
+systemctl stop nginx   # ALPN 校验要独占 443
+acme.sh --issue --alpn --tlsport 443 -d <主机名> --keylength ec-384 \
+  --pre-hook "systemctl stop nginx" --post-hook "systemctl start nginx"
+acme.sh --install-cert -d <主机名> --ecc \
+  --key-file /etc/nginx/ssl/lifediary-relay.key \
+  --fullchain-file /etc/nginx/ssl/lifediary-relay.crt \
+  --reloadcmd "systemctl reload nginx"
+acme.sh --install-cronjob
+```
+
+防火墙：`ufw allow 80/tcp`（HTTP→HTTPS 跳转）与 `ufw allow 443/tcp`；云上安全组同样要放。
+
+### 4. 反代侧必配 / 收紧
+
+- **`RELAY_OWNER_TOKEN` 必配**：反代与 relay 同机时对端地址恒为 `127.0.0.1`。2026-12-22 起带
+  `x-forwarded-for` / `x-real-ip` / `forwarded` 的请求**一律按非本机**处理（不再享受 loopback 免令牌），
+  没配令牌时管理面（签发加入码 / 撤销设备）全 403。
+- `RELAY_HOST=127.0.0.1` 让 relay 只听本机，8084 就不用到公网开。手机还在用旧
+  `http://<ip>:8084` 时先别关这个口，等手机重扫过一次再说。
+
+### 5. 电脑端换成 https
+
+`.env` 把 `RELAY_URL` 改成 `wss://<主机名>`（harness 自动推成 `https://<主机名>` 给二维码，见
+`ts/apps/server/src/relay-config.ts` 的 `normalizeRelayHttpBase`），重启 harness。之后
+「设置 → 连接 → 经中继添加设备」出的二维码里 `u=` 就是 https，**手机重扫一次**加入即可。

@@ -7,6 +7,7 @@ import { STORE_PATH } from "./store.ts";
  *
  * 环境变量（详见 接口文档.md 中继章节）：
  * - RELAY_PORT          监听端口（默认 8084）
+ * - RELAY_HOST          监听地址（默认全部网卡；反代同机部署设 127.0.0.1，8084 不再对公网）
  * - RELAY_STORE_PATH    名册落点（默认 .data/relay-state.json）
  * - RELAY_OWNER_TOKEN   管理员令牌（空 = 仅 loopback 可签发加入码/撤销设备）
  * - RELAY_CODE_TTL_SECONDS / RELAY_MAX_DEVICES  配对码与设备上限
@@ -16,12 +17,16 @@ import { STORE_PATH } from "./store.ts";
  */
 
 const port = Number(process.env.RELAY_PORT ?? 8084);
+/** 反代同机部署时设 127.0.0.1（2026-12-22）：8084 只给本机反代转，公网只听 443。 */
+const host = process.env.RELAY_HOST?.trim() || "";
 const relay = createRelayServer();
 
-relay.server.listen(port, () => {
-	console.log(`[relay] listening on :${port} protocol=v${RELAY_PROTOCOL_VERSION}`);
+const onListening = () => {
+	console.log(`[relay] listening on ${host || "*"}:${port} protocol=v${RELAY_PROTOCOL_VERSION}`);
 	console.log(`[relay] store=${STORE_PATH} ownerToken=${relay.store.ownerToken ? "configured" : "loopback-only"}`);
-});
+};
+if (host) relay.server.listen(port, host, onListening);
+else relay.server.listen(port, onListening);
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
 	process.on(signal, () => {

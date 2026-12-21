@@ -411,3 +411,30 @@ describe("RelayHub 流式反代（2026-12-11）", () => {
 		await answering;
 	});
 });
+
+/**
+ * 反代后的本机判定（2026-12-22 HTTPS 反代）：
+ * 反代与 relay 同机时对端地址恒为 127.0.0.1——不许再靠地址判「本机」，
+ * 否则没配 RELAY_OWNER_TOKEN 的中继会把签发加入码/撤销设备开到公网上。
+ */
+describe("反代后的本机判定", () => {
+	it("带代理头的 loopback 请求不享受本机直通；本机直连仍直通", async () => {
+		const previous = process.env.RELAY_OWNER_TOKEN;
+		delete process.env.RELAY_OWNER_TOKEN;
+		try {
+			const { port } = startRelay();
+			const direct = await fetch(`http://127.0.0.1:${port}/api/relay/pair/code`, { method: "POST" });
+			assert.equal(direct.status, 200);
+			for (const header of ["x-forwarded-for", "x-real-ip", "forwarded"]) {
+				const proxied = await fetch(`http://127.0.0.1:${port}/api/relay/pair/code`, {
+					method: "POST",
+					headers: { [header]: "203.0.113.9" },
+				});
+				assert.equal(proxied.status, 403, `${header} 的请求不能按本机直通`);
+			}
+		} finally {
+			if (previous === undefined) delete process.env.RELAY_OWNER_TOKEN;
+			else process.env.RELAY_OWNER_TOKEN = previous;
+		}
+	});
+});

@@ -87,7 +87,7 @@ test("迁移 0011：从 0010 老库升到目标号可开；三张新表只新增
 		const result = migrateLifediaryDb(upgraded, DEFAULT_MIGRATIONS_DIR);
 		// 2026-12-21 合并：main 的 0005-drop-wake-pending 改号 0012（proud 占 0005–0011），
 		// 从 0010 老库升到最新会补跑 11 与 12。
-		assert.deepEqual(result, { applied: [11, 12], skipped: false });
+		assert.deepEqual(result, { applied: [11, 12, 13], skipped: false });
 		const tables = tableNames(upgraded);
 		for (const name of ["milestones", "milestone_ticket_links", "milestone_changes"]) {
 			assert.ok(tables.includes(name), `缺表 ${name}`);

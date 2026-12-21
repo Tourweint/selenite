@@ -202,7 +202,7 @@ test("0012：旧 wake_pending 删三列（含 idx_wake_next），保留其余列
 
 		// 只跑 0012（真实迁移目录；1-11 已记账）。
 		const result = migrateLifediaryDb(db, DEFAULT_MIGRATIONS_DIR);
-		assert.deepEqual(result, { applied: [12], skipped: false });
+		assert.deepEqual(result, { applied: [12, 13], skipped: false });
 
 		const cols = (
 			db.prepare("PRAGMA table_info(wake_pending)").all() as Array<{ name: string }>
@@ -242,12 +242,15 @@ test("0012：旧 wake_pending 删三列（含 idx_wake_next），保留其余列
 	}
 });
 
-test("真实迁移目录：空库一路跑到 0012，wake_pending 只剩六列", () => {
+test("真实迁移目录：空库一路跑到 0013，wake_pending 只剩六列", () => {
 	const { dbPath, cleanup } = tempCase();
 	const db = openLifediaryDb(dbPath);
 	try {
 		const result = migrateLifediaryDb(db, DEFAULT_MIGRATIONS_DIR);
-		assert.deepEqual(result, { applied: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], skipped: false });
+		assert.deepEqual(result, {
+			applied: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+			skipped: false,
+		});
 		const cols = (
 			db.prepare("PRAGMA table_info(wake_pending)").all() as Array<{ name: string }>
 		).map((column) => column.name);
@@ -259,6 +262,55 @@ test("真实迁移目录：空库一路跑到 0012，wake_pending 只剩六列",
 			"queue_key",
 			"payload",
 		]);
+		assert.equal(tableExists(db, "task_bill_events"), true);
+	} finally {
+		cleanup(db);
+	}
+});
+
+// 2026-12-22：合并前已经跑过旧 0005（drop-wake）的老库——version 5 被占，
+// 0012 会重跑且不能报「no such column」，0013 把被同号吃掉的 task_bill_events 补上。
+test("0012/0013：合并前跑过旧 0005 的老库能接着跑（幂等重建 + 补建 task_bill_events）", () => {
+	const { dbPath, cleanup } = tempCase();
+	const db = openLifediaryDb(dbPath);
+	try {
+		db.exec(`
+			CREATE TABLE schema_migrations (
+				version    INTEGER PRIMARY KEY,
+				name       TEXT NOT NULL,
+				applied_at TEXT NOT NULL
+			);
+			INSERT INTO schema_migrations (version, name, applied_at) VALUES
+				(1, '0001-init.sql', '2026-12-06'),
+				(2, '0002-storage-tables.sql', '2026-12-06'),
+				(3, '0003-event-log.sql', '2026-12-06'),
+				(4, '0004-reminder-runs-conversation.sql', '2026-12-07'),
+				(5, '0005-drop-wake-pending-unused-columns.sql', '2026-12-13'),
+				(6, '0006-split-suggestions.sql', '2026-12-21'),
+				(7, '0007-task-templates.sql', '2026-12-21'),
+				(8, '0008-memory-promotions.sql', '2026-12-21'),
+				(9, '0009-execution-checks.sql', '2026-12-21'),
+				(10, '0010-retrospectives.sql', '2026-12-21'),
+				(11, '0011-milestones.sql', '2026-12-21');
+			-- 旧 0005 已经删过列：只剩六列
+			CREATE TABLE wake_pending (
+				id                     TEXT PRIMARY KEY,
+				source                 TEXT NOT NULL,
+				target_partner_id      TEXT,
+				target_conversation_id INTEGER,
+				queue_key              INTEGER NOT NULL,
+				payload                TEXT NOT NULL
+			);
+			CREATE INDEX idx_wake_queue ON wake_pending(queue_key);
+			INSERT INTO wake_pending (id, source, queue_key, payload)
+				VALUES ('w1', 'bgjob', 7, '{"a":1}');
+		`);
+
+		const result = migrateLifediaryDb(db, DEFAULT_MIGRATIONS_DIR);
+		assert.deepEqual(result, { applied: [12, 13], skipped: false });
+		assert.equal(tableExists(db, "task_bill_events"), true);
+		const rows = db.prepare("SELECT id, payload FROM wake_pending").all().map((row) => ({ ...row }));
+		assert.deepEqual(rows, [{ id: "w1", payload: '{"a":1}' }]);
 	} finally {
 		cleanup(db);
 	}

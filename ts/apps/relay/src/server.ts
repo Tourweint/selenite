@@ -96,7 +96,17 @@ export function createRelayApp(store: RelayStore, hub: RelayHub): Hono {
 	 * 现在只认**真实对端地址**；拿不到（非 Node 请求上下文，如 `app.request` 自测）按
 	 * "非本机"处理，fail-closed。
 	 */
+	/**
+	 * 走反代（带代理头）的请求不算本机（2026-12-22 HTTPS 反代）：
+	 * 反代与 relay 同机时对端地址恒为 127.0.0.1，若仍按真实地址判 loopback，
+	 * 未配 `RELAY_OWNER_TOKEN` 的中继会把管理面（签发加入码 / 撤销设备）暴露给全网。
+	 * 严禁只信 `x-forwarded-for` 的反面——带这类头就按「非本机」fail-closed。
+	 */
+	const PROXY_HEADERS = ["x-forwarded-for", "x-real-ip", "forwarded"] as const;
 	const requestIsLoopback = (c: Context): boolean => {
+		for (const name of PROXY_HEADERS) {
+			if (c.req.header(name)) return false;
+		}
 		try {
 			const info = getConnInfo(c);
 			return isLoopback({ address: info.remote.address });
