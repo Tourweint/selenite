@@ -1,27 +1,29 @@
 #!/usr/bin/env node
 /**
- * 阶段 1.1 省 token A/B 基准（2026-12-20 补测）。
+ * 阶段 1.1 省 token A/B 基准（2026-12-20 补测；2026-12-21 补 token 预算层变量）。
  *
- * 同一合成任务，四种开关组合各跑一次（走完整产品链路）：
+ * 同一合成任务，2×2×2 八种开关组合各跑一次（走完整产品链路）：
  *   chatStream → durable GenerationTask → lifecycle-harness afterTool
- *   （applyReadFileState + spillToolResult）→ pi-ai openai-completions → 本地假上游 HTTP。
+ *   （applyReadFileState + spillToolResult + applyToolResultTokenBudget）
+ *   → pi-ai openai-completions → 本地假上游 HTTP。
  *
  * 合成任务：模型按脚本依次调用
  *   1. bash 打印 20,000 字符（触发大结果落盘：默认阈值 16,000 字符）
- *   2. read 一个 12,000 字符的文件（首次读取）
- *   3. 再 read 同一个文件（触发读文件状态「未变」短桩）
- *   4. 输出收尾文本
+ *   2. bash `cat cjk.txt` 输出 12,000 个汉字（12,000 token；字符数 12,000 < 16,000
+ *      不触发落盘，但估算 token 超过默认预算 4,000，用来单独触发 token 预算层）
+ *   3. read 一个 12,000 字符的文件（首次读取）
+ *   4. 再 read 同一个文件（触发读文件状态「未变」短桩）
+ *   5. 输出收尾文本
  *
  * 统计口径：每个发往假上游的请求记录 `messages` + `tools` 的估算 token
  * （`@lifediary/core/token-estimate`：CJK=1 token/字、其它=1 token/4 字符），
- * 四请求求和；另列 messages-only（可变部分）与字符数，避免固定前缀稀释误导。
+ * 五请求求和；另列 messages-only（可变部分）与字符数，避免固定前缀稀释误导。
  * 不是真实 tokenizer，也不是真网关计费；只做同一任务开/关的相对比较。
  *
- * 三个配套的开关现状：
+ * 三个配套的开关（均可独立开关）：
  *   - 大结果落盘：`TOOL_RESULT_SPILL=off` 关（默认开）
  *   - 读文件状态：`TOOL_READ_STATE=off` 关（默认开）
- *   - 工具结果大小预算（按 token 计）：2026-12-20 已落（`TOOL_RESULT_TOKEN_BUDGET` 默认开，4,000 token）；
- *     本基准只比 spill/read 两件，故固定 `TOOL_RESULT_TOKEN_BUDGET=off` 以免混入第三个变量
+ *   - 工具结果大小预算（按 token 计）：`TOOL_RESULT_TOKEN_BUDGET=off` 关（默认开，4,000 token）
  *
  * 不落仓库 .data：DB / providers / 工作目录 / 落盘目录都在 os.tmpdir()，跑完自删。
  * 用法（在 ts/apps/server 下）：
@@ -41,6 +43,8 @@ const MARKER_PREFIX = "TOKENAB-";
 const BIG_BASH_CHARS = 20_000;
 const NOTE_FILE_CHARS = 12_000;
 const NOTE_CONTENT = "A".repeat(NOTE_FILE_CHARS);
+const CJK_BASH_CHARS = 12_000;
+const CJK_CONTENT = "汉".repeat(CJK_BASH_CHARS);
 
 type CapturedRequest = {
 	kind: "normal";
@@ -60,6 +64,7 @@ const workdir = join(root, "work");
 const spillDir = join(root, "tool-results");
 mkdirSync(workdir, { recursive: true });
 writeFileSync(join(workdir, "note.txt"), NOTE_CONTENT, "utf8");
+writeFileSync(join(workdir, "cjk.txt"), CJK_CONTENT, "utf8");
 const originalEnv = { ...process.env };
 
 process.env.AGENT_DB_PATH = join(root, "agent.sqlite");
@@ -92,8 +97,8 @@ process.env.AGENT_COMPACT_ENABLED = "true";
 delete process.env.TOOL_RESULT_SPILL;
 delete process.env.TOOL_READ_STATE;
 delete process.env.TOOL_RESULT_SPILL_CHARS;
-// 本 A/B 只测字符落盘与读文件状态两件；token 预算固定关（另一个变量改天单独测）。
-process.env.TOOL_RESULT_TOKEN_BUDGET = "off";
+// token 预算也作为变量，由 runCondition 按条件设置。
+delete process.env.TOOL_RESULT_TOKEN_BUDGET;
 delete process.env.TOOL_RESULT_TOKEN_BUDGET_TOKENS;
 delete process.env.LLM_API_KEY;
 delete process.env.LLM_BASE_URL;
@@ -173,7 +178,11 @@ function respondNormal(state: State, body: Record<string, unknown>, res: ServerR
 		});
 		return;
 	}
-	if (callIndex === 1 || callIndex === 2) {
+	if (callIndex === 1) {
+		toolCallSse(res, `call_cjk_${marker}`, "bash", { command: "cat cjk.txt" });
+		return;
+	}
+	if (callIndex === 2 || callIndex === 3) {
 		toolCallSse(res, `call_read_${callIndex}_${marker}`, "read", { path: "note.txt" });
 		return;
 	}
@@ -249,6 +258,7 @@ interface Condition {
 	name: string;
 	spill: boolean;
 	readState: boolean;
+	budget: boolean;
 }
 
 interface Metrics {
@@ -260,7 +270,9 @@ interface Metrics {
 	payloadChars: number;
 	bigResultStubbed: boolean;
 	readSecondStubbed: boolean;
+	budgetStubbed: boolean;
 	bigResultCharsInLastRequest: number;
+	budgetResultCharsInLastRequest: number;
 }
 
 function messageText(message: Record<string, unknown>): string {
@@ -288,6 +300,9 @@ async function runCondition(
 	else process.env.TOOL_RESULT_SPILL = "off";
 	if (condition.readState) delete process.env.TOOL_READ_STATE;
 	else process.env.TOOL_READ_STATE = "off";
+	if (condition.budget) delete process.env.TOOL_RESULT_TOKEN_BUDGET;
+	else process.env.TOOL_RESULT_TOKEN_BUDGET = "off";
+	delete process.env.TOOL_RESULT_TOKEN_BUDGET_TOKENS;
 
 	const state: State = { marker, normalCalls: 0, requests: [] };
 	states.set(marker, state);
@@ -308,14 +323,16 @@ async function runCondition(
 		throw new Error(`条件 ${condition.name} 未正常收尾，text=${JSON.stringify(text.slice(0, 80))}`);
 	}
 
-	// 找到四个请求的统计
+	// 找到五个请求的统计
 	let messagesTokens = 0;
 	let toolsTokens = 0;
 	let totalTokens = 0;
 	let payloadChars = 0;
 	let bigResultStubbed = false;
 	let readSecondStubbed = false;
+	let budgetStubbed = false;
 	let bigResultCharsInLastRequest = 0;
+	let budgetResultCharsInLastRequest = 0;
 
 	for (const request of state.requests) {
 		const body = request.body;
@@ -329,10 +346,12 @@ async function runCondition(
 		for (const result of results) {
 			if (result.includes("【结果过大】")) bigResultStubbed = true;
 			if (result.includes("【未变】")) readSecondStubbed = true;
+			if (result.includes("【超出 token 预算】")) budgetStubbed = true;
 		}
-		if (request.callIndex === 3 && results.length > 0) {
-			// 最后一个请求里第一条 tool 消息是 bash 大结果
+		if (request.callIndex === 4 && results.length > 0) {
+			// 最后一个请求里前两条 tool 消息依次是 bash 大结果与 cjk 结果
 			bigResultCharsInLastRequest = results[0]!.length;
+			budgetResultCharsInLastRequest = results[1]?.length ?? 0;
 		}
 	}
 
@@ -345,7 +364,9 @@ async function runCondition(
 		payloadChars,
 		bigResultStubbed,
 		readSecondStubbed,
+		budgetStubbed,
 		bigResultCharsInLastRequest,
+		budgetResultCharsInLastRequest,
 	};
 }
 
@@ -360,10 +381,14 @@ async function main(): Promise<void> {
 		const lifecycle = await import("@lifediary/agent/agent/lifecycle.ts");
 
 		const conditions: Condition[] = [
-			{ name: "spill=off, read=off", spill: false, readState: false },
-			{ name: "spill=on,  read=off", spill: true, readState: false },
-			{ name: "spill=off, read=on ", spill: false, readState: true },
-			{ name: "spill=on,  read=on ", spill: true, readState: true },
+			{ name: "spill=off, read=off, budget=off", spill: false, readState: false, budget: false },
+			{ name: "spill=off, read=off, budget=on ", spill: false, readState: false, budget: true },
+			{ name: "spill=off, read=on,  budget=off", spill: false, readState: true, budget: false },
+			{ name: "spill=off, read=on,  budget=on ", spill: false, readState: true, budget: true },
+			{ name: "spill=on,  read=off, budget=off", spill: true, readState: false, budget: false },
+			{ name: "spill=on,  read=off, budget=on ", spill: true, readState: false, budget: true },
+			{ name: "spill=on,  read=on,  budget=off", spill: true, readState: true, budget: false },
+			{ name: "spill=on,  read=on,  budget=on ", spill: true, readState: true, budget: true },
 		];
 
 		const metrics: Metrics[] = [];
@@ -373,13 +398,15 @@ async function main(): Promise<void> {
 
 		const base = metrics[0]!;
 		console.log("");
-		console.log("合成任务：bash 打印 20,000 字符 + read 12,000 字符文件两次 + 收尾；4 次模型请求");
+		console.log(
+			"合成任务：bash 打印 20,000 字符 + bash cat 12,000 汉字（12,000 token）+ read 12,000 字符文件两次 + 收尾；5 次模型请求",
+		);
 		console.log("口径：估算 token（CJK=1/字，其它=1/4 字符）；total = messages + tools");
 		console.log("");
 		console.log(
-			"| 条件 | 请求数 | total 估算 tokens | 变化 | messages 估算 tokens | tools 估算 tokens | 请求字符数 | 大结果落盘 | 读文件短桩 |",
+			"| 条件 | 请求数 | total 估算 tokens | 变化 | messages 估算 tokens | tools 估算 tokens | 请求字符数 | 大结果落盘 | 读文件短桩 | token 预算短桩 |",
 		);
-		console.log("|---|---:|---:|---:|---:|---:|---:|---|---|");
+		console.log("|---|---:|---:|---:|---:|---:|---:|---|---|---|");
 		for (const m of metrics) {
 			const delta = base.totalTokens
 				? `${(((m.totalTokens - base.totalTokens) / base.totalTokens) * 100).toFixed(1)}%`
@@ -388,30 +415,47 @@ async function main(): Promise<void> {
 				? `${(((m.messagesTokens - base.messagesTokens) / base.messagesTokens) * 100).toFixed(1)}%`
 				: "—";
 			console.log(
-				`| ${m.condition.name} | ${m.requests} | ${m.totalTokens} | ${delta} | ${m.messagesTokens}（${msgDelta}） | ${m.toolsTokens} | ${m.payloadChars} | ${m.bigResultStubbed ? "✓" : "✗"}（末次 ${m.bigResultCharsInLastRequest} 字符） | ${m.readSecondStubbed ? "✓" : "✗"} |`,
+				`| ${m.condition.name} | ${m.requests} | ${m.totalTokens} | ${delta} | ${m.messagesTokens}（${msgDelta}） | ${m.toolsTokens} | ${m.payloadChars} | ${m.bigResultStubbed ? "✓" : "✗"}（末次 ${m.bigResultCharsInLastRequest} 字符） | ${m.readSecondStubbed ? "✓" : "✗"} | ${m.budgetStubbed ? "✓" : "✗"}（末次 cjk ${m.budgetResultCharsInLastRequest} 字符） |`,
 			);
 		}
 		console.log("");
 
-		// 自检：验证开关真的生效
-		const [off, spillOnly, readOnly, both] = metrics as [Metrics, Metrics, Metrics, Metrics];
+		// 自检：验证开关真的生效（metrics 顺序见 conditions：0=off/off/off ... 7=on/on/on）
+		const off = metrics[0]!;
+		const budgetOnly = metrics[1]!;
+		const readOnly = metrics[2]!;
+		const spillOnly = metrics[4]!;
+		const bothNoBudget = metrics[6]!;
+		const bothBudget = metrics[7]!;
 		const checks = [
-			["off/off 不出现落盘与短桩", !off.bigResultStubbed && !off.readSecondStubbed],
+			["off/off/off 不出现落盘、未变、预算短桩", !off.bigResultStubbed && !off.readSecondStubbed && !off.budgetStubbed],
 			["spill=on 出现落盘短桩", spillOnly.bigResultStubbed],
 			["read=on 出现「未变」短桩", readOnly.readSecondStubbed],
-			["both-on 同时出现落盘与短桩", both.bigResultStubbed && both.readSecondStubbed],
-			["both-on 的 total 低于 off/off", both.totalTokens < off.totalTokens],
+			["budget=on 出现 token 预算短桩", budgetOnly.budgetStubbed && bothBudget.budgetStubbed],
+			["budget=off 条件不出现 token 预算短桩", metrics.filter((m) => !m.condition.budget).every((m) => !m.budgetStubbed)],
+			["both-on（预算关）同时出现落盘与未变短桩", bothNoBudget.bigResultStubbed && bothNoBudget.readSecondStubbed && !bothNoBudget.budgetStubbed],
+			["both-on（预算开）三种短桩都出现", bothBudget.bigResultStubbed && bothBudget.readSecondStubbed && bothBudget.budgetStubbed],
+			["both-on 预算开的 total 低于预算关", bothBudget.totalTokens < bothNoBudget.totalTokens],
 		] as const;
 		let allOk = true;
 		for (const [label, ok] of checks) {
 			if (!ok) allOk = false;
 			console.log(`[${ok ? "PASS" : "FAIL"}] ${label}`);
 		}
-		const totalDrop = ((off.totalTokens - both.totalTokens) / off.totalTokens) * 100;
-		const msgDrop = ((off.messagesTokens - both.messagesTokens) / off.messagesTokens) * 100;
+		const totalDrop = ((off.totalTokens - bothNoBudget.totalTokens) / off.totalTokens) * 100;
+		const msgDrop = ((off.messagesTokens - bothNoBudget.messagesTokens) / off.messagesTokens) * 100;
 		console.log(
-			`结论：both-on 比 off/off total 估算 token ${off.totalTokens} → ${both.totalTokens}（-${totalDrop.toFixed(1)}%）；` +
-				`messages 可变部分 ${off.messagesTokens} → ${both.messagesTokens}（-${msgDrop.toFixed(1)}%）`,
+			`结论（spill+read，预算关）：比 off/off/off total 估算 token ${off.totalTokens} → ${bothNoBudget.totalTokens}（-${totalDrop.toFixed(1)}%）；` +
+				`messages 可变部分 ${off.messagesTokens} → ${bothNoBudget.messagesTokens}（-${msgDrop.toFixed(1)}%）`,
+		);
+		const budgetTotalDrop =
+			((bothNoBudget.totalTokens - bothBudget.totalTokens) / bothNoBudget.totalTokens) * 100;
+		const budgetMsgDrop =
+			((bothNoBudget.messagesTokens - bothBudget.messagesTokens) / bothNoBudget.messagesTokens) * 100;
+		console.log(
+			`结论（spill+read 开）：token 预算关 → 开 total 估算 token ${bothNoBudget.totalTokens} → ${bothBudget.totalTokens}（-${budgetTotalDrop.toFixed(1)}%）；` +
+				`messages ${bothNoBudget.messagesTokens} → ${bothBudget.messagesTokens}（-${budgetMsgDrop.toFixed(1)}%）；` +
+				`末次 cjk 结果 ${bothNoBudget.budgetResultCharsInLastRequest} → ${bothBudget.budgetResultCharsInLastRequest} 字符`,
 		);
 		exitCode = allOk ? 0 : 1;
 
@@ -435,10 +479,10 @@ async function main(): Promise<void> {
 			/* Windows 句柄延迟释放 */
 		}
 	}
-	process.exitCode = exitCode;
+	process.exit(exitCode);
 }
 
 main().catch((error) => {
 	console.error("[tool-token-ab] 失败：", error);
-	process.exitCode = 1;
+	process.exit(1);
 });
