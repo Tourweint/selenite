@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { ChancellorBillEvent } from "@lifediary/chancellor/types";
@@ -251,6 +251,17 @@ function aggregateRows(rows: readonly BillRow[]): AggregatedRows {
 				}
 			: null;
 	return { tokens, toolCalls, toolErrors, hasToolEvent, settleAt };
+}
+
+/**
+ * 删除一份旧任务工作日志（2026-12-21 永久删除真删）：仍按 `taskWorkFileOf` 的落点规则，
+ * 只删这一个文件，不导出路径 helper、不复活写入口。文件不存在返回 false。
+ */
+export function deleteTaskWorkLog(ticketId: string): boolean {
+	const file = taskWorkFileOf(ticketId);
+	if (!file || !existsSync(file)) return false;
+	unlinkSync(file);
+	return true;
 }
 
 /**

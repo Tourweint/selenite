@@ -129,6 +129,7 @@
 				"UNIFIED_REPORT_MESSAGE",
 				"TASK_FAIL_NOTE",
 				"CHAT_HARD_DELETE",
+				"CHAT_HARD_DELETE_PURGE",
 				"TOOL_PROJECTION",
 				"TOOL_PROJECTION_WORKER",
 				"CHAT_MAP_ENABLED",
@@ -696,6 +697,21 @@
 			"key": "CHAT_HARD_DELETE",
 			"label": "永久删除",
 			"summary": "归档页里「永久删除」的总闸；关掉后预检和删除都返回 400，归档 / 恢复不受影响。默认开，即时生效。",
+			"group": "ui",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"defaultValue": "true",
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-ui"
+		},
+		{
+			"key": "CHAT_HARD_DELETE_PURGE",
+			"label": "永久删除真删",
+			"summary": "永久删除时一并清理会话作用域记忆、服务端附件、任务工作日志与 record_ids 孤儿行；关 = 回到只删会话账本。默认开，即时生效。",
 			"group": "ui",
 			"type": "boolean",
 			"values": [
@@ -2145,6 +2161,7 @@
 			"desc": "",
 			"keys": [
 				"CHAT_HARD_DELETE",
+				"CHAT_HARD_DELETE_PURGE",
 				"CHAT_MAP_ENABLED",
 				"AGENT_APPEARANCE_WALLPAPER",
 				"FILE_BROWSE",

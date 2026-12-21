@@ -12,7 +12,8 @@ import { chatKindOfInternal, purgeChatMetaEntries, readChatMeta, readChatStats }
 import { CTX, ChatErrors, ChatKinds, ChatOrigins, ChatProjects, Chats, DB_PATH, TASK_CONVERSATION_PREFIX } from "./shared.ts";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { Harness, LiveDoc } from "@earendil-works/pi-durable";
-import { KIND_LABEL, buildForkChildrenIndex, chatHardDeleteEnabled, deleteSubtreeRows, estimateSubtree, forkSubtreeOf } from "./durable-delete-delete-subtree-rows.ts";
+import { KIND_LABEL, buildForkChildrenIndex, chatHardDeleteEnabled, chatHardDeletePurgeEnabled, deleteSubtreeRows, estimateSubtree, forkSubtreeOf } from "./durable-delete-delete-subtree-rows.ts";
+import { collectAttachmentCandidates, purgeAttachmentCandidates, purgeErrorSummary, purgeSessionScopeMemories } from "./durable-delete-purge.ts";
 import type { ConversationRow, DeletionBlocked, DeletionEstimate, DeletionFailure, DeletionPlan, DeletionPreview, DeletionPreviewNode, PlanResult } from "./durable-delete-delete-subtree-rows.ts";
 import { getTaskChatDeletePort } from "./task-chat-delete-port.ts";
 import type { TaskTicketDeleteState, TaskTicketRemoval } from "./task-chat-delete-port.ts";
@@ -512,6 +513,7 @@ export async function deleteChatForever(
 		if (recheck.plan.blocked) return failureOf(recheck.plan.blocked);
 		const plan = recheck.plan;
 		const externalIds = [...new Set(plan.nodes.map((node) => node.conversationId))];
+		const purgeHardDelete = chatHardDeletePurgeEnabled();
 
 		// 任务会话（2026-12-11 方案 B）：先把票 rename 成墓碑，让任务中心 / findTicket 立即看不到；
 		// 会话没删成再回滚。这一步失败就整单不删——票还在、会话没了是最坏的中间态。
@@ -535,11 +537,37 @@ export async function deleteChatForever(
 		// 关门：SQLite 句柄交出，手术期间进程内无 Harness（闸挡住重开）。
 		// 从关闸到会话行删完的任何一步失败，都把票据恢复原样——下一次重试还能看见它。
 		let deleted: DeletionEstimate;
+		let attachmentCandidates: string[] = [];
 		try {
 			await closeHarnessForMaintenance();
 			const db = await openNodeSqliteDatabase(DB_PATH);
 			try {
-				deleted = await deleteSubtreeRows(db, plan.subtreeIds);
+				if (purgeHardDelete) {
+					// 2026-12-21 永久删除真删：删 entries 前先收集待删会话的附件路径候选；
+					// 收集失败不挡会话删除（best-effort）。
+					try {
+						attachmentCandidates = await collectAttachmentCandidates(db, plan.subtreeIds);
+					} catch (error) {
+						console.warn(
+							`[chat-delete] 附件引用收集失败（继续删会话）：code=${purgeErrorSummary(error)}`,
+						);
+					}
+				}
+				deleted = await deleteSubtreeRows(db, plan.subtreeIds, { purgeHardDelete });
+				if (purgeHardDelete) {
+					try {
+						const purged = await purgeAttachmentCandidates(db, attachmentCandidates);
+						if (purged.failed > 0) {
+							console.warn(
+								`[chat-delete] 附件清理部分失败：removed=${purged.removed} failed=${purged.failed}`,
+							);
+						}
+					} catch (error) {
+						console.warn(
+							`[chat-delete] 附件清理失败（会话已删）：candidates=${attachmentCandidates.length} code=${purgeErrorSummary(error)}`,
+						);
+					}
+				}
 			} finally {
 				await db.close();
 			}
@@ -552,6 +580,26 @@ export async function deleteChatForever(
 		// 压缩摘要归档（2026-12-04 P0）：独立库，不能和 durable 删除同事务；
 		// best-effort，漏了允许留孤儿（P1 再加维护入口按 conversations 清理）。
 		deleteCompactionArchives(plan.subtreeIds);
+		if (purgeHardDelete) {
+			try {
+				const purgedMemories = purgeSessionScopeMemories(plan.subtreeIds);
+				if (
+					purgedMemories.scopes > 0 ||
+					purgedMemories.records > 0 ||
+					purgedMemories.documents > 0 ||
+					purgedMemories.promotionRows > 0
+				) {
+					console.log(
+						`[chat-delete] 已清理会话记忆：scopes=${purgedMemories.scopes} records=${purgedMemories.records} ` +
+							`documents=${purgedMemories.documents} promotions=${purgedMemories.promotionRows}`,
+					);
+				}
+			} catch (error) {
+				console.warn(
+					`[chat-delete] 会话记忆清理失败（会话已删）：scopes=${plan.subtreeIds.length} code=${purgeErrorSummary(error)}`,
+				);
+			}
+		}
 		console.log(
 			`[chat-delete] 已永久删除会话子树：conversations=${deleted.conversations} entries=${deleted.entries} ` +
 				`tasks=${deleted.tasks} submissions=${deleted.submissions} ids=${plan.subtreeIds.length}`,

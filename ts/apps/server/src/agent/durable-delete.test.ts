@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
+import type { MemoryRecord } from "@lifediary/memory";
 
 /**
  * 永久删除（2026-11-13 归档管理对齐 ZCode 批A）服务端测试。
@@ -29,6 +30,10 @@ process.env.AGENT_POLICY_PATH = join(root, "policy.json");
 process.env.AGENT_GATE_AUDIT_PATH = join(root, "gate-blocks.jsonl");
 process.env.AGENT_FLAGS_PATH = join(root, "agent-flags.json");
 process.env.MEMORY_ENABLED = "false";
+process.env.MEMORY_DB_PATH = join(root, "memory.db");
+process.env.ATTACHMENTS_DIR = join(root, "attachments");
+process.env.TASK_WORK_DIR = join(root, "task-work");
+process.env.LIFEDIARY_DB_PATH = join(root, "lifediary.sqlite");
 process.env.PARTNERS_DB_PATH = join(root, "partners.sqlite");
 process.env.PARTNER_HOMES_ROOT = join(root, "partner-homes");
 process.env.CHIEF_PARTNER = "false";
@@ -58,6 +63,13 @@ const { openNodeSqliteDatabase } = await import("@earendil-works/pi-durable/stor
 const { Store } = await import("@lifediary/chancellor/store");
 const { findTicket } = await import("../ticket-locate.ts");
 const { DelegationReceipts } = await import("../delegation-receipts.ts");
+const { SqliteMemoryStore, scopeKey } = await import("@lifediary/memory");
+const { renderFileManifest } = await import("@lifediary/shared");
+const { purgePromotionSuggestionsByMemoryIds, insertPendingPromotion, markPromotionConfirmedCas } =
+  await import("../promotion-store.ts");
+const { setDurableDeletePurgePort } = await import("@lifediary/agent/agent/durable-delete-purge-port.ts");
+const { DatabaseSync } = await import("node:sqlite");
+setDurableDeletePurgePort({ purgePromotionRowsByMemoryIds: purgePromotionSuggestionsByMemoryIds });
 
 after(async () => {
   // 收尾把 Harness / 惰性单例的句柄都交出来（Windows 下不关干净 rmSync 会 EPERM）
@@ -758,4 +770,298 @@ test("自愈：chat-meta 里指向已不存在会话的孤儿被清掉（清库�
   // 幂等：没有孤儿时返回 0，不写文件
   assert.equal(await session.pruneChatMetaOrphans(), 0);
   session.unarchiveChat(externalId);
+});
+
+// ── 永久删除真删（2026-12-21）：record_ids / 会话记忆 / 附件 / task-work ──
+
+function memoryRecord(id: string, scope: string, content: string): MemoryRecord {
+  return {
+    id,
+    kind: "fact",
+    scope,
+    content,
+    importance: 0.5,
+    veracity: "stated",
+    source: "test",
+    createdAt: new Date().toISOString(),
+    validUntil: null,
+    supersededBy: null,
+    recallCount: 0,
+    lastRecalledAt: null,
+  };
+}
+
+async function recordIdsCount(ids: number[]): Promise<number> {
+  if (ids.length === 0) return 0;
+  const db = await openNodeSqliteDatabase(process.env.AGENT_DB_PATH!);
+  try {
+    let total = 0;
+    for (let index = 0; index < ids.length; index += 400) {
+      const chunk = ids.slice(index, index + 400);
+      const row = await db.get<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM record_ids WHERE id IN (${chunk.map(() => "?").join(",")})`,
+        ...chunk,
+      );
+      total += Number(row?.n ?? 0);
+    }
+    return total;
+  } finally {
+    await db.close();
+  }
+}
+
+test("永久删除真删：record_ids / 会话 scope 记忆 / 附件 / 晋升建议清掉，共享 scope 与别的引用不动", async () => {
+  const W = await createWorkerChat("真删根会话第一句");
+  const C1 = randomUUID();
+  const c1Internal = await forkWorker(W.internalId, C1);
+  const keeper = await createWorkerChat("真删保留会话");
+  session.archiveChat(W.externalId, 20_000);
+  session.archiveChat(C1, 20_001);
+
+  // 1) record_ids 夹具：收集待删会话 / entries / documents / submissions 的 id
+  const agentDb = await openNodeSqliteDatabase(process.env.AGENT_DB_PATH!);
+  let deletedIds: number[] = [];
+  try {
+    const entryRows = await agentDb.all<{ id: number }>(
+      "SELECT id FROM entries WHERE conversation_id IN (?, ?)",
+      W.internalId,
+      c1Internal,
+    );
+    const docRows = await agentDb.all<{ id: number }>(
+      "SELECT id FROM documents WHERE scope_kind = 'conversation' AND owner_id IN (?, ?)",
+      W.internalId,
+      c1Internal,
+    );
+    const submissionRows = await agentDb.all<{ id: number }>(
+      "SELECT id FROM submissions WHERE conversation_id IN (?, ?)",
+      W.internalId,
+      c1Internal,
+    );
+    deletedIds = [
+      W.internalId,
+      c1Internal,
+      ...entryRows.map((row) => Number(row.id)),
+      ...docRows.map((row) => Number(row.id)),
+      ...submissionRows.map((row) => Number(row.id)),
+    ];
+  } finally {
+    await agentDb.close();
+  }
+  assert.ok(deletedIds.length > 4);
+  assert.ok((await recordIdsCount(deletedIds)) > 0, "删除前 record_ids 有这些行");
+  const keeperIds = [keeper.internalId];
+  assert.ok((await recordIdsCount(keeperIds)) > 0);
+
+  // 2) 会话 scope 记忆 + document + FTS + 晋升建议夹具
+  const wScope = scopeKey({ type: "session", id: String(W.internalId) });
+  const cScope = scopeKey({ type: "session", id: String(c1Internal) });
+  const keepScope = scopeKey({ type: "session", id: String(keeper.internalId) });
+  const sharedScopes = ["global", "partner:partner-1", "project:project-1", "day:2026-12-21", "topic:topic-1"];
+  const memoryStore = new SqliteMemoryStore(process.env.MEMORY_DB_PATH!);
+  try {
+    memoryStore.put(memoryRecord("m-w", wScope, "要删的根会话记忆"));
+    memoryStore.put(memoryRecord("m-c", cScope, "要删的子会话记忆"));
+    memoryStore.put(memoryRecord("m-keep", keepScope, "保留会话的记忆"));
+    sharedScopes.forEach((scope, index) =>
+      memoryStore.put(memoryRecord(`m-shared-${index}`, scope, `共享记忆 ${scope}`)),
+    );
+    memoryStore.putDocument({
+      id: "doc-w",
+      scope: wScope,
+      title: "要删原文",
+      content: "要删原文正文",
+      source: "test",
+      sourceRef: null,
+      sha256: null,
+      chars: 6,
+      createdAt: new Date().toISOString(),
+      updatedAt: null,
+    });
+    memoryStore.putDocument({
+      id: "doc-shared",
+      scope: "project:project-1",
+      title: "共享原文",
+      content: "共享原文正文",
+      source: "test",
+      sourceRef: null,
+      sha256: null,
+      chars: 6,
+      createdAt: new Date().toISOString(),
+      updatedAt: null,
+    });
+  } finally {
+    memoryStore.close();
+  }
+  const promotionIdBySource = insertPendingPromotion({
+    id: randomUUID(),
+    scope: "global",
+    sourceId: "m-w",
+    sourceKind: "fact",
+    targetKind: "preference",
+    content: "晋升源命中",
+    evidence: {},
+  });
+  const promotionIdBySourceKeep = insertPendingPromotion({
+    id: randomUUID(),
+    scope: "global",
+    sourceId: "m-keep",
+    sourceKind: "fact",
+    targetKind: "preference",
+    content: "晋升源保留",
+    evidence: {},
+  });
+  const promotionIdByResult = insertPendingPromotion({
+    id: randomUUID(),
+    scope: "global",
+    sourceId: "other-source",
+    sourceKind: "fact",
+    targetKind: "preference",
+    content: "晋升结果命中",
+    evidence: {},
+  });
+  assert.equal(markPromotionConfirmedCas(promotionIdByResult, "m-c", new Date().toISOString()), true);
+
+  // 3) 附件夹具：只被删会话引用 / 被保留会话共享引用 / attachmentsDir 之外的用户自选路径
+  mkdirSync(process.env.ATTACHMENTS_DIR!, { recursive: true });
+  const fileOnly = join(process.env.ATTACHMENTS_DIR!, "hash-only.txt");
+  const fileShared = join(process.env.ATTACHMENTS_DIR!, "hash-shared.txt");
+  const fileOutside = join(root, "user-picked.txt");
+  writeFileSync(fileOnly, "only", "utf8");
+  writeFileSync(fileShared, "shared", "utf8");
+  writeFileSync(fileOutside, "outside", "utf8");
+  await writeUserEntry(
+    W.externalId,
+    renderFileManifest([
+      { path: fileOnly, name: "only.txt" },
+      { path: fileShared, name: "shared.txt" },
+      { path: fileOutside, name: "user.txt" },
+    ]),
+  );
+  await writeUserEntry(
+    keeper.externalId,
+    renderFileManifest([{ path: fileShared, name: "shared.txt" }]),
+  );
+
+  const result = await durableDelete.deleteChatForever(W.externalId);
+  assert.ok(result.ok, JSON.stringify(result));
+
+  // record_ids：被删 id 全部清掉，保留会话还在
+  assert.equal(await recordIdsCount(deletedIds), 0, "被删 conversation/entry/submission/document 的 record_ids 行全清");
+  assert.ok((await recordIdsCount(keeperIds)) > 0, "别的会话 record_ids 不动");
+
+  // 记忆：只删 session:<子树 id>；其它 scope / document / FTS 保留
+  const checkStore = new SqliteMemoryStore(process.env.MEMORY_DB_PATH!);
+  try {
+    assert.equal(checkStore.count(wScope), 0);
+    assert.equal(checkStore.count(cScope), 0);
+    assert.equal(checkStore.countDocuments(wScope), 0);
+    assert.equal(checkStore.count(keepScope), 1, "别的会话 scope 不动");
+    for (const scope of sharedScopes) {
+      assert.equal(checkStore.count(scope), 1, `共享 scope 不动：${scope}`);
+    }
+    assert.equal(checkStore.countDocuments("project:project-1"), 1, "共享原文档案不动");
+  } finally {
+    checkStore.close();
+  }
+  const memoryDb = new DatabaseSync(process.env.MEMORY_DB_PATH!);
+  try {
+    const row = memoryDb
+      .prepare("SELECT COUNT(*) AS n FROM memory_fts WHERE content_id IN (?, ?)")
+      .get("m-w", "m-c") as { n: number };
+    assert.equal(Number(row.n), 0, "被删记忆的 FTS 镜像行清掉");
+  } finally {
+    memoryDb.close();
+  }
+  // 晋升建议行：source_id / result_id 命中被删记忆 id 的清掉，别的保留
+  const storageDb = new DatabaseSync(process.env.LIFEDIARY_DB_PATH!);
+  try {
+    const gone = storageDb
+      .prepare("SELECT id FROM memory_promotion_suggestions WHERE id IN (?, ?)")
+      .all(promotionIdBySource, promotionIdByResult) as Array<{ id: string }>;
+    assert.deepEqual(gone, [], "指向被删记忆 id 的晋升建议行清掉");
+    const kept = storageDb
+      .prepare("SELECT id FROM memory_promotion_suggestions WHERE id = ?")
+      .get(promotionIdBySourceKeep) as { id: string } | undefined;
+    assert.ok(kept, "别的晋升建议行保留");
+  } finally {
+    storageDb.close();
+  }
+
+  // 附件：只被删会话引用的删掉；共享引用 / 目录外路径保留
+  assert.equal(existsSync(fileOnly), false, "attachmentsDir 内且无剩余引用 → 删");
+  assert.equal(existsSync(fileShared), true, "别的会话仍引用同一路径 → 不删");
+  assert.equal(existsSync(fileOutside), true, "attachmentsDir 之外的用户路径 → 不删");
+  assert.notEqual(await session.openChat(keeper.externalId), null);
+});
+
+test("任务会话删除清 task-work jsonl；开关关时回到只删账本", async () => {
+  const workDir = process.env.TASK_WORK_DIR!;
+  mkdirSync(workDir, { recursive: true });
+  const ticketId = "T-PURGE-ON-1";
+  const otherTicketId = "T-PURGE-KEEP-1";
+  seedTicket(ticketId, "done");
+  seedTicket(otherTicketId, "done");
+  const task = await createTaskChat(ticketId);
+  session.archiveChat(task.externalId, 30_000);
+  const workFile = join(workDir, `${ticketId}.jsonl`);
+  const otherWorkFile = join(workDir, `${otherTicketId}.jsonl`);
+  writeFileSync(workFile, '{"type":"tool","state":"done"}\n', "utf8");
+  writeFileSync(otherWorkFile, '{"type":"tool","state":"done"}\n', "utf8");
+  const onResult = await durableDelete.deleteChatForever(task.externalId);
+  assert.ok(onResult.ok, JSON.stringify(onResult));
+  assert.equal(existsSync(workFile), false, "任务删除清掉本票 task-work jsonl");
+  assert.equal(existsSync(otherWorkFile), true, "别的票 task-work 不动");
+
+  // 回滚开关：CHAT_HARD_DELETE_PURGE=false → record_ids / 会话记忆 / 附件 / task-work 全留，
+  // 只删会话账本与任务票据收尾。
+  const offTicketId = "T-PURGE-OFF-1";
+  seedTicket(offTicketId, "done");
+  const offTask = await createTaskChat(offTicketId);
+  session.archiveChat(offTask.externalId, 30_001);
+  const offWorkFile = join(workDir, `${offTicketId}.jsonl`);
+  writeFileSync(offWorkFile, '{"type":"tool","state":"done"}\n', "utf8");
+  const offScope = scopeKey({ type: "session", id: String(offTask.internalId) });
+  const offMemory = new SqliteMemoryStore(process.env.MEMORY_DB_PATH!);
+  try {
+    offMemory.put(memoryRecord("m-off", offScope, "开关关时保留的记忆"));
+  } finally {
+    offMemory.close();
+  }
+  mkdirSync(process.env.ATTACHMENTS_DIR!, { recursive: true });
+  const offAttachment = join(process.env.ATTACHMENTS_DIR!, "hash-off.txt");
+  writeFileSync(offAttachment, "off", "utf8");
+  await writeUserEntry(
+    offTask.externalId,
+    renderFileManifest([{ path: offAttachment, name: "off.txt" }]),
+  );
+  const offDb = await openNodeSqliteDatabase(process.env.AGENT_DB_PATH!);
+  let offRecordIds: number[] = [];
+  try {
+    const entryRows = await offDb.all<{ id: number }>(
+      "SELECT id FROM entries WHERE conversation_id = ?",
+      offTask.internalId,
+    );
+    offRecordIds = [offTask.internalId, ...entryRows.map((row) => Number(row.id))];
+  } finally {
+    await offDb.close();
+  }
+  assert.ok((await recordIdsCount(offRecordIds)) > 0);
+
+  process.env.CHAT_HARD_DELETE_PURGE = "false";
+  try {
+    const offResult = await durableDelete.deleteChatForever(offTask.externalId);
+    assert.ok(offResult.ok, JSON.stringify(offResult));
+    assert.equal(await session.openChat(offTask.externalId), null, "会话账本仍照旧删");
+    assert.ok((await recordIdsCount(offRecordIds)) > 0, "开关关：record_ids 孤儿行保留");
+    const keptMemory = new SqliteMemoryStore(process.env.MEMORY_DB_PATH!);
+    try {
+      assert.equal(keptMemory.count(offScope), 1, "开关关：会话 scope 记忆保留");
+    } finally {
+      keptMemory.close();
+    }
+    assert.equal(existsSync(offAttachment), true, "开关关：附件文件保留");
+    assert.equal(existsSync(offWorkFile), true, "开关关：task-work jsonl 保留");
+  } finally {
+    delete process.env.CHAT_HARD_DELETE_PURGE;
+  }
 });

@@ -10,8 +10,9 @@
  * 有子分支的先拦下：分支关系只存 `ChatOrigins`（durable 没有 parent），直接删会留下孤儿。
  *
  * 清理范围与 durable-delete 对齐：会话行 / entries / tasks / submissions / documents、
- * Chats / ChatKinds / ChatProjects / ChatOrigins、chat-meta 痕迹、partner_session_links。
- * 不碰记忆、附件文件、磁盘目录。
+ * Chats / ChatKinds / ChatProjects / ChatOrigins、chat-meta 痕迹、partner_session_links；
+ * 2026-12-21 起 `CHAT_HARD_DELETE_PURGE` 开时同样清 `record_ids`、会话作用域记忆与
+ * `attachmentsDir()` 内不再被引用的附件（开关关回到旧行为）。磁盘目录 / 执行库历史不碰。
  */
 
 import { partnersStore } from "../partner-rows.ts";
@@ -26,11 +27,18 @@ import {
 import { deletionGuard, purgeChatMappings } from "./durable-delete-plan-chat-deletion.ts";
 import {
 	buildForkChildrenIndex,
+	chatHardDeletePurgeEnabled,
 	deleteSubtreeRows,
 	forkSubtreeOf,
 	type ConversationRow,
 	type DeletionEstimate,
 } from "./durable-delete-delete-subtree-rows.ts";
+import {
+	collectAttachmentCandidates,
+	purgeAttachmentCandidates,
+	purgeErrorSummary,
+	purgeSessionScopeMemories,
+} from "./durable-delete-purge.ts";
 import { chatKindOfInternal } from "./session-open.ts";
 import { readChatStats } from "./session-index.ts";
 import { purgeChatMetaEntries, readChatMeta } from "./session-meta.ts";
@@ -248,17 +256,62 @@ export async function deletePartnerSession(
 		const internalId = recheck.target.internalId;
 		const subtreeIds = await durableSubtree(internalId);
 		const externalIds = await externalIdsOf(harnessForRecheck, subtreeIds);
+		const purgeHardDelete = chatHardDeletePurgeEnabled();
 
 		await closeHarnessForMaintenance();
 		const db = await openNodeSqliteDatabase(DB_PATH);
 		let deleted: DeletionEstimate;
+		let attachmentCandidates: string[] = [];
 		try {
-			deleted = await deleteSubtreeRows(db, subtreeIds);
+			if (purgeHardDelete) {
+				try {
+					attachmentCandidates = await collectAttachmentCandidates(db, subtreeIds);
+				} catch (error) {
+					console.warn(
+						`[partner-session-delete] 附件引用收集失败（继续删会话）：code=${purgeErrorSummary(error)}`,
+					);
+				}
+			}
+			deleted = await deleteSubtreeRows(db, subtreeIds, { purgeHardDelete });
+			if (purgeHardDelete) {
+				try {
+					const purged = await purgeAttachmentCandidates(db, attachmentCandidates);
+					if (purged.failed > 0) {
+						console.warn(
+							`[partner-session-delete] 附件清理部分失败：removed=${purged.removed} failed=${purged.failed}`,
+						);
+					}
+				} catch (error) {
+					console.warn(
+						`[partner-session-delete] 附件清理失败（会话已删）：candidates=${attachmentCandidates.length} code=${purgeErrorSummary(error)}`,
+					);
+				}
+			}
 		} finally {
 			await db.close();
 		}
 		// 压缩摘要归档（2026-12-04 P0）：独立库，删会话后 best-effort 清；失败只留孤儿。
 		deleteCompactionArchives(subtreeIds);
+		if (purgeHardDelete) {
+			try {
+				const purgedMemories = purgeSessionScopeMemories(subtreeIds);
+				if (
+					purgedMemories.scopes > 0 ||
+					purgedMemories.records > 0 ||
+					purgedMemories.documents > 0 ||
+					purgedMemories.promotionRows > 0
+				) {
+					console.log(
+						`[partner-session-delete] 已清理会话记忆：scopes=${purgedMemories.scopes} records=${purgedMemories.records} ` +
+							`documents=${purgedMemories.documents} promotions=${purgedMemories.promotionRows}`,
+					);
+				}
+			} catch (error) {
+				console.warn(
+					`[partner-session-delete] 会话记忆清理失败（会话已删）：scopes=${subtreeIds.length} code=${purgeErrorSummary(error)}`,
+				);
+			}
+		}
 		console.log(
 			`[partner-session-delete] 已删除分支会话：conversations=${deleted.conversations} entries=${deleted.entries} ` +
 				`tasks=${deleted.tasks} submissions=${deleted.submissions} root=${externalId}`,

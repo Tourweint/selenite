@@ -105,6 +105,22 @@ export class InMemoryStore implements MemoryStore {
 		return this.rows.delete(id);
 	}
 
+	purgeScope(scope: string): { records: number; documents: number; memoryIds: string[] } {
+		if (!scope) return { records: 0, documents: 0, memoryIds: [] };
+		const memoryIds: string[] = [];
+		for (const [id, row] of this.rows) {
+			if (row.scope === scope) memoryIds.push(id);
+		}
+		for (const id of memoryIds) this.rows.delete(id);
+		let documents = 0;
+		for (const [id, document] of this.documents) {
+			if (document.scope !== scope) continue;
+			this.documents.delete(id);
+			documents += 1;
+		}
+		return { records: memoryIds.length, documents, memoryIds };
+	}
+
 	count(scope?: string): number {
 		if (!scope) return this.rows.size;
 		return [...this.rows.values()].filter((r) => r.scope === scope).length;

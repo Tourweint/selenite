@@ -455,6 +455,33 @@ export class SqliteMemoryStore implements MemoryStore {
 	}
 
 	/**
+	 * 硬删一个 scope 的记忆 / 原文档案 / FTS 镜像（2026-12-21 永久删除真删）。
+	 * 先查 id 供调用方清晋升建议引用；FTS 用子查询先删再删正表（同 pruneOldest 口径）。
+	 */
+	purgeScope(scope: string): { records: number; documents: number; memoryIds: string[] } {
+		if (!scope) return { records: 0, documents: 0, memoryIds: [] };
+		const rows = this.db.prepare("SELECT id FROM memories WHERE scope = ?").all(scope) as Array<{
+			id?: unknown;
+		}>;
+		const memoryIds = rows.map((row) => String(row.id));
+		if (memoryIds.length > 0 && this.ftsEnabled) {
+			this.db
+				.prepare("DELETE FROM memory_fts WHERE content_id IN (SELECT id FROM memories WHERE scope = ?)")
+				.run(scope);
+		}
+		const records = Number(
+			(this.db.prepare("DELETE FROM memories WHERE scope = ?").run(scope) as { changes?: number })
+				.changes ?? 0,
+		);
+		const documents = Number(
+			(this.db
+				.prepare("DELETE FROM memory_documents WHERE scope = ?")
+				.run(scope) as { changes?: number }).changes ?? 0,
+		);
+		return { records, documents, memoryIds };
+	}
+
+	/**
 	 * 整体改挂 scope（2026-11-17 项目合并/记忆迁移）。
 	 *
 	 * 刻意用两条 `UPDATE ... SET scope` 而不是"读出来逐条 put"：

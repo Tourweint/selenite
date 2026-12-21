@@ -102,6 +102,12 @@ export interface MemoryStore {
 	 */
 	pruneOldest(scope: string, keep: number, options?: PruneOptions): number;
 	/**
+	 * 硬删一个 scope 的全部记忆 + 原文档案 + FTS 镜像（2026-12-21 永久删除真删）。
+	 * 会话作用域（`session:<内部会话 id>`）随会话永久删除；调用方只传要删的 scope。
+	 * 返回删除条数与被删记忆 id（供清理指向它们的晋升建议行，不返回正文）。
+	 */
+	purgeScope(scope: string): { records: number; documents: number; memoryIds: string[] };
+	/**
 	 * 把 `from` 的全部记忆与原文档案整体改挂到 `to`（2026-11-17 项目合并/记忆迁移）。
 	 *
 	 * 纯搬家：不合并重复、不改 kind、不动 superseded 引用（引用存的是记录 id）。

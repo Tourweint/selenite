@@ -14,6 +14,14 @@ export function chatHardDeleteEnabled(env: NodeJS.ProcessEnv = process.env): boo
 	return flagEnabled("CHAT_HARD_DELETE", env);
 }
 
+/**
+ * 永久删除「真删」回滚开关（2026-12-21）：默认开；false / 0 / off 关 = 回到只删会话账本。
+ * 沿用 flagEnabled 口径（plugins.json 清单 + env / agent-flags.json 活读）。
+ */
+export function chatHardDeletePurgeEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return flagEnabled("CHAT_HARD_DELETE_PURGE", env);
+}
+
 export type DeletionBlockedReason =
 	| "not-archived"
 	| "kind"
@@ -167,17 +175,29 @@ export async function estimateSubtree(
 	};
 }
 
+export interface DeleteSubtreeRowsOptions {
+	/** 覆盖 CHAT_HARD_DELETE_PURGE；不传则活读开关。 */
+	purgeHardDelete?: boolean;
+}
+
 export async function deleteSubtreeRows(
 	db: NodeSqliteDatabase,
 	conversationIds: readonly number[],
+	options: DeleteSubtreeRowsOptions = {},
 ): Promise<DeletionEstimate> {
 	const estimate: DeletionEstimate = { conversations: 0, entries: 0, tasks: 0, submissions: 0 };
+	const purgeHardDelete = options.purgeHardDelete ?? chatHardDeletePurgeEnabled();
+	// 2026-12-21 永久删除真删：删正表前先收集本次删掉的全部 id，事务末尾同批清 record_ids 孤儿行。
+	const deletedRecordIds = purgeHardDelete ? new Set<number>() : null;
 	await db.transaction(async (tx) => {
 		for (const chunk of chunked(conversationIds)) {
 			if (chunk.length === 0) continue;
 			const conversationPh = placeholders(chunk.length);
 			// 子树会话名下的 tasks（task 作用域文档按它们删）；必须在删 tasks 表之前取
 			const chunkTaskIds = await taskIdsOf(tx, chunk);
+			if (deletedRecordIds) {
+				for (const id of chunkTaskIds) deletedRecordIds.add(Number(id));
+			}
 			const taskChunks = chunkTaskIds.length > 0 ? chunked(chunkTaskIds) : [[]];
 
 			// document_revisions → documents。文档行谓词：会话作用域（按子树会话）
@@ -192,6 +212,13 @@ export async function deleteSubtreeRows(
 					params.push(...taskChunk);
 				}
 				const predicate = predicateParts.join(" OR ");
+				if (deletedRecordIds) {
+					const docRows = await tx.all<{ id: number }>(
+						`SELECT id FROM documents WHERE ${predicate}`,
+						...params,
+					);
+					for (const row of docRows) deletedRecordIds.add(Number(row.id));
+				}
 				await tx.run(
 					`DELETE FROM document_revisions WHERE document_id IN
 						(SELECT id FROM documents WHERE ${predicate})`,
@@ -200,6 +227,13 @@ export async function deleteSubtreeRows(
 				await tx.run(`DELETE FROM documents WHERE ${predicate}`, ...params);
 			}
 
+			if (deletedRecordIds) {
+				const entryIds = await tx.all<{ id: number }>(
+					`SELECT id FROM entries WHERE conversation_id IN (${conversationPh})`,
+					...chunk,
+				);
+				for (const row of entryIds) deletedRecordIds.add(Number(row.id));
+			}
 			const entryRow = await tx.get<{ n: number }>(
 				`SELECT COUNT(*) AS n FROM entries WHERE conversation_id IN (${conversationPh})`,
 				...chunk,
@@ -207,6 +241,13 @@ export async function deleteSubtreeRows(
 			await tx.run(`DELETE FROM entries WHERE conversation_id IN (${conversationPh})`, ...chunk);
 			estimate.entries += Number(entryRow?.n ?? 0);
 
+			if (deletedRecordIds) {
+				const submissionIds = await tx.all<{ id: number }>(
+					`SELECT id FROM submissions WHERE conversation_id IN (${conversationPh})`,
+					...chunk,
+				);
+				for (const row of submissionIds) deletedRecordIds.add(Number(row.id));
+			}
 			const submissionRow = await tx.get<{ n: number }>(
 				`SELECT COUNT(*) AS n FROM submissions WHERE conversation_id IN (${conversationPh})`,
 				...chunk,
@@ -224,12 +265,27 @@ export async function deleteSubtreeRows(
 			await tx.run(`DELETE FROM tasks WHERE conversation_id IN (${conversationPh})`, ...chunk);
 			estimate.tasks += Number(taskRow?.n ?? 0);
 
+			if (deletedRecordIds) {
+				const conversationRows = await tx.all<{ id: number }>(
+					`SELECT id FROM conversations WHERE id IN (${conversationPh})`,
+					...chunk,
+				);
+				for (const row of conversationRows) deletedRecordIds.add(Number(row.id));
+			}
 			const conversationRow = await tx.get<{ n: number }>(
 				`SELECT COUNT(*) AS n FROM conversations WHERE id IN (${conversationPh})`,
 				...chunk,
 			);
 			await tx.run(`DELETE FROM conversations WHERE id IN (${conversationPh})`, ...chunk);
 			estimate.conversations += Number(conversationRow?.n ?? 0);
+		}
+		if (deletedRecordIds && deletedRecordIds.size > 0) {
+			for (const idChunk of chunked([...deletedRecordIds])) {
+				await tx.run(
+					`DELETE FROM record_ids WHERE id IN (${placeholders(idChunk.length)})`,
+					...idChunk,
+				);
+			}
 		}
 	});
 	return estimate;

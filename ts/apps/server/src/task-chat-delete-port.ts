@@ -13,8 +13,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { setTaskChatDeletePort } from "@lifediary/agent/agent/task-chat-delete-port.ts";
+import { chatHardDeletePurgeEnabled } from "@lifediary/agent/agent/durable-delete-delete-subtree-rows.ts";
 import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
 import { deadLetterStore } from "./delegation-jobs.ts";
+import { deleteTaskWorkLog } from "./task-bill.ts";
 import { findTicket, ticketRunDirs } from "./ticket-locate.ts";
 
 /**
@@ -34,6 +36,19 @@ function warn(message: string, error: unknown): void {
 	console.warn(
 		`[task-chat-delete] ${message}: ${error instanceof Error ? error.message.slice(0, 120) : String(error)}`,
 	);
+}
+
+/** 任务工作日志清理（2026-12-21）：回滚开关关时不碰；失败只 warn 错误码，不记路径。 */
+function purgeTaskWork(ticketId: string): void {
+	if (!chatHardDeletePurgeEnabled()) return;
+	try {
+		deleteTaskWorkLog(ticketId);
+	} catch (error) {
+		const code =
+			(error as { code?: unknown } | null)?.code ??
+			(error instanceof Error ? error.name : "unknown");
+		console.warn(`[task-chat-delete] 任务工作日志清理失败：code=${String(code).slice(0, 40)}`);
+	}
 }
 
 export function installTaskChatDeletePort(): void {
@@ -72,10 +87,10 @@ export function installTaskChatDeletePort(): void {
 			if (!id) return null;
 			const found = findTicket(chancellorWorkRoot(), id);
 			if (!found) {
-				// 僵尸会话（票已不在）：没有目录 / 索引可清。
+				// 僵尸会话（票已不在）：没有目录 / 索引可清；旁路 task-work 日志仍按开关清。
 				return {
 					commit() {
-						/* 没有可清理的票面状态 */
+						purgeTaskWork(id);
 					},
 					rollback() {
 						/* 没有隐藏任何东西，无需恢复 */
@@ -106,6 +121,7 @@ export function installTaskChatDeletePort(): void {
 					} catch (error) {
 						warn("派单回执清理失败", error);
 					}
+					purgeTaskWork(id);
 				},
 				rollback() {
 					if (settled) return;

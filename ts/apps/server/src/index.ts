@@ -80,7 +80,7 @@ import {
 // ARCHIVE_AUTO_ENABLED=false/0/off 时才零行为（2026-11-15 起默认开）；flags 端点改开关后由 onChange 动态开停。
 import { autoArchiveScheduler } from "@lifediary/agent/agent/auto-archive.ts";
 // 永久删除端点（同批）：mountDurableDelete 挂 deletion-preview / delete 两组路由。
-import { mountDurableDelete } from "@lifediary/agent/agent/durable-delete.ts";
+import { mountDurableDelete, setDurableDeletePurgePort } from "@lifediary/agent/agent/durable-delete.ts";
 import { mountFiles } from "./files.ts";
 // 设置 → 上下文（2026-11-16）：只读重放当前装配 + 首轮注入实文，不重跑召回。
 import { chatContextInspectEnabled, contextInspectPayloadOf, lastRequestInjectionsOf } from "@lifediary/agent/context-inspect.ts";
@@ -246,6 +246,7 @@ import { executorLine } from "./executor-config.ts";
 import { forwardWorkerMessageAction, projectHasInFlightTickets } from "./delegation-actions.ts";
 // 任务会话删除（2026-12-11 方案 B）：agent 侧闸门需要的票据生命周期端口。
 import { installTaskChatDeletePort } from "./task-chat-delete-port.ts";
+import { purgePromotionSuggestionsByMemoryIds } from "./promotion-store.ts";
 import { buildTaskProfileSections } from "./pool/task-profile.ts";
 import { poolToolCatalog } from "./pool/pool-tools.ts";
 import { readWorkerPersona } from "./worker-persona.ts";
@@ -454,6 +455,8 @@ setAgentDelegationPort({
 // 任务会话删除端口（2026-12-11 方案 B）：票据目录 / chancellor 索引 / 派单回执 /
 // 专线缓存的收尾实现在 server，启动早期注入 agent 的删除闸门。
 installTaskChatDeletePort();
+// 永久删除真删（2026-12-21）：会话作用域记忆删完后清指向被删记忆 id 的晋升建议行。
+setDurableDeletePurgePort({ purgePromotionRowsByMemoryIds: purgePromotionSuggestionsByMemoryIds });
 
 // 其余三个 agent 端口（2026-12-06 拆包）：审批 / 记忆库 / 工具 / 调度实现都在 server，
 // 启动早期统一注入。纯工具底座已搬 @lifediary/tools，不在这里。

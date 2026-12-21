@@ -170,3 +170,26 @@ export function markPromotionRejectedCas(id: string, decidedAt: string): boolean
 		.run(decidedAt, id);
 	return Number(result.changes ?? 0) > 0;
 }
+
+/**
+ * 永久删除会话记忆后，best-effort 清掉指向被删记忆 id 的晋升建议行
+ * （`source_id` / `result_id` 命中）。按 id 分批删，避免超过 SQLite 参数上限。
+ */
+export function purgePromotionSuggestionsByMemoryIds(memoryIds: readonly string[]): number {
+	const unique = [...new Set(memoryIds.map((id) => String(id ?? "").trim()).filter(Boolean))];
+	if (unique.length === 0) return 0;
+	const db = getStorageDb();
+	let removed = 0;
+	const chunkSize = 400;
+	for (let index = 0; index < unique.length; index += chunkSize) {
+		const chunk = unique.slice(index, index + chunkSize);
+		const placeholders = chunk.map(() => "?").join(", ");
+		const result = db
+			.prepare(
+				`DELETE FROM memory_promotion_suggestions WHERE source_id IN (${placeholders}) OR result_id IN (${placeholders})`,
+			)
+			.run(...chunk, ...chunk);
+		removed += Number(result.changes ?? 0);
+	}
+	return removed;
+}
