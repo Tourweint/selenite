@@ -136,6 +136,11 @@ main 12-15 把独立任务详情页拆成 `task-*` 家族（任务即会话）�
 「存为模板 / 写复盘」在 main 的新观察面板（`orchestration-panel.js`）里本来就有入口，不算丢功能。
 如需在 `task-*` 会话页显示账单 / 验收卡，应另开方案（涉及新界面口径），不塞进本次合并。
 
+**2026-12-21 用户拍板**：这批卡片「没啥用，之前定的就是删除，不要了」——不迁、不复活，
+遗留前端（`task-bill-model.js` / `task-acceptance-check.js` / `style-33-task-bill.css` /
+`style-10-tasks-detail.css` / `mountTicketMilestones` 等）**已删**，见
+`docs/变更记录/2026-12-21-任务详情页遗留卡片清理.md`；后端端点与领域模块保留。
+
 ## 6. 验证
 
 在 `ts/` 下：

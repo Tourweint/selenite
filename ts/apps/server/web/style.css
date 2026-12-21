@@ -17,7 +17,6 @@
 @import url("./style-07-composer.css");
 @import url("./style-08-search-gate.css");
 @import url("./style-09-tasks.css");
-@import url("./style-10-tasks-detail.css");
 @import url("./style-11-composer-tools.css");
 @import url("./style-12-drawer.css");
 @import url("./style-13-projects-modal.css");
@@ -53,7 +52,6 @@
 /* 父子会话组（2026-12-12 二期 E）：只新增 .orch-group-*，三处落点共用。 */
 @import url("./style-34-orchestration-groups.css");
 /* 任务账单（2026-12-20）：详情四格账单卡 + 任务中心行短摘要。只新增 .tb-* / .tk2-session-bill。 */
-@import url("./style-33-task-bill.css");
 /* 阶段 2.7 自动拆解（2026-12-20）：只新增 .split-suggest-card / .ss-* 与拆解 chip 态。 */
 @import url("./style-34-split-suggest.css");
 /* 阶段 2.6 任务模板（2026-12-20）：模板 chip / 模板卡 / 管理弹层与编辑表单。 */
