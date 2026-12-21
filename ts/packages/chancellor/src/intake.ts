@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { orchestrationEnabled } from "./config.ts";
 import { Store } from "./store.ts";
 import type { EmployeeKind, Ticket, TicketBudget, TicketOptions } from "./types.ts";
 
@@ -29,6 +30,14 @@ export function intake(
   const id =
     requestedId && validRequestedId(requestedId, store) ? requestedId : newTicketId(now, store);
   fs.mkdirSync(store.ticketDir(id));
+  // E 批 O1 收口（2026-12-20）：编排组标识兜底 = 父票号（模型没传 groupId 时仍有稳定组）；
+  // 显式 groupId 保留；开关关着时不写新列，回到旧票形状。
+  const orchOn = orchestrationEnabled();
+  const explicitGroupId = typeof groupId === "string" ? groupId.trim() : "";
+  const parentId = typeof parentTicketId === "string" ? parentTicketId.trim() : "";
+  const effectiveGroupId = orchOn ? explicitGroupId || parentId : "";
+  const effectiveDependsOn = orchOn && Array.isArray(dependsOn) ? dependsOn : undefined;
+  const effectiveBudgetJson = orchOn ? budgetJson : undefined;
   const ticket: Ticket = {
     id,
     prompt,
@@ -41,11 +50,11 @@ export function intake(
     ...(parentTicketId ? { parentTicketId } : {}),
     ...(originConversationId ? { originConversationId } : {}),
     ...(steps && steps.length > 0 ? { steps: [...steps] } : {}),
-    ...(groupId ? { groupId } : {}),
-    ...(dependsOn && dependsOn.length > 0
-      ? { dependsOn: [...dependsOn], blockedReason: "deps" }
+    ...(effectiveGroupId ? { groupId: effectiveGroupId } : {}),
+    ...(effectiveDependsOn && effectiveDependsOn.length > 0
+      ? { dependsOn: [...effectiveDependsOn], blockedReason: "deps" }
       : {}),
-    ...(budgetJson ? { budgetJson } : {}),
+    ...(effectiveBudgetJson ? { budgetJson: effectiveBudgetJson } : {}),
   };
   store.saveTicket(ticket);
   return ticket;

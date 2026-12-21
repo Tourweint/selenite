@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PartnerPersonaModule } from "@lifediary/shared";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { listManagers } from "@lifediary/chancellor/manager/registry";
 import { Store } from "@lifediary/chancellor/store";
 import type { Ticket } from "@lifediary/chancellor/types";

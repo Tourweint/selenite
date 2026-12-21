@@ -88,11 +88,9 @@ export class BasicConsolidator implements Consolidator {
 			// 合并会把"次数"吃成一条，温度规则就没法数了。
 			// experience（2026-11-10 批 17 §一.3）反过来：同一套做法再出现一次是"确认"，
 			// 照常合并 / 强化——这是经验层与 work 台账刻意相反的地方。
-			const existing =
-				candidate.kind === "work" ||
-				candidate.kind === "intention" ||
-				candidate.kind === "impression"
-					? undefined
+			// contract（2026-12-20 3.1）是规矩，同样不参与确定性合并 / 强化（同 MERGE_EXEMPT）。
+			const existing = MERGE_EXEMPT.has(candidate.kind)
+				? undefined
 					: store
 						.search({ scopes: [candidate.scope], limit: 200 })
 						.find(
@@ -104,8 +102,10 @@ export class BasicConsolidator implements Consolidator {
 				// 同类内容再次出现：说明这不是一次性事件，重要性上浮。
 				// 上限用 10 而不是 1：召回强化可能已经把值推过 1，这里再 Math.min(1, …) 会把它按回去。
 				const bumped = Math.min(IMPORTANCE_CEIL, existing.importance + 0.1);
-				store.patch(existing.id, { importance: bumped });
-				reinforced.push({ ...existing, importance: bumped });
+				// 重复提及独立计数（2026-12-20 3.1 晋升证据）：不改写正文，不折进 importance。
+				const mentionCount = (existing.mentionCount ?? 0) + 1;
+				store.patch(existing.id, { importance: bumped, mentionCount });
+				reinforced.push({ ...existing, importance: bumped, mentionCount });
 				continue;
 			}
 
@@ -365,10 +365,11 @@ const RETIRE_EXEMPT: ReadonlySet<MemoryKind> = new Set([
 	"work",
 	"intention",
 	"impression",
+	"contract",
 ]);
 
-/** 这些 kind 不参与确定性合并：work 是 append-only，intention 各自有承诺，impression 是可数的事件账。 */
-const MERGE_EXEMPT: ReadonlySet<MemoryKind> = new Set(["work", "intention", "impression"]);
+/** 这些 kind 不参与确定性合并：work 是 append-only，intention 各自有承诺，impression 是可数的事件账，contract 是规矩。 */
+const MERGE_EXEMPT: ReadonlySet<MemoryKind> = new Set(["work", "intention", "impression", "contract"]);
 
 function diffSummary(content: string): string {
 	const flat = content.replace(/\s+/g, " ").trim();

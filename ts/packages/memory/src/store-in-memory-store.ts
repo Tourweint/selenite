@@ -39,6 +39,9 @@ export class InMemoryStore implements MemoryStore {
 			quoteStart: record.quoteStart ?? null,
 			quoteEnd: record.quoteEnd ?? null,
 			archivedAt: record.archivedAt ?? null,
+			mentionCount: record.mentionCount ?? 0,
+			promotedFrom: record.promotedFrom ?? null,
+			promotionEvidence: record.promotionEvidence ?? null,
 		});
 	}
 
@@ -58,7 +61,9 @@ export class InMemoryStore implements MemoryStore {
 		if (filter.since && record.createdAt < filter.since) return false;
 		if (filter.minChars !== undefined && record.content.length < filter.minChars) return false;
 		if (filter.maxChars !== undefined && record.content.length > filter.maxChars) return false;
-		if (!filter.includeSuperseded && record.supersededBy !== null) return false;
+		if (filter.supersededOnly) {
+			if (record.supersededBy === null) return false;
+		} else if (!filter.includeSuperseded && record.supersededBy !== null) return false;
 		if (!filter.includeArchived && record.archivedAt) return false;
 		return true;
 	}

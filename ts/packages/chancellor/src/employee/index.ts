@@ -1,4 +1,5 @@
 import type {
+  ChancellorBillEvent,
   CustomEmployeeSpec,
   EmployeeCapabilities,
   EmployeeKind,
@@ -77,6 +78,11 @@ export interface EmployeeTask {
    * 调用方决定是否落 `steps.jsonl` / `work.jsonl` 与发 UI 事件，雇员层只负责映射。
    */
   onStep?: (step: CliStepEvent) => void;
+  /**
+   * 任务账单事件（2026-12-20）：池 / host 运行时的用量与工具调用，只含数字与枚举。
+   * 外部 CLI 没有这条回传；宿主据此落单票账单，不参与 prompt。
+   */
+  onBill?: (bill: ChancellorBillEvent) => void;
   /**
    * 工人主动发回的消息（2026-12-08 P2-A `reply` 工具）。
    *

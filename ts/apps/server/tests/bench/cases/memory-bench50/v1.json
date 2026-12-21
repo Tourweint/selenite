@@ -1,0 +1,1462 @@
+{
+  "datasetVersion": 1,
+  "suite": "memory-bench50",
+  "cases": [
+    {
+      "id": "pos-ss-01",
+      "input": {
+        "query": "侧滑菜单收起 新会话 当前会话 干脆回弹 其它入口 默认",
+        "scopes": [
+          "global",
+          "session:101"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000030",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "single-session",
+        "experience"
+      ],
+      "difficulty": "medium",
+      "kind": "experience"
+    },
+    {
+      "id": "pos-ss-02",
+      "input": {
+        "query": "侧滑回弹参数 stiffness 320 damping 24 用在哪些按钮",
+        "scopes": [
+          "global",
+          "session:101"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000031",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "single-session",
+        "fact"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-ss-03",
+      "input": {
+        "query": "本地 39847 被旧探针占着 EADDRINUSE 怎么排查",
+        "scopes": [
+          "global",
+          "session:101"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000032",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "single-session",
+        "experience"
+      ],
+      "difficulty": "medium",
+      "kind": "experience"
+    },
+    {
+      "id": "pos-ss-04",
+      "input": {
+        "query": "总管负责多个项目 自动注入只带绑定项目 其余挂载项目 聊到才浮出",
+        "scopes": [
+          "global",
+          "session:101"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000033",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "single-session",
+        "fact"
+      ],
+      "difficulty": "hard",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-ss-05",
+      "input": {
+        "query": "发版操作 先跑内存探针 探针红了先回滚",
+        "scopes": [
+          "global",
+          "session:101"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000034",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "single-session",
+        "experience"
+      ],
+      "difficulty": "medium",
+      "kind": "experience"
+    },
+    {
+      "id": "pos-ss-06",
+      "input": {
+        "query": "明天要整理记忆效果测试基准 至少扩到 50 题",
+        "scopes": [
+          "global",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000038",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "single-session",
+        "fact"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-ss-07",
+      "input": {
+        "query": "记忆召回排序 v2 权重 关键词占 0.5 重要度占 0.3",
+        "scopes": [
+          "global",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000039",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "single-session",
+        "fact"
+      ],
+      "difficulty": "hard",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-ss-08",
+      "input": {
+        "query": "开了分支 fix/memory-bench-50 处理基准扩充",
+        "scopes": [
+          "global",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-00000000003a",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "single-session",
+        "fact"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-ss-09",
+      "input": {
+        "query": "约了下周三和设计过一遍记忆页交互",
+        "scopes": [
+          "global",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-00000000003b",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "single-session",
+        "fact"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-ss-10",
+      "input": {
+        "query": "周末打算去莫干山住一晚 订山里的民宿",
+        "scopes": [
+          "global",
+          "session:103"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-00000000003c",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "single-session",
+        "fact"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-ss-11",
+      "input": {
+        "query": "正在读《人类简史》读到农业革命那一章",
+        "scopes": [
+          "global",
+          "session:103"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-00000000003d",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "single-session",
+        "fact"
+      ],
+      "difficulty": "easy",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-ss-12",
+      "input": {
+        "query": "给朋友挑生日礼物 想买一套手冲咖啡壶",
+        "scopes": [
+          "global",
+          "session:103"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-00000000003e",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "single-session",
+        "fact"
+      ],
+      "difficulty": "easy",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-01",
+      "input": {
+        "query": "回复用简体中文 简短直接 不要客套寒暄",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000001",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "preference"
+      ],
+      "difficulty": "medium",
+      "kind": "preference"
+    },
+    {
+      "id": "pos-cs-02",
+      "input": {
+        "query": "不喜欢回复里堆很多表情符号 正式汇报 不要连发感叹号",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000002",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "preference"
+      ],
+      "difficulty": "medium",
+      "kind": "preference"
+    },
+    {
+      "id": "pos-cs-03",
+      "input": {
+        "query": "不喜欢被连续追问 信息不够先说明假设 再继续",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000003",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "preference"
+      ],
+      "difficulty": "medium",
+      "kind": "preference"
+    },
+    {
+      "id": "pos-cs-04",
+      "input": {
+        "query": "喝咖啡不加糖 只在上午喝 下午改喝乌龙茶",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000004",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "preference"
+      ],
+      "difficulty": "medium",
+      "kind": "preference"
+    },
+    {
+      "id": "pos-cs-05",
+      "input": {
+        "query": "git commit message 用中文写 一行说清改了什么",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000005",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "preference"
+      ],
+      "difficulty": "medium",
+      "kind": "preference"
+    },
+    {
+      "id": "pos-cs-06",
+      "input": {
+        "query": "界面少解释文字 按钮和标题直接说功能",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000006",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "preference"
+      ],
+      "difficulty": "medium",
+      "kind": "preference"
+    },
+    {
+      "id": "pos-cs-07",
+      "input": {
+        "query": "现在住在杭州西湖区文三路附近 通勤骑共享单车",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-00000000000b",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "fact",
+        "replacement"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-08",
+      "input": {
+        "query": "养了一只叫豆豆的橘猫 每年十月打疫苗",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-00000000000c",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "fact"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-09",
+      "input": {
+        "query": "常用 VS Code 和 Neovim 项目默认用 pnpm 管理依赖",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-00000000000d",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "fact"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-10",
+      "input": {
+        "query": "晚上十点以后不处理工作消息 紧急情况才打电话",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-00000000000e",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "fact"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-11",
+      "input": {
+        "query": "所有日程按北京时间 UTC+8 记录",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:103"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000007",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "preference"
+      ],
+      "difficulty": "medium",
+      "kind": "preference"
+    },
+    {
+      "id": "pos-cs-12",
+      "input": {
+        "query": "喜欢喝武夷岩茶 办公室常备正山小种",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:103"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-00000000000a",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "fact"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-13",
+      "input": {
+        "query": "星港项目部署前必须先跑一遍内存探针 退出码为 0 再发版",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:103"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-00000000001a",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "project-convention"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-14",
+      "input": {
+        "query": "星港项目分支统一用 feat/ 或 fix/ 前缀 不直接推 main",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:103"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-00000000001b",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "project-convention"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-15",
+      "input": {
+        "query": "星港项目服务端口固定用 39847 本地调试不要改端口",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:103"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-00000000001c",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "project-convention",
+        "replacement"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-16",
+      "input": {
+        "query": "星港项目本地库用 SQLite 放 .data/memory.db 不引入外部数据库",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:103"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-00000000001d",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "project-convention"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-17",
+      "input": {
+        "query": "星港项目改完代码要跑 pnpm typecheck 和对应单测",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-00000000001e",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "project-convention"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-18",
+      "input": {
+        "query": "星港项目每周三下午发版 发版前冻结合并",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:103"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-00000000001f",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "project-convention"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-19",
+      "input": {
+        "query": "星港项目代码注释用中文 避免无意义解释",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000020",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "project-convention"
+      ],
+      "difficulty": "easy",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-20",
+      "input": {
+        "query": "星港项目对外接口密钥只从环境变量读 禁止写进仓库",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000021",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "project-convention"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-21",
+      "input": {
+        "query": "星港项目排查端口占用 先用 lsof 找 pid 确认是不是上次没退出的探针",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:103"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000022",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "project-convention",
+        "experience"
+      ],
+      "difficulty": "hard",
+      "kind": "experience"
+    },
+    {
+      "id": "pos-cs-22",
+      "input": {
+        "query": "星港项目 Node 版本用 22 LTS pnpm 用 9",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000023",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "project-convention"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-23",
+      "input": {
+        "query": "提交信息不要写 AI 生成字样 也不要加 Co-authored-by",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:103"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000008",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "preference"
+      ],
+      "difficulty": "medium",
+      "kind": "preference"
+    },
+    {
+      "id": "pos-cs-24",
+      "input": {
+        "query": "老家在绍兴 过年通常回去看外婆",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-00000000000f",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "fact"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-cs-25",
+      "input": {
+        "query": "喜欢深色主题 界面配色克制一点不要太花",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:103"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000009",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "preference"
+      ],
+      "difficulty": "medium",
+      "kind": "preference"
+    },
+    {
+      "id": "pos-cs-26",
+      "input": {
+        "query": "照片每月备份一次到移动硬盘",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-000000000010",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "fact"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-gp-01",
+      "input": {
+        "query": "北岸项目约定 每周五下午发布 发布前不冻结合并",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ],
+        "gatedScopes": [
+          "project:22222222-2222-4222-8222-222222222222"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-00000000002a",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "project-convention",
+        "gated"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "pos-gp-02",
+      "input": {
+        "query": "北岸项目用 PostgreSQL 迁移脚本放 db/migrations",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ],
+        "gatedScopes": [
+          "project:22222222-2222-4222-8222-222222222222"
+        ]
+      },
+      "expect": {
+        "recordId": "b0000000-0000-4000-8000-00000000002b",
+        "maxRank": 5
+      },
+      "grader": "rank",
+      "tags": [
+        "positive",
+        "cross-session",
+        "project-convention",
+        "gated"
+      ],
+      "difficulty": "medium",
+      "kind": "fact"
+    },
+    {
+      "id": "neg-sup-01",
+      "input": {
+        "query": "主人住在上海浦东新区世纪大道附近",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "forbiddenIds": [
+          "b0000000-0000-4000-8000-000000000011"
+        ],
+        "maxRank": 5
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "superseded"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-sup-02",
+      "input": {
+        "query": "回复里用很多表情符号和颜文字",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "forbiddenIds": [
+          "b0000000-0000-4000-8000-000000000012"
+        ],
+        "maxRank": 5
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "superseded"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-sup-03",
+      "input": {
+        "query": "喝咖啡要加两份糖和奶",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "forbiddenIds": [
+          "b0000000-0000-4000-8000-000000000013"
+        ],
+        "maxRank": 5
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "superseded"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-sup-04",
+      "input": {
+        "query": "星港项目服务端口用 39846",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "forbiddenIds": [
+          "b0000000-0000-4000-8000-000000000024"
+        ],
+        "maxRank": 5
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "superseded"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-sup-05",
+      "input": {
+        "query": "11月20日旧方案 侧滑菜单所有关闭方式都用同一个弹簧参数",
+        "scopes": [
+          "global",
+          "session:101"
+        ]
+      },
+      "expect": {
+        "forbiddenIds": [
+          "b0000000-0000-4000-8000-000000000035"
+        ],
+        "maxRank": 5
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "superseded"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-sup-06",
+      "input": {
+        "query": "北岸项目服务端口用 9000",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ],
+        "gatedScopes": [
+          "project:22222222-2222-4222-8222-222222222222"
+        ]
+      },
+      "expect": {
+        "forbiddenIds": [
+          "b0000000-0000-4000-8000-00000000002e"
+        ],
+        "maxRank": 5
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "superseded"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-arc-01",
+      "input": {
+        "query": "旧版日记摘要 2026年夏天每天写一千字随笔 后来改成语音口述",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "forbiddenIds": [
+          "b0000000-0000-4000-8000-000000000015"
+        ],
+        "maxRank": 5
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "archived"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-arc-02",
+      "input": {
+        "query": "星港项目早期架构讨论记录 散落在多次会议纪要里 后来统一归档",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "forbiddenIds": [
+          "b0000000-0000-4000-8000-000000000026"
+        ],
+        "maxRank": 5
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "archived"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-arc-03",
+      "input": {
+        "query": "过期手册 旧版发布流程 在测试环境跑两天灰度再上线",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "forbiddenIds": [
+          "b0000000-0000-4000-8000-000000000016"
+        ],
+        "maxRank": 5
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "archived"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-arc-04",
+      "input": {
+        "query": "北岸项目旧称呼 青石湾",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ],
+        "gatedScopes": [
+          "project:22222222-2222-4222-8222-222222222222"
+        ]
+      },
+      "expect": {
+        "forbiddenIds": [
+          "b0000000-0000-4000-8000-00000000002f"
+        ],
+        "maxRank": 5
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "archived"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-arc-05",
+      "input": {
+        "query": "11月20日草稿 想把侧滑菜单改成左右两栏布局",
+        "scopes": [
+          "global",
+          "session:101"
+        ]
+      },
+      "expect": {
+        "forbiddenIds": [
+          "b0000000-0000-4000-8000-000000000036"
+        ],
+        "maxRank": 5
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "archived"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-exp-01",
+      "input": {
+        "query": "临时约定 本周五前用 39001 端口调试",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "forbiddenIds": [
+          "b0000000-0000-4000-8000-000000000028"
+        ],
+        "maxRank": 5
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "expired"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-exp-02",
+      "input": {
+        "query": "临时计划 12月第一周暂停接新需求 集中修稳定性问题",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "forbiddenIds": [
+          "b0000000-0000-4000-8000-000000000017"
+        ],
+        "maxRank": 5
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "expired"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-exp-03",
+      "input": {
+        "query": "双十一买的咖啡券 12月1日前用掉",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "forbiddenIds": [
+          "b0000000-0000-4000-8000-000000000018"
+        ],
+        "maxRank": 5
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "expired"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-exp-04",
+      "input": {
+        "query": "星港项目临时状态 冻结合并 等周四评审完再解冻",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "forbiddenIds": [
+          "b0000000-0000-4000-8000-000000000029"
+        ],
+        "maxRank": 5
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "expired"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-exp-05",
+      "input": {
+        "query": "临时改期 12月1日上午十点设计评审改到下午三点",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "forbiddenIds": [
+          "b0000000-0000-4000-8000-000000000019"
+        ],
+        "maxRank": 5
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "expired"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-exp-06",
+      "input": {
+        "query": "11月20日临时 今天下午三点前别重启服务",
+        "scopes": [
+          "global",
+          "session:101"
+        ]
+      },
+      "expect": {
+        "forbiddenIds": [
+          "b0000000-0000-4000-8000-000000000037"
+        ],
+        "maxRank": 5
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "expired"
+      ],
+      "difficulty": "easy",
+      "kind": "forgotten"
+    },
+    {
+      "id": "neg-irr-01",
+      "input": {
+        "query": "量子比特退相干阈值",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "requireEmpty": true
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "irrelevant"
+      ],
+      "difficulty": "hard",
+      "kind": "irrelevant"
+    },
+    {
+      "id": "neg-irr-02",
+      "input": {
+        "query": "低温超导临界温度测量",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "requireEmpty": true
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "irrelevant"
+      ],
+      "difficulty": "hard",
+      "kind": "irrelevant"
+    },
+    {
+      "id": "neg-irr-03",
+      "input": {
+        "query": "拜占庭将军容错上限",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:103"
+        ]
+      },
+      "expect": {
+        "requireEmpty": true
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "irrelevant"
+      ],
+      "difficulty": "hard",
+      "kind": "irrelevant"
+    },
+    {
+      "id": "neg-irr-04",
+      "input": {
+        "query": "火星土壤高氯酸盐含量",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "requireEmpty": true
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "irrelevant"
+      ],
+      "difficulty": "hard",
+      "kind": "irrelevant"
+    },
+    {
+      "id": "neg-irr-05",
+      "input": {
+        "query": "巴洛克管风琴调律音高",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:103"
+        ]
+      },
+      "expect": {
+        "requireEmpty": true
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "irrelevant"
+      ],
+      "difficulty": "hard",
+      "kind": "irrelevant"
+    },
+    {
+      "id": "neg-irr-06",
+      "input": {
+        "query": "秘鲁寒流大渔场成因",
+        "scopes": [
+          "global",
+          "project:11111111-1111-4111-8111-111111111111",
+          "session:102"
+        ]
+      },
+      "expect": {
+        "requireEmpty": true
+      },
+      "grader": "absent",
+      "tags": [
+        "negative",
+        "irrelevant"
+      ],
+      "difficulty": "hard",
+      "kind": "irrelevant"
+    }
+  ]
+}

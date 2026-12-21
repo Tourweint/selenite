@@ -1,7 +1,7 @@
 import type { MemoryEngine } from "@lifediary/memory";
 import { memoryEngine, scopeOf } from "./agent/assist.ts";
 import { partnersStore } from "./partner-rows.ts";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 
 /**
  * 答案沉淀（2026-11-10 批 19 §二；全景调研二 §六）。

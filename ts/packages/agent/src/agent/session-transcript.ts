@@ -5,13 +5,7 @@
  */
 
 import { currentModels, readLlmConfig } from "@lifediary/llm";
-import {
-	REMINDER_TASK_NAME,
-	reminderEnabledOf,
-	reminderVisibilityOf,
-	type ReminderRepeat,
-	type ReminderVisibility,
-} from "@lifediary/core";
+import { REMINDER_TASK_NAME, reminderEnabledOf, reminderVisibilityOf, type ReminderRepeat, type ReminderVisibility } from "@lifediary/core/reminder-types";
 import { reminderTask } from "../agent-scheduler-port.ts";
 import { partnersStore } from "../partner-rows.ts";
 import { getHarness } from "./lifecycle.ts";
@@ -23,7 +17,8 @@ import type { Message, SystemMessage } from "@earendil-works/pi-ai";
 import type { ContextView, Conversation, EntryRecord } from "@earendil-works/pi-durable";
 import { configure } from "@earendil-works/pi-durable";
 import { PROACTIVE_HIDDEN_MARKER, TranscriptStep, TurnUsage, parseFileManifest, type AgentMessage, type AgentParty, type TaskPlan, type TaskPlanStep, type TranscriptAuthor } from "@lifediary/shared";
-import { stripScheduledRunHeader } from "@lifediary/core";import { createHash, randomUUID } from "node:crypto";
+import { stripScheduledRunHeader } from "@lifediary/core/scheduled-run-context";
+import { createHash, randomUUID } from "node:crypto";
 import {
 	agentMessageOfEntry,
 	isAgentMessageEntryKind,

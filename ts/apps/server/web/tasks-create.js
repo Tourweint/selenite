@@ -283,3 +283,6 @@ async function openLegacyTaskModal() {
 
 /* 2026-12-08：草稿落 localStorage，页面卸载**不再**清（刷新要能回到任务页）。
    建单成功 / 切会话 / 明确取消的收口都在 chat-open.js 的 discardDraftTask。 */
+
+/** 阶段 2.7 自动拆解（2026-12-20）：composer 草稿分支走拆解建议时用的出口（实现见 tasks-split.js）。 */
+export { requestSplitSuggestion } from "./tasks-split.js";

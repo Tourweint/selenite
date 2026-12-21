@@ -28,7 +28,7 @@ import { readTicketJson } from "./delegation-summary.ts";
 import { findTicket } from "./delegation-mount.ts";
 import { ticketRunDirs } from "./ticket-locate.ts";
 import { abortWorkerTicket, abortTicket, sayWorker } from "./worker-control.ts";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { activeEscalationOf, clearEscalation } from "./escalation.ts";
 
 function internalConversationId(
@@ -119,10 +119,26 @@ export function cancelTicketAction(
 					const order = cancellationOrder(found.store, ticketId);
 					// order 末项是父票自己（本函数继续按既有路径取消它）；只停后代。
 					for (const childId of order.slice(0, -1)) {
+						const childTicket = readTicketJson(found.store.workRoot, childId);
+						// 2026-12-20 缺陷修复：子票也要落作废位（此前只 abort 不 cancelTicket），
+						// 否则子票 settle 仍按未作废搬运结果，重试/续跑也拦不住。
+						store.cancelTicket(
+							childId,
+							childTicket ? internalConversationId(childTicket, childId, store) : null,
+						);
+						// 未终态的后代（含未启动的 deps/queue 票）直接置 aborted 终态：
+						// 它们没有 settle 可等，停在 received 会让父汇总与依赖兄弟永久卡住。
+						if (
+							childTicket &&
+							!TERMINAL_TICKET_STATUS.has(String(childTicket.status ?? ""))
+						) {
+							delete childTicket.blockedReason;
+							found.store.setTicketStatus(childTicket, "aborted", "已取消（级联）");
+						}
 						if (abortTicket(childId)) {
 							emitOrchestrationState(childId, "canceled", { cascade: true });
 						} else {
-							abortWorkerTicket(found.ticket.employee, childId);
+							abortWorkerTicket(childTicket?.employee ?? found.ticket.employee, childId);
 						}
 					}
 				} catch (error) {
@@ -623,6 +639,56 @@ export async function continueTaskReplyAction(
 			status: 202,
 			body: { ok: true, ticketId: ticket.id, conversationId: conversationExternalId, status: "accepted" },
 		};
+	} finally {
+		found.store.close();
+	}
+}
+
+/**
+ * 阶段 4.2：可执行检查未通过时的返工入口（复用 continueDone 同一条链）。
+ *
+ * 与 `continueTaskReplyAction` 的区别：
+ * - **不写冒充主人的 pi.user / agent.message**，不按普通「回话」文案广播；
+ * - feedback 只含固定模板（检查 key / 命令 / 退出码 / 尝试次数），不含 stdout/stderr；
+ * - 是否允许返工（开关 / 次数 / 预算 / 取消）由调用方（execution-check-runner）先判。
+ */
+export async function resumeTicketForCheckRework(input: {
+	ticketId: string;
+	feedback: string;
+}): Promise<{ ok: boolean; error?: string }> {
+	const found = findTicket(chancellorWorkRoot(), input.ticketId);
+	if (!found) return { ok: false, error: "not_found" };
+	try {
+		const ticket = found.ticket;
+		let canceled = false;
+		try {
+			canceled = deadLetterStore().isCanceled(ticket.id);
+		} catch {
+			/* 簿记库挂了不挡返工判定 */
+		}
+		if (canceled) return { ok: false, error: "ticket_canceled" };
+		let host = internalConversationId(ticket, ticket.id, deadLetterStore());
+		// 2026-12-15 档 1 / 档 4（main）：不预建展示会话，任务专线写入口（ensureTaskConversation）
+		// 已退役；owner 只认真实上层会话，直派可无（conversationId=0，输入由执行端续跑输入承载）。
+		if (host === 0) host = null;
+		const { fellBack } = startDelegation(
+			{
+				conversationId: host ?? 0,
+				domain: String(ticket.options?.domain ?? ""),
+				requirement: input.feedback,
+				resumeTicketId: ticket.id,
+				continueDone: true,
+				resumeOnly: true,
+				skipMessageMirror: true,
+				trigger: "check_rework",
+			},
+			defaultRetryRuntime(deadLetterStore()),
+		);
+		if (fellBack) return { ok: false, error: "resume_rejected" };
+		console.log(
+			`[ticket] 检查返工 ticket=${ticket.id.slice(0, 12)} chars=${input.feedback.length}`,
+		);
+		return { ok: true };
 	} finally {
 		found.store.close();
 	}

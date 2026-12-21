@@ -20,7 +20,7 @@ import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
 import { findTicket } from "./delegation-mount.ts";
 import { TERMINAL_TICKET_STATUS } from "./delegation-receipts.ts";
 import { readTicketJson } from "./delegation-summary.ts";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { projectsStore } from "@lifediary/agent/projects.ts";
 import { encodeToolResult, err, ok, type ToolResult } from "@lifediary/tools";
 

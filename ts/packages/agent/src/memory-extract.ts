@@ -25,11 +25,11 @@ import {
 } from "@lifediary/memory";
 import { auxiliaryModel } from "@lifediary/llm";
 import { currentModels, isFaux, readLlmConfig } from "@lifediary/llm";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 
-export type { MemoryExtractMode } from "@lifediary/core";
-export { memoryExtractMode } from "@lifediary/core";
-import { memoryExtractMode, type MemoryExtractMode } from "@lifediary/core";
+export type { MemoryExtractMode } from "@lifediary/core/memory-extract-mode";
+export { memoryExtractMode } from "@lifediary/core/memory-extract-mode";
+import { memoryExtractMode, type MemoryExtractMode } from "@lifediary/core/memory-extract-mode";
 
 /** `off` 档用的空抽取器：一轮跑完不产生任何候选，别的写入路径不受影响。 */
 export const NOOP_EXTRACTOR: Extractor = {

@@ -7,7 +7,7 @@
  */
 
 import { contentText } from "@earendil-works/pi-ai";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 
 /** 会话分叉回滚开关（2026-11-18 抠进插件清单）：`false` / `0` / `off` → 分支端点 404、前端按 /agent/policy 的 chatBranch 收起「从这里分支」。默认开。 */
 export function chatBranchEnabled(env: NodeJS.ProcessEnv = process.env): boolean {

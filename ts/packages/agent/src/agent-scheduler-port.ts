@@ -3,7 +3,7 @@
  *
  * 提醒与例行的 durable 任务实例、引擎单例、建议文件路径都留在 server；
  * agent 只注册任务、读引擎能力与纯模型（频率/可见性/下一次触发已下沉
- * `@lifediary/core` 的 reminder-types）。装配层启动早期注入。
+ * `@lifediary/core/reminder-types`）。装配层启动早期注入。
  */
 
 export type SchedulerTaskLike = any;

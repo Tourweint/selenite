@@ -143,6 +143,10 @@ async function main(): Promise<void> {
 		emitWork: (_conversationId, step) => {
 			current?.emit({ type: "work", work: step });
 		},
+		// 任务账单（2026-12-20）：用量与工具调用走事件流回宿主落库（只含数字/枚举）。
+		emitBill: (_conversationId, bill) => {
+			current?.emit({ type: "bill", bill });
+		},
 	});
 
 	const harness = await Harness.open(

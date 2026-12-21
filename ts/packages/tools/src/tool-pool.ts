@@ -27,7 +27,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } 
 import { dirname, resolve } from "node:path";
 import type { Hono } from "hono";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
-import { estimateTokens } from "@lifediary/core";
+import { estimateTokens } from "@lifediary/core/token-estimate";
 import { TOOL_GROUPS, toolGroupOf } from "./tool-groups.ts";
 
 /**

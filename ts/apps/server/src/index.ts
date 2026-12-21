@@ -34,15 +34,10 @@ import {
   loadChatMapTurns,
   readSingleTranscriptMessage,
 } from "@lifediary/agent/agent/chat-map.ts";
-import {
-  assembleUserContent,
-  attachmentsEnabled,
-  editResendEnabled,
-  fileAttachmentsEnabled,
-} from "@lifediary/core";
+import { assembleUserContent, attachmentsEnabled, editResendEnabled, fileAttachmentsEnabled } from "@lifediary/core/attachments";
 // 浏览器上传的附件落盘（2026-11-13 附件走路径）：壳里走原生选择器，这里只服务浏览器。
-import { saveUploadedAttachment } from "@lifediary/core";
-import { createAuthMiddleware, isLoopback } from "@lifediary/core";
+import { saveUploadedAttachment } from "@lifediary/core/attachment-files";
+import { createAuthMiddleware, isLoopback } from "@lifediary/core/auth";
 // 导出数据打包（2026-11-13）：format=zip 的采集与拼包全在这个模块，端点只管参数与响应头。
 import {
   buildExportBundle,
@@ -57,35 +52,13 @@ import { ChatEventStore, sseSeqEnabled } from "@lifediary/agent/chat-events.ts";
 import { CompactionArchiveStore } from "@lifediary/agent/compaction-archive.ts";
 import { closeCompactionArchiveStore, setCompactionArchiveStore } from "@lifediary/agent/agent/lifecycle.ts";
 // stream_stalled 看门狗（2026-11-09 任务书 T3 §4）：只记账，不改行为、不中断。
-import { stallWatchdog } from "@lifediary/core";
+import { stallWatchdog } from "@lifediary/core/watchdog";
 import { mountOpenAiCompat } from "./openai-compat.ts";
-import {
-  PairingStore,
-  PendingClaimStore,
-  buildPairUrl,
-  hardwareHashForRequest,
-  hashToken,
-  issuePairCode,
-  normalizeClaimField,
-  pairAdoptEnabled,
-  pairTwoStepEnabled,
-  provisionUsbDevices,
-  resolvePairBase,
-  startUsbProvisionLoop,
-  usbAutoPairingEnabled,
-  wifiTapPairEnabled,
-} from "@lifediary/core";
+import { PairingStore, PendingClaimStore, buildPairUrl, hardwareHashForRequest, hashToken, issuePairCode, normalizeClaimField, pairAdoptEnabled, pairTwoStepEnabled, provisionUsbDevices, resolvePairBase, startUsbProvisionLoop, usbAutoPairingEnabled, wifiTapPairEnabled } from "@lifediary/core/pairing";
 import { pairPage } from "./pair-page.ts";
 import { mountPhoneWorker } from "./phone-worker.ts";
 import { mountProjects, projectsStore, resolveChatDir, seedDefaultWorkspace, type ChatDirPick } from "@lifediary/agent/projects.ts";
-import {
-  chatProjectLabelEnabled,
-  flagCascadeEnabled,
-  flagEnabled,
-  flagsUiEnabled,
-  loadFlagOverrides,
-  mountFlags,
-} from "@lifediary/core";
+import { chatProjectLabelEnabled, flagCascadeEnabled, flagEnabled, flagsUiEnabled, loadFlagOverrides, mountFlags } from "@lifediary/core/flags";
 import { toolUsageEnabled, toolUsageRows } from "./tool-usage.ts";
 // 全局工具池（2026-11-17 设置→工具页）：目录与摘要复用 partner-tools，避免另抄一份。
 import { modelToolCatalog, toolSummaryOf } from "@lifediary/agent/partner-tools.ts";
@@ -135,7 +108,7 @@ import { createPartnerSideSession } from "@lifediary/agent/partner-runtime-run-p
 import type { Tx } from "@earendil-works/pi-durable";
 // 壁纸（2026-11-14 外观页扩展）：.data/appearance 存一张图 + GET/POST/DELETE 三个端点。
 // AGENT_APPEARANCE_WALLPAPER=0 时整组不挂（界面那块也自己藏掉）。
-import { mountAppearanceWallpaper, wallpaperEnabled } from "@lifediary/core";
+import { mountAppearanceWallpaper, wallpaperEnabled } from "@lifediary/core/appearance-wallpaper";
 import { mountDelegationApi } from "./delegation-api.ts";
 import { initEscalationRouting, mountEscalationApi } from "./escalation-api.ts";
 import { activeEscalationOf } from "./escalation.ts";
@@ -180,6 +153,7 @@ import { continueConversation } from "@lifediary/agent/agent/session-transcript.
 import { mountBgJobs } from "./bg-jobs-api.ts";
 import { mountMemoryApi } from "./memory-api.ts";
 import { startMemoryNightlyScheduler } from "./memory-nightly.ts";
+import { startRetrospectivePeriodicScheduler } from "./retrospectives-periodic.ts";
 // 技能管理（2026-11-08 扫尾批 9-S）：设置页「技能」分区的增删改查，写操作锁死在技能目录内。
 // SKILLS_ADMIN=false 时 mountSkills 内部直接返回，整组路由 404（同 COMPANIONS 口径）。
 import { mountSkills } from "@lifediary/skills";
@@ -298,7 +272,9 @@ import {
 	reportRecoveredTickets,
 	type DeadLetterChild,
 } from "./recovery-report.ts";
-import { recoverDelegations, type RecoveredTicket } from "@lifediary/chancellor";
+import { recoverDelegations, runChancellor, type RecoveredTicket } from "@lifediary/chancellor";
+import { installExecutionChecksPort } from "./execution-checks-port.ts";
+import { sweepStaleChecksOnStartup } from "./execution-check-runner.ts";
 // 恢复注记（2026-11-09 任务书 T3 §5）：只有进程内记账，无存储依赖。
 import { markRecoverResume, recoverNoteEnabled } from "@lifediary/agent/agent/recover-note.ts";
 // 注入审计（2026-11-10 批 26b §二）：只回元数据、不回正文的框架注入清单。
@@ -328,7 +304,7 @@ import { MigrationError, migrateLifediaryDb, openLifediaryDb } from "./db-migrat
 // 本地表保留策略与删前归档（2026-12-06 P2）：启动后延迟一次 + 每 24h，定时器 unref。
 import { startStorageRetention } from "./storage-retention.ts";
 // 事件表（2026-12-06 P3）：旧 gate-blocks 一次性迁入 + 回放接口。
-import { gateAuditPath } from "@lifediary/core";
+import { gateAuditPath } from "@lifediary/core/gate-audit";
 import { backfillGateBlocks } from "./event-log.ts";
 import { mountPairApi } from "./pair-api.ts";
 import { mountAgentChatsApi, mountAgentChatsPinApi } from "./agent-chats-api.ts";
@@ -495,6 +471,7 @@ setAgentMemoryBankPort({
 	bankReadable,
 	validTargetScope,
 });
+installExecutionChecksPort();
 setAgentToolsPort({
 	createTools,
 	loadMcpTools,
@@ -1055,6 +1032,21 @@ serve({ fetch: app.fetch, port }, (info) => {
   startAskUserTimeoutWatcher();
   // 目标模式（2026-11-25）：把轮末结算接进 runPartnerTurn。开关关着时 sink 第一行就返回。
   installGoalMode();
+  // 阶段 4.2：启动清扫未收口的验证（running → abandoned，不自动重放）并复审父票汇总。
+  void sweepStaleChecksOnStartup({
+    run: (request, options) =>
+      runChancellor({ ...request, workRoot: chancellorWorkRoot() }, options).then((r) => ({
+        ticketId: r.ticketId,
+        status: r.status,
+        line: r.line,
+      })),
+    workRoot: chancellorWorkRoot(),
+    log: (line) => console.warn(line),
+  }).catch((error: unknown) => {
+    console.warn(
+      `[exec-checks] 启动清扫失败（不影响启动）: ${error instanceof Error ? error.message.slice(0, 120) : "unknown"}`,
+    );
+  });
   // 例行任务引擎（2026-11-05 批次B B3）：接全局事件口 + 结算遗留 running。
   // phase/tool 的全局口在 agent.ts，这里喂给引擎；delegation 口引擎自己订。
   if (COMPANIONS_ENABLED) {
@@ -1069,6 +1061,9 @@ serve({ fetch: app.fetch, port }, (info) => {
   // 每晚记忆整理（2026-11-14）：每天 03:30 对我 + 各在职执事各跑一次"整理建议"。
   // 只出建议、不应用；MEMORY_NIGHTLY_REVIEW=false 时不挂定时器。
   startMemoryNightlyScheduler();
+  // 阶段 4.3 周期复盘（2026-12-20）：每天 04:10 检查（RETROSPECTIVE_PERIODIC_AT），默认 7 天窗口，
+  // 无完成工作只推进游标；RETROSPECTIVE_ENABLED=false 时整体 no-op。
+  startRetrospectivePeriodicScheduler();
   // chat-meta 自愈（2026-11-13）：清库会在归档/置顶/改名单里留孤儿 id，
   // 归档页会显示"N 条"却取不出东西。启动时清一次，列归档清单时还会再兜一次。
   void pruneChatMetaOrphans().catch((error: unknown) => {

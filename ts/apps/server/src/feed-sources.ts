@@ -15,7 +15,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { redactSecrets, type MemoryEngine, type MemoryKind } from "@lifediary/memory";
 import type { FeedKind } from "@lifediary/shared";
 import type { ChatIndexEntry } from "@lifediary/agent/agent/session-meta.ts";

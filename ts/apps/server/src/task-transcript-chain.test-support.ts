@@ -121,7 +121,13 @@ export async function startScriptedModelServer(
 		globalIndex += 1;
 
 		let reply: ScriptedReply = { text: "（脚本模型）收到" };
-		if (marker) {
+		// 任务标题（2026-12-17 `auxiliaryModel("title")`）也打这台脚本模型，且请求正文里
+		// 带需求原文 → 会被上面的 marker 命中、白吃一步脚本（把 write_plan 顶掉）。
+		// 标题不是本夹具要验的东西：直接回一句短标题，不推脚本游标。
+		const isTitleRequest = texts.some((text) => text.includes("任务标题生成器"));
+		if (isTitleRequest) {
+			reply = { text: "端到端任务" };
+		} else if (marker) {
 			const script = scripts[marker]!;
 			const index = counters.get(marker) ?? 0;
 			counters.set(marker, index + 1);

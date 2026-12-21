@@ -1,16 +1,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { emitEvent } from "./event-log.ts";
-import type {
-	ApprovalCreateInput,
-	ApprovalDecision,
-	ApprovalGrant,
-	ApprovalOutcome,
-	ApprovalRecord,
-	ApprovalStatus,
-	PendingApproval,
-	WorldFingerprint,
-} from "@lifediary/core";
+import { auditTimelineEnabled } from "@lifediary/core/flags";
+import type { ApprovalCreateInput, ApprovalDecision, ApprovalGrant, ApprovalOutcome, ApprovalRecord, ApprovalStatus, PendingApproval } from "@lifediary/core/approval-types";
+import type { WorldFingerprint } from "@lifediary/core/world-state";
 
 /**
  * 审批 store（2026-11-04 批次二，A1；2026-11-08 扫尾批 8c 改等待态语义）。
@@ -29,15 +22,7 @@ import type {
  *   - `remember` 只在进程内（`Map<会话, Set<工具>>`），重启失效、需要重新批准。
  */
 
-export type {
-	ApprovalCreateInput,
-	ApprovalDecision,
-	ApprovalGrant,
-	ApprovalOutcome,
-	ApprovalRecord,
-	ApprovalStatus,
-	PendingApproval,
-} from "@lifediary/core";
+export type { ApprovalCreateInput, ApprovalDecision, ApprovalGrant, ApprovalOutcome, ApprovalRecord, ApprovalStatus, PendingApproval } from "@lifediary/core/approval-types";
 
 /** 终态记录保留一天：够幂等重试与排障，又不让状态文件无限长 */
 const TERMINAL_TTL_MS = 86_400_000;
@@ -249,6 +234,16 @@ export class ApprovalStore {
 		record.answer = answer;
 		this.resolve(callId, "answered");
 		this.persist();
+		if (auditTimelineEnabled()) {
+			// 审计（阶段 4.5）：人答了问题也是一次关键动作；只记枚举与工具名，不记答复正文。
+			emitEvent({
+				scope: "approval",
+				scopeId: record.callId,
+				kind: "approval",
+				actor: "user",
+				data: { decision: "answered", tool: record.tool },
+			});
+		}
 		return record;
 	}
 

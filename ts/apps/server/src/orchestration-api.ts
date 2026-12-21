@@ -1,12 +1,13 @@
 /**
- * 多智能体编排观察面板 API（E 批 O4）+ 父子会话控制面（2026-12-12 二期 E）。
+ * 多智能体编排观察面板 API（E 批 O4）+ 父子会话控制面（2026-12-12 二期 E；2026-12-20 收口 group 可选）。
  *
- * GET /api/v1/agent/orchestration?group=<id> → 票树（父/子/依赖边）+ 每票状态/预算/最后动作。
+ * GET /api/v1/agent/orchestration[?group=<id>] → 票树（父/子/依赖边）+ 每票状态/预算/最后动作。
+ * 带 group：该组并集（group 列 ∪ 后代 ∪ 票号=group 的父票）；不带 group：最近 50 张带编排痕迹的票。
  * POST /api/v1/agent/orchestration/groups/:groupId/cancel → 整组取消（逐张走既有取消通道）。
  * 形状仿 events-api.ts 的 mountXxxApi(app)：挂在 /api/v1/* 同一道鉴权之内。
  *
  * 事件回放入口复用 P3 的 GET /api/v1/agent/events：本接口返回的 replay.ids 让前端按
- * scope=ticket + id 逐个回放；面板返回的每个节点也带 groupId 便于前端按组过滤。
+ * scope=ticket + id 逐个回放；面板返回的每个节点也带 groupId 便于前端按组分段。
  *
  * 回滚：
  * - ORCHESTRATION_ENABLED=false → GET 返回 200 + enabled:false + 空列表（能力未启用，不读新列）；
@@ -15,7 +16,7 @@
  */
 
 import type { Hono } from "hono";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { Store } from "@lifediary/chancellor/store";
 import { buildOrchestrationView } from "./orchestrate.ts";
 import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
@@ -26,9 +27,6 @@ import { orchControlPlaneEnabled } from "./delegation-gates.ts";
 export function mountOrchestrationApi(app: Hono): void {
 	app.get("/api/v1/agent/orchestration", (c) => {
 		const groupId = (c.req.query("group") ?? "").trim();
-		if (!groupId) {
-			return c.json({ error: "bad_request", message: "缺少 group" }, 400);
-		}
 		const controlPlane = orchControlPlaneEnabled();
 		const enabled = flagEnabled("ORCHESTRATION_ENABLED");
 		if (!enabled) {

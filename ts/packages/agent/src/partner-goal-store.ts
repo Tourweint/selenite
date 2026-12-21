@@ -18,7 +18,7 @@ export interface PartnerGoalRow extends GoalState {
 }
 
 const COLUMNS =
-	"partner_id, status, reason, rounds_used, max_rounds, token_budget, tokens_used, no_progress_streak, updated_at";
+	"partner_id, status, reason, rounds_used, max_rounds, token_budget, tokens_used, no_progress_streak, failure_streak, updated_at";
 
 export class PartnerGoalStore {
 	constructor(private readonly db: DatabaseSync) {}
@@ -26,7 +26,7 @@ export class PartnerGoalStore {
 	get(partnerId: string): PartnerGoalRow | null {
 		const row = this.db
 			.prepare(
-				`SELECT partner_id, status, reason, rounds_used, max_rounds, token_budget, tokens_used, no_progress_streak, updated_at
+				`SELECT partner_id, status, reason, rounds_used, max_rounds, token_budget, tokens_used, no_progress_streak, failure_streak, updated_at
 				 FROM partner_goals WHERE partner_id = ?`,
 			)
 			.get(partnerId) as Record<string, unknown> | undefined;
@@ -47,7 +47,7 @@ export class PartnerGoalStore {
 		const updatedAt = new Date(at).toISOString();
 		this.db
 			.prepare(
-				`INSERT INTO partner_goals (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+				`INSERT INTO partner_goals (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				 ON CONFLICT(partner_id) DO UPDATE SET
 					status = excluded.status,
 					reason = excluded.reason,
@@ -56,6 +56,7 @@ export class PartnerGoalStore {
 					token_budget = excluded.token_budget,
 					tokens_used = excluded.tokens_used,
 					no_progress_streak = excluded.no_progress_streak,
+					failure_streak = excluded.failure_streak,
 					updated_at = excluded.updated_at`,
 			)
 			.run(
@@ -67,6 +68,7 @@ export class PartnerGoalStore {
 				state.tokenBudget,
 				state.tokensUsed,
 				state.noProgressStreak,
+				state.failureStreak,
 				updatedAt,
 			);
 		return this.get(partnerId) ?? { partnerId, updatedAt, ...state };
@@ -87,6 +89,7 @@ function toRow(row: Record<string, unknown>): PartnerGoalRow {
 		tokenBudget: row.token_budget === null || row.token_budget === undefined ? null : Number(row.token_budget),
 		tokensUsed: Number(row.tokens_used ?? 0),
 		noProgressStreak: Number(row.no_progress_streak ?? 0),
+		failureStreak: Number(row.failure_streak ?? 0),
 		updatedAt: String(row.updated_at),
 	};
 }

@@ -49,7 +49,7 @@ export function toolResultsBaseDir(env: NodeJS.ProcessEnv = process.env): string
 }
 
 /** 千分位只用于展示，不参与判定；手工实现，避免 toLocaleString 受运行环境 locale 影响。 */
-function formatCount(value: number): string {
+export function formatCount(value: number): string {
 	return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
@@ -63,7 +63,7 @@ function dayDirName(now: Date): string {
 }
 
 /** 渲染后的模型可见文本；`output` 不是纯 text 块时返回 null（不落盘）。 */
-function renderedTextOnly(result: ToolExecutionResult): string | null {
+export function renderedTextOnly(result: ToolExecutionResult): string | null {
 	const output: unknown = result.output;
 	if (output === undefined) return "";
 	if (typeof output === "string") return output;
@@ -89,6 +89,36 @@ export interface SpillOptions {
 	/** 测试注入口；默认 `toolResultsBaseDir(env)`。 */
 	dir?: string;
 	warn?: (line: string) => void;
+}
+
+export interface ToolResultDumpOptions {
+	env?: NodeJS.ProcessEnv;
+	now?: Date;
+	/** 显式落盘根目录；省略 = `toolResultsBaseDir(env)`。 */
+	dir?: string;
+}
+
+/** 落盘根目录：显式 `dir` 优先，否则按 `env` 取（spill 与 token 预算共用同一目录口径）。 */
+export function toolResultDumpBaseDir(options: ToolResultDumpOptions = {}): string {
+	const env = options.env ?? process.env;
+	return options.dir ? resolve(options.dir) : toolResultsBaseDir(env);
+}
+
+/**
+ * 把完整结果文本写到 `<base>/<yyyy-mm-dd>/<uuid>.txt`，返回绝对路径。
+ * 失败直接抛错，由调用方决定「保留原结果 + warn」的兜底。
+ */
+export async function writeToolResultDump(
+	text: string,
+	options: ToolResultDumpOptions = {},
+): Promise<string> {
+	const base = toolResultDumpBaseDir(options);
+	const now = options.now ?? new Date();
+	const day = dayDirName(now);
+	const file = join(base, day, `${randomUUID()}.txt`);
+	await mkdir(join(base, day), { recursive: true });
+	await writeFile(file, text, "utf8");
+	return file;
 }
 
 export interface SpillOutcome {
@@ -127,14 +157,13 @@ export async function spillToolResult(
 	if (chars <= toolResultSpillCharLimit(env)) return { result, spilled: false };
 
 	const now = options.now ?? new Date();
-	const base = options.dir ? resolve(options.dir) : toolResultsBaseDir(env);
+	const base = toolResultDumpBaseDir({ env, now, dir: options.dir });
 	// 保险：结果里已经出现落盘目录（如 bash cat 回显旧文件），不再套一层。
 	if (text.includes(base)) return { result, spilled: false };
-	const file = join(base, dayDirName(now), `${randomUUID()}.txt`);
 	const warn = options.warn ?? ((line: string) => console.warn(line));
+	let file: string;
 	try {
-		await mkdir(join(base, dayDirName(now)), { recursive: true });
-		await writeFile(file, text, "utf8");
+		file = await writeToolResultDump(text, { env, now, dir: base });
 	} catch (error) {
 		const message = errorLine(error);
 		warn(`[tool-spill] 落盘失败，保留原结果：${message}`);

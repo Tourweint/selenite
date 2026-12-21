@@ -2283,3 +2283,645 @@ export const FeedRefreshResponseSchema = z.object({
 	at: z.string(),
 });
 export type FeedRefreshResponse = z.infer<typeof FeedRefreshResponseSchema>;
+/* ── 任务账单（2026-12-20，方案：2026-12-20-任务账单（单票用量·耗时·工具调用）方案.md）──
+ * 单票只读投影：模型用量 / 耗时 / 工具调用 / 卡在哪。
+ * 未知 = null（不是 0）：外部 CLI 未回传用量就显示「未采集」，不能伪装成花了 0 token。 */
+
+export const TicketBillTokensSchema = z.object({
+  input: z.number(),
+  output: z.number(),
+  cacheRead: z.number(),
+  cacheWrite: z.number(),
+  total: z.number(),
+});
+export type TicketBillTokens = z.infer<typeof TicketBillTokensSchema>;
+
+export const TicketBillElapsedSchema = z.object({
+  /** 建单到终态（或当前）的墙钟耗时（ms）；时间戳缺失 = null。 */
+  elapsedMs: z.number().nullable(),
+  /** 各任务目录 attempt-*.json 的 durationMs 之和；没有 attempt = null。 */
+  activeMs: z.number().nullable(),
+  /** 各 attempt 的 queueMs 之和；没有 attempt = null。 */
+  queueMs: z.number().nullable(),
+  /** attempt 记录条数；0 = 没有 attempt 文件。 */
+  attempts: z.number(),
+});
+export type TicketBillElapsed = z.infer<typeof TicketBillElapsedSchema>;
+
+export const TicketBillToolsSchema = z.object({
+  /** 真实执行次数；null = 未记录（不能当 0）。 */
+  calls: z.number().nullable(),
+  /** 其中失败次数；null = 未记录。 */
+  errors: z.number().nullable(),
+  /** recorded=账单事件；backfilled=从 task-work 日志回算；unrecorded=没数。 */
+  source: z.enum(["recorded", "backfilled", "unrecorded"]),
+});
+export type TicketBillTools = z.infer<typeof TicketBillToolsSchema>;
+
+export const TicketBillFailureSchema = z.object({
+  taskSeq: z.number(),
+  taskSlug: z.string(),
+  attempt: z.number(),
+  failureClass: z.string(),
+});
+export type TicketBillFailure = z.infer<typeof TicketBillFailureSchema>;
+
+/** 「卡在哪」的结构化投影；只读票面与 attempt 事实，不另造状态机。 */
+export const TicketBillStuckSchema = z.object({
+  runState: z.enum(["queued", "running", "waiting", "stopped", "failed"]),
+  status: z.string(),
+  /** 等谁 / 等什么：worker=执行器在跑；user=等你回复；file_lease=文件租约；… */
+  waitingFor: z.enum([
+    "worker",
+    "user",
+    "dependencies",
+    "queue",
+    "budget",
+    "file_lease",
+    "next_step",
+    "none",
+    "unknown",
+  ]),
+  waitingOn: z.string().nullable(),
+  blockedReason: z.string().nullable(),
+  error: z.string().nullable(),
+  lastAction: z.string().nullable(),
+  lastHeartbeat: z.string().nullable(),
+  failure: TicketBillFailureSchema.nullable(),
+});
+export type TicketBillStuck = z.infer<typeof TicketBillStuckSchema>;
+
+export const TicketBillSourcesSchema = z.object({
+  tokens: z.enum(["recorded", "unrecorded"]),
+  tools: z.enum(["recorded", "backfilled", "unrecorded"]),
+  elapsed: z.enum(["recorded", "estimated"]),
+});
+export type TicketBillSources = z.infer<typeof TicketBillSourcesSchema>;
+
+export const TicketBillSchema = z.object({
+  ticketId: z.string(),
+  generatedAt: z.string(),
+  tokens: TicketBillTokensSchema.nullable(),
+  elapsed: TicketBillElapsedSchema,
+  tools: TicketBillToolsSchema,
+  stuck: TicketBillStuckSchema,
+  sources: TicketBillSourcesSchema,
+  /** 存在未采集项或估算项（不表示整张票失败）。 */
+  partial: z.boolean(),
+});
+export type TicketBill = z.infer<typeof TicketBillSchema>;
+
+/** 任务中心列表行的账单短摘要（不读任务目录，轻量投影）。 */
+export const TicketBillBriefSchema = z.object({
+  tokens: z.number().nullable(),
+  calls: z.number().nullable(),
+  elapsedMs: z.number().nullable(),
+  partial: z.boolean(),
+});
+export type TicketBillBrief = z.infer<typeof TicketBillBriefSchema>;
+
+export const TicketBillResponseSchema = z.object({
+  ok: z.literal(true),
+  ticketId: z.string(),
+  bill: TicketBillSchema,
+});
+export type TicketBillResponse = z.infer<typeof TicketBillResponseSchema>;
+
+/* ── 阶段 4.2 可执行验收（2026-12-20）──────────────────────────────────
+ *
+ * 检查定义由调用方显式声明：只做确定性 cmd（白名单 argv）/ assert（文件/REPORT 断言），
+ * 不恢复 D13 旧验收层、不做语义裁判、不改票终态。check 的 key 同一主体内唯一。
+ */
+
+export const ExecutionCheckAssertOpSchema = z.enum([
+  "path_exists",
+  "file_nonempty",
+  "report_artifacts_exist",
+]);
+export type ExecutionCheckAssertOp = z.infer<typeof ExecutionCheckAssertOpSchema>;
+
+export const ExecutionCheckAssertSchema = z.object({
+  kind: z.literal("assert"),
+  key: z.string(),
+  op: ExecutionCheckAssertOpSchema,
+  path: z.string().optional(),
+});
+export type ExecutionCheckAssert = z.infer<typeof ExecutionCheckAssertSchema>;
+
+export const ExecutionCheckCmdSchema = z.object({
+  kind: z.literal("cmd"),
+  key: z.string(),
+  argv: z.array(z.string()),
+  cwd: z.string().optional(),
+  timeoutMs: z.number().optional(),
+});
+export type ExecutionCheckCmd = z.infer<typeof ExecutionCheckCmdSchema>;
+
+export const ExecutionCheckSchema = z.union([
+  ExecutionCheckAssertSchema,
+  ExecutionCheckCmdSchema,
+]);
+export type ExecutionCheck = z.infer<typeof ExecutionCheckSchema>;
+
+/* ── 阶段 2.7 自动拆解（半自动，2026-12-20）────────────────────────────
+ *
+ * 模型只给拆分建议（子任务 + 依赖 + 风险），人确认后才建票；不新增总管工具。
+ * 对外 id 一律 uuid v4（suggestionId / draftId）；不暴露内部自增 / 路径。
+ * 契约只有一份：服务端同样用这些 schema 校验请求，前端纯函数测试对齐。
+ */
+
+export const SplitSuggestionStatusSchema = z.enum([
+  "pending",
+  "committed",
+  "canceled",
+  "expired",
+  "failed",
+]);
+export type SplitSuggestionStatus = z.infer<typeof SplitSuggestionStatusSchema>;
+
+export const SplitSuggestionItemSchema = z.object({
+  /** 服务端分配的 uuid v4；提交时前端原样带回 */
+  draftId: z.string().uuid(),
+  title: z.string(),
+  instruction: z.string(),
+  doneWhen: z.string(),
+  /** 预计会写 / 改的文件路径或目录（可空数组） */
+  writes: z.array(z.string()),
+  /** 只能引用排在前面项的 draftId（提交顺序天然拓扑） */
+  dependsOn: z.array(z.string()),
+  /** 阶段 4.2：显式可执行检查（缺省 / 空数组 = 旧行为） */
+  checks: z.array(ExecutionCheckSchema).optional(),
+});
+export type SplitSuggestionItem = z.infer<typeof SplitSuggestionItemSchema>;
+
+export const SplitSuggestionItemInputSchema = z.object({
+  draftId: z.string().uuid(),
+  title: z.string(),
+  instruction: z.string(),
+  doneWhen: z.string(),
+  writes: z.array(z.string()).optional(),
+  dependsOn: z.array(z.string()).optional(),
+  checks: z.array(ExecutionCheckSchema).optional(),
+});
+export type SplitSuggestionItemInput = z.infer<typeof SplitSuggestionItemInputSchema>;
+
+export const SplitSuggestionTicketResultSchema = z.object({
+  draftId: z.string(),
+  ticketId: z.string(),
+  parentTicketId: z.string().nullable(),
+  dependsOn: z.array(z.string()),
+});
+export type SplitSuggestionTicketResult = z.infer<typeof SplitSuggestionTicketResultSchema>;
+
+export const SplitSuggestionResultSchema = z.object({
+  parentTicketId: z.string().nullable(),
+  tickets: z.array(SplitSuggestionTicketResultSchema),
+});
+export type SplitSuggestionResult = z.infer<typeof SplitSuggestionResultSchema>;
+
+export const SplitSuggestionSchema = z.object({
+  suggestionId: z.string().uuid(),
+  status: SplitSuggestionStatusSchema,
+  requirement: z.string(),
+  projectId: z.string().nullable(),
+  items: z.array(SplitSuggestionItemSchema),
+  risks: z.array(z.string()),
+  estimatedConcurrency: z.number().int(),
+  createdAt: z.number(),
+  expiresAt: z.number(),
+  committedAt: z.number().nullable(),
+  result: SplitSuggestionResultSchema.nullable(),
+  error: z.string().nullable(),
+});
+export type SplitSuggestion = z.infer<typeof SplitSuggestionSchema>;
+
+export const CreateSplitSuggestionRequestSchema = z.object({
+  requirement: z.string(),
+  project: z.string().optional(),
+  /** 前端草稿关联 id（可选，须为 uuid） */
+  draftId: z.string().uuid().optional(),
+  executor: z.string().optional(),
+  model: z.string().optional(),
+  providerId: z.string().optional(),
+});
+export type CreateSplitSuggestionRequest = z.infer<typeof CreateSplitSuggestionRequestSchema>;
+
+export const CommitSplitSuggestionRequestSchema = z.object({
+  /** 前端确认后的最终列表（可改字段、可勾选子集、可调依赖） */
+  items: z.array(SplitSuggestionItemInputSchema),
+});
+export type CommitSplitSuggestionRequest = z.infer<typeof CommitSplitSuggestionRequestSchema>;
+
+export const SplitSuggestionResponseSchema = z.object({
+  ok: z.literal(true),
+  suggestion: SplitSuggestionSchema,
+});
+export type SplitSuggestionResponse = z.infer<typeof SplitSuggestionResponseSchema>;
+
+export const SplitSuggestionCommitResponseSchema = z.object({
+  ok: z.literal(true),
+  status: z.literal("committed"),
+  parentTicketId: z.string().nullable(),
+  tickets: z.array(SplitSuggestionTicketResultSchema),
+  conversationId: z.string().nullable(),
+});
+export type SplitSuggestionCommitResponse = z.infer<typeof SplitSuggestionCommitResponseSchema>;
+
+export const SplitSuggestionCancelResponseSchema = z.object({
+  ok: z.literal(true),
+  status: z.literal("canceled"),
+});
+export type SplitSuggestionCancelResponse = z.infer<typeof SplitSuggestionCancelResponseSchema>;
+
+/* ── 阶段 2.6 任务模板（2026-12-20）────────────────────────────────────
+ *
+ * 模板 = 票树预设结构（步骤 + 依赖 + 说明/完成标准/写入范围）+ 适用项目 + 执行器缺省。
+ * 对外 id 一律 uuid v4（templateId / stepId / applicationId）；不暴露内部路径 / 自增。
+ * 依赖只允许指向排在前面且已包含的步骤（天然无环，不做通用 DAG / DSL）。
+ * 契约只有一份：服务端与前端纯函数都用这些 schema 对齐。
+ */
+
+export const TaskTemplateSourceSchema = z.enum([
+  "manual",
+  "draft",
+  "orchestration",
+  "suggestion",
+  "retrospective",
+]);
+export type TaskTemplateSource = z.infer<typeof TaskTemplateSourceSchema>;
+
+export const TaskTemplateStepInputSchema = z.object({
+  ref: z.string(),
+  title: z.string(),
+  instruction: z.string(),
+  doneWhen: z.string().optional(),
+  writes: z.array(z.string()).optional(),
+  dependsOn: z.array(z.string()).optional(),
+  checks: z.array(ExecutionCheckSchema).optional(),
+});
+export type TaskTemplateStepInput = z.infer<typeof TaskTemplateStepInputSchema>;
+
+export const TaskTemplateStepSchema = z.object({
+  stepId: z.string().uuid(),
+  title: z.string(),
+  instruction: z.string(),
+  doneWhen: z.string(),
+  writes: z.array(z.string()),
+  dependsOn: z.array(z.string()),
+  checks: z.array(ExecutionCheckSchema).optional(),
+});
+export type TaskTemplateStep = z.infer<typeof TaskTemplateStepSchema>;
+
+export const TaskTemplateSchema = z.object({
+  templateId: z.string().uuid(),
+  name: z.string(),
+  description: z.string(),
+  projectId: z.string().nullable(),
+  executor: z.string().optional(),
+  model: z.string().optional(),
+  providerId: z.string().optional(),
+  steps: z.array(TaskTemplateStepSchema),
+  source: TaskTemplateSourceSchema,
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export type TaskTemplate = z.infer<typeof TaskTemplateSchema>;
+
+export const CreateTaskTemplateRequestSchema = z.object({
+  name: z.string(),
+  description: z.string().optional(),
+  project: z.string().optional(),
+  executor: z.string().optional(),
+  model: z.string().optional(),
+  providerId: z.string().optional(),
+  steps: z.array(TaskTemplateStepInputSchema),
+  source: TaskTemplateSourceSchema.optional(),
+});
+export type CreateTaskTemplateRequest = z.infer<typeof CreateTaskTemplateRequestSchema>;
+
+export const UpdateTaskTemplateRequestSchema = z.object({
+  name: z.string(),
+  description: z.string().optional(),
+  project: z.string().optional(),
+  executor: z.string().optional(),
+  model: z.string().optional(),
+  providerId: z.string().optional(),
+  steps: z.array(TaskTemplateStepInputSchema),
+  source: TaskTemplateSourceSchema.optional(),
+});
+export type UpdateTaskTemplateRequest = z.infer<typeof UpdateTaskTemplateRequestSchema>;
+
+export const ApplyTaskTemplateRequestSchema = z.object({
+  applicationId: z.string().uuid(),
+  project: z.string().optional(),
+  executor: z.string().optional(),
+  model: z.string().optional(),
+  providerId: z.string().optional(),
+});
+export type ApplyTaskTemplateRequest = z.infer<typeof ApplyTaskTemplateRequestSchema>;
+
+export const TaskTemplateResponseSchema = z.object({
+  ok: z.literal(true),
+  template: TaskTemplateSchema,
+});
+export type TaskTemplateResponse = z.infer<typeof TaskTemplateResponseSchema>;
+
+export const TaskTemplateListResponseSchema = z.object({
+  ok: z.literal(true),
+  templates: z.array(TaskTemplateSchema),
+});
+export type TaskTemplateListResponse = z.infer<typeof TaskTemplateListResponseSchema>;
+
+export const TaskTemplateDeleteResponseSchema = z.object({
+  ok: z.literal(true),
+  deleted: z.literal(true),
+});
+export type TaskTemplateDeleteResponse = z.infer<typeof TaskTemplateDeleteResponseSchema>;
+
+export const TaskTemplateApplyTicketSchema = z.object({
+  stepId: z.string().uuid(),
+  ticketId: z.string(),
+  parentTicketId: z.string().nullable(),
+  dependsOn: z.array(z.string()),
+});
+export type TaskTemplateApplyTicket = z.infer<typeof TaskTemplateApplyTicketSchema>;
+
+export const ApplyTaskTemplateResponseSchema = z.object({
+  ok: z.literal(true),
+  templateId: z.string().uuid(),
+  applicationId: z.string().uuid(),
+  parentTicketId: z.string().nullable(),
+  tickets: z.array(TaskTemplateApplyTicketSchema),
+  conversationId: z.string().nullable(),
+});
+export type ApplyTaskTemplateResponse = z.infer<typeof ApplyTaskTemplateResponseSchema>;
+
+/* ── 阶段 4.3 复盘与改进（2026-12-20）────────────────────────────────────
+ *
+ * 复盘只产出建议，全部人工逐条确认后才写目标库；对外 id 一律 uuid v4。
+ * 证据包（evidence_json）只存服务端功能数据，不进本契约响应。
+ */
+export const RetrospectiveTriggerKindSchema = z.enum([
+  "milestone_end",
+  "parent_summary_end",
+  "periodic",
+  "manual",
+]);
+export type RetrospectiveTriggerKind = z.infer<typeof RetrospectiveTriggerKindSchema>;
+
+export const RetrospectiveSubjectTypeSchema = z.enum(["milestone", "ticket_group", "period"]);
+export type RetrospectiveSubjectType = z.infer<typeof RetrospectiveSubjectTypeSchema>;
+
+export const RetrospectiveStatusSchema = z.enum(["generating", "ready", "dismissed", "failed"]);
+export type RetrospectiveStatus = z.infer<typeof RetrospectiveStatusSchema>;
+
+export const RetrospectiveSuggestionKindSchema = z.enum([
+  "memory_preference",
+  "memory_contract",
+  "skill",
+  "task_template",
+]);
+export type RetrospectiveSuggestionKind = z.infer<typeof RetrospectiveSuggestionKindSchema>;
+
+export const RetrospectiveSuggestionStatusSchema = z.enum([
+  "pending",
+  "confirmed",
+  "rejected",
+  "stale",
+]);
+export type RetrospectiveSuggestionStatus = z.infer<typeof RetrospectiveSuggestionStatusSchema>;
+
+export const RetrospectiveNarrativeSchema = z.object({
+  did: z.string(),
+  worked: z.array(z.string()),
+  failed: z.array(z.string()),
+  lessons: z.array(z.string()),
+});
+export type RetrospectiveNarrative = z.infer<typeof RetrospectiveNarrativeSchema>;
+
+export const RetrospectiveSuggestionPayloadSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("memory_preference"),
+    content: z.string(),
+    reason: z.string().optional(),
+  }),
+  z.object({
+    kind: z.literal("memory_contract"),
+    sourceMemoryId: z.string().uuid(),
+    reason: z.string().optional(),
+  }),
+  z.object({
+    kind: z.literal("skill"),
+    name: z.string(),
+    summary: z.string(),
+    content: z.string(),
+  }),
+  z.object({
+    kind: z.literal("task_template"),
+    template: CreateTaskTemplateRequestSchema,
+  }),
+]);
+export type RetrospectiveSuggestionPayload = z.infer<typeof RetrospectiveSuggestionPayloadSchema>;
+
+export const RetrospectiveSuggestionResultSchema = z.union([
+  z.object({ type: z.literal("memory"), recordId: z.string().uuid() }),
+  z.object({ type: z.literal("skill"), name: z.string() }),
+  z.object({ type: z.literal("task_template"), templateId: z.string().uuid() }),
+]);
+export type RetrospectiveSuggestionResult = z.infer<typeof RetrospectiveSuggestionResultSchema>;
+
+export const RetrospectiveSuggestionSchema = z.object({
+  suggestionId: z.string().uuid(),
+  kind: RetrospectiveSuggestionKindSchema,
+  status: RetrospectiveSuggestionStatusSchema,
+  payload: RetrospectiveSuggestionPayloadSchema,
+  createdAt: z.number(),
+  decidedAt: z.number().nullable(),
+  result: RetrospectiveSuggestionResultSchema.nullable(),
+});
+export type RetrospectiveSuggestion = z.infer<typeof RetrospectiveSuggestionSchema>;
+
+export const RetrospectiveSchema = z.object({
+  retrospectiveId: z.string().uuid(),
+  triggerKind: RetrospectiveTriggerKindSchema,
+  subjectType: RetrospectiveSubjectTypeSchema,
+  subjectId: z.string(),
+  projectId: z.string().nullable(),
+  windowStart: z.number().nullable(),
+  windowEnd: z.number().nullable(),
+  status: RetrospectiveStatusSchema,
+  errorCode: z.string().nullable(),
+  narrative: RetrospectiveNarrativeSchema.nullable(),
+  suggestions: z.array(RetrospectiveSuggestionSchema),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export type Retrospective = z.infer<typeof RetrospectiveSchema>;
+
+export const CreateRetrospectiveRequestSchema = z.object({
+  subjectType: z.literal("ticket_group"),
+  subjectId: z.string(),
+  project: z.string().optional(),
+  requestId: z.string().uuid().optional(),
+});
+export type CreateRetrospectiveRequest = z.infer<typeof CreateRetrospectiveRequestSchema>;
+
+export const CreateRetrospectiveResponseSchema = z.object({
+  ok: z.literal(true),
+  retrospective: RetrospectiveSchema,
+});
+export type CreateRetrospectiveResponse = z.infer<typeof CreateRetrospectiveResponseSchema>;
+
+export const RetrospectiveListResponseSchema = z.object({
+  ok: z.literal(true),
+  retrospectives: z.array(RetrospectiveSchema),
+});
+export type RetrospectiveListResponse = z.infer<typeof RetrospectiveListResponseSchema>;
+
+export const RetrospectiveResponseSchema = z.object({
+  ok: z.literal(true),
+  retrospective: RetrospectiveSchema,
+});
+export type RetrospectiveResponse = z.infer<typeof RetrospectiveResponseSchema>;
+
+export const ConfirmRetrospectiveSuggestionRequestSchema = z.object({
+  enable: z.boolean().optional(),
+});
+export type ConfirmRetrospectiveSuggestionRequest = z.infer<typeof ConfirmRetrospectiveSuggestionRequestSchema>;
+
+export const ConfirmRetrospectiveSuggestionResponseSchema = z.object({
+  ok: z.literal(true),
+  suggestion: RetrospectiveSuggestionSchema,
+  result: RetrospectiveSuggestionResultSchema,
+});
+export type ConfirmRetrospectiveSuggestionResponse = z.infer<typeof ConfirmRetrospectiveSuggestionResponseSchema>;
+
+export const RejectRetrospectiveSuggestionResponseSchema = z.object({
+  ok: z.literal(true),
+  suggestionId: z.string().uuid(),
+  status: z.literal("rejected"),
+});
+export type RejectRetrospectiveSuggestionResponse = z.infer<typeof RejectRetrospectiveSuggestionResponseSchema>;
+
+export const DismissRetrospectiveResponseSchema = z.object({
+  ok: z.literal(true),
+  retrospectiveId: z.string().uuid(),
+  status: z.literal("dismissed"),
+});
+export type DismissRetrospectiveResponse = z.infer<typeof DismissRetrospectiveResponseSchema>;
+
+/* ── 阶段 4.1 目标与里程碑（2026-12-20）─────────────────────────────────
+ *
+ * 里程碑归属执事（partner_id），用目标正文归一化哈希检测漂移，不复制目标正文；
+ * 验收标准复用 4.2 的 ExecutionCheck（subject_type=milestone），不另建表。
+ * 对外 id 一律 uuid v4；票号保持既有格式。
+ */
+export const MilestoneStatusSchema = z.enum(["planned", "active", "paused", "done", "archived"]);
+export type MilestoneStatus = z.infer<typeof MilestoneStatusSchema>;
+
+export const MilestoneTicketRoleSchema = z.enum(["root", "member", "group"]);
+export type MilestoneTicketRole = z.infer<typeof MilestoneTicketRoleSchema>;
+
+export const MilestoneChangeKindSchema = z.enum([
+  "created",
+  "updated",
+  "reordered",
+  "status_changed",
+  "ticket_linked",
+  "ticket_unlinked",
+  "archived",
+  "reopened",
+  "goal_reanchored",
+]);
+export type MilestoneChangeKind = z.infer<typeof MilestoneChangeKindSchema>;
+
+export const MilestoneChangeActorSchema = z.enum(["user", "system", "confirmed_suggestion"]);
+export type MilestoneChangeActor = z.infer<typeof MilestoneChangeActorSchema>;
+
+export const MilestoneTicketLinkSchema = z.object({
+  linkId: z.string().uuid(),
+  ticketId: z.string().nullable(),
+  groupId: z.string().nullable(),
+  role: MilestoneTicketRoleSchema,
+  linkSource: z.enum(["manual", "suggested_confirmed"]),
+  available: z.boolean(),
+  createdAt: z.number(),
+});
+export type MilestoneTicketLink = z.infer<typeof MilestoneTicketLinkSchema>;
+
+export const MilestoneChangeSchema = z.object({
+  changeId: z.string().uuid(),
+  milestoneId: z.string().uuid(),
+  changeKind: MilestoneChangeKindSchema,
+  actorKind: MilestoneChangeActorSchema,
+  source: z.enum(["api", "goal_mode", "suggestion"]),
+  before: z.record(z.unknown()).nullable(),
+  after: z.record(z.unknown()).nullable(),
+  reason: z.string().nullable(),
+  createdAt: z.number(),
+});
+export type MilestoneChange = z.infer<typeof MilestoneChangeSchema>;
+
+export const MilestoneSchema = z.object({
+  milestoneId: z.string().uuid(),
+  partnerId: z.string(),
+  title: z.string(),
+  description: z.string(),
+  status: MilestoneStatusSchema,
+  sortOrder: z.number().int().nonnegative(),
+  projectId: z.string().nullable(),
+  goalStale: z.boolean(),
+  checks: z.array(ExecutionCheckSchema).optional(),
+  linkedTickets: z.array(MilestoneTicketLinkSchema),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+  completedAt: z.number().nullable(),
+});
+export type Milestone = z.infer<typeof MilestoneSchema>;
+
+export const CreateMilestoneRequestSchema = z.object({
+  title: z.string(),
+  description: z.string().optional(),
+  project: z.string().optional(),
+  sortOrder: z.number().int().min(0).max(1_000_000).optional(),
+  checks: z.array(ExecutionCheckSchema).optional(),
+});
+export type CreateMilestoneRequest = z.infer<typeof CreateMilestoneRequestSchema>;
+
+export const UpdateMilestoneRequestSchema = z.object({
+  title: z.string().optional(),
+  description: z.string().optional(),
+  project: z.string().nullable().optional(),
+  sortOrder: z.number().int().min(0).max(1_000_000).optional(),
+  checks: z.array(ExecutionCheckSchema).optional(),
+  reason: z.string().max(200).optional(),
+});
+export type UpdateMilestoneRequest = z.infer<typeof UpdateMilestoneRequestSchema>;
+
+export const MilestoneStatusActionSchema = z.enum([
+  "activate",
+  "pause",
+  "resume",
+  "complete",
+  "reopen",
+  "archive",
+]);
+export type MilestoneStatusAction = z.infer<typeof MilestoneStatusActionSchema>;
+
+export const MilestoneStatusActionRequestSchema = z.object({
+  action: MilestoneStatusActionSchema,
+  reason: z.string().max(200).optional(),
+});
+export type MilestoneStatusActionRequest = z.infer<typeof MilestoneStatusActionRequestSchema>;
+
+export const MilestoneTicketLinkRequestSchema = z.object({
+  ticketId: z.string().optional(),
+  groupId: z.string().optional(),
+  role: MilestoneTicketRoleSchema.optional(),
+});
+export type MilestoneTicketLinkRequest = z.infer<typeof MilestoneTicketLinkRequestSchema>;
+
+export const ReanchorMilestoneRequestSchema = z.object({
+  reason: z.string().max(200).optional(),
+});
+export type ReanchorMilestoneRequest = z.infer<typeof ReanchorMilestoneRequestSchema>;

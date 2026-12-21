@@ -20,7 +20,7 @@ import { DelegationReceipts } from "./delegation-receipts.ts";
 import { createSendToAgentTool, type PartnerRelayDeps } from "@lifediary/agent/partner-relay.ts";
 import { createReportProgressTool } from "@lifediary/agent/progress-report.ts";
 import { type ProjectRef, type ProjectsStore } from "@lifediary/agent/projects.ts";
-import { workerRuntime } from "@lifediary/core";
+import { workerRuntime } from "@lifediary/core/flags";
 import { policy } from "@lifediary/agent/agent/policy.ts";
 import type { SkillStore } from "@lifediary/skills";
 import type { SkillAdviceSaveResult } from "@lifediary/skills";

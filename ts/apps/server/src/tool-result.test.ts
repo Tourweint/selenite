@@ -120,13 +120,24 @@ function deps(memory: unknown): Parameters<typeof createTools>[0] {
 	};
 }
 
-test("recall：命中包成 ok + message，文案与迁移前逐字一致", async () => {
+test("recall：命中包成 ok + message，末尾带相关性口径提示（可回滚）", async () => {
 	const tools = createTools(deps({ recall: () => [MEMORY_HIT] }));
 	const out = await runTool(toolNamed(tools, "recall"), { query: "茶" });
 	assert.equal(out.ok, true);
 	assert.equal(out.data.count, 1);
-	assert.equal(out.data.message, "- [fact] 喜欢喝乌龙茶（2026-01-02）");
+	assert.equal(
+		out.data.message,
+		"- [fact] 喜欢喝乌龙茶（2026-01-02）\n以上是可能相关的记忆：与当前问题无关就忽略；如果记忆里没有相关信息，就如实说记忆里没有，不要用通识冒充记忆。",
+	);
 	assert.equal("hits" in out.data, false, "不把带 scope 的原始 record 端给模型");
+
+	process.env.MEMORY_RELEVANCE_HINT = "false";
+	try {
+		const legacy = await runTool(toolNamed(tools, "recall"), { query: "茶" });
+		assert.equal(legacy.data.message, "- [fact] 喜欢喝乌龙茶（2026-01-02）", "关掉开关回到旧文案");
+	} finally {
+		delete process.env.MEMORY_RELEVANCE_HINT;
+	}
 });
 
 test("recall：没有命中仍是 ok（count 0），不是错误", async () => {

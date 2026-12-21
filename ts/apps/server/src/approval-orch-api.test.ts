@@ -38,9 +38,15 @@ const { Hono } = await import("hono");
 const { openOrCreateChat } = await import("@lifediary/agent/agent/session.ts");
 const { Store } = await import("@lifediary/chancellor/store");
 const { mountApprovalOrchApi } = await import("./approval-orch-api.ts");
+const { mountOrchestrationApi } = await import("./orchestration-api.ts");
 const { approvalStore } = await import("./approvals.ts");
 
-function makeTicket(store: InstanceType<typeof Store>, id: string, groupId: string): void {
+function makeTicket(
+	store: InstanceType<typeof Store>,
+	id: string,
+	groupId: string,
+	extra: Record<string, unknown> = {},
+): void {
 	const ticket = {
 		id,
 		prompt: `任务 ${id}`,
@@ -50,6 +56,7 @@ function makeTicket(store: InstanceType<typeof Store>, id: string, groupId: stri
 		options: { dry: false, maxTasks: 1, workRoot },
 		employee: "pool",
 		groupId,
+		...extra,
 	};
 	mkdirSync(store.ticketDir(id), { recursive: true });
 	writeFileSync(join(store.ticketDir(id), "ticket.json"), JSON.stringify(ticket), "utf8");
@@ -101,13 +108,69 @@ test("审批聚合：按票 pending 计数，只返回该 group 的票", async (
 	}
 });
 
-test("审批聚合：缺 group → 400", async () => {
-	const app = new Hono();
-	mountApprovalOrchApi(app);
-	const response = await app.request("/api/v1/agent/approvals/aggregate");
-	assert.equal(response.status, 400);
-	const body = (await response.json()) as { error?: string };
-	assert.equal(body.error, "bad_request");
+test("审批聚合：缺 group → 200 最近模式（不再 400），补父票", async () => {
+	const store = new Store(workRoot);
+	try {
+		makeTicket(store, "recent-parent", "", {});
+		makeTicket(store, "recent-child", "", { parentTicketId: "recent-parent" });
+		const app = new Hono();
+		mountApprovalOrchApi(app);
+		const response = await app.request("/api/v1/agent/approvals/aggregate");
+		assert.equal(response.status, 200);
+		const body = (await response.json()) as {
+			enabled: boolean;
+			groupId: string;
+			tickets: Array<{ ticketId: string; pending: number }>;
+		};
+		assert.equal(body.enabled, true);
+		assert.equal(body.groupId, "");
+		const ids = body.tickets.map((t) => t.ticketId);
+		assert.ok(ids.includes("recent-child"));
+		assert.ok(ids.includes("recent-parent"));
+	} finally {
+		store.close();
+	}
+});
+
+test("观察端点：group 可选，带 group 并集口径 / 不带 group 最近模式，响应形状不变", async () => {
+	const store = new Store(workRoot);
+	try {
+		makeTicket(store, "obs-parent", "obs-batch", {});
+		makeTicket(store, "obs-child", "", { parentTicketId: "obs-parent" });
+		makeTicket(store, "obs-other", "other-batch", {});
+		const app = new Hono();
+		mountOrchestrationApi(app);
+
+		const recent = await app.request("/api/v1/agent/orchestration");
+		assert.equal(recent.status, 200);
+		const recentBody = (await recent.json()) as {
+			enabled: boolean;
+			groupId: string;
+			nodes: Array<{ ticketId: string }>;
+			stats: { running: number; queued: number; failureRate: number };
+			replay: { scope: string; ids: string[] };
+		};
+		assert.equal(recentBody.enabled, true);
+		assert.equal(recentBody.groupId, "");
+		const recentIds = recentBody.nodes.map((n) => n.ticketId);
+		assert.ok(recentIds.includes("obs-parent"));
+		assert.ok(recentIds.includes("obs-child"));
+		assert.equal(typeof recentBody.stats.running, "number");
+		assert.equal(recentBody.replay.scope, "ticket");
+
+		const byBatch = await app.request("/api/v1/agent/orchestration?group=obs-batch");
+		assert.equal(byBatch.status, 200);
+		const batchBody = (await byBatch.json()) as { groupId: string; nodes: Array<{ ticketId: string }> };
+		assert.equal(batchBody.groupId, "obs-batch");
+		assert.deepEqual(batchBody.nodes.map((n) => n.ticketId).sort(), ["obs-child", "obs-parent"]);
+
+		const byParent = await app.request("/api/v1/agent/orchestration?group=obs-parent");
+		assert.equal(byParent.status, 200);
+		const parentBody = (await byParent.json()) as { nodes: Array<{ ticketId: string }> };
+		assert.deepEqual(parentBody.nodes.map((n) => n.ticketId).sort(), ["obs-child", "obs-parent"]);
+	} finally {
+		store.close();
+	}
 });
 
 test("审批聚合：ORCHESTRATION_ENABLED 关 → 200 空态，不读票", async () => {

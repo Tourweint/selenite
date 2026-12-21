@@ -363,6 +363,22 @@ html[data-theme="black"] {
 /* 展开行底部的「改这一节」：不抢正文的视觉重量，靠右一枚文字按钮。 */
 .ctx-edit-row { display: flex; justify-content: flex-end; margin-top: 8px; }
 
+/* 2026-12-20 阶段3.3：记忆召回展开后的逐条记录（元信息 + 正文 + 行尾操作）。 */
+.ctx-mem-records { display: flex; flex-direction: column; gap: 8px; }
+.ctx-mem-record {
+  padding: 10px 11px;
+  border: 1px solid color-mix(in srgb, var(--divider) 70%, transparent);
+  border-radius: var(--r-md);
+}
+.ctx-mem-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-bottom: 7px;
+}
+.ctx-mem-meta { font-size: 11px; color: var(--text-3); }
+.ctx-mem-actions { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 10px; font-size: 11.5px; }
+.ctx-mem-done { color: var(--text-3); font-size: 11.5px; }
+.ctx-link.is-danger { color: color-mix(in srgb, var(--c-error) 82%, var(--text-2)); }
+
 .ctx-note {
   padding: 11px 14px 12px;
   border-top: 1px solid var(--divider);

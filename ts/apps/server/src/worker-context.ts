@@ -18,7 +18,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { Hono } from "hono";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import type { WorkerConfigRuntime } from "@lifediary/agent/delegation-vocab.ts";
 import { parseWorkerRuntimeParam } from "./worker-persona.ts";
 import {

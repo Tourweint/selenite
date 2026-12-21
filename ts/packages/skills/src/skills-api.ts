@@ -10,8 +10,8 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { isAbsolute, join, parse, resolve as resolvePath } from "node:path";
-import { insideOrEqual, realTargetOf } from "@lifediary/core";
-import { flagEnabled } from "@lifediary/core";
+import { insideOrEqual, realTargetOf } from "@lifediary/core/path-guard";
+import { flagEnabled } from "@lifediary/core/flags";
 import {
 	findSkillInDir,
 	resolveSkillsDir,
@@ -90,7 +90,7 @@ export const SKILL_SLOT_LIMIT = 64 * 1024;
  * 技能名白名单：小写字母/数字/短横线/下划线，1-64 字符，且不能以 `-`/`_` 开头。
  * 与 `partner_skill_write` 的 slug 校验同一条正则——两条写技能的入口不能各有一套名字规则。
  */
-const SKILL_NAME = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+export const SKILL_NAME = /^[a-z0-9][a-z0-9-_]{0,63}$/;
 
 /** 位置来源的中文说明（错误提示与界面共用一份口径） */
 const SKILL_ORIGIN_TEXT: Record<string, string> = {
@@ -191,7 +191,7 @@ function skillPathOf(dir: string, name: string): SkillPath {
 }
 
 /** 正文校验：与 `createSkillStore` 的收录条件保持一致，不写出"索引里看不见"的文件。 */
-function contentProblem(content: string): string | null {
+export function contentProblem(content: string): string | null {
 	if (Buffer.byteLength(content, "utf8") > SKILL_SLOT_LIMIT) {
 		return "技能正文最多 64KB";
 	}
@@ -236,6 +236,55 @@ function insideSource(dir: string, path: string): boolean {
 	} catch {
 		return false;
 	}
+}
+
+export type NewSkillWriteResult =
+	| { ok: true; name: string; dir: string }
+	| { ok: false; code: "bad_request" | "name_conflict" | "write_failed"; message: string };
+
+/**
+ * 阶段 4.3 复盘确认写入新技能（2026-12-20）：复用管理端点的名字白名单 / 正文校验 /
+ * 路径守卫 / 原子写，但**只新建、不覆盖同名**（任何来源已有同名都算冲突）。
+ * 默认不写启停位（调用方按人的显式勾选再 setEnabled）。
+ */
+export function writeNewSkillFile(input: {
+	name: string;
+	content: string;
+	resolve?: () => ResolvedSkillsDir;
+}): NewSkillWriteResult {
+	const name = String(input.name ?? "").trim();
+	if (!SKILL_NAME.test(name)) {
+		return {
+			ok: false,
+			code: "bad_request",
+			message: "技能名只能是小写字母 / 数字 / 短横线 / 下划线，1-64 字符",
+		};
+	}
+	const problem = contentProblem(input.content);
+	if (problem) return { ok: false, code: "bad_request", message: problem };
+	const resolved = (input.resolve ?? (() => resolveSkillsDir()))();
+	for (const source of resolved.dirs) {
+		if (findSkillInDir(source.dir, name)) {
+			return { ok: false, code: "name_conflict", message: "同名技能已存在，不覆盖" };
+		}
+	}
+	const dir = resolved.dir;
+	try {
+		mkdirSync(dir, { recursive: true });
+	} catch {
+		return { ok: false, code: "write_failed", message: "技能目录不可写" };
+	}
+	const checked = skillPathOf(dir, name);
+	if (!checked.ok) return { ok: false, code: "bad_request", message: checked.message };
+	try {
+		atomicWrite(checked.path, input.content);
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error);
+		console.warn(`[skills] 复盘新建技能 ${name} 失败: ${detail.slice(0, 120)}`);
+		return { ok: false, code: "write_failed", message: "写入失败" };
+	}
+	console.log(`[skills] 复盘新建 ${name}（${dir}）`);
+	return { ok: true, name, dir };
 }
 
 export function mountSkills(app: Hono, deps: SkillsApiDeps = {}): void {

@@ -19,7 +19,7 @@ import { Type } from "typebox";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { realTargetOf } from "@lifediary/core";
+import { realTargetOf } from "@lifediary/core/path-guard";
 import { isInside, samePath } from "@lifediary/agent/project-types.ts";
 import { workspaceRootsReal } from "@lifediary/agent/projects.ts";
 import { encodeToolResult, err, ok, type ToolErr, type ToolResult } from "@lifediary/tools";

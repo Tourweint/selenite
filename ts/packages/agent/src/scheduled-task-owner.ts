@@ -15,7 +15,7 @@
  * 回滚开关 `SCHEDULED_TASK_SESSION=false` 时逐字回到旧形态（新任务仍落在目标会话）。
  */
 
-import { REMINDER_TASK_NAME } from "@lifediary/core";
+import { REMINDER_TASK_NAME } from "@lifediary/core/reminder-types";
 import { getHarness } from "./agent/lifecycle.ts";
 import { CTX, type ResolvedChat } from "./agent/shared.ts";
 import { CHIEF_PARTNER_ID } from "./partner-contract.ts";

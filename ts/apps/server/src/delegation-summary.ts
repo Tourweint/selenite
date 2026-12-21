@@ -14,10 +14,12 @@ import { TASK_CONVERSATION_PREFIX } from "@lifediary/agent/agent/shared.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { fanoutGroupEnabled } from "./delegation-gates.ts";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { applyCancelProjection, deadLetterStore, runStateOf } from "./delegation-jobs.ts";
 import type { TicketSummary } from "./delegation-jobs.ts";
 import { ticketWorkerView } from "./ticket-worker.ts";
+import { taskBillEnabled } from "@lifediary/core/flags";
+import { buildTicketBillBrief } from "./task-bill.ts";
 
 function externalChatIdsLoader(): () => Promise<Map<number, string>> {
 	let pending: Promise<Map<number, string>> | null = null;
@@ -206,6 +208,15 @@ async function summarizeTickets(
 						? String(ticket?.groupId ?? "").trim() || null
 						: null,
 					profileName: String(ticket?.options?.workerProfile?.name ?? "").trim() || null,
+					// 任务账单短摘要（2026-12-20）：只读账单事件 + 票面时间（不扫任务目录）。
+					...(taskBillEnabled() && ticket
+						? {
+								brief: buildTicketBillBrief({
+									ticket,
+									canceled: canceledIds.has(row.id),
+								}),
+							}
+						: {}),
 				};
 			}),
 		);

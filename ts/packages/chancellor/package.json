@@ -48,6 +48,7 @@
 		"./terminal-report": "./src/terminal-report.ts",
 		"./types": "./src/types.ts",
 		"./work-task-profile": "./src/work-task-profile.ts",
+		"./worker-context-window": "./src/worker-context-window.ts",
 		"./worker-continue": "./src/worker-continue.ts",
 		"./worker-persona-source": "./src/worker-persona-source.ts",
 		"./worker-tools-source": "./src/worker-tools-source.ts"

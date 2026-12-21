@@ -17,7 +17,7 @@
 import type { ChatKind } from "@lifediary/shared";
 import { partnersStore } from "../partner-rows.ts";
 import { sideSessionsEnabled } from "../partner-session-role.ts";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import type { ResolvedChat } from "./shared.ts";
 import { CTX, ChatOrigins } from "./shared.ts";
 import { getHarness } from "./lifecycle.ts";

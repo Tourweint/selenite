@@ -4,12 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ApprovalStore } from "./approvals.ts";
-import {
-	confirmWorldStateEnabled,
-	snapshotPath,
-	verifyWorldState,
-	worldStateTarget,
-} from "@lifediary/core";
+import { confirmWorldStateEnabled, snapshotPath, verifyWorldState, worldStateTarget } from "@lifediary/core/world-state";
 
 /**
  * 批 19 §七：批准后的世界状态重验。纯函数 + 临时文件 + 临时审批库，不碰真实 `.data/`。

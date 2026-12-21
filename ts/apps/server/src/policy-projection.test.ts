@@ -184,10 +184,18 @@ async function stop(booted: Booted): Promise<void> {
 	}
 }
 
-async function policyOf(booted: Booted): Promise<{ flagCascade?: unknown; pluginSurfaces?: unknown }> {
+async function policyOf(booted: Booted): Promise<{
+	flagCascade?: unknown;
+	pluginSurfaces?: unknown;
+	splitSuggest?: unknown;
+}> {
 	const response = await fetch(`${booted.base}/api/v1/agent/policy`);
 	assert.equal(response.status, 200, "GET /api/v1/agent/policy 应 200");
-	return (await response.json()) as { flagCascade?: unknown; pluginSurfaces?: unknown };
+	return (await response.json()) as {
+		flagCascade?: unknown;
+		pluginSurfaces?: unknown;
+		splitSuggest?: unknown;
+	};
 }
 
 test("policy 投影：两个总闸缺省 true，env 写关值时 false", async () => {
@@ -230,3 +238,31 @@ test("policy 投影：两个总闸缺省 true，env 写关值时 false", async (
 	}
 });
 
+test("policy 投影：splitSuggest 缺省 true；SPLIT_SUGGEST_ENABLED=false / ORCHESTRATION_ENABLED=false 时 false", async () => {
+	const root = mkdtempSync(join(tmpdir(), "lifediary-policy-split-"));
+	try {
+		const on = await boot({}, root);
+		try {
+			const policy = await policyOf(on);
+			assert.equal(policy.splitSuggest, true, "缺省：splitSuggest=true");
+		} finally {
+			await stop(on);
+		}
+		const splitOff = await boot({ SPLIT_SUGGEST_ENABLED: "false" }, root);
+		try {
+			const policy = await policyOf(splitOff);
+			assert.equal(policy.splitSuggest, false, "SPLIT_SUGGEST_ENABLED=false：splitSuggest=false");
+		} finally {
+			await stop(splitOff);
+		}
+		const orchOff = await boot({ ORCHESTRATION_ENABLED: "false" }, root);
+		try {
+			const policy = await policyOf(orchOff);
+			assert.equal(policy.splitSuggest, false, "ORCHESTRATION_ENABLED=false：splitSuggest=false");
+		} finally {
+			await stop(orchOff);
+		}
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});

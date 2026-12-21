@@ -10,7 +10,7 @@ import type { EmployeePermission, EmployeeProfile } from "@lifediary/chancellor/
 import { CHIEF_PARTNER_ID } from "@lifediary/agent/partner-contract.ts";
 import { agentMessageDeliveryOf, agentMessageEnabled } from "@lifediary/agent/agent-message-write.ts";
 import { randomUUID } from "node:crypto";
-import { TAKEOVER_HINT } from "@lifediary/agent/agent/turn-gate.ts";
+import { TAKEOVER_HINT_TEXT as TAKEOVER_HINT } from "@lifediary/core/stop-loss";
 import { authorityRecheckEnabled, recheckAuthority } from "./delegation-authority.ts";
 import {
 	executorForDelegation,
@@ -24,7 +24,7 @@ import {
 import { POOL_TOOL_NAMES } from "@lifediary/chancellor/work-task-profile";
 import { isAcpTargetKind } from "@lifediary/chancellor/employee/acp/targets";
 import type { WorkerProfileSnapshot } from "@lifediary/chancellor/types";
-import { failureStreak, takeoverHintEnabled } from "@lifediary/core";
+import { failureStreak, takeoverHintEnabled } from "@lifediary/core/failure-streak";
 import { noteWorkSettlementForConversation } from "@lifediary/agent/partner-living.ts";
 import { WorkStatus } from "@lifediary/agent/work-record.ts";
 import { AgentMessageSchema, DelegationPhase, type AgentMessage } from "@lifediary/shared";
@@ -36,9 +36,9 @@ import {
 } from "./delegation-delegation-kickoff.ts";
 import type { DelegationKickoff, DelegationReport, DelegationRuntime } from "./delegation-delegation-kickoff.ts";
 import { registerTicketAbort, unregisterTicketAbort } from "./worker-control.ts";
-import { flagEnabled } from "@lifediary/core";
+import { executionChecksEnabled, flagEnabled, stopLossEnabled } from "@lifediary/core/flags";
 import { emitEvent } from "./event-log.ts";
-import { onTicketTerminal } from "./orchestrate.ts";
+import { budgetNoticeLine, onTicketTerminal } from "./orchestrate.ts";
 import { firstInputOf } from "./pool/run-ticket.ts";
 import {
 	executorIsExternalKind,
@@ -46,6 +46,9 @@ import {
 	recordExternalTaskInput,
 	recordExternalTaskReport,
 } from "./external-task-record.ts";
+import { saveSubjectChecks } from "./execution-checks-store.ts";
+import { scheduleTicketChecksAfterTerminal } from "./execution-check-runner.ts";
+import { recordTaskBillEvent, recordTaskBillSettle } from "./task-bill.ts";
 
 /** 输入作者推导：主人 → human；执事 → partner；总管 → chief；其余缺省保持旧文案。 */
 function authorOfSender(
@@ -148,11 +151,21 @@ export function startDelegation(
 		// 任务中心的 delegate 事件照旧发。
 	};
 
+	/** 阶段 4.2：随新单带入的检查在拿到单号后立即落盘（单号可能在同步段/事件里出现）。 */
+	let checksPersisted = false;
+	const persistChecks = (id: string): void => {
+		if (checksPersisted) return;
+		if (!kick.checks || kick.checks.length === 0) return;
+		if (!id || (kick.resumeTicketId && id === kick.resumeTicketId)) return;
+		if (!executionChecksEnabled()) return;
+		if (saveSubjectChecks("ticket", id, kick.checks)) checksPersisted = true;
+	};
 	const translate = (event: ChancellorEvent): void => {
 		if (event.ticketId && !ticketId) {
 			ticketId = event.ticketId;
 			// 单号一出现就挂上控制器：取消端点按 ticketId 查得到它。
 			registerTicketAbort(ticketId, ticketAbort);
+			persistChecks(ticketId);
 		}
 		switch (event.type) {
 			case "ticket":
@@ -291,9 +304,125 @@ export function startDelegation(
 				});
 				break;
 			}
+			// 任务账单（2026-12-20）：池 / host 执行器的用量与工具调用，只含数字与枚举；
+			// 写失败只 warn（task-bill 内部兜住），不挡派单 / 进度 / 汇报。
+			case "bill": {
+				if (event.bill) recordTaskBillEvent(event.ticketId || ticketId, event.bill);
+				break;
+			}
 			default:
 				break;
 		}
+	};
+
+	/** 阶段 4.4：票预算 escalate 额外一条系统 notice（派活方会话可见，单独可注意）。 */
+	const notifyBudgetEscalation = (
+		tid: string,
+		action: "pause" | "degrade" | "escalate",
+		budget: Parameters<typeof budgetNoticeLine>[1],
+		spent: Parameters<typeof budgetNoticeLine>[2],
+		groupEffect: boolean,
+	): void => {
+		if (action !== "escalate" || !stopLossEnabled()) return;
+		try {
+			const notice = budgetNoticeLine(action, budget, spent, groupEffect);
+			const sender = kick.sender;
+			const to = sender
+				? {
+						kind: sender.kind,
+						id:
+							sender.id ??
+							(sender.kind === "chief" ? CHIEF_PARTNER_ID : sender.name),
+						name: sender.name,
+					}
+				: { kind: "chief" as const, id: CHIEF_PARTNER_ID, name: "总管" };
+			const agent: AgentMessage = {
+				messageId: randomUUID(),
+				threadId: tid,
+				from: { kind: "system", id: "stop-loss", name: "系统·止损" },
+				to,
+				messageKind: "notice",
+				body: notice,
+				status: "delivered",
+				createdAt: new Date().toISOString(),
+			};
+			if (agentMessageEnabled() && runtime.writeMessage) {
+				void Promise.resolve(
+					runtime.writeMessage({
+						conversationId: kick.conversationId,
+						agent,
+						direction: "in",
+					}),
+				).catch((error: unknown) => {
+					runtime.log?.(
+						`[stop-loss] 预算上报 notice 写入失败（不影响结算）：${
+							error instanceof Error ? error.message.slice(0, 120) : "unknown"
+						}`,
+					);
+				});
+			} else {
+				runtime.emit(kick.conversationId, { type: "notice", text: notice });
+			}
+		} catch {
+			/* 通知失败不影响结算 */
+		}
+	};
+
+	/**
+	 * E 批 O1/O3 终态钩子（2026-12-20 缺陷修复）：settle / fail 共用；canceled / failed
+	 * 也调用（父汇总能收齐、失败依赖能传播）。预算超限时把上报行带回来附进终态汇报。
+	 */
+	const emitTerminalHook = (tid: string, status: string): string => {
+		let notice = "";
+		if (!flagEnabled("ORCHESTRATION_ENABLED") || !tid) return notice;
+		try {
+			onTicketTerminal(
+				tid,
+				status,
+				{
+					run: (request, options) => {
+						const launched = runtime.run(request, options);
+						return launched.then((r) => ({
+							ticketId: r.ticketId,
+							status: r.status,
+							line: r.line,
+						}));
+					},
+					workRoot: chancellorWorkRoot(),
+					log: (line) => runtime.log?.(line),
+					notifyBudget: (ticket, action, budget, spent, groupEffect) => {
+						const withEffect = stopLossEnabled() && groupEffect === true;
+						notice = budgetNoticeLine(action, budget, spent, withEffect);
+						notifyBudgetEscalation(
+							ticket.id || tid,
+							action,
+							budget,
+							spent,
+							withEffect,
+						);
+					},
+				},
+				true,
+			);
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : String(error);
+			runtime.log?.(`[orch] 终态钩子异常（不影响结算）: ${detail.slice(0, 200)}`);
+		}
+		return notice;
+	};
+
+	/** 检查收口后的父票汇总复审用（与 emitTerminalHook 同一 Runtime 形状）。 */
+	const checkRuntime = {
+		run: (request: Parameters<DelegationRuntime["run"]>[0], options: { signal?: AbortSignal }) => {
+			const launched = runtime.run(request, options);
+			return launched.then((r) => ({
+				ticketId: r.ticketId,
+				status: r.status,
+				line: r.line,
+			}));
+		},
+		workRoot: chancellorWorkRoot(),
+		log: (line: string) => runtime.log?.(line),
 	};
 
 	const settle = (result: TicketResult): void => {
@@ -310,6 +439,8 @@ export function startDelegation(
 		// 对同一单再落一条，违反"每单一条、终态写一次、中间态不写"。
 		// 写失败只 warn，不影响结算主流程（recordWork 自身也兜了一层）。
 		const canceled = runtime.isCanceled?.(ticketId) ?? false;
+		// 任务账单（2026-12-20）：终态时间记一笔；写失败只 warn，不挡结算。
+		recordTaskBillSettle(ticketId, result.status, canceled);
 		// 事件表（P3）：终态只记一次；status 是枚举，line/failure 正文不落。
 		emitEvent({
 			scope: "ticket",
@@ -318,29 +449,13 @@ export function startDelegation(
 			actor: "system",
 			data: { status: result.status, done, total, canceled },
 		});
-		// E 批 O1/O3：编排终态钩子——依赖释放 / 父票汇总 / 双闸排队唤醒。
-		// 挂在 settled 守卫之后；canceled 的单不算 done，不参与依赖释放，因此在
-		// canceled 早退之前用 canceled 变量把住（不传运行状态给钩子）。
-		// 全程只 warn、不抛；开关关着时 onTicketTerminal 内部直接返回旧行为。
-		if (flagEnabled("ORCHESTRATION_ENABLED") && !canceled) {
-			try {
-				onTicketTerminal(ticketId, result.status, {
-					run: (request, options) => {
-						const launched = runtime.run(request, options);
-						return launched.then((r) => ({
-							ticketId: r.ticketId,
-							status: r.status,
-							line: r.line,
-						}));
-					},
-					workRoot: chancellorWorkRoot(),
-					log: (line) => runtime.log?.(line),
-				}, flagEnabled("ORCHESTRATION_ENABLED"));
-			} catch (error) {
-				const detail = error instanceof Error ? error.message : String(error);
-				runtime.log?.(`[orch] 终态钩子异常（不影响结算）: ${detail.slice(0, 200)}`);
-			}
-		}
+		// E 批 O1/O3：编排终态钩子——预算止损 / 失败依赖传播 / 依赖释放 / 父票汇总 / 双闸排队唤醒。
+		// 挂在 settled 守卫之后；canceled 也调用（传 "canceled"），由钩子把依赖它的兄弟
+		// 置明确 failed 终态并让父汇总收齐；全程只 warn、不抛；开关关着时直接返回旧行为。
+		const budgetNotice = emitTerminalHook(
+			ticketId,
+			canceled ? "canceled" : result.status,
+		);
 		const workStatus: WorkStatus | null = canceled
 			? "canceled"
 			: result.status === "done" || result.status === "failed" || result.status === "aborted"
@@ -389,7 +504,10 @@ export function startDelegation(
 			takeover = streak.suggestTakeover && takeoverHintEnabled();
 		}
 		const report = formatReport(result, kick.domain, { takeover });
-		const reportBody = (result.line || report.text).slice(0, 20_000);
+		const rawReportBody = (result.line || report.text).slice(0, 20_000);
+		const reportBody = budgetNotice
+			? `${rawReportBody}\n${budgetNotice}`
+			: rawReportBody;
 		// 2026-12-10 收敛：提问结束本轮的单，settle 只更新执行状态（ticket → needs_you），
 		// 不再造"汇报"消息、不再挂 attention、不再唤醒——问题已经作为 agent.message
 		// 由 escalation 路由唤醒过总管；再做一份就是同一条事实的第二次投影。
@@ -447,7 +565,9 @@ export function startDelegation(
 				messageId: reusedReport.messageId,
 				messageKind: "report",
 				// 唤醒提示词直接用工人原话；与旧路径一样截 20k，别让一条超长汇报顶爆上下文。
-				body: reusedReport.body.slice(0, 20_000),
+				body: budgetNotice
+					? `${reusedReport.body.slice(0, 20_000)}\n${budgetNotice}`
+					: reusedReport.body.slice(0, 20_000),
 				agent: reusedReport,
 				alreadyDelivered: true,
 				...(delivery ? { delivery } : {}),
@@ -512,6 +632,18 @@ export function startDelegation(
 		if (!questionPending && runtime.autoReport && runtime.report && result.status !== "idle") {
 			runtime.report(kick.conversationId, reportPayload);
 		}
+		// 阶段 4.2：终态步骤全部完成后，异步跑该票的显式可执行检查（不阻塞 / 不改终态）。
+		if (!canceled && ticketId) {
+			try {
+				scheduleTicketChecksAfterTerminal(ticketId, {
+					runtime: checkRuntime,
+					enabled: flagEnabled("ORCHESTRATION_ENABLED"),
+				});
+			} catch (error) {
+				const detail = error instanceof Error ? error.message : String(error);
+				runtime.log?.(`[orch] 票检查排程异常（不影响结算）: ${detail.slice(0, 160)}`);
+			}
+		}
 	};
 
 	const fail = (error: unknown, fallbackTicketId: string): void => {
@@ -529,6 +661,8 @@ export function startDelegation(
 		// （没有可归属的单）。作废单的失败照样结算，但终态按用户的取消记 canceled
 		// （与 settle 口径一致）。结果行固定，不把原始错误写进履历（日志纪律）。
 		const canceled = runtime.isCanceled?.(ticketId) ?? false;
+		// 任务账单（2026-12-20）：派单失败也是终态；只记枚举与时间。
+		recordTaskBillSettle(ticketId, canceled ? "canceled" : "failed", canceled);
 		// 事件表（P3）：派单失败也是终态；原始错误只在服务端日志，不进 data。
 		emitEvent({
 			scope: "ticket",
@@ -537,6 +671,8 @@ export function startDelegation(
 			actor: "system",
 			data: { status: canceled ? "canceled" : "failed", done, total, canceled },
 		});
+		// 派单失败也触发编排终态钩子（2026-12-20）：失败依赖传播 / 父汇总收齐。
+		emitTerminalHook(ticketId, canceled ? "canceled" : "failed");
 		if (runtime.recordWork && ticketId) {
 			try {
 				runtime.recordWork({
@@ -657,6 +793,7 @@ export function startDelegation(
 			},
 			{ onEvent: translate, signal: ticketAbort.signal },
 		);
+		persistChecks(kick.ticketId || request.ticketId || ticketId);
 		// 这里必须同步读：run 的同步段已经把单号发出来了。
 		return { id: ticketId, promise };
 	};
@@ -768,6 +905,8 @@ export function startDelegation(
 	if (!dispatched && kick.resumeTicketId) {
 		unregisterTicketAbort(kick.resumeTicketId, ticketAbort);
 	}
+	// 阶段 4.2：随新单带入的显式检查在拿到单号后、等待结果前落盘（同步路径也先落）。
+	if (dispatched) persistChecks(accepted.id || ticketId || kick.ticketId || "");
 
 	// 派新单后异步生成任务标题（2026-12-17）：拿派活消息正文（body，缺省 requirement）
 	// 调一次杂活模型概括短标题写进 ticket.json；续跑不重生成，续跑被拒改派的新单要生成。

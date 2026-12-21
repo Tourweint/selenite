@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { Hono } from "hono";
 import type { MemoryScope } from "@lifediary/memory";
 import type { ChancellorEvent, ChancellorRequest, TicketResult } from "@lifediary/chancellor";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import {
 	executorForDelegation,
 	readExecutorConfig,

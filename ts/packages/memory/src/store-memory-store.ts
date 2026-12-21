@@ -42,6 +42,8 @@ export interface SearchFilter {
 	since?: string;
 	/** 是否返回已被取代的记录。默认 false —— 历史链要能查，但不该污染召回 */
 	includeSuperseded?: boolean;
+	/** 只返回已被取代的记录（2026-12-20 记忆页「已作废」折叠块）；优先于 includeSuperseded。 */
+	supersededOnly?: boolean;
 	/**
 	 * 是否返回已归档（2026-11-16 原子化：长记录拆开后原记录 archived）。
 	 * 默认 false = 召回与默认列表都看不到；原文去 `memory_documents` 看。
@@ -143,6 +145,9 @@ const COLUMNS = [
 	"quote_start",
 	"quote_end",
 	"archived_at",
+	"mention_count",
+	"promoted_from",
+	"promotion_evidence",
 ] as const;
 
 function rowToRecord(row: Record<string, unknown>): MemoryRecord {
@@ -171,6 +176,14 @@ function rowToRecord(row: Record<string, unknown>): MemoryRecord {
 		quoteEnd: row.quote_end === null || row.quote_end === undefined ? null : Number(row.quote_end),
 		archivedAt:
 			row.archived_at === null || row.archived_at === undefined ? null : String(row.archived_at),
+		mentionCount:
+			row.mention_count === null || row.mention_count === undefined ? 0 : Number(row.mention_count),
+		promotedFrom:
+			row.promoted_from === null || row.promoted_from === undefined ? null : String(row.promoted_from),
+		promotionEvidence:
+			row.promotion_evidence === null || row.promotion_evidence === undefined
+				? null
+				: String(row.promotion_evidence),
 	};
 }
 
@@ -210,7 +223,10 @@ CREATE TABLE IF NOT EXISTS memories (
 	quote            TEXT,
 	quote_start      INTEGER,
 	quote_end        INTEGER,
-	archived_at      TEXT
+	archived_at      TEXT,
+	mention_count    INTEGER NOT NULL DEFAULT 0,
+	promoted_from    TEXT,
+	promotion_evidence TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_memories_scope   ON memories(scope);
 CREATE INDEX IF NOT EXISTS idx_memories_created ON memories(created_at);

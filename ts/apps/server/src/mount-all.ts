@@ -34,15 +34,10 @@ import {
   loadChatMapTurns,
   readSingleTranscriptMessage,
 } from "@lifediary/agent/agent/chat-map.ts";
-import {
-  assembleUserContent,
-  attachmentsEnabled,
-  editResendEnabled,
-  fileAttachmentsEnabled,
-} from "@lifediary/core";
+import { assembleUserContent, attachmentsEnabled, editResendEnabled, fileAttachmentsEnabled } from "@lifediary/core/attachments";
 // 浏览器上传的附件落盘（2026-11-13 附件走路径）：壳里走原生选择器，这里只服务浏览器。
-import { saveUploadedAttachment } from "@lifediary/core";
-import { createAuthMiddleware, isLoopback } from "@lifediary/core";
+import { saveUploadedAttachment } from "@lifediary/core/attachment-files";
+import { createAuthMiddleware, isLoopback } from "@lifediary/core/auth";
 // 导出数据打包（2026-11-13）：format=zip 的采集与拼包全在这个模块，端点只管参数与响应头。
 import {
   buildExportBundle,
@@ -57,35 +52,13 @@ import { ChatEventStore, sseSeqEnabled } from "@lifediary/agent/chat-events.ts";
 import { CompactionArchiveStore } from "@lifediary/agent/compaction-archive.ts";
 import { closeCompactionArchiveStore, setCompactionArchiveStore } from "@lifediary/agent/agent/lifecycle.ts";
 // stream_stalled 看门狗（2026-11-09 任务书 T3 §4）：只记账，不改行为、不中断。
-import { stallWatchdog } from "@lifediary/core";
+import { stallWatchdog } from "@lifediary/core/watchdog";
 import { mountOpenAiCompat } from "./openai-compat.ts";
-import {
-  PairingStore,
-  PendingClaimStore,
-  buildPairUrl,
-  hardwareHashForRequest,
-  hashToken,
-  issuePairCode,
-  normalizeClaimField,
-  pairAdoptEnabled,
-  pairTwoStepEnabled,
-  provisionUsbDevices,
-  resolvePairBase,
-  startUsbProvisionLoop,
-  usbAutoPairingEnabled,
-  wifiTapPairEnabled,
-} from "@lifediary/core";
+import { PairingStore, PendingClaimStore, buildPairUrl, hardwareHashForRequest, hashToken, issuePairCode, normalizeClaimField, pairAdoptEnabled, pairTwoStepEnabled, provisionUsbDevices, resolvePairBase, startUsbProvisionLoop, usbAutoPairingEnabled, wifiTapPairEnabled } from "@lifediary/core/pairing";
 import { pairPage } from "./pair-page.ts";
 import { mountPhoneWorker } from "./phone-worker.ts";
 import { mountProjects, projectsStore, resolveChatDir, seedDefaultWorkspace, type ChatDirPick } from "@lifediary/agent/projects.ts";
-import {
-  chatProjectLabelEnabled,
-  flagCascadeEnabled,
-  flagEnabled,
-  flagsUiEnabled,
-  loadFlagOverrides,
-  mountFlags,
-} from "@lifediary/core";
+import { chatProjectLabelEnabled, flagCascadeEnabled, flagEnabled, flagsUiEnabled, loadFlagOverrides, mountFlags } from "@lifediary/core/flags";
 import { toolUsageEnabled, toolUsageRows } from "./tool-usage.ts";
 // 全局工具池（2026-11-17 设置→工具页）：目录与摘要复用 partner-tools，避免另抄一份。
 import { modelToolCatalog, toolSummaryOf } from "@lifediary/agent/partner-tools.ts";
@@ -135,8 +108,9 @@ import { createPartnerSideSession } from "@lifediary/agent/partner-runtime-run-p
 import type { Tx } from "@earendil-works/pi-durable";
 // 壁纸（2026-11-14 外观页扩展）：.data/appearance 存一张图 + GET/POST/DELETE 三个端点。
 // AGENT_APPEARANCE_WALLPAPER=0 时整组不挂（界面那块也自己藏掉）。
-import { mountAppearanceWallpaper, wallpaperEnabled } from "@lifediary/core";
+import { mountAppearanceWallpaper, wallpaperEnabled } from "@lifediary/core/appearance-wallpaper";
 import { mountDelegationApi } from "./delegation-api.ts";
+import { mountAcceptanceCheckApi } from "./acceptance-check-api.ts";
 import { initEscalationRouting, mountEscalationApi } from "./escalation-api.ts";
 // 工人回话落点（2026-12-08 P2-A）：订阅 agent_message，写 owner 会话与任务专线，不唤醒。
 import { initWorkerMessageRouting } from "./worker-message.ts";
@@ -174,7 +148,17 @@ import { mountApprovalApi } from "./approval-api.ts";
 import { mountApprovalOrchApi } from "./approval-orch-api.ts";
 // 事件回放（2026-12-06 P3）：GET /api/v1/agent/events；EVENT_LOG=off 时回空列表。
 import { mountEventsApi } from "./events-api.ts";
+import { mountExecutionChecksApi } from "./execution-checks-api.ts";
+import { mountAuditApi } from "./audit-api.ts";
 import { mountOrchestrationApi } from "./orchestration-api.ts";
+// 阶段 2.7 自动拆解建议端点（2026-12-20）：挂在同一道 /api/v1/* 鉴权之内。
+import { mountOrchestrationSuggestApi } from "./orchestration-suggest-api.ts";
+// 阶段 2.6 任务模板端点（2026-12-20）：挂在同一道 /api/v1/* 鉴权之内。
+import { mountTaskTemplateApi } from "./task-template-api.ts";
+// 阶段 4.3 复盘与改进端点（2026-12-20）：挂在同一道 /api/v1/* 鉴权之内。
+import { mountRetrospectiveApi } from "./retrospectives-api.ts";
+// 阶段 4.1 目标与里程碑端点（2026-12-20）：挂在同一道 /api/v1/* 鉴权之内。
+import { mountMilestonesApi } from "./milestones-api.ts";
 // 提问超时（2026-12-02）：到点结算 ask_user pending 并向会话续跑一轮；审批超时不在此列。
 import { installAskUserTimeoutHandler, startAskUserTimeoutWatcher } from "@lifediary/agent/ask-user-timeout.ts";
 import { continueConversation } from "@lifediary/agent/agent/session-transcript.ts";
@@ -329,7 +313,7 @@ import { MigrationError, migrateLifediaryDb, openLifediaryDb } from "./db-migrat
 // 本地表保留策略与删前归档（2026-12-06 P2）：启动后延迟一次 + 每 24h，定时器 unref。
 import { startStorageRetention } from "./storage-retention.ts";
 // 事件表（2026-12-06 P3）：旧 gate-blocks 一次性迁入 + 回放接口。
-import { gateAuditPath } from "@lifediary/core";
+import { gateAuditPath } from "@lifediary/core/gate-audit";
 import { backfillGateBlocks } from "./event-log.ts";
 import { mountPairApi } from "./pair-api.ts";
 import { mountAgentChatsApi, mountAgentChatsPinApi } from "./agent-chats-api.ts";
@@ -430,6 +414,10 @@ mountApprovalApi(app);
 mountApprovalOrchApi(app);
 // 事件回放（2026-12-06 P3）：挂在 /api/v1/* 鉴权之内；只读、无副作用。
 mountEventsApi(app);
+// 可执行验收证据（2026-12-20 阶段 4.2）：挂在 /api/v1/* 鉴权之内；只读，开关关 404。
+mountExecutionChecksApi(app);
+// 自主动作审计（2026-12-20 阶段 4.5）：时间线回放 + NDJSON 导出；开关 AUDIT_TIMELINE 关时 404。
+mountAuditApi(app);
 // bash 后台任务管理面（2026-11-10 批 21 §二）：转后台之后要能看见、能收尾。
 mountBgJobs(app);
 // 高级开关（2026-11-09）：界面读写运行时开关（.data/agent-flags.json）。AGENT_FLAGS_UI=false 整组不挂。
@@ -465,6 +453,16 @@ mountReminderAdvice(app, {
 // 多智能体编排观察面板（E 批 O4）：挂在 mount 集中区块末尾、mountWeb 之前，
 // 不重排既有 mount 顺序（Hono 按注册顺序匹配）。ORCHESTRATION_ENABLED=false 时返回空态。
 mountOrchestrationApi(app);
+// 自动拆解建议 4 端点（2026-12-20 阶段 2.7）：开关关时各回 404 split_suggest_disabled。
+mountOrchestrationSuggestApi(app);
+// 任务模板 6 端点（2026-12-20 阶段 2.6）：开关关时各回 404 task_templates_disabled。
+mountTaskTemplateApi(app);
+// 阶段 4.3 复盘与改进 7 端点（2026-12-20）：开关关时各回 404 retrospective_disabled。
+mountRetrospectiveApi(app);
+// 阶段 4.1 目标与里程碑（2026-12-20）：开关关时各回 404 milestones_disabled。
+mountMilestonesApi(app);
+// 阶段 2.3 可选验收人手动触发（2026-12-20）：挂在同一道 /api/v1/* 鉴权之内；开关关 404。
+mountAcceptanceCheckApi(app);
 
 // 界面（2026-11-03）：原来那张 M0 调试页换成了真界面，仍然是同源静态文件。
 // 桌面壳和浏览器打开的都是这个 `/`。

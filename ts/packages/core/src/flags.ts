@@ -427,6 +427,180 @@ export function taskExecutorPickerEnabled(env: NodeJS.ProcessEnv = process.env):
 }
 
 /**
+ * 阶段 4.2 可执行验收开关（2026-12-20）：`EXECUTION_CHECKS` 默认开；
+ * `false` / `0` / `off`（大小写不敏感）= 关。纯 env 活读、不进 `plugins.json`。
+ * 它本身是裸开关（存储 / 端点 / 执行器判断都用它）；票 / 父汇总路径还受
+ * `ORCHESTRATION_ENABLED` 约束，目标路径还受 `GOAL_MODE` 约束。
+ */
+export function executionChecksRawEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.EXECUTION_CHECKS ?? "").trim().toLowerCase();
+	return !(raw === "false" || raw === "0" || raw === "off");
+}
+
+/** 票 / 父汇总检查的生效开关：requires ORCHESTRATION_ENABLED。 */
+export function executionChecksEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	if (!executionChecksRawEnabled(env)) return false;
+	return flagEnabled("ORCHESTRATION_ENABLED", env);
+}
+
+/** 目标检查的生效开关：requires GOAL_MODE。 */
+export function goalExecutionChecksEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	if (!executionChecksRawEnabled(env)) return false;
+	return flagEnabled("GOAL_MODE", env);
+}
+
+/**
+ * 阶段 4.1 目标与里程碑回滚开关（2026-12-20）：
+ * `MILESTONES_ENABLED` 默认开；`false` / `0` / `off`（大小写不敏感）= 关。
+ * 纯 env 活读、不进 `plugins.json`。有效开关 = `MILESTONES_ENABLED` ∧ `GOAL_MODE` ∧
+ * `COMPANIONS_ENABLED`（里程碑只服务目标模式；目标模式默认关，所以不会在未开目标模式时冒出功能）。
+ * 关时全部里程碑端点 404 `milestones_disabled`、不读写三张新表、policy 投影 false。
+ */
+export function milestonesEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.MILESTONES_ENABLED ?? "").trim().toLowerCase();
+	if (raw === "false" || raw === "0" || raw === "off") return false;
+	return flagEnabled("GOAL_MODE", env) && flagEnabled("COMPANIONS_ENABLED", env);
+}
+
+/** `EXECUTION_CHECK_REWORK_MAX`（0–3，缺省 1；非法回落 1）。 */
+export function executionCheckReworkMax(env: NodeJS.ProcessEnv = process.env): number {
+	const text = (env.EXECUTION_CHECK_REWORK_MAX ?? "").trim();
+	if (!text) return 1;
+	const raw = Number(text);
+	if (!Number.isInteger(raw) || raw < 0 || raw > 3) return 1;
+	return raw;
+}
+
+/** `EXECUTION_CHECK_TIMEOUT_MS`（100–120000，缺省 30000；非法回落默认）。 */
+export function executionCheckTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+	const text = (env.EXECUTION_CHECK_TIMEOUT_MS ?? "").trim();
+	if (!text) return 30_000;
+	const raw = Number(text);
+	if (!Number.isFinite(raw) || raw < 100 || raw > 120_000) return 30_000;
+	return Math.floor(raw);
+}
+
+/**
+ * 内置只读验证命令前缀（argv token 数组）。
+ *
+ * 注意（2026-12-20 复核）：Windows 上 `pnpm` / `npm` / `npx` 通常解析到 `.cmd` shim，
+ * 而 `spawn(shell:false)` 不能直接起 `.cmd/.bat`，执行器会把它们收口为
+ * `skipped(reason=unsupported_shim)`（不 spawn、不算 error、不记失败连击）；
+ * 原生 `.exe`（如 `node --test` 的 `node.exe`）照常执行。前缀保留跨平台口径，
+ * 未在 Windows 上删掉仅供 POSIX 使用的条目。
+ */
+export const BUILTIN_EXECUTION_CHECK_ALLOWLIST: readonly string[][] = [
+	["pnpm", "test"],
+	["pnpm", "typecheck"],
+	["pnpm", "lint"],
+	["npm", "test"],
+	["npm", "run", "typecheck"],
+	["npm", "run", "lint"],
+	["node", "--test"],
+	["npx", "tsc", "--noEmit"],
+];
+
+/**
+ * `EXECUTION_CHECK_ALLOWLIST`（逗号分隔 argv 前缀）：
+ * - 未设置：内置只读验证前缀；
+ * - 显式设为空串：空清单 = 不允许任何 `cmd`（断言仍可跑）。
+ */
+export function executionCheckAllowlist(env: NodeJS.ProcessEnv = process.env): string[][] {
+	const raw = env.EXECUTION_CHECK_ALLOWLIST;
+	if (raw === undefined) return BUILTIN_EXECUTION_CHECK_ALLOWLIST.map((prefix) => [...prefix]);
+	const trimmed = raw.trim();
+	if (!trimmed) return [];
+	const out: string[][] = [];
+	for (const entry of trimmed.split(",")) {
+		const tokens = entry.trim().split(/\s+/).filter(Boolean);
+		if (tokens.length > 0) out.push(tokens);
+	}
+	return out;
+}
+
+/**
+ * 任务账单回滚开关（2026-12-20）：`TASK_BILL=false` / `0` / `off` = 停写账单事件、
+ * `GET /api/v1/tickets/:id/bill` 回 404 `task_bill_disabled`、列表不带 `brief`、前端隐藏。
+ * 只读 env，默认开（不在 plugins.json 里建设置行）。
+ */
+export function taskBillEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.TASK_BILL ?? "").trim().toLowerCase();
+	return !(raw === "false" || raw === "0" || raw === "off");
+}
+
+/**
+ * 自主动作审计时间线回滚开关（2026-12-20 阶段 4.5）：
+ * `AUDIT_TIMELINE=false` / `0` / `off`（大小写不敏感）= 关；默认开。
+ * 纯 env 活读、不进 `plugins.json`。关时两个审计端点 404 `audit_timeline_disabled`，
+ * 本批新增留痕点不写；既有事件写入 / 查询 / 保留不变。
+ */
+export function auditTimelineEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.AUDIT_TIMELINE ?? "").trim().toLowerCase();
+	return !(raw === "false" || raw === "0" || raw === "off");
+}
+
+/**
+ * 阶段 4.4 止损与上报回滚开关（2026-12-20）：`STOP_LOSS=false` / `0` / `off`
+ * （大小写不敏感）= 关；默认开。纯 env 活读、不进 `plugins.json`。
+ * 关 = 逐字节旧行为：不记目标 failureStreak、失败轮不排续跑/不落 failed、不发
+ * 止损系统 notice、`[[goal-blocked]]` 说明不上浮、票预算不做组级去重 / 不发
+ * escalate notice、escalation 建卡回 `approvalTimeoutSeconds`。
+ */
+export function stopLossEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.STOP_LOSS ?? "").trim().toLowerCase();
+	return !(raw === "false" || raw === "0" || raw === "off");
+}
+
+/**
+ * 目标连续失败熔断阈值（`GOAL_FAILURE_FUSE`，整数 1–10，缺省 / 非法 / 0 回落 3）。
+ * 仅 `STOP_LOSS` 开时生效；纯 env 活读。
+ */
+export function goalFailureFuse(env: NodeJS.ProcessEnv = process.env): number {
+	const text = (env.GOAL_FAILURE_FUSE ?? "").trim();
+	if (!text) return 3;
+	const value = Number(text);
+	if (!Number.isInteger(value) || value < 1 || value > 10) return 3;
+	return value;
+}
+
+/**
+ * 阶段 2.7 自动拆解回滚开关（2026-12-20）：
+ * `SPLIT_SUGGEST_ENABLED=false` / `0` / `off`（大小写不敏感）= 关；默认开。
+ * 纯 env 活读、不进 `plugins.json`；requires `ORCHESTRATION_ENABLED`（其自身 requires `CHANCELLOR_ENABLED`）。
+ * 关时：4 个新端点 404 `split_suggest_disabled`、policy 投影 false、不读写 `split_suggestions`。
+ */
+export function splitSuggestEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.SPLIT_SUGGEST_ENABLED ?? "").trim().toLowerCase();
+	if (raw === "false" || raw === "0" || raw === "off") return false;
+	return flagEnabled("ORCHESTRATION_ENABLED", env);
+}
+
+/**
+ * 阶段 2.6 任务模板回滚开关（2026-12-20）：
+ * `TASK_TEMPLATES=false` / `0` / `off`（大小写不敏感）= 关；默认开。
+ * 纯 env 活读、不进 `plugins.json`；requires `ORCHESTRATION_ENABLED`（其自身 requires `CHANCELLOR_ENABLED`）。
+ * 关时：6 个新端点 404 `task_templates_disabled`、policy 投影 false、不读写 `task_templates`。
+ */
+export function taskTemplatesEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.TASK_TEMPLATES ?? "").trim().toLowerCase();
+	if (raw === "false" || raw === "0" || raw === "off") return false;
+	return flagEnabled("ORCHESTRATION_ENABLED", env);
+}
+
+/**
+ * 阶段 2.3 可选验收人回滚开关（2026-12-20）：
+ * `ACCEPTANCE_INSPECTOR_ENABLED=true|1|on`（大小写不敏感）且 `ORCHESTRATION_ENABLED` 为真才生效；
+ * **默认关**（空白 / false / 0 / off 都算关）；纯 env 活读、不进 `plugins.json`。
+ * 关时：父汇总后不触发检查、`POST /api/v1/tickets/:id/acceptance-check` 回 404
+ * `acceptance_inspector_disabled`、详情不读不返回 `acceptanceCheck`、policy 投影 false。
+ */
+export function acceptanceInspectorEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.ACCEPTANCE_INSPECTOR_ENABLED ?? "").trim().toLowerCase();
+	if (!(raw === "true" || raw === "1" || raw === "on")) return false;
+	return flagEnabled("ORCHESTRATION_ENABLED", env);
+}
+
+/**
  * 群头像回滚开关（2026-12-07 群聊头像与附件方案）：`GROUP_AVATAR_ENABLED=false`
  * → 投影不输出 avatar、PATCH 带 avatar 400；数据库里的值保留，重开即恢复。
  * `hot:true`，消费点每次请求现读。
@@ -462,6 +636,46 @@ export function recallKeywordGateEnabled(env: NodeJS.ProcessEnv = process.env): 
  */
 export function memoryRecallSkipInjectedEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	return flagEnabled("MEMORY_RECALL_SKIP_INJECTED", env);
+}
+
+/**
+ * 阶段 4.3 复盘与改进回滚开关（2026-12-20）：
+ * `RETROSPECTIVE_ENABLED=false` / `0` / `off`（大小写不敏感）= 关；默认开。
+ * 纯 env 活读、不进 `plugins.json`。关时 7 个复盘端点 404 `retrospective_disabled`、
+ * 父票汇总成功不触发、周期定时器不启动、policy 投影 false；已确认的沉淀资产保留。
+ */
+export function retrospectiveEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.RETROSPECTIVE_ENABLED ?? "").trim().toLowerCase();
+	return !(raw === "false" || raw === "0" || raw === "off");
+}
+
+/**
+ * 周期复盘窗口天数（`RETROSPECTIVE_PERIODIC_DAYS`，默认 7；0 = 关闭周期触发；
+ * 非法 / 负数回落 7；1–90，超界 clamp 到 1–90）。
+ */
+export function retrospectivePeriodicDays(env: NodeJS.ProcessEnv = process.env): number {
+	const text = (env.RETROSPECTIVE_PERIODIC_DAYS ?? "").trim();
+	if (!text) return 7;
+	const raw = Number(text);
+	if (!Number.isInteger(raw) || raw < 0) return 7;
+	if (raw === 0) return 0;
+	if (raw < 1) return 1;
+	if (raw > 90) return 90;
+	return raw;
+}
+
+/**
+ * 每日周期复盘检查时点（`RETROSPECTIVE_PERIODIC_AT`，`HH:MM`，默认 `04:10`；
+ * 非法回落默认，口径同 memory-nightly 的 `MEMORY_NIGHTLY_AT`）。
+ */
+export function retrospectivePeriodicAt(env: NodeJS.ProcessEnv = process.env): string {
+	const raw = (env.RETROSPECTIVE_PERIODIC_AT ?? "").trim();
+	const match = /^(\d{1,2}):(\d{2})$/.exec(raw);
+	if (!match) return "04:10";
+	const hour = Number(match[1]);
+	const minute = Number(match[2]);
+	if (!Number.isInteger(hour) || !Number.isInteger(minute) || hour > 23 || minute > 59) return "04:10";
+	return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
 export function flagsPath(env: NodeJS.ProcessEnv = process.env): string {

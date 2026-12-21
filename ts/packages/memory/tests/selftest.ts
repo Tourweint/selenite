@@ -12,6 +12,8 @@ import { DatabaseSync } from "node:sqlite";
 import {
 	BasicConsolidator,
 	HeuristicExtractor,
+	collectPromotionCandidates,
+	evaluatePromotionEvidence,
 	IMPORTANCE_CEIL,
 	InMemoryStore,
 	MAX_EXPERIENCES_PER_TURN,
@@ -25,6 +27,7 @@ import {
 	SqliteMemoryStore,
 	decayedImportance,
 	dedupeRecallHits,
+	findSimilarMemories,
 	experienceExtractionEnabled,
 	extractionPrompt,
 	groundedInUserText,
@@ -411,6 +414,9 @@ CREATE TABLE memories (
 		assert(record!.content === "老库里的记忆", "老行正文不应被迁移弄丢");
 		assert(record!.usageCount === 0, "新增 usage_count 列按默认 0 读");
 		assert(record!.archivedAt == null, "新增 archived_at 列按 null 读");
+		assert(record!.mentionCount === 0, "新增 mention_count 列按默认 0 读");
+		assert(record!.promotedFrom == null, "新增 promoted_from 列按 null 读");
+		assert(record!.promotionEvidence == null, "新增 promotion_evidence 列按 null 读");
 		const probe = new DatabaseSync(oldDb);
 		const names = new Set(
 			(probe.prepare("PRAGMA table_info(memories)").all() as Array<{ name?: unknown }>).map((column) =>
@@ -427,11 +433,14 @@ CREATE TABLE memories (
 			"quote_start",
 			"quote_end",
 			"archived_at",
+			"mention_count",
+			"promoted_from",
+			"promotion_evidence",
 		]) {
 			assert(names.has(column), `老库应补出 ${column} 列`);
 		}
 		upgraded.close();
-		console.log("✓ 老库补列：8 个新列补齐，老行按默认值可读");
+		console.log("✓ 老库补列：11 个新列补齐，老行按默认值可读");
 	} finally {
 		rmSync(oldDir, { recursive: true, force: true });
 	}
@@ -2078,6 +2087,477 @@ CREATE TABLE memories (
 	);
 
 	console.log("✓ 偏好单列上限：前 6 条全文 / 第 7 条标题行 / prefMax=0 旧行为");
+}
+
+// ── 24. 注入可溯源：buildContextDetailed 的 records（2026-12-20 阶段3.3）──
+// records 只收真正渲染成功的条目（顺序=渲染顺序）：预算截断的半截 / break / 未进分组不算，
+// prefMax 压成标题行仍算注入；buildContext 文本行为不变。
+{
+	const at = new Date("2026-12-20T00:00:00.000Z");
+	const put = (store: InMemoryStore, id: string, kind: MemoryRecord["kind"], content: string, importance: number, source = "test") => {
+		store.put({
+			id,
+			kind,
+			scope: "global",
+			content,
+			importance,
+			veracity: "stated",
+			source,
+			createdAt: at.toISOString(),
+			validUntil: null,
+			supersededBy: null,
+			recallCount: 0,
+			lastRecalledAt: null,
+		});
+	};
+
+	// (1) 预算截断不算：超长第一条被截断 + 第二条完整 + 第三条放不下 break。
+	const budgetStore = new InMemoryStore();
+	put(budgetStore, "long", "fact", "长".repeat(600), 0.9);
+	put(budgetStore, "second", "fact", "第二条", 0.5);
+	put(budgetStore, "third", "fact", "第三条", 0.4);
+	const budgetEngine = new MemoryEngine({ store: budgetStore, now: () => at });
+	const detailed = budgetEngine.buildContextDetailed(
+		{ text: "测试", scopes: ["global"], limit: 10 },
+		{ maxChars: 200 },
+	);
+	assert(detailed.text.includes("长"), "超长条目仍按预算渲染前缀");
+	assert(detailed.records.length === 1, `预算截断/break 不算：records 应只 1 条，实际 ${detailed.records.length}`);
+	assert(detailed.records[0]!.id === "second", `records 应是完整放下的第二条，实际 ${detailed.records[0]?.id}`);
+	assert(detailed.records[0]!.content === "第二条", "records 保存完整正文");
+	assert(
+		detailed.text === budgetEngine.buildContext({ text: "测试", scopes: ["global"], limit: 10 }, { maxChars: 200 }),
+		"buildContext 只取 text，文本拼接逐字节不变",
+	);
+
+	// (2) 偏好 prefMax 压成标题行仍算注入（记录里保留完整正文）。
+	const prefEngine = new MemoryEngine({ store: new InMemoryStore(), now: () => at });
+	const prefIds: string[] = [];
+	for (let index = 0; index < 7; index += 1) {
+		const row = prefEngine.remember({
+			kind: "preference",
+			scope: { type: "global" },
+			content: `偏好第 ${index} 条正文：这是一段刻意超过二十四个字符的说明，用来确保标题被截断\nWhy: 原因 ${index}\nHow: 做法 ${index}`,
+			importance: 0.9 - index * 0.05,
+		});
+		prefIds.push(row.id);
+	}
+	const prefDetailed = prefEngine.buildContextDetailed(
+		{ text: "偏好 正文", scopes: ["global"], limit: 10 },
+		{ maxChars: 4000 },
+	);
+	assert(prefDetailed.records.length === 7, `prefMax 标题行也算注入：应有 7 条，实际 ${prefDetailed.records.length}`);
+	assert(
+		prefDetailed.records.map((record) => record.id).join(",") === prefIds.join(","),
+		"records 顺序 = 渲染顺序（偏好按命中顺序）",
+	);
+	assert(prefDetailed.records[6]!.content.includes("Why: 原因 6"), "标题行对应记录保留完整正文");
+
+	// (3) 渲染顺序 = 分组顺序：偏好 → 打算 → 其它，元信息完整。
+	const orderStore = new InMemoryStore();
+	put(orderStore, "p", "preference", "注入顺序 偏好", 0.9, "user");
+	put(orderStore, "i", "intention", "注入顺序 打算", 0.8, "extract");
+	put(orderStore, "f", "fact", "注入顺序 事实", 0.7, "user");
+	const orderEngine = new MemoryEngine({ store: orderStore, now: () => at });
+	const orderDetailed = orderEngine.buildContextDetailed(
+		{ text: "注入顺序", scopes: ["global"], limit: 10 },
+		{ maxChars: 4000 },
+	);
+	assert(
+		orderDetailed.records.map((record) => record.kind).join(",") === "preference,intention,fact",
+		`records 顺序应与渲染分组一致，实际 ${orderDetailed.records.map((record) => record.kind).join(",")}`,
+	);
+	assert(
+		orderDetailed.records[0]!.source === "user" && orderDetailed.records[0]!.scope === "global" && orderDetailed.records[0]!.createdAt === at.toISOString(),
+		"records 携带 id / kind / source / createdAt / scope",
+	);
+
+	// (4) 空库：text / records 都为空。
+	const emptyDetailed = new MemoryEngine({ store: new InMemoryStore() }).buildContextDetailed({
+		text: "随便",
+		scopes: ["global"],
+	});
+	assert(emptyDetailed.text === "" && emptyDetailed.records.length === 0, "空库 detailed 返回空文本与空 records");
+
+	console.log("✓ 注入可溯源：records 只含真注入 / 预算截断不算 / prefMax 标题行算 / 顺序=渲染顺序");
+}
+
+// ── 25. 记忆纠错闭环（2026-12-20 阶段3.2）──────────────────
+// restore 清 supersededBy / browse supersededOnly / findSimilarMemories 只出建议。
+{
+	const at = new Date("2026-12-20T00:00:00.000Z");
+	for (const [label, store] of [
+		["内存", new InMemoryStore()],
+		["SQLite", new SqliteMemoryStore(":memory:")],
+	] as const) {
+		const engine = new MemoryEngine({ store, now: () => at });
+		const old = engine.remember({ kind: "preference", scope: { type: "global" }, content: "用户喜欢喝咖啡，早上一定要来一杯" });
+		const fresh = engine.remember({ kind: "preference", scope: { type: "global" }, content: "用户不喜欢喝咖啡，早上只喝茶" });
+		const other = engine.remember({ kind: "fact", scope: { type: "global" }, content: "用户住在上海" });
+
+		// browse(supersededOnly) 只回作废行，counts 仍按活跃口径。
+		engine.supersede(old.id, fresh.id);
+		const active = engine.browse({ scopes: ["global"] });
+		const voidPage = engine.browse({ scopes: ["global"], supersededOnly: true });
+		assert(active.total === 2 && !active.items.some((row) => row.id === old.id), `${label}：默认列表不含作废行`);
+		assert(voidPage.total === 1 && voidPage.items.length === 1 && voidPage.items[0]!.id === old.id, `${label}：supersededOnly 只回作废行`);
+		const counts = engine.counts({ scopes: ["global"] });
+		assert(counts.all === 2 && counts.superseded === 1, `${label}：counts 仍按活跃口径 + 作废计数`);
+
+		// restore 清 supersededBy、可重新召回、幂等、不存在回 null。
+		const restored = engine.restore(old.id);
+		assert(restored?.supersededBy === null, `${label}：restore 清掉 supersededBy`);
+		assert(engine.restore(old.id)?.supersededBy === null, `${label}：已 active 的 restore 幂等`);
+		assert(engine.restore("不存在的-id") === null, `${label}：restore 不存在返回 null`);
+		const recalled = engine.recall({ text: "喝咖啡", scopes: ["global"], limit: 10 });
+		assert(recalled.some((hit) => hit.record.id === old.id), `${label}：restore 后可重新召回`);
+		assert(engine.browse({ scopes: ["global"], supersededOnly: true }).total === 0, `${label}：恢复后不再列在作废行`);
+
+		// findSimilarMemories：同 scope 同 kind 高相似命中；跨 scope / 跨 kind / 已作废 / 低相似不命中。
+		const a = engine.remember({ kind: "preference", scope: { type: "global" }, content: "用户偏好汇报先给结论" });
+		const b = engine.remember({ kind: "preference", scope: { type: "global" }, content: "用户偏好汇报先给结论，不要铺垫" });
+		const low = engine.remember({ kind: "preference", scope: { type: "global" }, content: "用户喜欢周末去爬山" });
+		const differentKind = engine.remember({ kind: "fact", scope: { type: "global" }, content: "用户偏好汇报先给结论" });
+		const differentScope = engine.remember({ kind: "preference", scope: { type: "session", id: "s-1" }, content: "用户偏好汇报先给结论" });
+		const candidates = engine.list({ scopes: ["global", "session:s-1"], limit: 50 });
+		const matches = findSimilarMemories(a, candidates);
+		assert(matches.some((match) => match.record.id === b.id), `${label}：同 scope 同 kind 包含关系命中`);
+		assert(!matches.some((match) => match.record.id === low.id), `${label}：低相似不命中`);
+		assert(!matches.some((match) => match.record.id === differentKind.id), `${label}：跨 kind 不命中`);
+		assert(!matches.some((match) => match.record.id === differentScope.id), `${label}：跨 scope 不命中`);
+		engine.supersede(b.id, null);
+		assert(
+			!findSimilarMemories(a, engine.list({ scopes: ["global"], includeSuperseded: true, limit: 50 })).some(
+				(match) => match.record.id === b.id,
+			),
+			`${label}：已作废候选不参与建议`,
+		);
+		assert(other.id, `${label}：夹具记录 id 正常`);
+		store.close();
+	}
+	console.log("✓ 记忆纠错闭环：restore / supersededOnly / 相似建议只出线索不自动改库");
+}
+
+// ── 26. 记忆晋升（2026-12-20 阶段3.1 最小第一批：偏好 → 契约）────────
+{
+	const at = new Date("2026-12-20T00:00:00.000Z");
+	const seed = (id: string, overrides: Partial<MemoryRecord> = {}): MemoryRecord => ({
+		id,
+		kind: "preference",
+		scope: "global",
+		content: `晋升夹具正文 ${id}`,
+		importance: 0.8,
+		veracity: "stated",
+		source: "user",
+		createdAt: at.toISOString(),
+		validUntil: null,
+		supersededBy: null,
+		recallCount: 0,
+		lastRecalledAt: null,
+		...overrides,
+	});
+
+	// (1) mentionCount：同 scope+同 kind 规范化全等 +1；跨 scope / 跨 kind 不 +1。
+	{
+		const store = new InMemoryStore();
+		const consolidator = new BasicConsolidator();
+		const candidate = (content: string, kind: MemoryCandidate["kind"], scope: string): MemoryCandidate => ({
+			kind,
+			scope,
+			content,
+			importance: 0.5,
+			veracity: "stated",
+			source: "user",
+		});
+		const first = consolidator.consolidate([candidate("重复提及的偏好", "preference", "global")], store, at);
+		assert(first.added.length === 1 && (first.added[0]!.mentionCount ?? 0) === 0, "首次写入 mentionCount=0");
+		const second = consolidator.consolidate([candidate("  重复提及的偏好。 ", "preference", "global")], store, at);
+		assert(second.reinforced.length === 1 && second.reinforced[0]!.mentionCount === 1, "第二次规范化全等提及 mentionCount=1");
+		const again = store.get(first.added[0]!.id)!;
+		assert(again.mentionCount === 1, "库内 mentionCount 落盘为 1");
+		const third = consolidator.consolidate([candidate("重复提及的偏好！", "preference", "global")], store, at);
+		assert(third.reinforced[0]!.mentionCount === 2, "第三次提及 mentionCount=2");
+		// 跨 scope / 跨 kind 是新条目，不涨原条计数。
+		consolidator.consolidate([candidate("重复提及的偏好", "preference", "session:other")], store, at);
+		consolidator.consolidate([candidate("重复提及的偏好", "fact", "global")], store, at);
+		assert(store.get(first.added[0]!.id)!.mentionCount === 2, "跨 scope / 跨 kind 不增加 mentionCount");
+		console.log("✓ 晋升证据：重复提及独立计数（mentionCount），跨 scope / 跨 kind 不误加");
+	}
+
+	// (2) 确定性判定：taught 1 次 / recallCount 3 / usageCount 3 / mentionCount 2 命中；其余不命中。
+	{
+		const eligibleCases: Array<[string, Partial<MemoryRecord>]> = [
+			["taught 1 次", { source: "taught" }],
+			["recallCount=3", { recallCount: 3 }],
+			["usageCount=3", { usageCount: 3 }],
+			["mentionCount=2", { mentionCount: 2 }],
+		];
+		for (const [label, overrides] of eligibleCases) {
+			const evaluation = evaluatePromotionEvidence(seed(`eligible-${label}`, overrides));
+			assert(evaluation.eligible, `${label} 应满足偏好→契约晋升`);
+		}
+		const notEligibleCases: Array<[string, Partial<MemoryRecord>]> = [
+			["recall=2 且 mention=1", { recallCount: 2, mentionCount: 1 }],
+			["veracity=inferred", { source: "taught", veracity: "inferred" }],
+			["已 superseded", { source: "taught", supersededBy: "other" }],
+			["已 archived", { source: "taught", archivedAt: at.toISOString() }],
+			["非 preference", { source: "taught", kind: "fact" }],
+			["跨 scope", { source: "taught", scope: "session:s1" }],
+		];
+		for (const [label, overrides] of notEligibleCases) {
+			const evaluation = evaluatePromotionEvidence(seed(`no-${label}`, overrides));
+			assert(!evaluation.eligible, `${label} 不应命中偏好→契约晋升`);
+		}
+		const records = [
+			seed("c-taught", { source: "taught" }),
+			seed("c-recall", { recallCount: 3 }),
+			seed("c-low", { recallCount: 2, mentionCount: 1 }),
+			seed("c-inferred", { source: "taught", veracity: "inferred" }),
+		];
+		const candidates = collectPromotionCandidates(records);
+		assert(
+			candidates.map((item) => item.source.id).sort().join(",") === "c-recall,c-taught",
+			`候选应只含命中项，实际 ${candidates.map((item) => item.source.id).join(",")}`,
+		);
+		console.log("✓ 晋升判定：taught / recall / usage / mention 门槛命中，结构不符与低证据不命中");
+	}
+
+	// (2b) 情节/事实/人事物 → 偏好：确定性门槛与结构边界（S2）。
+	{
+		const eligibleCases: Array<[string, Partial<MemoryRecord>]> = [
+			["fact recallCount=3", { kind: "fact", recallCount: 3 }],
+			["episode usageCount=3", { kind: "episode", usageCount: 3 }],
+			["entity mentionCount=2", { kind: "entity", mentionCount: 2 }],
+			["fact inferred recallCount=3", { kind: "fact", veracity: "inferred", recallCount: 3 }],
+		];
+		for (const [label, overrides] of eligibleCases) {
+			const evaluation = evaluatePromotionEvidence(seed(`to-pref-${label}`, overrides), {
+				targetKind: "preference",
+			});
+			assert(evaluation.eligible, `${label} 应满足情节→偏好晋升`);
+		}
+		const notEligibleCases: Array<[string, Partial<MemoryRecord>]> = [
+			["taught 但无计数", { kind: "fact", source: "taught" }],
+			["fact recall=2 且 mention=1", { kind: "fact", recallCount: 2, mentionCount: 1 }],
+			["preference 不能升偏好", { kind: "preference", recallCount: 3 }],
+			["experience 不收", { kind: "experience", recallCount: 3 }],
+			["work 不收", { kind: "work", recallCount: 3 }],
+			["intention 不收", { kind: "intention", recallCount: 3 }],
+			["impression 不收", { kind: "impression", recallCount: 3 }],
+			["contract 不收", { kind: "contract", recallCount: 3 }],
+			["跨 scope", { kind: "fact", scope: "session:s1", recallCount: 3 }],
+			["已 superseded", { kind: "fact", supersededBy: "other", recallCount: 3 }],
+			["已 archived", { kind: "fact", archivedAt: at.toISOString(), recallCount: 3 }],
+		];
+		for (const [label, overrides] of notEligibleCases) {
+			const evaluation = evaluatePromotionEvidence(seed(`to-pref-no-${label}`, overrides), {
+				targetKind: "preference",
+			});
+			assert(!evaluation.eligible, `${label} 不应命中情节→偏好晋升`);
+		}
+		const toPrefRecords = [
+			seed("p-fact", { kind: "fact", recallCount: 3 }),
+			seed("p-episode", { kind: "episode", mentionCount: 2 }),
+			seed("p-low", { kind: "fact", recallCount: 2 }),
+			seed("p-experience", { kind: "experience", recallCount: 3 }),
+		];
+		const toPrefCandidates = collectPromotionCandidates(toPrefRecords, { targetKind: "preference" });
+		assert(
+			toPrefCandidates.map((item) => item.source.id).sort().join(",") === "p-episode,p-fact",
+			`情节→偏好候选应只含 fact/episode 命中项，实际 ${toPrefCandidates.map((item) => item.source.id).join(",")}`,
+		);
+		assert(toPrefCandidates.every((item) => item.targetKind === "preference"), "候选目标应为 preference");
+		assert(
+			collectPromotionCandidates(toPrefRecords).length === 0,
+			"默认方向仍是偏好→契约，不把事实/情节收进契约候选",
+		);
+		console.log("✓ 情节→偏好判定：fact/episode/entity 的 recall/usage/mention 命中，taught 与其它 kind / 跨 scope 不命中");
+	}
+
+	// (3) contract 保护：不进合并 / 淘汰建议；会话修剪不删；衰减系数 0（命中强化照常）。
+	{
+		const store = new InMemoryStore();
+		const old = new Date(at.getTime() - 200 * 86_400_000).toISOString();
+		store.put(seed("c1", { kind: "contract", content: "同一句规矩", importance: 0.2, createdAt: old, source: "promoted" }));
+		store.put(seed("c2", { kind: "contract", content: "同一句规矩。", importance: 0.2, createdAt: old, source: "promoted" }));
+		const diff = consolidateScope(store, "global", { now: at });
+		assert(!diff.merged.some((m) => m.keepId.startsWith("c") || m.dropId.startsWith("c")), "契约不参与合并建议");
+		assert(!diff.retired.some((r) => r.kind === "contract"), "契约不进淘汰建议");
+
+		// BasicConsolidator 重复 contract 同样不合并 / 不强化（不改原记录，独立追加）。
+		const mergeStore = new InMemoryStore();
+		mergeStore.put(seed("m-c1", { kind: "contract", content: "同一句规矩", importance: 0.2, source: "promoted" }));
+		mergeStore.put(seed("m-c2", { kind: "contract", content: "同一句规矩。", importance: 0.2, source: "promoted" }));
+		const mergeOutcome = new BasicConsolidator().consolidate(
+			[{ kind: "contract", scope: "global", content: "同一句规矩", importance: 0.8, veracity: "stated", source: "user" }],
+			mergeStore,
+			at,
+		);
+		assert(mergeOutcome.reinforced.length === 0, "重复 contract 不参与确定性合并强化");
+		assert(mergeOutcome.added.length === 1, "重复 contract 独立追加而不是并进旧记录");
+		assert((mergeStore.get("m-c1")!.mentionCount ?? 0) === 0, "contract 不被强化累加 mentionCount");
+		assert(mergeStore.get("m-c1")!.importance === 0.2, "contract importance 不被强化上浮");
+
+		const pruneStore = new InMemoryStore();
+		const pruneEngine = new MemoryEngine({ store: pruneStore, now: () => at });
+		pruneStore.put(seed("p-contract", { kind: "contract", scope: "session:s1", createdAt: new Date(at.getTime() - 3000).toISOString() }));
+		pruneStore.put(seed("p-fact-1", { kind: "fact", scope: "session:s1", createdAt: new Date(at.getTime() - 2000).toISOString() }));
+		pruneStore.put(seed("p-fact-2", { kind: "fact", scope: "session:s1", createdAt: new Date(at.getTime() - 1000).toISOString() }));
+		pruneEngine.pruneSessionScopes(1);
+		assert(pruneStore.get("p-contract") !== undefined, "契约不被会话封顶修剪删除");
+
+		const decayStore = new InMemoryStore();
+		decayStore.put(seed("decay-contract", {
+			kind: "contract",
+			content: "衰减测试 规矩每天汇报进度",
+			importance: 0.8,
+			createdAt: old,
+			source: "promoted",
+		}));
+		const decayEngine = new MemoryEngine({ store: decayStore, decayDaily: 0.5, now: () => at });
+		const hits = decayEngine.recall({ text: "规矩 每天 汇报 进度", scopes: ["global"], limit: 5 });
+		assert(hits.some((hit) => hit.record.id === "decay-contract"), "契约仍可召回");
+		const after = decayStore.get("decay-contract")!;
+		assert(Math.abs(after.importance - 0.85) < 1e-9, `契约不衰减，只加召回强化（期望 0.85，实际 ${after.importance}）`);
+		console.log("✓ 契约保护：不合并 / 不淘汰 / 修剪不删 / 不衰减（召回强化照常）");
+	}
+
+	// (4) promote：新建目标 + 显式 supersede 源；证据快照落库；失败补偿不半写。
+	{
+		const store = new InMemoryStore();
+		const engine = new MemoryEngine({ store, now: () => at });
+		const source = engine.remember({
+			kind: "preference",
+			scope: { type: "global" },
+			content: "汇报先给结论，再展开依据",
+			source: "taught",
+		});
+		const promoted = engine.promote(source.id, "contract");
+		assert(promoted.ok, "满足条件的偏好应能晋升为契约");
+		if (promoted.ok) {
+			const target = promoted.record;
+			assert(target.kind === "contract" && target.source === "promoted", "目标为 contract / promoted");
+			assert(target.promotedFrom === source.id, "目标带 promotedFrom 指回源记录");
+			assert(target.content === source.content, "晋升正文不改写");
+			assert(store.get(source.id)?.supersededBy === target.id, "源偏好被显式 supersede 到契约");
+			assert(store.get(source.id) !== undefined, "源记录保留（不物理删）");
+			const payload = JSON.parse(target.promotionEvidence ?? "{}") as {
+				from?: string;
+				to?: string;
+				sourceId?: string;
+				confirmedBy?: string;
+				evidence?: { taught?: boolean };
+				sourceIds?: string[];
+			};
+			assert(payload.from === "preference" && payload.to === "contract", "证据快照含 from/to");
+			assert(payload.sourceId === source.id && payload.evidence?.taught === true, "证据快照含源 id 与 taught 证据");
+			assert(payload.sourceIds?.length === 1 && payload.sourceIds[0] === source.id, "证据快照含 sourceIds");
+			assert(payload.confirmedBy === "user", "证据快照标 confirmedBy=user");
+		}
+		assert(!engine.promote(source.id, "contract").ok, "已 superseded 的源不再可晋升");
+		assert(!engine.promote("不存在", "contract").ok, "不存在的源返回失败");
+
+		// 失败补偿：supersede 源记录时抛错 → 新目标归档（不物理删）、源记录保持 active。
+		const failStore = new InMemoryStore();
+		const failEngine = new MemoryEngine({ store: failStore, now: () => at });
+		const failSource = failEngine.remember({
+			kind: "preference",
+			scope: { type: "global" },
+			content: "失败补偿测试偏好",
+			source: "taught",
+		});
+		const originalPatch = failStore.patch.bind(failStore);
+		let failOnceId = failSource.id;
+		failStore.patch = ((id: string, patch: Parameters<InMemoryStore["patch"]>[1]) => {
+			if (id === failOnceId) {
+				failOnceId = "";
+				throw new Error("injected supersede failure");
+			}
+			originalPatch(id, patch);
+		}) as InMemoryStore["patch"];
+		const failed = failEngine.promote(failSource.id, "contract");
+		assert(!failed.ok && failed.error === "write_failed", "supersede 失败应返回 write_failed");
+		assert(failStore.get(failSource.id)?.supersededBy === null, "失败后源记录保持 active");
+		const leftover = failStore
+			.search({ scopes: ["global"], includeSuperseded: true, includeArchived: true, limit: 100 })
+			.find((row) => row.promotedFrom === failSource.id);
+		assert(leftover !== undefined && Boolean(leftover.archivedAt), "失败后新目标归档而非悬空 active");
+		console.log("✓ 晋升 promote：新建 + supersede 源 + 证据快照；失败补偿不半写");
+
+		// 情节/事实/人事物 → 偏好（S2）：同样新建目标 + 显式 supersede 源，正文不改写。
+		const epStore = new InMemoryStore();
+		const epEngine = new MemoryEngine({ store: epStore, now: () => at });
+		const epSource = epEngine.remember({
+			kind: "episode",
+			scope: { type: "global" },
+			content: "上次说过以后每天早上先看邮件",
+		});
+		epStore.patch(epSource.id, { recallCount: 3 });
+		const epPromoted = epEngine.promote(epSource.id, "preference");
+		assert(epPromoted.ok, "满足条件的情节应能晋升为偏好");
+		if (epPromoted.ok) {
+			const target = epPromoted.record;
+			assert(target.kind === "preference" && target.source === "promoted", "目标为 preference / promoted");
+			assert(target.promotedFrom === epSource.id, "目标带 promotedFrom 指回源情节");
+			assert(target.content === epSource.content, "晋升正文不改写");
+			assert(epStore.get(epSource.id)?.supersededBy === target.id, "源情节被显式 supersede 到偏好");
+			const payload = JSON.parse(target.promotionEvidence ?? "{}") as {
+				from?: string;
+				to?: string;
+				evidence?: { recallCount?: number };
+			};
+			assert(payload.from === "episode" && payload.to === "preference", "证据快照含 episode→preference");
+			assert(payload.evidence?.recallCount === 3, "证据快照含 recallCount");
+		}
+		assert(!epEngine.promote(epSource.id, "preference").ok, "已 superseded 的源情节不再可晋升");
+		const poorFact = epEngine.remember({
+			kind: "fact",
+			scope: { type: "global" },
+			content: "证据不足的事实",
+		});
+		assert(!epEngine.promote(poorFact.id, "preference").ok, "证据不足的事实不可晋升");
+		console.log("✓ 情节→偏好 promote：新建 preference + supersede 源 + 证据快照；低证据 / 已作废拒绝");
+	}
+
+	// (5) 注入：契约置顶全文（在偏好前、不吃 prefMax）；无契约逐字节不变；开关关跳过。
+	{
+		const header =
+			"以下是你记得的关于这个人的信息（按相关度排序）。自然使用，不要逐条复述，也不要提及「记忆」这个词。这一段是本轮已经自动想起来的，里面的条目不必再检索一遍：";
+		const baseStore = new InMemoryStore();
+		baseStore.put(seed("pref", { kind: "preference", content: "用户偏好：深夜写代码", importance: 0.9 }));
+		baseStore.put(seed("fact", { kind: "fact", content: "用户住在上海", importance: 0.6 }));
+		const baseEngine = new MemoryEngine({ store: baseStore, now: () => at });
+		const baseText = baseEngine.buildContext(
+			{ text: "深夜写代码 上海", scopes: ["global"], limit: 10 },
+			{ maxChars: 4000 },
+		);
+		assert(
+			baseText === `${header}\n【用户偏好】\n- 用户偏好：深夜写代码\n【其它】\n- [fact] 用户住在上海`,
+			`无契约注入文本应与改动前逐字节一致，实际：${baseText}`,
+		);
+
+		const contractText = "定下的规矩：每天先汇报进度再展开细节（这条契约足够长，不能压成标题行）";
+		baseStore.put(seed("contract", { kind: "contract", content: contractText, importance: 0.95, source: "promoted" }));
+		const withContract = baseEngine.buildContextDetailed(
+			{ text: "深夜写代码 上海 规矩 汇报", scopes: ["global"], limit: 10 },
+			{ maxChars: 4000, prefMax: 1 },
+		);
+		const contractIndex = withContract.text.indexOf("【定下的规矩】");
+		const prefIndex = withContract.text.indexOf("【用户偏好】");
+		assert(contractIndex >= 0 && prefIndex > contractIndex, "【定下的规矩】应排在【用户偏好】之前");
+		assert(withContract.text.includes(`- ${contractText}`), "契约正文全文注入，不压标题行");
+		assert(withContract.records[0]?.kind === "contract" && withContract.records[0]?.source === "promoted", "records 首条为契约记录");
+
+		const off = baseEngine.buildContext(
+			{ text: "深夜写代码 上海 规矩 汇报", scopes: ["global"], limit: 10 },
+			{ maxChars: 4000, promotionEnabled: false },
+		);
+		assert(!off.includes("【定下的规矩】"), "promotionEnabled=false 时不注契约");
+		assert(off === baseText, `关掉晋升注入后文本回到无契约旧形态，实际：${off}`);
+		console.log("✓ 契约注入：置顶全文在偏好前；无契约逐字节不变；开关关跳过");
+	}
+
+	console.log("✓ 记忆晋升：mentionCount / 两级判定 / 契约保护 / promote / 情节→偏好 / 置顶注入");
 }
 
 console.log("✓ 记忆框架自测通过");

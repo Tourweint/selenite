@@ -459,9 +459,12 @@ function startServer(upstream: FakeUpstream, extraEnv: NodeJS.ProcessEnv = {}): 
 				PARTNER_HOMES_ROOT: PARTNER_HOMES,
 				MCP_ENABLED: "false",
 				MCP_CONFIG_PATH: MCP_CONFIG,
-				// 压缩是探针主题，显式钉开；归档写闸也钉开（避开开发机 env / 旧 flags 残留）。
+				// 压缩是探针主题，显式钉开；归档写闸、检索与约束账本也钉开
+				// （2026-12-20 D1 起三开关默认关；避开开发机 env / 旧 flags 残留）。
 				AGENT_COMPACT_ENABLED: "true",
 				COMPACTION_ARCHIVE_ENABLED: "true",
+				COMPACTION_RECALL_ENABLED: "true",
+				CONSTRAINT_LEDGER_ENABLED: "true",
 				// 给 wait=1 一个探针自己的上限，别默认 60s。
 				AGENT_COMPACT_WAIT_MS: "20000",
 				// 关掉所有会额外发模型请求 / 写外部账本的旁路。

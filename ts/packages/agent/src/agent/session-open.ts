@@ -5,7 +5,7 @@
  */
 
 import { auxPinnedModelId, auxiliaryEnabled } from "@lifediary/llm";
-import { chatKindTaskEnabled } from "@lifediary/core";
+import { chatKindTaskEnabled } from "@lifediary/core/flags";
 import { COMPANIONS_ENABLED } from "../partner-contract.ts";
 import { partnersStore } from "../partner-rows.ts";
 import { projectsStore } from "../projects.ts";
@@ -161,6 +161,28 @@ export async function configureTaskChat(
 			// 传了票面快照就由它独占档位：回滚路径（plan 无档位）要清回 null，
 			// 不能把上一形态的 max / high 留在会话里。
 			...(planned ? { thinkingLevel: planned.thinkingLevel ?? null } : {}),
+		},
+		CTX,
+	);
+}
+
+/**
+ * 隐藏只读检查会话配置（2026-12-20 阶段 2.3 验收人）。
+ * 与 configureTaskChat 同形：固定提示词 + 只读工具面 + 摘掉 lifediaryExt + cwd；
+ * 不依赖遗留的 configureJudgeChat（旧裁判层已删）。
+ */
+export async function configureInspectChat(
+	chat: ResolvedChat,
+	prompt: string,
+	tools: readonly ToolRegistration[],
+	cwd?: string,
+): Promise<void> {
+	await chat.conversation.configure(
+		{
+			instructions: prompt,
+			tools,
+			...(lifediaryExt ? { extensions: { remove: [lifediaryExt] } } : {}),
+			...(cwd ? { cwd } : {}),
 		},
 		CTX,
 	);

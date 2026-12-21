@@ -16,7 +16,7 @@
  * 按需取的，不受这里约束——主动查多查少由模型判断。
  */
 
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { DEFAULT_INJECT_PREF_MAX } from "@lifediary/memory";
 
 /** 只作边界与默认值，改这里 = 改行为，必须进变更记录。 */
@@ -78,4 +78,58 @@ export function memoryInjectPrefMax(env: NodeJS.ProcessEnv = process.env): numbe
  */
 export function memoryInjectDedupeEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	return flagEnabled("MEMORY_INJECT_DEDUPE", env);
+}
+
+/**
+ * 记忆注入溯源开关（2026-12-20 阶段3.3）：`MEMORY_INJECT_TRACE`。
+ *
+ * 默认**开**：每轮注入同时记下真正渲染成功的记录列表，上下文页可逐条展示与操作。
+ * `false` / `0` / `off` = 关（records 恒空，页面退回一行注入文本）。
+ *
+ * 内部边界开关：直接读 process.env，不进 plugins.json（照 skills-api.ts 的
+ * linkedSkillsEnabled 写法——未登记的 flag 经 flagEnabled 恒 false，不能走那条路）。
+ */
+export function memoryInjectTraceEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const value = (env.MEMORY_INJECT_TRACE ?? "").trim().toLowerCase();
+	return value !== "false" && value !== "0" && value !== "off";
+}
+
+function envFlagOn(raw: string | undefined): boolean {
+	const value = (raw ?? "").trim().toLowerCase();
+	return value !== "false" && value !== "0" && value !== "off";
+}
+
+/**
+ * 自动注入关键词闸门（2026-12-20 记忆无关问题兜底）：`MEMORY_INJECT_KEYWORD_GATE`。
+ *
+ * 默认**开**：`recallContext` 自动注入和 `recall` 工具一样传 `requireKeyword: true`，
+ * 只保留与当前 user 文本有字面关键词交集的候选；无关问题不再把「最近窗口」噪声
+ * 当相关记忆塞进上下文。`false` / `0` / `off` = 关（回到只按时间窗口注入的旧行为）。
+ *
+ * 内部边界开关：直接读 env，不进 plugins.json（同 MEMORY_INJECT_TRACE）。
+ */
+export function memoryInjectKeywordGateEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return envFlagOn(env.MEMORY_INJECT_KEYWORD_GATE);
+}
+
+/**
+ * 注入 / 召回块的相关性口径提示（2026-12-20 记忆无关问题兜底）：`MEMORY_RELEVANCE_HINT`。
+ *
+ * 默认**开**：在注入的记忆块与 `recall` 返回的非空结果末尾补一句「可能相关、无关就忽略、
+ * 没有就说记忆里没有、不要用通识冒充记忆」。只加提示文案，不改检索结果。
+ * `false` / `0` / `off` = 关（回到旧文案）。
+ *
+ * 内部边界开关：直接读 env，不进 plugins.json（同 MEMORY_INJECT_TRACE）。
+ */
+export function memoryRelevanceHintEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return envFlagOn(env.MEMORY_RELEVANCE_HINT);
+}
+
+export const MEMORY_RELEVANCE_HINT =
+	"以上是可能相关的记忆：与当前问题无关就忽略；如果记忆里没有相关信息，就如实说记忆里没有，不要用通识冒充记忆。";
+
+/** 有正文才追加；空注入绝不造出一段空记忆块。 */
+export function appendMemoryRelevanceHint(text: string, env: NodeJS.ProcessEnv = process.env): string {
+	if (!text || !memoryRelevanceHintEnabled(env)) return text;
+	return `${text}\n${MEMORY_RELEVANCE_HINT}`;
 }

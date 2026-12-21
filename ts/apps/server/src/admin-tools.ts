@@ -17,7 +17,7 @@ import { Type } from "typebox";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { bashJobsDir, killBgJob } from "./bash-background.ts";
 import { chancellorWorkRoot } from "./delegation-delegation-kickoff.ts";
-import { chancellorRuntimeEnabled, flagEnabled } from "@lifediary/core";
+import { chancellorRuntimeEnabled, flagEnabled } from "@lifediary/core/flags";
 import { ProjectError, projectsStore } from "@lifediary/agent/projects.ts";
 import type { Project } from "@lifediary/agent/projects.ts";
 import type { ReminderRepeat, ReminderVisibility } from "./reminder.ts";

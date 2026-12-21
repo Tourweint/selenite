@@ -8,15 +8,8 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { flagEnabled } from "@lifediary/core";
-import {
-	PERSONA_WRITE_BODY_MAX,
-	PERSONA_WRITE_WHY_MAX,
-	type PersonaAskResult,
-	type PersonaHit,
-	type PersonaWriteInput,
-	type PersonaWriteResult,
-} from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
+import { PERSONA_WRITE_BODY_MAX, PERSONA_WRITE_WHY_MAX, type PersonaAskResult, type PersonaHit, type PersonaWriteInput, type PersonaWriteResult } from "@lifediary/core/bank-types";
 import {
 	MCP_LIMITS,
 	missingEnvVarsOf,

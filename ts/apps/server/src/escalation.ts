@@ -42,8 +42,8 @@ import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "@lifediary/agent/partner-c
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
 import { approvalStore } from "./approvals.ts";
 import { approvalTimeoutSeconds } from "@lifediary/tools";
-import { askUserArgsSummary, validateAskUserArgs } from "@lifediary/agent/ask-user.ts";
-import { chancellorRuntimeEnabled } from "@lifediary/core";
+import { askUserArgsSummary, askUserTimeoutMs, askUserTimeoutSeconds, validateAskUserArgs } from "@lifediary/agent/ask-user.ts";
+import { chancellorRuntimeEnabled, stopLossEnabled } from "@lifediary/core/flags";
 import { encodeToolResult, err, ok, type ToolResult } from "@lifediary/tools";
 
 /** 统一契约形态的工具输出（与 tools.ts 的 textToolResult 同构；tools.ts 那份不导出）。 */
@@ -237,11 +237,13 @@ export function setEscalationRoutingDeps(deps: EscalationRoutingDeps): void {
 }
 
 /** createAskUserPending 的薄封装：callId 由路由层生成（工具调用没有真实 api.callId 可借）。 */
-function createAskUserPendingForEscalation(input: {
+export function createAskUserPendingForEscalation(input: {
 	conversationId: number;
 	callId: string;
 	question: string;
 	options?: string[];
+	/** 注入 env（单测隔离；缺省 process.env） */
+	env?: NodeJS.ProcessEnv;
 }): { ok: true; callId: string } | { ok: false; message: string } {
 	const validation = validateAskUserArgs({
 		question: input.question,
@@ -255,13 +257,18 @@ function createAskUserPendingForEscalation(input: {
 	if (existing) {
 		return { ok: false, message: "已经有一个问题在等用户回答；一次只问一个。" };
 	}
-	const timeoutS = approvalTimeoutSeconds(process.env);
+	const env = input.env ?? process.env;
+	// 阶段 4.4：提问等待口径对齐 ask_user（AGENT_ASK_USER_TIMEOUT_S）；回滚时保持旧来源。
+	const timeoutS = stopLossEnabled(env)
+		? askUserTimeoutSeconds(env)
+		: approvalTimeoutSeconds(env);
+	const timeoutMs = stopLossEnabled(env) ? askUserTimeoutMs(timeoutS) : timeoutS * 1000;
 	const pending = store.create({
 		callId: input.callId,
 		conversationId: input.conversationId,
 		tool: "ask_user",
 		args: askUserArgsSummary(validation.value),
-		timeoutMs: timeoutS * 1000,
+		timeoutMs,
 		kind: "ask_user",
 	});
 	// 与 ask_user 工具同一事件通道：客户端把 tool=ask_user 画成问题卡。

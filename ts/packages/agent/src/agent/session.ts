@@ -2,7 +2,7 @@
 
 /* 2026-11-13 按职责整段切到同目录的多个文件；本文件只做 re-export，保持原路径的导入方零改动。 */
 
-export { applyChatMode, chatKindOf, chatKindOfInternal, configureJudgeChat, configureTaskChat, conversationThinkingLevel, externalChatIds, truncateForEdit, openChat, openOrCreateChat, sessionModelInfo, startChatCompaction, waitChatCompaction } from "./session-open.ts";
+export { applyChatMode, chatKindOf, chatKindOfInternal, configureInspectChat, configureJudgeChat, configureTaskChat, conversationThinkingLevel, externalChatIds, truncateForEdit, openChat, openOrCreateChat, sessionModelInfo, startChatCompaction, waitChatCompaction } from "./session-open.ts";
 export type { CompactTaskId } from "./session-open.ts";
 // 执行会话模型隔离（2026-12-12 切片 B）：给 `task-` 会话按票面模型 / 推理档建 provider 与配置。
 export { configureTaskSessionModel, isTaskSessionModelRef, planTaskSessionModel, taskSessionModelIsolationEnabled } from "./task-session-model.ts";
@@ -15,7 +15,7 @@ export { addReminder, cancelReminder, collapseSettlementReports, contextUsageOf,
 export type { ReminderSummary, ReminderTaskDetail, TranscriptMessage, UsageSummary } from "./session-transcript.ts";
 export { archiveChat, archiveChatGuarded, chatMetaSummary, hideChat, pinChat, pruneChatMetaOrphans, purgeChatMetaEntries, readChatMeta, renameChat, restoreArchivedChats, restoreChats, unarchiveChat } from "./session-meta.ts";
 export type { ChatIndexEntry, ChatMeta } from "./session-meta.ts";
-export { archiveChatsOfProject, archivedChatPairs, chatTitles, chatWorkdirOf, forgetMemory, listChats, listChatsForExport, memoryOverview, missingChats, projectChatExternalIds, readChatStats, rebindChatsOfProject, supersedeMemory } from "./session-index.ts";
+export { archiveChatsOfProject, archivedChatPairs, chatTitles, chatWorkdirOf, forgetMemory, listChats, listChatsForExport, memoryOverview, missingChats, projectChatExternalIds, readChatStats, rebindChatsOfProject, restoreMemory, supersedeMemory } from "./session-index.ts";
 export type { ChatStats, ChatWorkdir, ChatWorkdirKind, MemoryOverview, MemoryView } from "./session-index.ts";
 export { listArchivedChats, searchTranscripts } from "./session-evidence.ts";
 export type { SearchHit } from "./session-evidence.ts";

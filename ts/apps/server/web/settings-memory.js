@@ -9,6 +9,7 @@
 
 /* 分类中文名（三处共用：记忆页 / 记忆条目投影 / 员工页履历标签） */
 export const MEMORY_KIND_LABEL = {
+  contract: "契约",
   preference: "偏好",
   intention: "打算",
   fact: "事实",
@@ -17,9 +18,10 @@ export const MEMORY_KIND_LABEL = {
   entity: "人事物",
   work: "履历",
 };
-export const MEMORY_KIND_ORDER = ["preference", "intention", "fact", "experience", "entity", "episode", "work"];
+export const MEMORY_KIND_ORDER = ["contract", "preference", "intention", "fact", "experience", "entity", "episode", "work"];
 /* 组头悬停解释（2026-11-08）：组标题挪到卡片外，"经历是干啥的"这类疑问悬停即答 */
 export const MEMORY_KIND_TIPS = {
+  contract: "你确认过的规矩（由偏好晋升而来）：每轮全文置顶注入，不衰减、不自动合并或淘汰；模型不能删改。",
   preference: "你的喜好与习惯（例如「喜欢简洁的汇报」）。召回时排在前面成段，不相关时不会带。",
   intention: "还没兑现的打算（例如「下周开始跑步」）。未过期时优先想起；到期后自动变成普通事实。",
   fact: "关于你和你的生活的客观事实（例如「家里有两只猫」），按相关度召回。",

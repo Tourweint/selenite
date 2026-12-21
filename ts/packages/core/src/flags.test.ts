@@ -5,14 +5,24 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Hono } from "hono";
 import {
+	auditTimelineEnabled,
+	BUILTIN_EXECUTION_CHECK_ALLOWLIST,
+	executionCheckAllowlist,
+	executionCheckReworkMax,
+	executionCheckTimeoutMs,
+	executionChecksEnabled,
+	executionChecksRawEnabled,
 	FLAG_DEFS,
 	flagEnabled,
 	flagValue,
+	goalFailureFuse,
 	flagsPath,
 	listFlags,
 	loadFlagOverrides,
 	mountFlags,
 	setFlag,
+	splitSuggestEnabled,
+	stopLossEnabled,
 	workerRuntime,
 	workerRuntimeAllows,
 } from "./flags.ts";
@@ -75,6 +85,10 @@ test("requires 图：父键都存在且不成环（含多父 / 嵌套）", () =>
 	assert.deepEqual(byKey.get("AGENT_COMPACT_TRIGGER_PERCENT")?.requires, ["AGENT_COMPACT_ENABLED"]);
 	// 压缩摘要检索（2026-12-05 P1）：归档父闸关着时没有可查的库，工具不该上架。
 	assert.deepEqual(byKey.get("COMPACTION_RECALL_ENABLED")?.requires, ["COMPACTION_ARCHIVE_ENABLED"]);
+	// 压缩摘要三开关（2026-12-20 D1 效果复核负收益）：默认关，需要时在设置里手动开。
+	for (const key of ["COMPACTION_ARCHIVE_ENABLED", "COMPACTION_RECALL_ENABLED", "CONSTRAINT_LEDGER_ENABLED"]) {
+		assert.equal(byKey.get(key)?.defaultValue, "false", `${key} 默认关`);
+	}
 	// 真实依赖补边（2026-11-25，recon §4.1 G1–G8 + 隐形父 MEMORY_IMPORT 登记）。
 	assert.deepEqual(byKey.get("CHAT_CACHE_STATS")?.requires, ["CHAT_CONTEXT_INSPECT"]);
 	assert.deepEqual(byKey.get("SKILL_ADVICE")?.requires, ["SKILLS_ADMIN"]);
@@ -1074,5 +1088,88 @@ test("级联 disable：AGENT_TOOL_POLICY 存储 full（界面显示关）→ alr
 		assert.equal(process.env.AGENT_TOOL_POLICY, "full");
 	} finally {
 		cleanupEnv([...CASCADE_KEYS, "AGENT_TOOL_POLICY"]);
+	}
+});
+
+test("SPLIT_SUGGEST_ENABLED：默认开；false/0/off 关；requires ORCHESTRATION_ENABLED 与 CHANCELLOR_ENABLED", () => {
+	assert.equal(splitSuggestEnabled({}), true);
+	assert.equal(splitSuggestEnabled({ SPLIT_SUGGEST_ENABLED: "true" }), true);
+	for (const value of ["false", "0", "off", "OFF", "False"]) {
+		assert.equal(splitSuggestEnabled({ SPLIT_SUGGEST_ENABLED: value }), false, value);
+	}
+	assert.equal(splitSuggestEnabled({ ORCHESTRATION_ENABLED: "false" }), false);
+	assert.equal(splitSuggestEnabled({ CHANCELLOR_ENABLED: "false" }), false);
+});
+
+test("AUDIT_TIMELINE：默认开；false/0/off 关；大小写不敏感；不进 plugins.json 清单", () => {
+	assert.equal(auditTimelineEnabled({}), true);
+	assert.equal(auditTimelineEnabled({ AUDIT_TIMELINE: "true" }), true);
+	assert.equal(auditTimelineEnabled({ AUDIT_TIMELINE: "" }), true);
+	for (const value of ["false", "0", "off", "OFF", "False"]) {
+		assert.equal(auditTimelineEnabled({ AUDIT_TIMELINE: value }), false, value);
+	}
+	assert.equal(FLAG_DEFS.some((def) => def.key === "AUDIT_TIMELINE"), false);
+});
+
+test("EXECUTION_CHECKS：默认开；false/0/OFF 关；票路径 requires ORCHESTRATION_ENABLED、目标路径 requires GOAL_MODE", () => {
+	const env = (value: Record<string, string | undefined>): NodeJS.ProcessEnv =>
+		value as NodeJS.ProcessEnv;
+	assert.equal(executionChecksRawEnabled(env({})), true);
+	assert.equal(executionChecksEnabled(env({ ORCHESTRATION_ENABLED: "true" })), true);
+	assert.equal(executionChecksEnabled(env({ ORCHESTRATION_ENABLED: "false" })), false);
+	for (const value of ["false", "0", "OFF", " False "]) {
+		assert.equal(executionChecksRawEnabled(env({ EXECUTION_CHECKS: value })), false, value);
+		assert.equal(
+			executionChecksEnabled(env({ EXECUTION_CHECKS: value, ORCHESTRATION_ENABLED: "true" })),
+			false,
+			value,
+		);
+	}
+	assert.equal(executionChecksEnabled(env({ EXECUTION_CHECKS: "true", ORCHESTRATION_ENABLED: "true" })), true);
+});
+
+test("EXECUTION_CHECK 数值 / 白名单边界：返工上限 0-3 缺省 1、超时 100-120000 缺省 30000、空白名单=不允 cmd", () => {
+	const env = (value: Record<string, string | undefined>): NodeJS.ProcessEnv =>
+		value as NodeJS.ProcessEnv;
+	assert.equal(executionCheckReworkMax(env({})), 1);
+	assert.equal(executionCheckReworkMax(env({ EXECUTION_CHECK_REWORK_MAX: "0" })), 0);
+	assert.equal(executionCheckReworkMax(env({ EXECUTION_CHECK_REWORK_MAX: "3" })), 3);
+	for (const bad of ["-1", "4", "abc", "1.5", ""]) {
+		assert.equal(executionCheckReworkMax(env({ EXECUTION_CHECK_REWORK_MAX: bad })), 1, bad);
+	}
+	assert.equal(executionCheckTimeoutMs(env({})), 30_000);
+	assert.equal(executionCheckTimeoutMs(env({ EXECUTION_CHECK_TIMEOUT_MS: "100" })), 100);
+	assert.equal(executionCheckTimeoutMs(env({ EXECUTION_CHECK_TIMEOUT_MS: "120000" })), 120_000);
+	for (const bad of ["99", "120001", "abc", "-5"]) {
+		assert.equal(executionCheckTimeoutMs(env({ EXECUTION_CHECK_TIMEOUT_MS: bad })), 30_000, bad);
+	}
+	assert.deepEqual(
+		executionCheckAllowlist(env({})),
+		BUILTIN_EXECUTION_CHECK_ALLOWLIST.map((prefix) => [...prefix]),
+	);
+	assert.deepEqual(executionCheckAllowlist(env({ EXECUTION_CHECK_ALLOWLIST: "" })), []);
+	assert.deepEqual(
+		executionCheckAllowlist(env({ EXECUTION_CHECK_ALLOWLIST: "pnpm test, node  --test" })),
+		[["pnpm", "test"], ["node", "--test"]],
+	);
+});
+
+
+test("STOP_LOSS / GOAL_FAILURE_FUSE：默认开 / 默认 3；false·0·off 关、大小写不敏感、不进 plugins.json", () => {
+	assert.equal(stopLossEnabled({}), true);
+	assert.equal(stopLossEnabled({ STOP_LOSS: "" }), true);
+	assert.equal(stopLossEnabled({ STOP_LOSS: "true" }), true);
+	for (const value of ["false", "0", "off", "FALSE", " Off "]) {
+		assert.equal(stopLossEnabled({ STOP_LOSS: value }), false, value);
+	}
+	assert.equal(FLAG_DEFS.some((def) => def.key === "STOP_LOSS"), false);
+	assert.equal(FLAG_DEFS.some((def) => def.key === "GOAL_FAILURE_FUSE"), false);
+
+	assert.equal(goalFailureFuse({}), 3);
+	assert.equal(goalFailureFuse({ GOAL_FAILURE_FUSE: "" }), 3);
+	assert.equal(goalFailureFuse({ GOAL_FAILURE_FUSE: "1" }), 1);
+	assert.equal(goalFailureFuse({ GOAL_FAILURE_FUSE: "10" }), 10);
+	for (const bad of ["0", "-1", "11", "1.5", "abc"]) {
+		assert.equal(goalFailureFuse({ GOAL_FAILURE_FUSE: bad }), 3, bad);
 	}
 });

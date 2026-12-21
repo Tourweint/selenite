@@ -1,5 +1,6 @@
 import { approvalStore } from "../agent-approval-port.ts";
-import type { ApprovalOutcome, PendingApproval } from "@lifediary/core";
+import { TAKEOVER_HINT_TEXT } from "@lifediary/core/stop-loss";
+import type { ApprovalOutcome, PendingApproval } from "@lifediary/core/approval-types";
 import { CHIEF_PARTNER_ID } from "../partner-contract.ts";
 
 /**
@@ -145,7 +146,7 @@ export const RULING_DISCIPLINE = [
  *
  * 固定字节（「3」是阈值不是动态内容）；`AGENT_TAKEOVER_HINT=false` 时调用方不追加。
  */
-export const TAKEOVER_HINT = "这类问题已经连着 3 次没解决，建议你来接手，或者换个说法重新派一次。";
+export const TAKEOVER_HINT = TAKEOVER_HINT_TEXT;
 
 /** 撞上限之后告诉模型的：别再动手了，用人话收尾 */
 export const TURN_LIMIT_INSTRUCTION =

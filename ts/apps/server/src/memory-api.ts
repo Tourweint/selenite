@@ -1,6 +1,14 @@
 import type { Context, Hono } from "hono";
-import type { MemoryKind } from "@lifediary/memory";
-import { forgetMemory, memoryOverview, supersedeMemory } from "@lifediary/agent/agent/session.ts";
+import {
+	collectPromotionCandidates,
+	evaluatePromotionEvidence,
+	PROMOTION_SOURCE_KINDS,
+	PROMOTION_TARGET_KINDS,
+	type MemoryKind,
+	type MemoryRecord,
+	type PromotionTargetKind,
+} from "@lifediary/memory";
+import { forgetMemory, memoryOverview, restoreMemory, supersedeMemory } from "@lifediary/agent/agent/session.ts";
 import { memoryEngine } from "@lifediary/agent/agent/assist.ts";
 import {
 	applyProposal,
@@ -21,7 +29,7 @@ import { applySmartSplit, MAX_SMART_SPLIT_RECORDS, resolveSplitModel, runSmartSp
 import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
 import { projectsStore } from "@lifediary/agent/projects.ts";
-import { PERSONA_GROUP_ORDER, type PersonaGroup } from "@lifediary/core";
+import { PERSONA_GROUP_ORDER, type PersonaGroup } from "@lifediary/core/bank-types";
 import {
 	activeBank,
 	bankAsk,
@@ -33,11 +41,22 @@ import {
 	setExternalBank,
 	setMemoryBankTimeouts,
 } from "./memory-bank.ts";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { memoryScopeMoveEnabled, moveScopeChecked } from "@lifediary/agent/memory-scope-move.ts";
+import {
+	getPromotionSuggestion,
+	hasBlockingPromotion,
+	insertPendingPromotion,
+	listPendingPromotions,
+	markPromotionConfirmedCas,
+	markPromotionRejectedCas,
+	markPromotionStale,
+	type PromotionSuggestion,
+} from "./promotion-store.ts";
 
 /** 记忆管理端点接受的 kind 全集（2026-11-13：列表过滤与排除都只认这些）。 */
 const ALL_MEMORY_KINDS: MemoryKind[] = [
+	"contract",
 	"preference",
 	"intention",
 	"fact",
@@ -126,6 +145,8 @@ export function mountMemoryApi(app: Hono, deps: MemoryApiDeps): void {
 			return c.json({ error: "bad_request", message: "excludeKinds 里有认不出的记忆类型" }, 400);
 		}
 		const q = (c.req.query("q") ?? "").trim().slice(0, 200);
+		// 2026-12-20 纠错闭环：superseded=1 只列已作废行（记忆页「已作废」折叠块）。
+		const supersededOnly = c.req.query("superseded") === "1" || c.req.query("superseded") === "true";
 		const overview = memoryOverview({
 			...(scope ? { scope } : {}),
 			limit,
@@ -133,6 +154,7 @@ export function mountMemoryApi(app: Hono, deps: MemoryApiDeps): void {
 			...(q ? { q } : {}),
 			...(kinds ? { kinds } : {}),
 			...(excludeKinds ? { excludeKinds } : {}),
+			...(supersededOnly ? { supersededOnly: true } : {}),
 		});
 		// canConsolidate / canImport 是能力位（2026-11-08）：前端据此决定渲不渲染按钮。
 		// 纯增量字段，老客户端忽略即可；与 GET /agent/policy 的 attachments 同口径。
@@ -150,6 +172,242 @@ export function mountMemoryApi(app: Hono, deps: MemoryApiDeps): void {
 		consolidateJob: true,
 		});
 	});
+
+	// ── 记忆晋升（2026-12-20 阶段3.1：情节/事实→偏好、偏好→契约，global）──
+	// 生成是确定性计数（不调模型、不自动晋升）；确认 / 暂不都由人逐条点。
+	const PROMOTION_SCOPE = "global";
+	const promotionGuard = (c: Context): Response | null => {
+		if (!enabled()) {
+			return c.json({ error: "memory_disabled", message: "记忆未启用（MEMORY_ENABLED=false）" }, 404);
+		}
+		if (!memoryEngine) {
+			return c.json({ error: "memory_disabled", message: "记忆未启用（MEMORY_ENABLED=false）" }, 404);
+		}
+		if (!flagEnabled("MEMORY_PROMOTION_ENABLED")) {
+			return c.json({ error: "promotion_disabled", message: "记忆晋升未启用（MEMORY_PROMOTION_ENABLED=false）" }, 404);
+		}
+		return null;
+	};
+	const promotionTargetOf = (row: PromotionSuggestion): PromotionTargetKind =>
+		row.targetKind === "preference" ? "preference" : "contract";
+	const promotionRowStillValid = (row: PromotionSuggestion, source: MemoryRecord | undefined): boolean => {
+		if (!source) return false;
+		if (source.content !== row.content) return false;
+		return evaluatePromotionEvidence(source, {
+			targetKind: promotionTargetOf(row),
+			scope: row.scope,
+		}).eligible;
+	};
+	// 存储（SQLite 建议表）读写失败：只 warn 错误摘要，端点回 503（对齐 task-template-api）。
+	const withPromotionStorage = (c: Context, where: string, run: () => Response): Response => {
+		try {
+			return run();
+		} catch (error) {
+			const detail = (error instanceof Error ? error.message : String(error))
+				.replace(/\s+/g, " ")
+				.slice(0, 120);
+			console.warn(`[memory] 晋升存储读写失败（${where}）: ${detail}`);
+			return c.json(
+				{ ok: false, error: "storage_unavailable", message: "本地存储不可用，请稍后再试" },
+				503,
+			);
+		}
+	};
+
+	app.get("/api/v1/agent/memory/promotions", (c) =>
+		withPromotionStorage(c, "list", () => {
+			const refused = promotionGuard(c);
+			if (refused) return refused;
+			const scope = (c.req.query("scope") ?? PROMOTION_SCOPE).trim() || PROMOTION_SCOPE;
+			if (scope !== PROMOTION_SCOPE) {
+				return c.json({ error: "bad_request", message: "晋升第一批只支持 scope=global" }, 400);
+			}
+			// 外接记忆库槽位：不出卡、不写外部库（200 空列表 + 说明）。
+			if (activeBank() === "external") {
+				return c.json({ ok: true, scope, items: [], disabledReason: "external_bank" });
+			}
+			const engine = memoryEngine!;
+			const nowIso = new Date().toISOString();
+			// 惰性标 stale：源记录已删 / 已作废 / 已归档 / 正文变更 / 证据不再满足。
+			for (const row of listPendingPromotions(scope)) {
+				const source = engine.getRecord(row.sourceId);
+				if (!promotionRowStillValid(row, source)) markPromotionStale(row.id);
+			}
+			// 确定性收集候选（幂等落 pending；已 rejected / confirmed 的源不再自动重现）。
+			// 按目标层选合适源类型：偏好→契约收 preference；情节/事实→偏好收 fact/episode/entity。
+			for (const targetKind of PROMOTION_TARGET_KINDS) {
+				const sourceKinds = PROMOTION_SOURCE_KINDS[targetKind];
+				const records = engine.browse({
+					scopes: [scope],
+					kinds: [...sourceKinds],
+					limit: 2000,
+				}).items;
+				const candidates = collectPromotionCandidates(records, { targetKind, scope });
+				for (const candidate of candidates) {
+					if (hasBlockingPromotion(candidate.source.id, candidate.targetKind)) continue;
+					insertPendingPromotion({
+						scope,
+						sourceId: candidate.source.id,
+						sourceKind: candidate.source.kind,
+						targetKind: candidate.targetKind,
+						content: candidate.source.content,
+						evidence: { ...candidate.evidence, triggers: candidate.triggers },
+						createdAt: nowIso,
+					});
+				}
+			}
+			const items = listPendingPromotions(scope).map((row) => ({
+				id: row.id,
+				sourceId: row.sourceId,
+				sourceKind: row.sourceKind,
+				targetKind: row.targetKind,
+				content: row.content,
+				evidence: row.evidence,
+				createdAt: row.createdAt,
+			}));
+			console.log(`[memory] 晋升建议 scope=${scope} pending=${items.length}`);
+			return c.json({ ok: true, scope, items });
+		}),
+	);
+
+	app.post("/api/v1/agent/memory/promotions/:id/confirm", (c) =>
+		withPromotionStorage(c, "confirm", () => {
+			const refused = promotionGuard(c);
+			if (refused) return refused;
+			const id = c.req.param("id").trim();
+			if (!id) return c.json({ error: "bad_request", message: "缺少建议 id" }, 400);
+			if (activeBank() === "external") {
+				return c.json({ error: "external_bank", message: "当前使用外部记忆库，不写晋升" }, 409);
+			}
+			const engine = memoryEngine!;
+			const row = getPromotionSuggestion(id);
+			if (!row) return c.json({ error: "not_found", message: "没有这条晋升建议" }, 404);
+			if (row.status === "confirmed") {
+				const existing = row.resultId ? engine.getRecord(row.resultId) : undefined;
+				return c.json({
+					ok: true,
+					promotion: { id, status: "confirmed" },
+					record: existing
+						? { id: existing.id, kind: existing.kind, source: existing.source }
+						: { id: row.resultId, kind: row.targetKind, source: "promoted" },
+					supersededSourceId: row.sourceId,
+				});
+			}
+			if (row.status === "rejected") {
+				return c.json({ error: "already_rejected", message: "这条建议已经暂不处理" }, 409);
+			}
+			if (row.status === "stale") {
+				return c.json({ error: "not_found", message: "这条建议已失效" }, 404);
+			}
+			const source = engine.getRecord(row.sourceId);
+			// 极端崩溃窗口收敛：源记录已指向由它晋升出的目标 → 补记 confirmed 并返回同一结果。
+			if (source && source.supersededBy) {
+				const target = engine.getRecord(source.supersededBy);
+				if (
+					target &&
+					target.promotedFrom === source.id &&
+					target.kind === row.targetKind &&
+					!target.archivedAt &&
+					!target.supersededBy
+				) {
+					markPromotionConfirmedCas(id, target.id, new Date().toISOString());
+					return c.json({
+						ok: true,
+						promotion: { id, status: "confirmed" },
+						record: { id: target.id, kind: target.kind, source: target.source },
+						supersededSourceId: source.id,
+					});
+				}
+			}
+			if (!source || source.supersededBy !== null || source.archivedAt || source.content !== row.content) {
+				markPromotionStale(id);
+				return c.json({ error: "stale", message: "源记忆已失效，建议不再适用" }, 409);
+			}
+			const targetKind = promotionTargetOf(row);
+			const evaluation = evaluatePromotionEvidence(source, { targetKind, scope: row.scope });
+			if (!evaluation.eligible) {
+				markPromotionStale(id);
+				return c.json({ error: "stale", message: "证据已不满足晋升条件" }, 409);
+			}
+			const now = new Date();
+			const promoted = engine.promote(source.id, targetKind, {
+				confirmedAt: now,
+				confirmedBy: "user",
+				sourceIds: [source.id],
+			});
+			if (!promoted.ok) {
+				if (promoted.error === "not_found" || promoted.error === "not_eligible") {
+					markPromotionStale(id);
+					return c.json({ error: "stale", message: "源记忆已失效，建议不再适用" }, 409);
+				}
+				return c.json({ error: "promotion_failed", message: "晋升写入失败，请重试" }, 500);
+			}
+			const decidedAt = now.toISOString();
+			const won = markPromotionConfirmedCas(id, promoted.record.id, decidedAt);
+			if (!won) {
+				const latest = getPromotionSuggestion(id);
+				if (latest?.status === "confirmed") {
+					// 并发重复确认：回收本次多建的目标，源记录指回首次结果后幂等返回。
+					engine.archive(promoted.record.id, null);
+					if (latest.resultId) engine.supersede(source.id, latest.resultId);
+					const first = latest.resultId ? engine.getRecord(latest.resultId) : undefined;
+					return c.json({
+						ok: true,
+						promotion: { id, status: "confirmed" },
+						record: first
+							? { id: first.id, kind: first.kind, source: first.source }
+							: { id: latest.resultId, kind: targetKind, source: "promoted" },
+						supersededSourceId: source.id,
+					});
+				}
+				if (latest?.status === "rejected") {
+					engine.archive(promoted.record.id, null);
+					engine.restore(source.id);
+					return c.json({ error: "already_rejected", message: "这条建议已经暂不处理" }, 409);
+				}
+				return c.json({ error: "stale", message: "建议状态已变化" }, 409);
+			}
+			console.log(`[memory] 晋升确认 id=${id} target=${targetKind}`);
+			return c.json({
+				ok: true,
+				promotion: { id, status: "confirmed" },
+				record: { id: promoted.record.id, kind: promoted.record.kind, source: promoted.record.source },
+				supersededSourceId: promoted.supersededSourceId,
+			});
+		}),
+	);
+
+	app.post("/api/v1/agent/memory/promotions/:id/reject", (c) =>
+		withPromotionStorage(c, "reject", () => {
+			const refused = promotionGuard(c);
+			if (refused) return refused;
+			const id = c.req.param("id").trim();
+			if (!id) return c.json({ error: "bad_request", message: "缺少建议 id" }, 400);
+			if (activeBank() === "external") {
+				return c.json({ error: "external_bank", message: "当前使用外部记忆库，不写晋升" }, 409);
+			}
+			const row = getPromotionSuggestion(id);
+			if (!row) return c.json({ error: "not_found", message: "没有这条晋升建议" }, 404);
+			if (row.status === "confirmed") {
+				return c.json({ error: "already_confirmed", message: "这条建议已经确认晋升" }, 409);
+			}
+			if (row.status === "stale") {
+				return c.json({ error: "stale", message: "这条建议已失效" }, 409);
+			}
+			if (row.status === "rejected") return c.json({ ok: true, id, status: "rejected" });
+			const decidedAt = new Date().toISOString();
+			if (!markPromotionRejectedCas(id, decidedAt)) {
+				const latest = getPromotionSuggestion(id);
+				if (latest?.status === "rejected") return c.json({ ok: true, id, status: "rejected" });
+				if (latest?.status === "confirmed") {
+					return c.json({ error: "already_confirmed", message: "这条建议已经确认晋升" }, 409);
+				}
+				return c.json({ error: "stale", message: "这条建议已失效" }, 409);
+			}
+			console.log(`[memory] 晋升暂不 id=${id}`);
+			return c.json({ ok: true, id, status: "rejected" });
+		}),
+	);
 
 	// ── 长记忆拆分（2026-11-16 原子化）──────────────────────
 	// 预览 + 应用都只做机械拆分：摘要 / 短句进原子，原文进 memory_documents。
@@ -605,6 +863,19 @@ export function mountMemoryApi(app: Hono, deps: MemoryApiDeps): void {
 			return c.json({ error: "not_found", message: "记忆或替代者不存在" }, 404);
 		}
 		return c.json({ ok: true, superseded: id, byId });
+	});
+
+	// 2026-12-20 纠错闭环：恢复一条已作废的记忆（清 supersededBy，不删行）。
+	app.post("/api/v1/agent/memory/:id/restore", (c) => {
+		const id = c.req.param("id").trim();
+		if (!enabled()) {
+			return c.json({ error: "memory_disabled", message: "记忆未启用（MEMORY_ENABLED=false）" }, 404);
+		}
+		if (!id) return c.json({ error: "bad_request", message: "缺少记忆 id" }, 400);
+		if (!restoreMemory(id)) {
+			return c.json({ error: "not_found", message: "没有这条记忆" }, 404);
+		}
+		return c.json({ ok: true, restored: id });
 	});
 
 	// ── 记忆范围清单（2026-11-14）──────────────────────────────

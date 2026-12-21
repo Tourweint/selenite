@@ -5,7 +5,7 @@
  */
 
 import { preferenceExtractionEnabled } from "../memory-extract.ts";
-import { memoryExtractMode } from "@lifediary/core";
+import { memoryExtractMode } from "@lifediary/core/memory-extract-mode";
 import { agentMessageOfEntry } from "../agent-message.ts";
 import { partnersStore } from "../partner-rows.ts";
 import type { PartnerSessionLinkRow } from "../partner-types.ts";
@@ -148,6 +148,10 @@ export interface MemoryView {
 	quote: string | null;
 	/** 归档时间；列表默认不返回已归档，老客户端忽略即可。 */
 	archivedAt: string | null;
+	/** 重复提及计数 / 晋升来源 / 晋升证据快照（2026-12-20 3.1）。 */
+	mentionCount?: number;
+	promotedFrom?: string | null;
+	promotionEvidence?: string | null;
 }
 
 export interface MemoryOverview {
@@ -184,6 +188,9 @@ function memoryView(record: MemoryRecord): MemoryView {
 		docId: record.docId ?? null,
 		quote: record.quote ?? null,
 		archivedAt: record.archivedAt ?? null,
+		mentionCount: record.mentionCount ?? 0,
+		promotedFrom: record.promotedFrom ?? null,
+		promotionEvidence: record.promotionEvidence ?? null,
 	};
 }
 
@@ -195,6 +202,8 @@ export function memoryOverview(
 		q?: string;
 		kinds?: MemoryKind[];
 		excludeKinds?: MemoryKind[];
+		/** 2026-12-20 纠错闭环：只列已作废行（记忆页「已作废」折叠块）。 */
+		supersededOnly?: boolean;
 	} = {},
 ): MemoryOverview {
 	const empty = {
@@ -220,6 +229,7 @@ export function memoryOverview(
 			...(options.kinds?.length ? { kinds: options.kinds } : {}),
 			...(options.excludeKinds?.length ? { excludeKinds: options.excludeKinds } : {}),
 			...(q ? { q } : {}),
+			...(options.supersededOnly ? { supersededOnly: true } : {}),
 			offset,
 			limit,
 		});
@@ -252,6 +262,10 @@ export function forgetMemory(id: string): boolean {
 
 export function supersedeMemory(id: string, byId?: string | null): boolean {
 	return Boolean(memoryEngine?.supersede(id, byId ?? null));
+}
+
+export function restoreMemory(id: string): boolean {
+	return Boolean(memoryEngine?.restore(id));
 }
 
 type HarnessHandle = Awaited<ReturnType<typeof getHarness>>;

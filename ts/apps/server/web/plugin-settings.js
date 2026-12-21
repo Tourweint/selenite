@@ -161,6 +161,7 @@ async function renderTimeoutPolicy(slot) {
 
 const GO_PARTNERS = { href: "#/settings/partners", label: "去人设" };
 const GO_MEMORY = { href: "#/settings/memory", label: "去索引页" };
+const GO_MCP = { href: "#/settings/mcp", label: "去 MCP 页" };
 const GO_PROJECTS = { href: "#/settings/projects", label: "去项目设置" };
 const GO_SKILLS = { href: "#/settings/skills", label: "去技能页" };
 const GO_LOCAL = { href: "#/settings/connect", label: "去本机设置" };
@@ -177,7 +178,7 @@ const PLUGIN_SETTINGS = {
 
   /* 记忆 */
   MEMORY_ENABLED: { hint: "作用域切换、整理、导入都在索引页。", links: [GO_MEMORY] },
-  MEMORY_EXTERNAL: { hint: "记忆库槽位（内置 / 外接）在索引页的记忆库卡里。", links: [GO_MEMORY] },
+  MEMORY_EXTERNAL: { hint: "只管旧的外接记忆库只读端点；外接记忆库在「注入 → MCP」页作为普通 MCP server 接入。", links: [GO_MCP] },
   MEMORY_NIGHTLY_REVIEW: {
     hint: "每晚整理记忆的时间。每个作用域的暂停 / 删除在定时任务页。",
     render: renderNightly,
@@ -186,8 +187,8 @@ const PLUGIN_SETTINGS = {
   PARTNER_MEMORY_RECALL: { hint: "每位执事各有自己的「记忆召回」子开关。", links: [GO_PARTNERS] },
 
   /* 一生记忆库 */
-  PERSONA_MEMORY_ENABLED: { hint: "外部 MCP server 的配置与探测都在索引页的记忆库卡里。", links: [GO_MEMORY] },
-  PERSONA_WRITE_ENABLED: { hint: "能不能写由外部库有没有 remember 工具决定。", links: [GO_MEMORY] },
+  PERSONA_MEMORY_ENABLED: { hint: "休眠槽位的读闸；外接记忆库在「注入 → MCP」页作为普通 MCP server 接入。", links: [GO_MCP] },
+  PERSONA_WRITE_ENABLED: { hint: "能不能写由外部库有没有 remember 工具决定；外接接入在「注入 → MCP」页。", links: [GO_MCP] },
 
   /* 自主与派活 */
   CHANCELLOR_ENABLED: {

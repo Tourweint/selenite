@@ -786,3 +786,75 @@ test("拆分长记忆：预览 → 应用 → 原文档案可读，原记录不�
 	assert.ok(!listBody.items.some((item) => item.id === record.id), "归档长记录不再出现在列表");
 	assert.ok(listBody.items.some((item) => item.docId === doc!.id), "原子应指回原文档案");
 });
+
+test("纠错闭环：?superseded=1 只列作废行；POST /restore 恢复后可重新召回", async () => {
+	const engine = memoryEngine!;
+	const scope = { type: "project" as const, id: "api-restore-test" };
+	const scopeKey = "project:api-restore-test";
+	const old = engine.remember({ kind: "fact", scope, content: "旧说法：我不喜欢喝咖啡" });
+	const fresh = engine.remember({ kind: "fact", scope, content: "新说法：我喜欢喝咖啡" });
+	const app = newApp();
+
+	const superseded = await app.request(
+		`/api/v1/agent/memory/${encodeURIComponent(old.id)}/supersede`,
+		{
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ byId: fresh.id }),
+		},
+	);
+	assert.equal(superseded.status, 200);
+
+	const activeList = await app.request(
+		`/api/v1/agent/memory?scope=${encodeURIComponent(scopeKey)}&limit=50`,
+	);
+	const activeBody = (await activeList.json()) as {
+		items: Array<{ id: string }>;
+		counts: { all: number; superseded: number };
+	};
+	assert.ok(!activeBody.items.some((item) => item.id === old.id), "默认列表不含作废行");
+	assert.equal(activeBody.counts.superseded, 1, "counts.superseded 照旧报数");
+
+	const voidList = await app.request(
+		`/api/v1/agent/memory?scope=${encodeURIComponent(scopeKey)}&superseded=1&limit=50`,
+	);
+	assert.equal(voidList.status, 200);
+	const voidBody = (await voidList.json()) as {
+		ok: boolean;
+		total: number;
+		items: Array<{ id: string; supersededBy: string | null }>;
+		counts: { all: number; superseded: number };
+	};
+	assert.equal(voidBody.ok, true);
+	assert.equal(voidBody.total, 1, "superseded=1 只回作废条数");
+	assert.deepEqual(voidBody.items.map((item) => item.id), [old.id]);
+	assert.equal(voidBody.items[0]!.supersededBy, fresh.id);
+	assert.equal(voidBody.counts.all, 1, "counts 仍按活跃口径");
+
+	const restored = await app.request(
+		`/api/v1/agent/memory/${encodeURIComponent(old.id)}/restore`,
+		{ method: "POST" },
+	);
+	assert.equal(restored.status, 200);
+	assert.deepEqual(await restored.json(), { ok: true, restored: old.id });
+	assert.equal(engine.getRecord(old.id)!.supersededBy, null, "restore 清掉 supersededBy");
+	assert.ok(
+		engine.recall({ text: "咖啡", scopes: [scopeKey], limit: 5 }).some((hit) => hit.record.id === old.id),
+		"恢复后可重新召回",
+	);
+	const voidAfter = (await (
+		await app.request(`/api/v1/agent/memory?scope=${encodeURIComponent(scopeKey)}&superseded=1&limit=50`)
+	).json()) as { total: number; items: Array<{ id: string }> };
+	assert.equal(voidAfter.total, 0, "恢复后不再列在作废行");
+
+	const missing = await app.request("/api/v1/agent/memory/不存在的-id/restore", { method: "POST" });
+	assert.equal(missing.status, 404);
+	assert.equal(((await missing.json()) as { error: string }).error, "not_found");
+
+	const disabled = await newApp(false).request(
+		`/api/v1/agent/memory/${encodeURIComponent(old.id)}/restore`,
+		{ method: "POST" },
+	);
+	assert.equal(disabled.status, 404);
+	assert.equal(((await disabled.json()) as { error: string }).error, "memory_disabled");
+});

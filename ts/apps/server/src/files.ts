@@ -26,7 +26,7 @@ import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { Context, Hono } from "hono";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import type { FileEntry } from "@lifediary/shared";
 import { projectsStore, workspaceRootReal, type ProjectsStore } from "@lifediary/agent/projects.ts";
 

@@ -26,7 +26,7 @@ import {
 } from "@lifediary/agent/agent/partner-context.ts";
 import { PARTNER_CONTRACT_SECTIONS, partnerContractTemplate } from "@lifediary/agent/partner-contract.ts";
 import { PartnersStore } from "@lifediary/agent/partner-store.ts";
-import { failureStreak } from "@lifediary/core";
+import { failureStreak } from "@lifediary/core/failure-streak";
 
 /**
  * 批 12（保证实现提示词七件）的口径断言：常量实文、装配点、四行回报、

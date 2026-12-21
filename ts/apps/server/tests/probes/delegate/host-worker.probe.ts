@@ -5,7 +5,7 @@
  * 真开 Harness + 真 SQLite（临时目录），faux 模型写 REPORT。断言：
  *   1. REPORT.md 落盘；
  *   2. session.json 有 `runtime:"host"` 与 conversationId；
- *   3. 事件流里有 work（工具步）与 report。
+ *   3. 事件流里有 work（工具步）、bill（任务账单用量/工具事件）与 report。
  *
  * 用法：`pnpm --filter @lifediary/server host-probe`
  */
@@ -42,7 +42,7 @@ async function main(): Promise<void> {
 		dbDir: join(root, "worker-host"),
 	});
 
-	const events: string[] = [];
+	const events: Array<Record<string, unknown>> = [];
 	const result = await supervisor.run(
 		{
 			ticketId: "t-host-probe",
@@ -51,10 +51,11 @@ async function main(): Promise<void> {
 			instruction: "写一份 REPORT.md",
 			doneWhen: "REPORT.md 存在",
 		},
-		(event) => events.push(event.type),
+		(event) => events.push(event as unknown as Record<string, unknown>),
 	);
+	const eventTypes = events.map((event) => String(event.type ?? ""));
 
-	console.log(`  结果：${JSON.stringify(result)}；事件 ${events.join(",")}`);
+	console.log(`  结果：${JSON.stringify(result)}；事件 ${eventTypes.join(",")}`);
 	check(result.ok, "run 返回成功", result.reason);
 
 	let report = "";
@@ -80,9 +81,30 @@ async function main(): Promise<void> {
 		typeof session?.conversationId === "number" && (session?.conversationId as number) > 0,
 		"session.json 落了 conversationId",
 	);
-	check(events.includes("work"), "事件流里有 work（工具步）");
-	check(events.includes("report"), "事件流里有 report");
-	check(events.at(-1) === "settled", "事件流以 settled 收尾");
+	check(eventTypes.includes("work"), "事件流里有 work（工具步）");
+	check(eventTypes.includes("report"), "事件流里有 report");
+	check(eventTypes.at(-1) === "settled", "事件流以 settled 收尾");
+	// 任务账单（2026-12-20）：host 执行器 afterTool / afterResponse 上报 bill 事件。
+	const bills = events.filter((event) => event.type === "bill") as Array<{
+		bill?: Record<string, unknown>;
+	}>;
+	const toolBill = bills.find((event) => event.bill?.kind === "tool");
+	const usageBill = bills.find((event) => event.bill?.kind === "usage");
+	check(
+		toolBill?.bill?.tool === "write" && toolBill?.bill?.ok === true,
+		"bill 事件有顶层工具调用（write, ok）",
+	);
+	const usageNumbers = usageBill
+		? ["input", "output", "cacheRead", "cacheWrite"].map((key) => usageBill.bill?.[key])
+		: [];
+	check(
+		usageNumbers.length === 4 && usageNumbers.every((value) => typeof value === "number" && Number.isFinite(value)),
+		"bill 事件有模型用量（四项 token 数值）",
+	);
+	check(
+		bills.every((event) => typeof event.bill?.eventId === "string" && event.bill.eventId.length > 0),
+		"每条 bill 事件都有 eventId（幂等键）",
+	);
 	await supervisor.close();
 }
 

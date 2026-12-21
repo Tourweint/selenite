@@ -9,10 +9,15 @@ import { test } from "node:test";
 import { InMemoryStore, MemoryEngine } from "@lifediary/memory";
 import {
 	MEMORY_INJECT_DEFAULTS,
+	MEMORY_RELEVANCE_HINT,
+	appendMemoryRelevanceHint,
 	memoryInjectDedupeEnabled,
+	memoryInjectKeywordGateEnabled,
 	memoryInjectLimit,
 	memoryInjectMaxChars,
 	memoryInjectPrefMax,
+	memoryInjectTraceEnabled,
+	memoryRelevanceHintEnabled,
 } from "./memory-inject.ts";
 
 const env = (pairs: Record<string, string> = {}): NodeJS.ProcessEnv =>
@@ -77,6 +82,37 @@ test("召回后去重开关：默认开，false / 0 / off 关", () => {
 	assert.equal(memoryInjectDedupeEnabled(env({ MEMORY_INJECT_DEDUPE: "off" })), false);
 	assert.equal(memoryInjectDedupeEnabled(env({ MEMORY_INJECT_DEDUPE: "true" })), true);
 	assert.equal(memoryInjectDedupeEnabled(env({ MEMORY_INJECT_DEDUPE: "  " })), true);
+});
+
+test("注入溯源开关：默认开，false / 0 / off 关", () => {
+	assert.equal(memoryInjectTraceEnabled(env()), true);
+	assert.equal(memoryInjectTraceEnabled(env({ MEMORY_INJECT_TRACE: "  " })), true);
+	assert.equal(memoryInjectTraceEnabled(env({ MEMORY_INJECT_TRACE: "true" })), true);
+	assert.equal(memoryInjectTraceEnabled(env({ MEMORY_INJECT_TRACE: "false" })), false);
+	assert.equal(memoryInjectTraceEnabled(env({ MEMORY_INJECT_TRACE: "FALSE" })), false);
+	assert.equal(memoryInjectTraceEnabled(env({ MEMORY_INJECT_TRACE: "0" })), false);
+	assert.equal(memoryInjectTraceEnabled(env({ MEMORY_INJECT_TRACE: "off" })), false);
+	assert.equal(memoryInjectTraceEnabled(env({ MEMORY_INJECT_TRACE: " OFF " })), false);
+});
+
+test("注入关键词闸门 / 相关性口径提示：默认开，false / 0 / off 关", () => {
+	assert.equal(memoryInjectKeywordGateEnabled(env()), true);
+	assert.equal(memoryInjectKeywordGateEnabled(env({ MEMORY_INJECT_KEYWORD_GATE: "  " })), true);
+	for (const off of ["false", "FALSE", "0", "off", " OFF "]) {
+		assert.equal(memoryInjectKeywordGateEnabled(env({ MEMORY_INJECT_KEYWORD_GATE: off })), false);
+	}
+	assert.equal(memoryRelevanceHintEnabled(env()), true);
+	for (const off of ["false", "0", "off"]) {
+		assert.equal(memoryRelevanceHintEnabled(env({ MEMORY_RELEVANCE_HINT: off })), false);
+	}
+	assert.equal(appendMemoryRelevanceHint("", env()), "", "空注入不加提示");
+	const on = appendMemoryRelevanceHint("【记忆】\n- 甲", env());
+	assert.ok(on.endsWith(MEMORY_RELEVANCE_HINT), "默认追加口径提示");
+	assert.equal(
+		appendMemoryRelevanceHint("【记忆】\n- 甲", env({ MEMORY_RELEVANCE_HINT: "false" })),
+		"【记忆】\n- 甲",
+		"关掉开关回到旧文案",
+	);
 });
 
 test("注入预算：buildContext 真按 16 条 / 2000 字截断；空库返回空串", () => {

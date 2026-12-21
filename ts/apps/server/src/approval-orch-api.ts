@@ -1,7 +1,8 @@
 /**
  * 审批卡按 group 聚合的只读 API（E 批 O3）。
  *
- * GET /api/v1/agent/approvals/aggregate?group=<id> → { enabled, groupId, tickets:[{ticketId, pending}] }
+ * GET /api/v1/agent/approvals/aggregate[?group=<id>] → { enabled, groupId, tickets:[{ticketId, pending}] }
+ * 2026-12-20 收口：group 可选；带 group 并集口径，不带 group 最近 50 张带编排痕迹的票（同观察端点）。
  *
  * 只做"展示聚合"：不改审批库（ApprovalRecord 没有 group_id），批准仍逐条走
  * POST /api/v1/agent/approvals/:callId。这里只把 prepareApprovalAggregate 准备好的数据吐出去，
@@ -12,7 +13,7 @@
  */
 
 import type { Hono } from "hono";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { TASK_CONVERSATION_PREFIX } from "@lifediary/agent/agent/shared.ts";
 import { externalChatIds } from "@lifediary/agent/agent/session.ts";
 import { Store } from "@lifediary/chancellor/store";
@@ -23,9 +24,6 @@ import { prepareApprovalAggregate } from "./orchestrate.ts";
 export function mountApprovalOrchApi(app: Hono): void {
 	app.get("/api/v1/agent/approvals/aggregate", async (c) => {
 		const groupId = (c.req.query("group") ?? "").trim();
-		if (!groupId) {
-			return c.json({ error: "bad_request", message: "缺少 group" }, 400);
-		}
 		if (!flagEnabled("ORCHESTRATION_ENABLED")) {
 			return c.json({ enabled: false, groupId, tickets: [] });
 		}

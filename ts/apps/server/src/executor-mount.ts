@@ -42,7 +42,7 @@ import {
 } from "./custom-executor.ts";
 import { inspectLocalClis, runVersion } from "./executor-doctor.ts";
 import { probeExecutor, probeNeedsThrottle } from "./executor-probe.ts";
-import { flagEnabled, setFlag, workerRuntimeAllows } from "@lifediary/core";
+import { flagEnabled, setFlag, workerRuntimeAllows } from "@lifediary/core/flags";
 
 /** 检测按钮的简单节流：同一个进程 3 秒内只跑一次，避免连点起一堆 CLI。 */
 let lastProbeAt = 0;

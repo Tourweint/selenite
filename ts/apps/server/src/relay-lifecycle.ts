@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import { RELAY_STREAM_CAPABILITY } from "@lifediary/shared";
-import { runRelayInternal } from "@lifediary/core";
+import { runRelayInternal } from "@lifediary/core/auth";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { RelayClient, RelayInvokeError, type RelayHttpStreamSink } from "./relay-client.ts";

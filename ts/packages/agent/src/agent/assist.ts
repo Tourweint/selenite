@@ -1,7 +1,7 @@
-import { createMemoryEngine, scopeKey, type MemoryEngine, type MemoryScope } from "@lifediary/memory";
-import { flagEnabled } from "@lifediary/core";
+import { createMemoryEngine, scopeKey, type BuiltMemoryContext, type MemoryEngine, type MemoryScope } from "@lifediary/memory";
+import { flagEnabled } from "@lifediary/core/flags";
 import { NOOP_EXTRACTOR, memoryFallbackExtractor, preferenceExtractor } from "../memory-extract.ts";
-import { memoryExtractMode } from "@lifediary/core";
+import { memoryExtractMode } from "@lifediary/core/memory-extract-mode";
 import { INJECTION_ORDER, type InjectionEntry, type InjectionProvider } from "./injection.ts";
 import { COMPANIONS_ENABLED, CHIEF_PARTNER_ID, chiefPartnerEnabled, chiefSkillsDir } from "../partner-contract.ts";
 import { ensureChiefPartner, partnersStore, resolvePartnerScope } from "../partner-rows.ts";
@@ -9,7 +9,7 @@ import { createSkillStore, resolveSkillsDir, skillsIndexSummaryChars, type Skill
 import { isCoreSkill } from "@lifediary/skills";
 import { getSkillState, skillStateEnabled } from "@lifediary/skills";
 import { proactiveForTurn } from "../memory-proactive.ts";
-import { memoryInjectDedupeEnabled, memoryInjectLimit, memoryInjectMaxChars, memoryInjectPrefMax } from "../memory-inject.ts";
+import { appendMemoryRelevanceHint, memoryInjectDedupeEnabled, memoryInjectKeywordGateEnabled, memoryInjectLimit, memoryInjectMaxChars, memoryInjectPrefMax, memoryInjectTraceEnabled } from "../memory-inject.ts";
 import { memoryScoreProfile } from "../memory-score.ts";
 import { clearInjectedMemoryText, noteInjectedMemoryText } from "../memory-injected.ts";
 import { isExternalBankActive } from "../agent-memory-bank-port.ts";
@@ -284,11 +284,18 @@ export function preferenceScopeOf(conversationId: number): MemoryScope {
 
 /** 召回失败绝不能让对话失败，所以一律吞掉并降级为空上下文。 */
 export function recallContext(conversationId: number, text: string): string {
-	if (!flagEnabled("MEMORY_ENABLED") || !memoryEngine || !text.trim()) return "";
+	return recallContextDetailed(conversationId, text).text;
+}
+
+/** 同 `recallContext`，但同时带真正渲染成功的记录（2026-12-20 阶段3.3 溯源）。 */
+export function recallContextDetailed(conversationId: number, text: string): BuiltMemoryContext {
+	if (!flagEnabled("MEMORY_ENABLED") || !memoryEngine || !text.trim()) {
+		return { text: "", records: [] };
+	}
 	try {
 		// 群会话不参与记忆引擎（2026-11-06 群组方案 §2.2）：召回整个跳过，
 		// 群聊不写不读个人记忆防串台；群内连续性靠会话历史 + 群时间线本身。
-		if (partnersStore().isGroupSession(conversationId)) return "";
+		if (partnersStore().isGroupSession(conversationId)) return { text: "", records: [] };
 		// 执事会话（批次B B1）：global + 执事键空间 + 本会话三条都进候选；
 		// 键空间过滤是 store 的硬过滤（scope IN），执事键空间外的记录不会被召回。
 		// 项目记忆（2026-11-15 项目记忆方案）：会话归属项目时项目键空间也进候选——
@@ -317,7 +324,7 @@ export function recallContext(conversationId: number, text: string): string {
 		// 注入预算（2026-11-15 追加批）：原先是 memory 包硬编码的 8 条 / 1200 字，
 		// 偏好攒满 8 条后其余记忆（含项目记忆）一条进不来——默认放宽到 16 条 / 2000 字，
 		// MEMORY_INJECT_LIMIT / MEMORY_INJECT_MAX_CHARS 可调，显式设回 8/1200 即旧形态。
-		return memoryEngine.buildContext(
+		const built = memoryEngine.buildContextDetailed(
 			{
 				text,
 				scopes: [
@@ -327,6 +334,10 @@ export function recallContext(conversationId: number, text: string): string {
 					scopeKey({ type: "session", id: String(conversationId) }),
 				],
 				...(gatedKeys.length > 0 ? { gatedScopes: gatedKeys } : {}),
+				// 相关性闸门（2026-12-20）：自动注入默认与 recall 工具同口径，只留与
+				// 当前 user 文本有字面关键词交集的候选；无关问题不再注入最近窗口噪声。
+				// 回滚 MEMORY_INJECT_KEYWORD_GATE=false（逐字节回到旧行为）。
+				requireKeyword: memoryInjectKeywordGateEnabled(),
 				limit: memoryInjectLimit(),
 			},
 			// 「也许值得提起」（2026-11-10 批 17 §二）：默认关；执事轮不注入，
@@ -340,6 +351,9 @@ export function recallContext(conversationId: number, text: string): string {
 				// 召回后去重（2026-11-15）：同一件事的多种说法只留分数最高的一条，
 				// 别让复读占名额。MEMORY_INJECT_DEDUPE=false 一行回滚。
 				dedupe: memoryInjectDedupeEnabled(),
+				// 契约级记忆注入（2026-12-20 3.1）：MEMORY_PROMOTION_ENABLED 关时跳过 contract，
+				// 文本退回不含【定下的规矩】的旧形态（库里记录保留）。
+				promotionEnabled: flagEnabled("MEMORY_PROMOTION_ENABLED"),
 				// 项目来源的记忆行带项目名（2026-11-15 多挂载）：跨项目候选同池时
 				// 模型才知道这条口径说的是哪个项目。解析不出名字 → 旧格式。
 				scopeLabel: (key) => projectNameOf(key.slice("project:".length)),
@@ -347,10 +361,13 @@ export function recallContext(conversationId: number, text: string): string {
 				...(boundProjectScopeKey ? { boostScopes: [boundProjectScopeKey] } : {}),
 			},
 		);
+		// 相关性口径提示（2026-12-20）：提示模型「无关就忽略、没有就说记忆里没有」，
+		// 不改 records；回滚 MEMORY_RELEVANCE_HINT=false。
+		return { ...built, text: appendMemoryRelevanceHint(built.text) };
 	} catch (error) {
 		const detail = error instanceof Error ? error.message : String(error);
 		console.warn(`记忆召回失败，本轮不使用记忆: ${detail}`);
-		return "";
+		return { text: "", records: [] };
 	}
 }
 
@@ -385,14 +402,16 @@ export const memoryRecallProvider: InjectionProvider = (ctx) => {
 		clearInjectedMemoryText(conversationId);
 		return undefined;
 	}
-	const text = recallContext(conversationId, ctx.userText ?? "");
+	const detailed = recallContextDetailed(conversationId, ctx.userText ?? "");
+	const text = detailed.text;
 	if (!text) {
 		clearInjectedMemoryText(conversationId);
 		return undefined;
 	}
 	// 2026-11-26 注入 / 召回去重：记下这次真正渲染进上文的正文，recall 工具据此
 	// 不再原样返回同一批（用户实测两次查询同样五条）。
-	noteInjectedMemoryText(conversationId, text);
+	// 2026-12-20 阶段3.3：同时记下 records（MEMORY_INJECT_TRACE=false 时恒空）。
+	noteInjectedMemoryText(conversationId, text, memoryInjectTraceEnabled() ? detailed.records : []);
 	return memoryEntry(text);
 };
 

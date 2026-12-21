@@ -169,6 +169,7 @@ export class PartnersStore {
 				token_budget        INTEGER,
 				tokens_used         INTEGER NOT NULL DEFAULT 0,
 				no_progress_streak  INTEGER NOT NULL DEFAULT 0,
+				failure_streak      INTEGER NOT NULL DEFAULT 0,
 				updated_at          TEXT NOT NULL
 			);
 		`);
@@ -274,6 +275,14 @@ export class PartnersStore {
 		}
 		if (!routineColumns.some((column) => column.name === "max_runs")) {
 			this.db.exec("ALTER TABLE routines ADD COLUMN max_runs INTEGER");
+		}
+		// 目标连续失败计数（2026-12-20 阶段 4.4）：旧库的 partner_goals 没有 failure_streak 列，
+		// 沿用 PRAGMA table_info + ALTER TABLE 惯例补列（默认 0，幂等重跑）。
+		const goalColumns = this.db.prepare("PRAGMA table_info(partner_goals)").all() as Array<{
+			name?: unknown;
+		}>;
+		if (!goalColumns.some((column) => column.name === "failure_streak")) {
+			this.db.exec("ALTER TABLE partner_goals ADD COLUMN failure_streak INTEGER NOT NULL DEFAULT 0");
 		}
 		// 群头像 / 群消息附件（2026-12-07 群聊头像与附件方案）：旧库补 nullable 列。
 		// partners.sqlite 没有 schema 版本号（user_version=2 是默认工具名单的一次性标记），
@@ -1333,7 +1342,7 @@ export class PartnersStore {
 		}));
 	}
 
-	/** 改群：名称/头像/公告/应答口径/值日 + 增删成员。人数 2–20 的校验在端点层（改前改后都要满足）。 */
+	/** 改群：名称/头像/公告/应答口径/值日 + 增删成员。人数 2–20 的方向性校验在端点层（2026-12-20 D6：不改成员不拦，上限只拦变多、下限只拦变少）。 */
 	updateGroup(
 		id: string,
 		patch: {

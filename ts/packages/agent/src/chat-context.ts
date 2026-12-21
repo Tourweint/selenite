@@ -10,7 +10,7 @@
  */
 
 import type { TranscriptMessage } from "./agent/session.ts";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 
 /** 默认半径（前后各 5 条） */
 export const CONTEXT_DEFAULT_RADIUS = 5;

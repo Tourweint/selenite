@@ -15,7 +15,7 @@ import type {
 	SettledSubmissionRecord,
 } from "@earendil-works/pi-durable";
 import type { MemoryEngine } from "@lifediary/memory";
-import type { OutgoingPart } from "@lifediary/core";
+import type { OutgoingPart } from "@lifediary/core/attachments";
 import type { ChatStreamEvent } from "./agent/session-stream.ts";
 
 /** 与 agent/shared.ts 的 ResolvedChat 结构一致；此处声明为消费侧结构类型。 */

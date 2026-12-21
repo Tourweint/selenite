@@ -5,7 +5,7 @@
  * 不 import agent / 存储，避免单测被真实装配与 `.data` 牵连。
  */
 
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 
 /**
  * 副会话开关（插件页默认开、即时生效；env 同名变量兜底）。

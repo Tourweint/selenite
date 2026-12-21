@@ -520,8 +520,12 @@ function startServer(upstream: FakeUpstream, extraEnv: NodeJS.ProcessEnv = {}): 
 				PARTNER_HOMES_ROOT: PARTNER_HOMES,
 				MCP_ENABLED: "false",
 				MCP_CONFIG_PATH: MCP_CONFIG,
+				// 压缩是探针主题，显式钉开；归档写闸、检索与约束账本也钉开
+				// （2026-12-20 D1 起三开关默认关；后续步骤用 PUT flag 切矩阵，JSON 覆盖优先于这里的 env）。
 				AGENT_COMPACT_ENABLED: "true",
 				COMPACTION_ARCHIVE_ENABLED: "true",
+				COMPACTION_RECALL_ENABLED: "true",
+				CONSTRAINT_LEDGER_ENABLED: "true",
 				AGENT_COMPACT_WAIT_MS: "20000",
 				MEMORY_ENABLED: "false",
 				MEMORY_EXTRACT: "false",

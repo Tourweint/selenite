@@ -415,3 +415,105 @@ test("端到端（harness + faux）：限流一次 → 自动重试成功，提�
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("端到端（harness + faux）：context_overflow → 内核压缩摘要 → 重发成功（真实压缩分支）", async () => {
+	process.env.EVENT_LOG = "off";
+	resetChatRetryStateForTest();
+	const dir = mkdtempSync(join(tmpdir(), "chat-overflow-"));
+	const db = join(dir, "overflow.sqlite");
+	const faux = fauxProvider({ models: [{ id: "overflow-e2e" }], tokensPerSecond: 0 });
+	const models = createModels();
+	models.setProvider(faux.provider);
+	const registry = createRegistry();
+	registry.install(
+		defineExtension({
+			name: "overflow-test",
+			sections: [{ key: "persona", render: () => "测试助手" }],
+		}),
+	);
+	const storage = await openNodeSqliteStorage(db);
+	const harness = await Harness.open(
+		storage,
+		{
+			models: retryingModels(models, {
+				env: env({ CHAT_RETRY_BASE_MS: "1" }),
+				random: () => 0.5,
+				sleep: async () => {},
+			}),
+			registry,
+			env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? process.cwd() }),
+			settings: {
+				retry: { enabled: false },
+				compaction: { enabled: true, keepRecentTokens: 100 },
+				progress: { partialIntervalMs: 0, outputIntervalMs: 0 },
+			},
+		},
+		CTX,
+	);
+	let normalCalls = 0;
+	let summaryCalls = 0;
+	const isSummary = (context: { messages: Array<{ role: string; content: unknown }> }): boolean =>
+		context.messages.some((message) => {
+			if (message.role !== "system") return false;
+			const text =
+				typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "");
+			return text.includes("You are a context summarization assistant");
+		});
+	const scripted = (context: { messages: Array<{ role: string; content: unknown }> }) => {
+		if (isSummary(context)) {
+			summaryCalls += 1;
+			return fauxAssistantMessage("## Goal\n测试压缩摘要");
+		}
+		normalCalls += 1;
+		if (normalCalls === 1) {
+			return fauxAssistantMessage("", {
+				stopReason: "error",
+				errorMessage:
+					"This model's maximum context length is 32768 tokens, but your messages are too long.",
+			});
+		}
+		return fauxAssistantMessage("压缩后恢复");
+	};
+	try {
+		harness.resume();
+		const ref = { provider: faux.getModel().provider, modelId: faux.getModel().id };
+		const root = await harness.root(CTX, { agent: { model: ref, compaction: { keepRecentTokens: 100 } } });
+		// 种 4 条旧 user 条目：保证尾段收够 keepRecentTokens 且 cut 之前有内容可压
+		for (let index = 0; index < 4; index += 1) {
+			const write = await root.submit(
+				{
+					type: "write",
+					entry: {
+						kind: "pi.user",
+						model: [
+							{
+								role: "user",
+								content: [{ type: "text", text: `历史 ${index}：${"旧上下文内容。".repeat(35)}` }],
+								timestamp: Date.now(),
+							},
+						],
+					},
+				},
+				CTX,
+			);
+			await write.wait(CTX);
+		}
+		faux.setResponses(Array.from({ length: 10 }, () => scripted));
+		const submission = await root.submit({ type: "input", content: "请继续" }, CTX);
+		const settled = await submission.wait(CTX);
+		assert.equal(settled.status, "done");
+		assert.equal(normalCalls, 2, "第一次 overflow → 压缩后重发一次成功");
+		assert.equal(summaryCalls, 1, "内核阻塞压缩摘要请求跑了 1 次");
+		assert.equal(faux.state.callCount, 3, "共 3 次模型调用（overflow + 摘要 + 重发）");
+		const view = await root.context(CTX);
+		assert.ok(
+			view.entries.some((entry) => entry.kind === "pi.compaction"),
+			"durable 里应落一条 pi.compaction 摘要条目",
+		);
+		const last = [...view.messages].reverse().find((m) => m.role === "assistant");
+		assert.ok(last && last.content.some((block) => block.type === "text" && block.text.includes("压缩后恢复")));
+	} finally {
+		await harness.close(CTX);
+		rmSync(dir, { recursive: true, force: true });
+	}
+});

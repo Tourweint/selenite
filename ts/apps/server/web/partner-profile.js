@@ -28,6 +28,9 @@ import { swapFade, swapRegionFade } from "./content-swap.js";
 import { el } from "./dom.js";
 // 目标模式（2026-11-25）：当前目标弹层里的状态行与动作按钮；服务端 GOAL_MODE 关着时整段不出
 import { goalActionFor, goalStatusText, postGoalAction } from "./goal-status.js";
+// 阶段 4.1 目标与里程碑（2026-12-20）：岗位卡「当前目标」下的里程碑折叠区
+import { milestoneSectionVisible } from "./milestone-view.js";
+import { mountMilestonePanel } from "./milestones.js";
 import { chevSvg } from "./icons.js";
 import { attr, esc } from "./markdown.js";
 import { request } from "./net.js";
@@ -3728,11 +3731,14 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     const next = goal ? goalActionFor(goal) : null;
     const status = goal ? `<p class="pf-pane-sub" data-pf-goal-status>${esc(goalStatusText(goal))}</p>` : "";
     const action = next ? `<p class="pf-pane-sub"><button class="ghost" type="button" data-pf-goal-action>${esc(next.label)}</button></p>` : "";
+    const milestones = milestoneSectionVisible(state.capabilities, text)
+      ? `<div class="pf-milestones" data-pf-milestones></div>`
+      : "";
     return inlineShell(
       "goal",
       `${status}${action}
        <textarea class="pf-contract" id="pf-inline-goal" rows="6" maxlength="1000" spellcheck="false"
-                 aria-label="当前目标" data-tip="这一阵在奔什么。写了他每轮都记得；留空 = 清除目标。">${esc(text)}</textarea>`,
+                 aria-label="当前目标" data-tip="这一阵在奔什么。写了他每轮都记得；留空 = 清除目标。">${esc(text)}</textarea>${milestones}`,
     );
   };
 
@@ -4056,6 +4062,14 @@ async function pfWirePersona(root, partnerId, partner, detail, onDraftChange) {
     }
     // 编辑块直接挂进右栏（原来是弹层）：挂完再点亮保存态。
     if (INLINE_MOUNT.has(selectedKey)) mountInline(selectedKey);
+    // 阶段 4.1 目标与里程碑：当前目标页的里程碑折叠区（能力开且已有目标才渲染）
+    if (selectedKey === "goal") {
+      const milestonesBox = paneBody.querySelector("[data-pf-milestones]");
+      const goalText = String(detail?.currentGoal ?? inlineDrafts.get("goal")?.currentGoal ?? "");
+      if (milestonesBox && milestoneSectionVisible(state.capabilities, goalText)) {
+        mountMilestonePanel(milestonesBox, { partnerId });
+      }
+    }
     // 草稿还在（切走再回来 / 后台计数回来重画）：从 inlineDrafts 恢复输入与提示，底部条计数同步。
     syncInlineActions();
     syncCounts();

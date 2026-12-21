@@ -17,14 +17,9 @@ import type { GroupRow } from "./partner-types.ts";
 import { readLlmConfig } from "@lifediary/llm";
 import { GroupRouteError, resolveGroupSpeakers } from "./group-routing.ts";
 import { groupRoundRunning, groupRoundStatus, startGroupRound, stopGroupRound, type GroupStreamEvent } from "./group-runtime.ts";
-import {
-	assembleGroupMessage,
-	flagEnabled,
-	groupAttachmentsEnabled,
-	groupAvatarEnabled,
-	groupFileAttachmentsEnabled,
-	stallWatchdog,
-} from "@lifediary/core";
+import { assembleGroupMessage, groupAttachmentsEnabled, groupFileAttachmentsEnabled } from "@lifediary/core/attachments";
+import { flagEnabled, groupAvatarEnabled } from "@lifediary/core/flags";
+import { stallWatchdog } from "@lifediary/core/watchdog";
 import type { GroupMessageRow } from "./partner-types.ts";
 // 建群校验与落库的唯一实现在 group-manage（模型侧 group_manage 工具共用同一份）。
 // 开关也从那里 re-export：工具装配要按同一个开关决定注不注册，不能再各写一份。
@@ -129,27 +124,40 @@ export function mountGroups(app: Hono): void {
 				if (problem) return c.json({ error: "bad_request", message: problem }, 400);
 			}
 		}
-		// 成员数校验看改后的最终名单：先在内存里演算一遍，不过就不落库
-		const after = new Set(existing.members.map((m) => m.partnerId));
+		// 成员数校验看改后的最终名单：先在内存里演算一遍，不过就不落库。
+		// 演练口径与 updateGroup 落库一致：先删 remove，add 只加「原本不在群里」的 id
+		//（updateGroup 收到的 addMemberIds 已按此过滤）。
+		const beforeIds = new Set(existing.members.map((m) => m.partnerId));
+		const beforeCount = existing.members.length;
+		const after = new Set(beforeIds);
 		for (const pid of body?.removeMemberIds ?? []) after.delete(pid);
-		for (const pid of body?.addMemberIds ?? []) after.add(pid);
-		if (after.size < GROUP_MEMBER_MIN || after.size > GROUP_MEMBER_MAX) {
+		for (const pid of body?.addMemberIds ?? []) {
+			if (!beforeIds.has(pid)) after.add(pid);
+		}
+		// 人数边界只拦「往边界外走」的方向（2026-12-20 D6）：不改成员永不因当前人数被拦，
+		// 超员群改名/公告/头像照常，减员也能逐步回到上限内；历史 0 人群 0→1 拦、0→2 放行。
+		if (
+			(after.size > GROUP_MEMBER_MAX && after.size > Math.max(beforeCount, GROUP_MEMBER_MAX)) ||
+			(after.size < GROUP_MEMBER_MIN && after.size < Math.max(beforeCount, GROUP_MEMBER_MIN))
+		) {
 			return c.json(
 				{ error: "bad_request", message: `成员要 ${GROUP_MEMBER_MIN}–${GROUP_MEMBER_MAX} 名执事` },
 				400,
 			);
 		}
-		const addMemberIds = (body?.addMemberIds ?? []).filter((pid) => !existing.members.some((m) => m.partnerId === pid));
+		const addMemberIds = [
+			...new Set((body?.addMemberIds ?? []).filter((pid) => !beforeIds.has(pid))),
+		];
 		const addedPartners = addMemberIds.map((pid) => store().get(pid));
 		if (addMemberIds.length && addedPartners.some((p) => !p)) {
 			return c.json({ error: "bad_request", message: "有执事不存在，刷新后再试" }, 400);
 		}
-		// 改后的最终名单里不许有重名（@ 歧义拒绝不猜）：现有成员 + 新增成员合起来查
+		// 改后的最终名单里不许有重名（@ 歧义拒绝不猜）：现有成员（减去被移除的）+ 新增成员合起来查
 		const finalNames = [
 			...existing.members
 				.filter((m) => after.has(m.partnerId))
 				.map((m) => m.name),
-			...addedPartners.filter((p) => p && !existing.members.some((m) => m.partnerId === p!.id)).map((p) => p!.name),
+			...addedPartners.filter((p) => p).map((p) => p!.name),
 		];
 		if (new Set(finalNames).size !== finalNames.length) {
 			return c.json({ error: "bad_request", message: "群里有重名执事，@ 会分不清人，请先改名" }, 400);

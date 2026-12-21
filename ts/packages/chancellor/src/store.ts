@@ -304,6 +304,56 @@ export class Store {
     return tickets;
   }
 
+  /**
+   * E 批 O4 收口（2026-12-20）：最近 limit 张带编排痕迹的票（只读）。
+   * 痕迹口径：`group_id` / `parent_ticket_id`（sqlite 有列）或 `dependsOn` / `budgetJson`
+   * （2026-12-13 起 sqlite 已删这两列，只在 ticket.json 明文里）；按 `created_at` 降序。
+   * 所以先按 created_at 取一个宽窗口的行，再逐张读明文判痕迹（只读候选，不扫全表）。
+   * 缺父票则补：结果里票的 parent_ticket_id 不在结果内且明文存在时补进结果（递归补祖先）。
+   * 不加表不改迁移；老库缺列由 conn() 的既有 migrate 补齐。
+   */
+  recentOrchestrationTicketIds(limit = 50): string[] {
+    const n = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 50;
+    const rows = this.conn()
+      .prepare("SELECT id, parent_ticket_id FROM tickets ORDER BY created_at DESC LIMIT ?")
+      .all(Math.max(n * 3, 300)) as Array<{ id?: unknown; parent_ticket_id?: unknown }>;
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    const missingParents: string[] = [];
+    const ticketFile = (id: string) => path.join(this.ticketDir(id), "ticket.json");
+    for (const row of rows) {
+      if (typeof row.id !== "string" || seen.has(row.id)) continue;
+      const ticket = readJson<Ticket>(ticketFile(row.id));
+      if (!ticket) continue;
+      const hasTrace =
+        String(ticket.groupId ?? "").trim() !== "" ||
+        String(ticket.parentTicketId ?? "").trim() !== "" ||
+        (Array.isArray(ticket.dependsOn) && ticket.dependsOn.length > 0) ||
+        ticket.budgetJson !== undefined;
+      if (!hasTrace) continue;
+      seen.add(row.id);
+      ids.push(row.id);
+      const parentId =
+        typeof row.parent_ticket_id === "string" ? row.parent_ticket_id.trim() : "";
+      if (parentId && !seen.has(parentId)) missingParents.push(parentId);
+      if (ids.length >= n) break;
+    }
+    // 父票本身可能没有编排列（例如老根票）：按明文补入，缺失文件跳过。
+    const queue = [...missingParents];
+    while (queue.length > 0) {
+      const parentId = queue.shift()!;
+      if (!parentId || seen.has(parentId)) continue;
+      const ticket = readJson<Ticket>(ticketFile(parentId));
+      if (!ticket) continue;
+      seen.add(parentId);
+      ids.push(parentId);
+      if (ticket.parentTicketId && !seen.has(ticket.parentTicketId)) {
+        queue.push(ticket.parentTicketId);
+      }
+    }
+    return ids;
+  }
+
   /** E 批 O1/O2：按阻塞原因取票（deps / queue / budget）；排队用 created_at 做 FIFO。 */
   ticketsByBlockedReason(reason: string): Ticket[] {
     const rows = this.conn()

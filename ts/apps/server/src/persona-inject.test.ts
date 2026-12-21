@@ -12,7 +12,7 @@ import {
 } from "@lifediary/agent/persona-inject.ts";
 import { resetMemoryBankCacheForTests } from "./memory-bank.ts";
 import { memoryLightTimeoutMs, resetToolPolicyCacheForTests } from "@lifediary/agent/tool-policy.ts";
-import type { PersonaAskResult, PersonaHit } from "@lifediary/core";
+import type { PersonaAskResult, PersonaHit } from "@lifediary/core/bank-types";
 
 const { installRealAgentRuntimePorts } = await import("./agent-runtime-port.test-support.ts");
 installRealAgentRuntimePorts();

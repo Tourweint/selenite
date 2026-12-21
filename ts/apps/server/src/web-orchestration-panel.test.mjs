@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  approvableItemsForGroup,
   buildTicketTree,
   budgetLimited,
   eventTimeline,
@@ -11,8 +12,10 @@ import {
   groupIdsOfTickets,
   groupNodeSummary,
   groupSummaryOf,
+  groupNodesByGroup,
   nodeSummary,
   resolveGroupId,
+  viewFingerprint,
 } from "../web/orchestration-view.js";
 
 /**
@@ -49,16 +52,58 @@ test("票树：按 parentTicketId 铺成根在前、子紧跟父；父不在本�
   );
 });
 
-test("票树：多层父子顺序正确（孙挂在子下）", () => {
+test("票树：多层父子顺序正确（孙挂在子下）且带 depth", () => {
   const nodes = [
     { ticketId: "G", parentTicketId: "C1", prompt: "孙" },
     { ticketId: "C2", parentTicketId: "P", prompt: "子二" },
     { ticketId: "P", prompt: "父" },
     { ticketId: "C1", parentTicketId: "P", prompt: "子一" },
   ];
+  const tree = buildTicketTree(nodes);
+  assert.deepEqual(tree.map((n) => n.ticketId), ["P", "C2", "C1", "G"]);
+  assert.deepEqual(tree.map((n) => n.depth), [0, 1, 1, 2]);
+});
+
+test("按编排组归组：同组归一起，缺父票号随父票，未引用缺组归空", () => {
+  const nodes = [
+    { ticketId: "A", groupId: "g1" },
+    { ticketId: "B", groupId: "g1" },
+    { ticketId: "P" },
+    { ticketId: "C", parentTicketId: "P", groupId: "P" },
+    { ticketId: "GC", parentTicketId: "C", groupId: "C" },
+    { ticketId: "LONE" },
+  ];
+  const groups = groupNodesByGroup(nodes);
+  assert.deepEqual(groups.get("g1").map((n) => n.ticketId), ["A", "B"]);
+  assert.deepEqual(groups.get("P").map((n) => n.ticketId), ["P", "C", "GC"]);
+  assert.deepEqual(groups.get("").map((n) => n.ticketId), ["LONE"]);
+});
+
+test("视图指纹：键序不同仍相同，节点状态变化则不同", () => {
+  const a = { enabled: true, nodes: [{ ticketId: "T1", status: "done", dependsOn: [] }], stats: { running: 0 } };
+  const b = { stats: { running: 0 }, nodes: [{ status: "done", dependsOn: [], ticketId: "T1" }], enabled: true };
+  const c = { enabled: true, nodes: [{ ticketId: "T1", status: "dispatching", dependsOn: [] }], stats: { running: 0 } };
+  assert.equal(viewFingerprint(a), viewFingerprint(b));
+  assert.notEqual(viewFingerprint(a), viewFingerprint(c));
+  assert.equal(viewFingerprint(null), "null");
+});
+
+test("审批范围：approvableItemsForGroup 只留本卡票集合内的 task- 项", () => {
+  const tickets = [{ ticketId: "T-1", pending: 2 }, { ticketId: "T-2", pending: 0 }];
+  const items = [
+    { callId: "a", conversationId: "task-T-1" },
+    { callId: "b", conversationId: "task-T-3" },
+    { callId: "c", conversationId: "random-uuid" },
+    { callId: "d", conversationId: "task-T-2" },
+    { callId: "", conversationId: "task-T-1" },
+  ];
   assert.deepEqual(
-    buildTicketTree(nodes).map((n) => n.ticketId),
-    ["P", "C2", "C1", "G"],
+    approvableItemsForGroup(items, tickets).map((i) => i.callId),
+    ["a", "d"],
+  );
+  assert.deepEqual(
+    approvableItemsForGroup(items, ["T-1"]).map((i) => i.callId),
+    ["a"],
   );
 });
 

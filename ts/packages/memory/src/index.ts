@@ -6,6 +6,7 @@ export * from "./consolidate.ts";
 export * from "./decay.ts";
 export * from "./recall.ts";
 export * from "./engine.ts";
+export * from "./promotion.ts";
 
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";

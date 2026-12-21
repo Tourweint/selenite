@@ -11,10 +11,13 @@ import {
 import { RECALL_BOOST } from "./decay.ts";
 import { HeuristicExtractor, type ExtractMessage, type Extractor } from "./extract.ts";
 import { dedupeRecallHits, directlyRelevant, touchRecall, WeightedRetriever, type Retriever, type ScoreProfile } from "./recall.ts";
+import { buildPromotionEvidencePayload, evaluatePromotionEvidence, type PromotionTargetKind } from "./promotion.ts";
 import type { MemoryStore } from "./store.ts";
 import {
 	scopeKey,
+	type BuiltMemoryContext,
 	type InjectOptions,
+	type InjectedMemoryRecord,
 	type MemoryDocument,
 	type MemoryKind,
 	type MemoryRecord,
@@ -63,8 +66,21 @@ export interface MemoryEngineOptions {
 
 const DAY_MS = 86_400_000;
 
+export type PromoteResult =
+	| { ok: true; record: MemoryRecord; supersededSourceId: string }
+	| { ok: false; error: "not_found" | "not_eligible" | "write_failed" };
+
+export interface PromoteOptions {
+	confirmedAt?: Date;
+	confirmedBy?: string;
+	sourceIds?: string[];
+	/** 可选备注（如复盘来源）；写入证据快照，不改门槛。 */
+	note?: string;
+}
+
 /** 列表 / 分组排序：偏好 → 打算 → 事实 → 经验 → 人事物 → 经历 → 履历（2026-11-13 补 experience/work）。 */
 const KIND_RANK: Record<string, number> = {
+	contract: -1,
 	preference: 0,
 	intention: 1,
 	fact: 2,
@@ -262,6 +278,88 @@ export class MemoryEngine {
 	}
 
 	/**
+	 * 恢复一条被标为过时的记忆（2026-12-20 纠错闭环）：把 `supersededBy` 清回 null。
+	 * 不删记录、不改正文；记录不存在返回 null，已 active 幂等返回记录。
+	 */
+	restore(id: string): MemoryRecord | null {
+		const record = this.store.get(id);
+		if (!record) return null;
+		if (record.supersededBy === null) return record;
+		this.store.patch(id, { supersededBy: null });
+		return this.store.get(id) ?? null;
+	}
+
+	/**
+	 * 晋升一条记忆（2026-12-20 阶段3.1）：先校验源记录仍 active 且满足确定性证据，
+	 * 新建目标记录（source="promoted"，带 promotedFrom / promotionEvidence），再显式
+	 * supersede 源记录（保留演化链、不删旧行）。second 步失败时把刚建的目标归档补偿，
+	 * 不留下半写状态；可重试。不自动调用——必须由服务端在人工确认后触发。
+	 */
+	promote(recordId: string, targetKind: PromotionTargetKind = "contract", options: PromoteOptions = {}): PromoteResult {
+		const source = this.store.get(recordId);
+		if (!source) return { ok: false, error: "not_found" };
+		const evaluation = evaluatePromotionEvidence(source, { targetKind });
+		if (!evaluation.eligible) return { ok: false, error: "not_eligible" };
+		const at = options.confirmedAt ?? this.now();
+		const confirmedAt = at.toISOString();
+		const evidencePayload = buildPromotionEvidencePayload({
+			from: source.kind,
+			to: targetKind,
+			sourceId: source.id,
+			confirmedAt,
+			confirmedBy: options.confirmedBy ?? "user",
+			evidence: evaluation.evidence,
+			...(options.sourceIds ? { sourceIds: options.sourceIds } : {}),
+			...(options.note ? { note: options.note } : {}),
+		});
+		const record: MemoryRecord = {
+			id: crypto.randomUUID(),
+			kind: targetKind,
+			scope: source.scope,
+			content: source.content,
+			importance: source.importance,
+			veracity: source.veracity,
+			source: "promoted",
+			createdAt: confirmedAt,
+			validUntil: null,
+			supersededBy: null,
+			recallCount: 0,
+			lastRecalledAt: null,
+			usageCount: 0,
+			lastUsedAt: null,
+			expiresAt: null,
+			archivedAt: null,
+			mentionCount: 0,
+			promotedFrom: source.id,
+			promotionEvidence: JSON.stringify(evidencePayload),
+		};
+		try {
+			this.store.put(record);
+		} catch {
+			return { ok: false, error: "write_failed" };
+		}
+		try {
+			if (!this.supersede(source.id, record.id)) throw new Error("supersede failed");
+		} catch {
+			// 补偿：新记录归档（不物理删），保留可查；源记录若已部分写入也尽量回滚。
+			try {
+				this.store.patch(record.id, { archivedAt: confirmedAt });
+			} catch {
+				/* 补偿失败只能留下归档外的行；调用方按失败回报，可人工清理 */
+			}
+			try {
+				if (this.store.get(source.id)?.supersededBy === record.id) {
+					this.store.patch(source.id, { supersededBy: null });
+				}
+			} catch {
+				/* 同上 */
+			}
+			return { ok: false, error: "write_failed" };
+		}
+		return { ok: true, record: this.store.get(record.id) ?? record, supersededSourceId: source.id };
+	}
+
+	/**
 	 * 每轮开头调用；命中即回写强化信息。
 	 *
 	 * `boostScopes`（2026-12-05 W4）：只点"会话绑定的项目" scope，命中记录分数 ×1.2；
@@ -283,7 +381,8 @@ export class MemoryEngine {
 			touchRecall(this.store, hit.record, at, {
 				...(this.decayDaily > 0 &&
 				hit.record.kind !== "intention" &&
-				hit.record.kind !== "experience"
+				hit.record.kind !== "experience" &&
+				hit.record.kind !== "contract"
 					? { decayDaily: this.decayDaily }
 					: {}),
 				reinforce: RECALL_BOOST,
@@ -320,16 +419,43 @@ export class MemoryEngine {
 	 * 召回算法、候选集、打分权重都没变，同一批 hits 按 kind 稳定分组而已
 	 * （当时的改动没有动 `RecallQuery`；2026-12-05 W4 给 `Retriever.recall` 增加了
 	 * 可选 `options`，旧调用形态不变）。
+	 *
+	 * 2026-12-20 阶段3.3：拆出 `buildContextDetailed`，注入文本一字不动，调用方只取 text。
 	 */
 	buildContext(query: RecallQuery, options: InjectOptions = {}): string {
+		return this.buildContextDetailed(query, options).text;
+	}
+
+	/**
+	 * 同 `buildContext`，但同时回**真正渲染成功**的条目（用于上下文页溯源）。
+	 *
+	 * records 口径：只收通过 `pushEntry` 整条放得下的条目（顺序=渲染顺序）；
+	 * 预算截断的半截条目、`pushEntry` 返回 false 后 break 的、未进任何分组的都不算。
+	 * 偏好被 prefMax 压成标题行仍走成功分支，因此算注入。记录里存完整正文，
+	 * 不把 id 写进 prompt。
+	 */
+	buildContextDetailed(query: RecallQuery, options: InjectOptions = {}): BuiltMemoryContext {
 		const maxChars = options.maxChars ?? 1200;
 		const at = this.now();
 		// `boostScopes` 由装配层放进 InjectOptions（会话绑定项目 ×1.2），打分口径见 recall。
 		const recalled = this.recall(query, options.boostScopes);
 		// 召回后去重（2026-11-15 上下文预算批）：同一件事的多种说法只留分数最高的那条，
 		// 别让复读占掉名额。默认关（库层旧行为），server 装配处按开关传 true。
-		const hits = options.dedupe ? dedupeRecallHits(recalled) : recalled;
-		if (hits.length === 0) return "";
+		const dedupedHits = options.dedupe ? dedupeRecallHits(recalled) : recalled;
+		// 契约级记忆（2026-12-20 3.1）：每轮只取 active、scope 命中当前会话的 contract，
+		// 全文置顶注入（不吃 prefMax 压缩、不进普通 kinds 分组）。开关关时跳过；
+		// 无契约时下面的渲染顺序 / 文本与改动前逐字节一致。
+		const contracts =
+			options.promotionEnabled === false
+				? []
+				: this.store.search({
+						...(query.scopes.length ? { scopes: query.scopes } : {}),
+						kinds: ["contract"],
+						limit: 500,
+					});
+		// 契约只走置顶分组，不再按普通条目出现在「其它」里（避免同一轮出现两次）。
+		const hits = dedupedHits.filter((hit) => hit.record.kind !== "contract");
+		if (hits.length === 0 && contracts.length === 0) return { text: "", records: [] };
 
 		const preferences = hits.filter((hit) => hit.record.kind === "preference");
 		// 未过期的 intention 紧随偏好单独成组（2026-11-09 T4 §3）：
@@ -361,18 +487,27 @@ export class MemoryEngine {
 		}
 
 		const lines: string[] = [];
+		const records: InjectedMemoryRecord[] = [];
 		let used = 0;
 		/** 单条正文至少留这么多字才值得注入（低于它就停，别注入半截噪声）。 */
 		const MIN_ENTRY_CHARS = 40;
 		// 还没渲染的条目数（跨分组），决定截断一条时要不要给后面预留最小可读额度。
 		let entriesLeft =
-			preferences.length + intentions.length + others.length + proactive.length;
+			contracts.length + preferences.length + intentions.length + others.length + proactive.length;
 		const pushLine = (line: string): boolean => {
 			if (used + line.length > maxChars) return false;
 			lines.push(line);
 			used += line.length;
 			return true;
 		};
+		const traceRecord = (record: MemoryRecord): InjectedMemoryRecord => ({
+			id: record.id,
+			kind: record.kind,
+			source: record.source,
+			createdAt: record.createdAt,
+			scope: record.scope,
+			content: record.content,
+		});
 		/**
 		 * 正文一条（2026-12-05 修复：一条超长不再 break 掉整组）。
 		 *
@@ -380,8 +515,10 @@ export class MemoryEngine {
 		 * - 放不下：按剩余预算截断这一条（保留前缀 + `…`），而不是直接丢弃后续；
 		 * - 后面还有条目时，截断预留 `MIN_ENTRY_CHARS`，保证超长那条不会把后面全挤没；
 		 * - 剩余预算已不足最小可读长度：停止（返回 false，调用方 break）。
+		 *
+		 * 只有「整条放得下」才记入 records；按预算截断的半截条目不算真正注入。
 		 */
-		const pushEntry = (line: string): boolean => {
+		const pushEntry = (line: string, record: MemoryRecord): boolean => {
 			const remaining = maxChars - used;
 			entriesLeft -= 1;
 			// 剩余预算已不足一个最小可读长度：到此为止（不再注入半截条目）。
@@ -389,6 +526,7 @@ export class MemoryEngine {
 			if (line.length <= remaining) {
 				lines.push(line);
 				used += line.length;
+				records.push(traceRecord(record));
 				return true;
 			}
 			const reserve = entriesLeft > 0 ? MIN_ENTRY_CHARS : 0;
@@ -418,6 +556,13 @@ export class MemoryEngine {
 			return label ? `- [${label} · ${record.kind}] ${body}` : null;
 		};
 
+		if (contracts.length > 0) {
+			pushLine("【定下的规矩】");
+			for (const record of contracts) {
+				const body = flat(record.content);
+				if (!pushEntry(labeled(record, body) ?? `- ${body}`, record)) break;
+			}
+		}
 		if (preferences.length > 0) {
 			pushLine("【用户偏好】");
 			// 偏好单列上限（2026-12-06）：前 N 条全文，其余只留标题行。0 / 负数 =
@@ -430,14 +575,14 @@ export class MemoryEngine {
 					index < fullPrefCount
 						? flat(hit.record.content)
 						: preferenceTitle(hit.record.content);
-				if (!pushEntry(labeled(hit.record, body) ?? `- ${body}`)) break;
+				if (!pushEntry(labeled(hit.record, body) ?? `- ${body}`, hit.record)) break;
 			}
 		}
 		if (intentions.length > 0) {
 			pushLine("【打算】");
 			for (const hit of intentions) {
 				const body = flat(hit.record.content);
-				if (!pushEntry(labeled(hit.record, body) ?? `- ${body}`)) break;
+				if (!pushEntry(labeled(hit.record, body) ?? `- ${body}`, hit.record)) break;
 			}
 		}
 		if (others.length > 0) {
@@ -445,7 +590,7 @@ export class MemoryEngine {
 			if (preferences.length > 0 || intentions.length > 0) pushLine("【其它】");
 			for (const hit of others) {
 				const body = flat(hit.record.content);
-				if (!pushEntry(labeled(hit.record, body) ?? `- [${hit.record.kind}] ${body}`)) break;
+				if (!pushEntry(labeled(hit.record, body) ?? `- [${hit.record.kind}] ${body}`, hit.record)) break;
 			}
 		}
 		// 固定放最后：主动提起是"顺带一句"，不该挤掉当轮真正相关的记忆。
@@ -453,15 +598,18 @@ export class MemoryEngine {
 			pushLine("【也许值得提起】");
 			for (const hit of proactive) {
 				const body = clipped(hit.record.content);
-				if (!pushEntry(labeled(hit.record, body) ?? `- [${hit.record.kind}] ${body}`)) break;
+				if (!pushEntry(labeled(hit.record, body) ?? `- [${hit.record.kind}] ${body}`, hit.record)) break;
 			}
 		}
-		if (lines.length === 0) return "";
+		if (lines.length === 0) return { text: "", records: [] };
 
-		return [
-			"以下是你记得的关于这个人的信息（按相关度排序）。自然使用，不要逐条复述，也不要提及「记忆」这个词。这一段是本轮已经自动想起来的，里面的条目不必再检索一遍：",
-			...lines,
-		].join("\n");
+		return {
+			text: [
+				"以下是你记得的关于这个人的信息（按相关度排序）。自然使用，不要逐条复述，也不要提及「记忆」这个词。这一段是本轮已经自动想起来的，里面的条目不必再检索一遍：",
+				...lines,
+			].join("\n"),
+			records,
+		};
 	}
 
 	/**
@@ -506,7 +654,7 @@ export class MemoryEngine {
 				// append-only 台账、有自己的 200 条封顶——都不该被这条通用修剪静默删掉。
 				// impression（2026-11-15 批2）同待遇：它有自己的"单对象 20 条"封顶，
 				// 通用修剪若插手会破坏"跨档要有事件记录"的可追溯性。
-				protectKinds: ["preference", "intention", "experience", "work", "impression"],
+				protectKinds: ["contract", "preference", "intention", "experience", "work", "impression"],
 				protectReferenced: true,
 			});
 		}
@@ -594,6 +742,7 @@ export class MemoryEngine {
 			offset?: number;
 			limit?: number;
 			includeSuperseded?: boolean;
+			supersededOnly?: boolean;
 		} = {},
 	): { items: MemoryRecord[]; total: number } {
 		this.demoteExpiredIntentions(options.scopes ?? [], this.now());
@@ -603,6 +752,7 @@ export class MemoryEngine {
 			...(options.kinds?.length ? { kinds: options.kinds } : {}),
 			...(options.excludeKinds?.length ? { excludeKinds: options.excludeKinds } : {}),
 			...(q ? { contains: q } : {}),
+			...(options.supersededOnly ? { supersededOnly: true } : {}),
 			includeSuperseded: options.includeSuperseded ?? false,
 		};
 		const total = this.store.countMatching(filter);

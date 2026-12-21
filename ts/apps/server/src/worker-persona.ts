@@ -23,7 +23,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Hono } from "hono";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { setWorkerPersonaSource } from "@lifediary/chancellor/worker-persona-source";
 import {
   WORKER_PERSONA_CHAT_TOOLS,

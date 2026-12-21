@@ -14,7 +14,7 @@
 
 import { realpathSync } from "node:fs";
 import { basename } from "node:path";
-import type { PersonaAskResult } from "@lifediary/core";
+import type { PersonaAskResult } from "@lifediary/core/bank-types";
 import {
 	INJECTION_ORDER,
 	type InjectionContext,

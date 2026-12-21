@@ -7,11 +7,12 @@ import { grade as exact } from "./exact.ts";
 import { grade as regex } from "./regex.ts";
 import { grade as rank } from "./rank.ts";
 import { grade as keyword } from "./keyword.ts";
+import { grade as absent } from "./absent.ts";
 import type { GradeResult } from "./exact.ts";
 
 export type GradeFn = (input: { expect: any; output: any }) => GradeResult;
 
-const GRADERS: Record<string, GradeFn> = { exact, regex, rank, keyword };
+const GRADERS: Record<string, GradeFn> = { absent, exact, regex, rank, keyword };
 
 export function listGraders(): string[] {
   return Object.keys(GRADERS).sort();

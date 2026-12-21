@@ -1,10 +1,10 @@
 /**
- * 审批卡按 group 聚合（2026-12-07 E 批 O3，只改展示）。
+ * 审批卡按 group 聚合（2026-12-07 E 批 O3，只改展示；2026-12-20 收口最近模式与范围）。
  *
  * 一张「按组汇总卡」→ 展开逐条 → 点条看原卡（复用 approval-pop.js 的 approvalPopupCard）。
  * 批准仍逐条走 decideGlobalApproval(callId, "approve")（= POST /approvals/:callId）；
- * 「全部批准」只是前端对可见 callId 逐条串行调用，绝不新增批量放行语义。
- * 关开关（后端 enabled:false）时不画汇总卡，回旧的非聚合视图。
+ * 「全部批准」只对本卡票集合内的可见 callId 逐条串行调用，绝不新增批量放行语义。
+ * 查询不带群聊 id（最近模式）；关开关（后端 enabled:false）时不画汇总卡，回旧的非聚合视图。
  */
 
 import {
@@ -15,10 +15,9 @@ import {
   renderApprovalPopups,
 } from "./approval-pop.js";
 import { chevSvg } from "./icons.js";
-import { groups } from "./groups-base.js";
 import { request } from "./net.js";
 import { toast } from "./ui-atoms.js";
-import { groupApprovalsByTicket } from "./orchestration-view.js";
+import { approvableItemsForGroup, groupApprovalsByTicket } from "./orchestration-view.js";
 
 const HOST_ID = "approval-aggregate";
 let aggregateEnabled = false;
@@ -36,22 +35,21 @@ function host() {
   return node;
 }
 
-/** 只读 GET；关开关 / 400 / 异常都回 enabled:false，退回非聚合视图，不弹 toast。 */
-export async function loadApprovalAggregate(groupId) {
-  if (!groupId) return { enabled: false, groupId, tickets: [] };
+/**
+ * 只读 GET（最近模式，不带 group；2026-12-20 收口不再读群聊 id）；
+ * 关开关 / 400 / 异常都回 enabled:false，退回非聚合视图，不弹 toast。
+ */
+export async function loadApprovalAggregate() {
   try {
-    const response = await request(
-      `/api/v1/agent/approvals/aggregate?group=${encodeURIComponent(groupId)}`,
-      { cache: "no-store" },
-    );
-    if (!response.ok) return { enabled: false, groupId, tickets: [] };
+    const response = await request("/api/v1/agent/approvals/aggregate", { cache: "no-store" });
+    if (!response.ok) return { enabled: false, groupId: "", tickets: [] };
     const data = await response.json().catch(() => null);
     if (!data || data.enabled === false || !Array.isArray(data.tickets)) {
-      return { enabled: false, groupId, tickets: [] };
+      return { enabled: false, groupId: "", tickets: [] };
     }
-    return { enabled: true, groupId: data.groupId || groupId, tickets: data.tickets };
+    return { enabled: true, groupId: data.groupId || "", tickets: data.tickets };
   } catch {
-    return { enabled: false, groupId, tickets: [] };
+    return { enabled: false, groupId: "", tickets: [] };
   }
 }
 
@@ -106,8 +104,13 @@ export function renderApprovalAggregate(view, items) {
   approveAll.type = "button";
   approveAll.className = "approval-agg-approve-all";
   approveAll.textContent = "全部批准";
-  approveAll.title = "逐条批准当前可见的审批（不跳过任何一条）";
-  approveAll.addEventListener("click", () => void approveVisible(items.filter(approvalPopVisible)));
+  approveAll.title = "逐条批准本卡票集合内的可见审批（不跳过任何一条）";
+  approveAll.addEventListener("click", () => {
+    const visible = Array.isArray(items) ? items.filter(approvalPopVisible) : [];
+    // P3（2026-12-20）：只放行本卡返回票集合内的可见项，不把全局其它待办一起批掉。
+    const approvable = approvableItemsForGroup(visible, tickets);
+    void approveVisible(approvable);
+  });
   card.append(list, approveAll);
   box.append(card);
   return card;
@@ -147,10 +150,9 @@ async function approveVisible(items) {
   renderApprovalPopups();
 }
 
-/** 侧栏刷新钩子：当前群上下文有 id 时拉一次聚合视图；关开关时清空汇总卡回旧视图。 */
+/** 侧栏刷新钩子：拉最近模式聚合视图（不带群聊 id）；关开关时清空汇总卡回旧视图。 */
 export async function refreshApprovalAggregate() {
-  const groupId = groups.current?.id || "";
-  const view = await loadApprovalAggregate(groupId);
+  const view = await loadApprovalAggregate();
   aggregateEnabled = view.enabled;
   aggregateView = view;
   if (!aggregateEnabled) {
@@ -160,7 +162,7 @@ export async function refreshApprovalAggregate() {
   return renderApprovalAggregate(view, approvalPopItems);
 }
 
-/* 纯副作用入口：与审批浮窗同频（5s）轮询；无群上下文时清空汇总卡，
+/* 纯副作用入口：与审批浮窗同频（5s）轮询；页面隐藏 / stopped 跳过，
  * 不改 approval-pop.js 的既有刷新路径（两个模块各自独立，避免循环依赖）。 */
 const AGGREGATE_POLL_MS = 5000;
 let aggregateTimer = 0;
@@ -172,6 +174,7 @@ function startAggregateWatch() {
       host().replaceChildren();
       return;
     }
+    if (document.visibilityState === "hidden") return;
     void refreshApprovalAggregate();
   }, AGGREGATE_POLL_MS);
 }

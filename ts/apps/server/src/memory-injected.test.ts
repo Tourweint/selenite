@@ -19,6 +19,8 @@ process.env.AGENT_FLAGS_PATH = join(root, "agent-flags.json");
 process.env.MEMORY_ENABLED = "true";
 delete process.env.MEMORY_RECALL_SKIP_INJECTED;
 delete process.env.MEMORY_RECALL_KEYWORD_GATE;
+delete process.env.MEMORY_INJECT_KEYWORD_GATE;
+delete process.env.MEMORY_RELEVANCE_HINT;
 
 const { installRealAgentRuntimePorts } = await import("./agent-runtime-port.test-support.ts");
 installRealAgentRuntimePorts();
@@ -36,6 +38,37 @@ test("快照：记正文 / 空串清掉 / 按会话隔离", async () => {
 	assert.equal(injectedMemoryTextOf(2), "");
 	noteInjectedMemoryText(1, "   ");
 	assert.equal(injectedMemoryTextOf(1), "", "空正文 = 清掉，不拿旧快照继续剔");
+});
+
+test("快照：records 与正文一起存、默认空数组、空正文清掉", async () => {
+	const {
+		clearInjectedMemoryText,
+		injectedMemoryRecordsOf,
+		injectedMemorySnapshotOf,
+		noteInjectedMemoryText,
+	} = await import("@lifediary/agent/memory-injected.ts");
+	clearInjectedMemoryText(7);
+	assert.deepEqual(injectedMemoryRecordsOf(7), [], "无快照 = 空记录列表");
+	noteInjectedMemoryText(7, "- 甲");
+	assert.deepEqual(injectedMemoryRecordsOf(7), [], "不传 records 默认空数组");
+	const record = {
+		id: "m-1",
+		kind: "preference" as const,
+		source: "user",
+		createdAt: "2026-12-20T00:00:00.000Z",
+		scope: "global",
+		content: "用户偏好：深夜写代码",
+	};
+	noteInjectedMemoryText(7, "- 用户偏好：深夜写代码", [record]);
+	assert.deepEqual(injectedMemoryRecordsOf(7), [record]);
+	assert.deepEqual(injectedMemorySnapshotOf(7), {
+		text: "- 用户偏好：深夜写代码",
+		records: [record],
+	});
+	noteInjectedMemoryText(7, "  ", [record]);
+	assert.deepEqual(injectedMemoryRecordsOf(7), [], "空正文清掉整份快照（含 records）");
+	assert.equal(injectedMemorySnapshotOf(7).text, "");
+	clearInjectedMemoryText(7);
 });
 
 test("剔除：整条正文出现在注入文本里才剔；空注入不剔", async () => {
@@ -71,12 +104,24 @@ test("接线：注入过的条目 recall 不再返回；清掉后恢复；开关
 	});
 	const recall = tools.find((tool) => tool.name === "recall");
 	assert.ok(recall, "recall 应注册");
-	const run = async (query: string): Promise<{ count: number; message: string }> => {
+	const run = async (query: string): Promise<{
+		count: number;
+		message: string;
+		items?: Array<{ id: string; content: string }>;
+		alreadyInjected?: Array<{ id: string; content: string }>;
+	}> => {
 		const output = await recall.execute({ query, limit: 5 } as never, { conversationId: 1 } as never, {} as never);
 		const text = (output.output ?? [])
 			.map((item) => (item.type === "text" ? item.text : ""))
 			.join("");
-		const parsed = JSON.parse(text) as { data?: { count: number; message: string } };
+		const parsed = JSON.parse(text) as {
+			data?: {
+				count: number;
+				message: string;
+				items?: Array<{ id: string; content: string }>;
+				alreadyInjected?: Array<{ id: string; content: string }>;
+			};
+		};
 		return parsed.data ?? { count: -1, message: "" };
 	};
 
@@ -84,14 +129,25 @@ test("接线：注入过的条目 recall 不再返回；清掉后恢复；开关
 	const plain = await run("深夜 写代码");
 	assert.equal(plain.count, 1);
 	assert.match(plain.message, /深夜写代码/);
+	assert.equal(plain.items?.[0]?.id, memoryEngine.list({ scopes: ["global"], limit: 5 })[0]?.id, "recall 每条带 id");
 
 	// 2) provider 真渲染一次（走 recallContext + buildContext）：recall 只说"已在上下文"。
 	const entry = memoryRecallProvider({ conversationId: 1, userText: "深夜 写代码" });
 	assert.ok(entry && !Array.isArray(entry), "provider 应返回一条注入");
 	assert.match(entry.text, /深夜写代码/);
+	const { injectedMemoryRecordsOf } = await import("@lifediary/agent/memory-injected.ts");
+	const records = injectedMemoryRecordsOf(1);
+	assert.equal(records.length, 1, "provider 接线后应记下真正渲染成功的记录");
+	assert.match(records[0]!.content, /深夜写代码/);
+	assert.equal(records[0]!.kind, "preference");
+	assert.ok(records[0]!.id, "记录应带记忆 id 供页面操作");
 	const skipped = await run("深夜 写代码");
 	assert.equal(skipped.count, 0);
 	assert.match(skipped.message, /已经在当前上下文里/);
+	assert.ok(
+		skipped.alreadyInjected?.some((item) => item.id === records[0]!.id && item.content.includes("深夜写代码")),
+		"全被剔除时也要带 alreadyInjected 的 id，模型才能一步纠正",
+	);
 	// 注入行没有日期；被剔除的条目要把记录日期带回结果（否则模型答不了「什么时候说的」）。
 	assert.match(skipped.message, /记录日期：\d{4}-\d{2}-\d{2}/);
 
@@ -109,6 +165,48 @@ test("接线：注入过的条目 recall 不再返回；清掉后恢复；开关
 	clearInjectedMemoryText(1);
 	const again = await run("深夜 写代码");
 	assert.equal(again.count, 1);
+
+	// 5) MEMORY_INJECT_TRACE=false：正文照旧注入，records 恒空。
+	process.env.MEMORY_INJECT_TRACE = "false";
+	try {
+		const legacy = memoryRecallProvider({ conversationId: 1, userText: "深夜 写代码" });
+		assert.ok(legacy && !Array.isArray(legacy), "关掉溯源仍照旧注入正文");
+		assert.match(legacy.text, /深夜写代码/);
+		assert.deepEqual(injectedMemoryRecordsOf(1), [], "关掉溯源时 records 恒空");
+	} finally {
+		delete process.env.MEMORY_INJECT_TRACE;
+		clearInjectedMemoryText(1);
+	}
+});
+
+test("自动注入：默认关键词闸门挡无关问题；相关性口径提示可回滚", async () => {
+	const { memoryRecallProvider, recallContext } = await import("@lifediary/agent/agent/assist.ts");
+	// 默认（闸门开）：无关问题不进注入；相关内容末尾带口径提示。
+	assert.equal(recallContext(1, "今天天气怎么样"), "", "无关问题不注入噪声记忆");
+	const matched = recallContext(1, "深夜 写代码");
+	assert.match(matched, /深夜写代码/);
+	assert.match(matched, /可能相关的记忆.*无关就忽略.*不要用通识冒充记忆/s);
+
+	// 回滚关键词闸门：无关问题回到旧行为（最近窗口噪声会进来）。
+	process.env.MEMORY_INJECT_KEYWORD_GATE = "false";
+	try {
+		assert.match(recallContext(1, "今天天气怎么样"), /深夜写代码/, "关掉闸门回到旧行为");
+	} finally {
+		delete process.env.MEMORY_INJECT_KEYWORD_GATE;
+	}
+
+	// 回滚提示文案：正文照旧但不带口径提示。
+	process.env.MEMORY_RELEVANCE_HINT = "false";
+	try {
+		const entry = memoryRecallProvider({ conversationId: 1, userText: "深夜 写代码" });
+		assert.ok(entry && !Array.isArray(entry));
+		assert.match(entry.text, /深夜写代码/);
+		assert.doesNotMatch(entry.text, /可能相关的记忆/, "关掉提示回到旧文案");
+	} finally {
+		delete process.env.MEMORY_RELEVANCE_HINT;
+		const { clearInjectedMemoryText } = await import("@lifediary/agent/memory-injected.ts");
+		clearInjectedMemoryText(1);
+	}
 });
 
 test("群聊：内置记忆整段不召回、不注入；普通会话照旧", async () => {

@@ -1,0 +1,125 @@
+/*
+ * 阶段 2.6 任务模板（2026-12-20）：#draft-template-chip / .task-template-card / 管理弹层。
+ * 只新增 .tt-* 与模板 chip 显隐；不改既有样式。
+ */
+
+#draft-template-chip { display: none; }
+.main[data-draft-task="1"] #draft-template-chip:not([hidden]) { display: inline-flex; }
+
+.tt-menu { width: min(360px, 86vw); padding: 6px; display: flex; flex-direction: column; gap: 6px; }
+.tt-menu-list { display: flex; flex-direction: column; gap: 2px; max-height: 280px; overflow-y: auto; }
+.tt-menu-note { padding: 10px; font-size: 11.5px; line-height: 1.6; color: var(--text-3); }
+.tt-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.tt-menu-item:hover,
+.tt-menu-item:focus-visible { background: var(--composer-pill-bg); }
+.tt-menu-name { font-weight: var(--fw-emphasis-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tt-menu-meta { flex: none; font-size: 10.5px; color: var(--text-3); }
+.tt-menu-footer { display: flex; gap: 6px; padding: 6px 2px 2px; border-top: 1px solid var(--divider); }
+.tt-menu-action { flex: 1; font-size: 11.5px; padding: 6px 8px; }
+.tt-menu-action:disabled { opacity: .45; cursor: default; }
+
+.task-template-card {
+  width: min(860px, 100%);
+  margin: 0 auto 18px;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--card-border);
+  border-radius: var(--r-lg);
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 5%, transparent), transparent 46%),
+    var(--surface-low);
+  box-shadow: var(--card-glow);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tt-head { display: flex; flex-direction: column; gap: 4px; }
+.tt-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: var(--fw-emphasis); }
+.tt-badge {
+  padding: 1px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: var(--fw-emphasis-sm);
+  white-space: nowrap;
+}
+.tt-desc { margin: 0; font-size: 12px; line-height: 1.6; color: var(--text-2); }
+.tt-meta { font-size: 11px; color: var(--text-3); }
+.tt-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.tt-step {
+  padding: 10px 12px;
+  border: 1px solid var(--divider);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--card) 78%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tt-step-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; }
+.tt-deps { font-size: 10.5px; color: var(--text-3); }
+.tt-instruction { margin: 0; font-size: 12px; line-height: 1.55; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tt-done, .tt-writes { margin: 0; font-size: 11px; color: var(--text-3); overflow-wrap: anywhere; }
+.tt-error, .tt-editor-error { margin: 0; font-size: 11.5px; color: var(--c-danger, #d9534f); }
+.tt-actions { display: flex; gap: 8px; }
+
+.tt-manager { display: flex; flex-direction: column; gap: 12px; }
+.tt-manager-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.tt-manager-list { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow-y: auto; }
+.tt-manager-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--divider);
+  border-radius: var(--r-md);
+  background: var(--surface-low);
+}
+.tt-manager-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tt-manager-info span, .tt-manager-info p { font-size: 11px; color: var(--text-3); margin: 0; overflow-wrap: anywhere; }
+.tt-manager-actions { display: flex; gap: 6px; flex: none; }
+.tt-danger { color: var(--c-danger, #d9534f); }
+
+.tt-editor { display: flex; flex-direction: column; gap: 10px; }
+.tt-field { display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: var(--text-3); }
+.tt-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.tt-textarea { resize: vertical; min-height: 44px; font: inherit; font-size: 12px; }
+.tt-steps-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--text-2); }
+#tt-steps-host { display: flex; flex-direction: column; gap: 8px; max-height: 42vh; overflow-y: auto; }
+.tt-step-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--divider);
+  border-radius: var(--r-md);
+  background: var(--surface-low);
+}
+.tt-step-edit-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; }
+.tt-step-remove { font-size: 10.5px; padding: 2px 6px; }
+.tt-deps-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 11px; color: var(--text-2); }
+.tt-dep-option { display: inline-flex; align-items: center; gap: 4px; }
+.tt-deps-none { color: var(--text-3); }
+@media (max-width: 720px) {
+  .tt-row { grid-template-columns: 1fr; }
+  .task-template-card { padding: 12px; }
+  .tt-manager-row { align-items: flex-start; flex-direction: column; }
+}
+.tt-orch-save { margin: 0 6px 4px; font-size: 10.5px; padding: 2px 6px; align-self: flex-start; }

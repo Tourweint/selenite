@@ -60,6 +60,8 @@ import {
 import { routineEngine } from "./routines.ts";
 // 目标模式（2026-11-25，默认关 GOAL_MODE）：状态行与用户动作的业务都在 goal-mode.ts，端点只做形状映射。
 import { applyGoalAction, goalModeEnabled, goalView, onGoalTextChanged } from "@lifediary/agent/goal-mode.ts";
+import { goalExecutionChecksEnabled } from "@lifediary/core/flags";
+import { validateExecutionChecks } from "./execution-checks.ts";
 // triggers 校验上移到 routine-manage.ts：HTTP 端点与 routine_manage 工具共用一份。
 import { validateTriggers } from "./routine-manage.ts";
 import { validateModelChain, type ModelChainItem } from "@lifediary/llm";
@@ -555,7 +557,7 @@ export function mountCompanions(app: Hono): void {
 			// **列表端点形状不变**（手机端只读列表，字段经 shared 暴露在刀三）。
 			currentGoal: partner.currentGoal,
 			// 目标状态（2026-11-25 目标模式）：开关关时整个字段不出现；有文本没推过 = null。列表端点不带。
-			...(goalModeEnabled() ? { goal: goalView(store().goals.get(partner.id)) } : {}),
+			...(goalModeEnabled() ? { goal: goalView(store().goals.get(partner.id), partner.id) } : {}),
 		});
 	});
 
@@ -1043,7 +1045,7 @@ export function mountCompanions(app: Hono): void {
 			// currentGoal 纯增量回显（不进列表投影）：PATCH 后能直接读回设成什么 / 是否清除。
 			currentGoal: refreshed.currentGoal,
 			// 目标状态（2026-11-25 目标模式）：与详情同一个形状；开关关时整个字段不出现。
-			...(goalModeEnabled() ? { goal: goalView(store().goals.get(id)) } : {}),
+			...(goalModeEnabled() ? { goal: goalView(store().goals.get(id), id) } : {}),
 			// tagline 已进 projection（列表与详情都带），这里回显一份，形状与 currentGoal 对齐。
 			tagline: refreshed.tagline,
 			// projectIds 同上（PARTNER_PROJECT_MEMORY 回滚开关 2026-11-21 退役，恒投影）。
@@ -1062,16 +1064,50 @@ export function mountCompanions(app: Hono): void {
 		const id = c.req.param("id");
 		if (!store().get(id)) return c.json({ ok: false, error: "not_found" }, 404);
 		const body = (await c.req.json().catch(() => null)) as
-			| { action?: unknown; maxRounds?: unknown; tokenBudget?: unknown }
+			| {
+					action?: unknown;
+					maxRounds?: unknown;
+					tokenBudget?: unknown;
+					checks?: unknown;
+					project?: unknown;
+				}
 			| null;
+		const action = typeof body?.action === "string" ? body.action : "";
+		let checksInput: ReturnType<typeof validateExecutionChecks> | null = null;
+		let projectRoot = "";
+		if (
+			goalExecutionChecksEnabled() &&
+			body?.checks !== undefined &&
+			(action === "start" || action === "resume" || action === "reopen")
+		) {
+			const validated = validateExecutionChecks(body.checks);
+			if (!validated.ok) return c.json({ error: "bad_request", message: validated.message }, 400);
+			checksInput = validated;
+			if (validated.checks.length > 0) {
+				const ref = typeof body?.project === "string" ? body.project.trim() : "";
+				if (!ref) {
+					return c.json(
+						{ error: "bad_request", message: "配置 checks 时必须同时指定已登记项目 project" },
+						400,
+					);
+				}
+				const resolved = projectsStore().resolveForUse(ref);
+				if (!resolved.ok) {
+					return c.json({ error: "bad_request", message: resolved.message }, 400);
+				}
+				projectRoot = resolved.project.rootPath;
+			}
+		}
 		const result = applyGoalAction(id, {
 			action: body?.action,
 			maxRounds: body?.maxRounds,
 			tokenBudget: body?.tokenBudget,
+			...(checksInput ? { checks: checksInput.checks, projectRoot } : {}),
 		});
 		if (!result.ok) return c.json({ error: "bad_request", message: result.message }, 400);
 		// 与详情 / PATCH 同一个六字段投影：不带 partnerId 与 updatedAt（后者兼作续跑任务的 token）
-		return c.json({ ok: true, goal: goalView(result.goal) });
+		// 配置了检查时附 checks（否则保持旧六字段形状）。
+		return c.json({ ok: true, goal: goalView(result.goal, id) });
 	});
 
 	app.post("/api/v1/partners/:id/soul/rollback", (c) => {

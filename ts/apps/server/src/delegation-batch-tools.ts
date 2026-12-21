@@ -38,7 +38,7 @@ import type {
 	TicketBudget,
 	WorkerProfileSnapshot,
 } from "@lifediary/chancellor/types";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { ok } from "@lifediary/tools";
 import { isRoutineTurn } from "@lifediary/agent/unattended.ts";
 import { recordWorkSettlement } from "@lifediary/agent/work-record.ts";

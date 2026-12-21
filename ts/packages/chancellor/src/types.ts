@@ -718,7 +718,36 @@ export type ChancellorEventType =
   /** worker 跑动中的决策上报（2026-11-19 批2）：escalation 专用类型。 */
   | "escalation"
   /** worker 主动发回的一条消息（2026-12-08 P2-A `reply`）：chancellor 只透传。 */
-  | "agent_message";
+  | "agent_message"
+  /** 任务账单事件（2026-12-20）：池/宿主执行器的用量与工具调用，只含数字与枚举。 */
+  | "bill";
+
+/**
+ * 任务账单事件（2026-12-20，方案：2026-12-20-任务账单）。
+ *
+ * 只带数字 / 工具名 / 布尔，**不带**对话正文、工具参数或输出。
+ * `eventId` 由产生处生成（UUID），宿主按它唯一键幂等落库，防 SSE 重放重复计数。
+ */
+export interface ChancellorBillUsageEvent {
+  kind: "usage";
+  eventId: string;
+  at: number;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+export interface ChancellorBillToolEvent {
+  kind: "tool";
+  eventId: string;
+  at: number;
+  /** 工具名（读/写/命令/管理工具），不是参数或输出。 */
+  tool?: string;
+  ok: boolean;
+}
+
+export type ChancellorBillEvent = ChancellorBillUsageEvent | ChancellorBillToolEvent;
 
 export interface ChancellorEvent {
   type: ChancellorEventType;
@@ -740,6 +769,8 @@ export interface ChancellorEvent {
    * 也不解读正文；宿主收口时按 `AgentMessageSchema` 校验，形状不对只忽略。
    */
   agentMessage?: unknown;
+  /** 只有 bill 事件带：任务账单的用量 / 工具调用（2026-12-20）。 */
+  bill?: ChancellorBillEvent;
 }
 
 export interface ChancellorTaskResult {

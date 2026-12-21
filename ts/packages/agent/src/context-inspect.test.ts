@@ -10,7 +10,7 @@ import {
 	lastRequestInjectionsOf,
 	noteRequestInjections,
 } from "./context-inspect.ts";
-import { estimateTokens } from "@lifediary/core";
+import { estimateTokens } from "@lifediary/core/token-estimate";
 
 /**
  * 设置 → 上下文（2026-11-16）。
@@ -416,4 +416,82 @@ test("响应：记忆只取 memory_recall，其它注入列 id 与字数；无�
 		},
 	]);
 	assert.equal(recalled.updatedAt, 500);
+});
+
+test("响应：memory.last.records 逐条溯源；长文截断标 truncated；仅 text 非空才有；开关关恒空", () => {
+	const base = {
+		conversationId: "uuid",
+		title: "会话",
+		chatKind: "chief",
+		usage: { used: 100, window: 1000 },
+		view: viewOf([{ role: "system", content: "", sections: { persona: "人设" } }]),
+		memoryEnabled: true,
+		now: 500,
+	};
+	const long = "字".repeat(4001);
+	const memoryRecords = [
+		{
+			id: "m-1",
+			kind: "preference" as const,
+			source: "user",
+			createdAt: "2026-12-20T00:00:00.000Z",
+			scope: "global",
+			content: "用户偏好：深夜写代码",
+		},
+		{
+			id: "m-2",
+			kind: "fact" as const,
+			source: "extract",
+			createdAt: "2026-12-19T00:00:00.000Z",
+			scope: "session:1",
+			content: long,
+		},
+	];
+	const lastInjections = {
+		at: 400,
+		items: [{ id: "memory_recall", text: "- 用户偏好：深夜写代码" }],
+	};
+	const payload = contextInspectPayloadOf({
+		...base,
+		lastInjections,
+		memoryRecords,
+		env: {},
+	});
+	const records = payload.memory.last?.records;
+	assert.equal(records?.length, 2);
+	assert.deepEqual(records?.[0], {
+		id: "m-1",
+		kind: "preference",
+		source: "user",
+		createdAt: "2026-12-20T00:00:00.000Z",
+		scope: "global",
+		chars: "用户偏好：深夜写代码".length,
+		tokens: estimateTokens("用户偏好：深夜写代码"),
+		text: "用户偏好：深夜写代码",
+	});
+	assert.equal(records?.[1]?.truncated, true);
+	assert.equal(records?.[1]?.text.length, 4000);
+	assert.equal(records?.[1]?.chars, 4001);
+	assert.equal(records?.[1]?.tokens, 4001);
+
+	// text 为空：不带 records 字段（保持旧形状）。
+	const emptyText = contextInspectPayloadOf({
+		...base,
+		lastInjections: { at: 400, items: [{ id: "memory_recall", text: "" }] },
+		memoryRecords,
+		env: {},
+	});
+	assert.equal("records" in (emptyText.memory.last ?? {}), false);
+
+	// 开关 MEMORY_INJECT_TRACE=false：text 非空但 records 恒空。
+	const off = contextInspectPayloadOf({
+		...base,
+		lastInjections,
+		memoryRecords,
+		env: { MEMORY_INJECT_TRACE: "false" },
+	});
+	assert.deepEqual(off.memory.last?.records, []);
+
+	// 纯函数不把 id 写进注入文本（文本直传，不应被改写）。
+	assert.equal(payload.memory.last?.text, "- 用户偏好：深夜写代码");
 });

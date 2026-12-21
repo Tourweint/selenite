@@ -11,7 +11,7 @@ import { approvalStore } from "./approvals.ts";
 import { onAskAnswered } from "./escalation.ts";
 import { readLlmConfig } from "@lifediary/llm";
 import { questionOfArgs, recordVerifiedAnswer } from "@lifediary/agent/verified-answer.ts";
-import { snapshotPath } from "@lifediary/core";
+import { snapshotPath } from "@lifediary/core/world-state";
 
 /**
  * 审批接口（2026-11-04 批次二，A1；批次六加全局待办）。

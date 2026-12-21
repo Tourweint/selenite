@@ -693,8 +693,6 @@ async function renderSettingsNow({ swapped = false } = {}) {
       void wireAboutMe();
     } else if (tab === "memory") {
       // 记忆页 A 版（2026-11-13 用户拍板）：现在是「注入 → 索引」。
-      // 2026-11-23：记忆库卡切换槽位后要重渲染这一页（重建卡 + 内置模块显隐），
-      // 把 renderSettings 当回调交给 wireMemorySettings；不整页刷新。
       // 2026-11-25：MEMORY_ENABLED 关着时只读空态，不接轮询。
       const memoryOn = await pageFlagOn("MEMORY_ENABLED");
       if (!fresh()) return;

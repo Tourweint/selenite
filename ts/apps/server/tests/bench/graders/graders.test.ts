@@ -11,6 +11,7 @@ import { grade as exact } from "./exact.ts";
 import { grade as regex } from "./regex.ts";
 import { grade as rank } from "./rank.ts";
 import { grade as keyword } from "./keyword.ts";
+import { grade as absent } from "./absent.ts";
 import { getGrader, listGraders } from "./index.ts";
 
 test("exact: trim + casefold 后全等通过", () => {
@@ -158,8 +159,33 @@ test("keyword: 空 facts 判失败；大小写不敏感；minHit=1 要求全命�
 });
 
 test("index: 已知名字返回对应实现，未知名字抛错并列出可用项", () => {
-  assert.deepEqual(listGraders(), ["exact", "keyword", "rank", "regex"]);
+  assert.deepEqual(listGraders(), ["absent", "exact", "keyword", "rank", "regex"]);
   assert.equal(getGrader("exact"), exact);
   assert.equal(getGrader("keyword"), keyword);
-  assert.throws(() => getGrader("nope"), /unknown grader: "nope".*available: exact, keyword, rank, regex/);
+  assert.throws(() => getGrader("nope"), /unknown grader: "nope".*available: absent, exact, keyword, rank, regex/);
+  assert.equal(getGrader("absent"), absent);
+});
+
+test("absent: forbiddenIds 不在前 maxRank 通过，出现在前 5 判失败", () => {
+  const ok = absent({ expect: { forbiddenIds: ["zzz"] }, output: { list: ["a", "b", "c"] } });
+  assert.equal(ok.passed, true);
+  const bad = absent({ expect: { forbiddenIds: ["old"] }, output: { list: ["a", "old"] } });
+  assert.equal(bad.passed, false);
+  assert.deepEqual(bad.detail.appeared, [{ id: "old", position: 2 }]);
+  assert.equal(bad.detail.rank, undefined, "detail 不占 rank 字段（避免污染 hit5）");
+});
+
+test("absent: 超过 maxRank 的 forbidden 不算命中；requireEmpty 要求空列表", () => {
+  const list = ["a", "b", "c", "d", "e", "old"];
+  assert.equal(absent({ expect: { forbiddenIds: ["old"] }, output: list }).passed, true);
+  assert.equal(absent({ expect: { forbiddenIds: ["old"], maxRank: 6 }, output: list }).passed, false);
+  assert.equal(absent({ expect: { requireEmpty: true }, output: { list: [] } }).passed, true);
+  const nonEmpty = absent({ expect: { requireEmpty: true }, output: { list: ["a"] } });
+  assert.equal(nonEmpty.passed, false);
+  assert.equal(nonEmpty.detail.size, 1);
+});
+
+test("absent: 缺断言 / 缺 output.list 判失败（fail-closed）", () => {
+  assert.equal(absent({ expect: {}, output: { list: ["a"] } }).passed, false);
+  assert.equal(absent({ expect: { forbiddenIds: ["a"] }, output: { text: "a" } }).passed, false);
 });

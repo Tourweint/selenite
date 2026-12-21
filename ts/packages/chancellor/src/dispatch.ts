@@ -18,6 +18,7 @@ import { ensureDir, readJson, writeJson, writeText } from "./store.ts";
 import { buildWorkerPrompt, renderUpstream } from "./worker-prompt.ts";
 import type {
   AttentionKind,
+  ChancellorBillEvent,
   CustomEmployeeSpec,
   DependencyReport,
   EmployeeProfile,
@@ -79,6 +80,8 @@ export interface DispatchOptions {
    * chancellor 不解读形状，原样递给雇员回调、由入口层包成 `agent_message` 事件。
    */
   onAgentMessage?: (message: unknown) => void;
+  /** 任务账单事件（2026-12-20）：池 / host 执行器的用量与工具调用，原样透传。 */
+  onBill?: (bill: ChancellorBillEvent) => void;
   /** 测试注入：给假雇员；默认按 kind 建真雇员。 */
   employeeFactory?: (kind: WorkerKind) => Employee;
   /**
@@ -305,6 +308,8 @@ export async function dispatchTask(
     // 工人回话（2026-12-08 P2-A）：只有池 / host 运行时会调用；包装一层只为
     // 顺手截留终端 report（2026-12-12），原回调照常调用。
     onAgentMessage: captureAgentMessage,
+    // 任务账单（2026-12-20）：只有池 / host 运行时会调用；不传 = 旧行为。
+    ...(options.onBill ? { onBill: options.onBill } : {}),
     // 流式步骤（2026-11-23）：只有四档外部 CLI 会调用；不传 = 旧行为。
     ...(stepSink ? { onStep: stepSink } : {}),
   };

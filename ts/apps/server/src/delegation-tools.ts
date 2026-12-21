@@ -31,7 +31,7 @@ import {
 	type ProjectRef,
 	type ProjectsStore,
 } from "@lifediary/agent/projects.ts";
-import { workerRuntimeAllows } from "@lifediary/core";
+import { workerRuntimeAllows } from "@lifediary/core/flags";
 import {
 	currentRelayClient,
 	deviceAutoDispatchEnabled,
@@ -77,7 +77,8 @@ import {
 	writeToolResult,
 	textToolResult,
 } from "./tool-handler-common.ts";
-import { flagEnabled } from "@lifediary/core";
+import { executionChecksEnabled, flagEnabled } from "@lifediary/core/flags";
+import { extractTaskChecks } from "./execution-checks.ts";
 import { cycleIfCreate, defaultBudget } from "./orchestrate.ts";
 import { scheduleTaskTitle } from "./task-title.ts";
 import { readJson, Store } from "@lifediary/chancellor/store";
@@ -250,6 +251,23 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 							writes: Type.Array(Type.String(), {
 								description: "这个任务会写的项目内相对路径；只读任务给空数组 []",
 							}),
+							...(executionChecksEnabled()
+								? {
+									checks: Type.Optional(
+										Type.Array(
+											Type.Object({
+												kind: Type.Union([Type.Literal("assert"), Type.Literal("cmd")]),
+												key: Type.String(),
+												op: Type.Optional(Type.String()),
+												path: Type.Optional(Type.String()),
+												argv: Type.Optional(Type.Array(Type.String())),
+												cwd: Type.Optional(Type.String()),
+												timeoutMs: Type.Optional(Type.Number()),
+											}),
+										),
+									),
+								}
+								: {}),
 						}),
 						{
 							description:
@@ -370,6 +388,23 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 									done_when: Type.String(),
 									dependsOn: Type.Optional(Type.Array(Type.Number())),
 									writes: Type.Array(Type.String()),
+									...(executionChecksEnabled()
+										? {
+											checks: Type.Optional(
+												Type.Array(
+													Type.Object({
+														kind: Type.Union([Type.Literal("assert"), Type.Literal("cmd")]),
+														key: Type.String(),
+														op: Type.Optional(Type.String()),
+														path: Type.Optional(Type.String()),
+														argv: Type.Optional(Type.Array(Type.String())),
+														cwd: Type.Optional(Type.String()),
+														timeoutMs: Type.Optional(Type.Number()),
+													}),
+												),
+											),
+										}
+										: {}),
 								}),
 							),
 						),
@@ -547,6 +582,12 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 						const message = error instanceof Error ? error.message : String(error);
 						return delegateFailedResult(ok({ error: "invalid_tasks", message: `派活失败：${message}` }));
 					}
+				}
+				const taskChecks = extractTaskChecks(tasksInput);
+				if (!taskChecks.ok) {
+					return delegateFailedResult(
+						ok({ error: "invalid_checks", message: `派活失败：${taskChecks.message}` }),
+					);
 				}
 				// 按单隔离（2026-11-23）：非法值明确拒绝，不静默改成 direct / worktree。
 				const isolationCheck = normalizeDelegationIsolation(
@@ -972,6 +1013,9 @@ export function createDelegateTool(deps: DelegationToolDeps): ToolRegistration {
 						...(groupId ? { groupId } : {}),
 						...(dependsOn && dependsOn.length > 0 ? { dependsOn } : {}),
 						...(budgetJson ? { budgetJson } : {}),
+						...(taskChecks.checks.length > 0 && executionChecksEnabled()
+							? { checks: taskChecks.checks }
+							: {}),
 					},
 					{
 						run: (request, options) =>

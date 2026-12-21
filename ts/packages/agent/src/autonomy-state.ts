@@ -12,6 +12,8 @@
  * 而这两个互相不能依赖（装配方向 partner-runtime → agent.ts）。
  */
 
+import { auditTimelineEnabled } from "@lifediary/core/flags";
+
 const autonomyTurns = new Set<number>();
 
 export function markAutonomyTurn(conversationId: number): void {
@@ -24,4 +26,9 @@ export function unmarkAutonomyTurn(conversationId: number): void {
 
 export function isAutonomyTurn(conversationId: number): boolean {
 	return autonomyTurns.has(conversationId);
+}
+
+/** 审计（阶段 4.5）：自主轮里的写工具事件带 `auto: true`；普通轮 / 开关关时不带这个键。 */
+export function writeToolAuditAuto(conversationId: number): { auto?: true } {
+	return auditTimelineEnabled() && isAutonomyTurn(conversationId) ? { auto: true } : {};
 }

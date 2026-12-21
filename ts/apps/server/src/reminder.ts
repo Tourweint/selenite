@@ -1,5 +1,5 @@
 import { defineTask } from "@earendil-works/pi-durable";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { recordReminderRun } from "./reminder-runs.ts";
 import {
 	invokeScheduledRun,
@@ -17,29 +17,9 @@ import {
  * 触发时写一条 entry 进会话：客户端下次拉会话就能看到，不需要 push 通道。
  */
 
-export type {
-	ReminderInput,
-	ReminderRepeat,
-	ReminderVisibility,
-} from "@lifediary/core";
-export {
-	REMINDER_ENTRY_KIND,
-	reminderEnabledOf,
-	reminderVisibilityOf,
-	nextReminderAt,
-	nextDailyAt,
-} from "@lifediary/core";
-import {
-	REMINDER_ENTRY_KIND,
-	REMINDER_TASK_NAME,
-	nextDailyAt,
-	nextReminderAt,
-	reminderEnabledOf,
-	reminderVisibilityOf,
-	type ReminderInput,
-	type ReminderRepeat,
-	type ReminderVisibility,
-} from "@lifediary/core";
+export type { ReminderInput, ReminderRepeat, ReminderVisibility } from "@lifediary/core/reminder-types";
+export { REMINDER_ENTRY_KIND, reminderEnabledOf, reminderVisibilityOf, nextReminderAt, nextDailyAt } from "@lifediary/core/reminder-types";
+import { REMINDER_ENTRY_KIND, REMINDER_TASK_NAME, nextDailyAt, nextReminderAt, reminderEnabledOf, reminderVisibilityOf, type ReminderInput, type ReminderRepeat, type ReminderVisibility } from "@lifediary/core/reminder-types";
 
 /**
  * 到点的「开口」钩子（2026-11-13）。

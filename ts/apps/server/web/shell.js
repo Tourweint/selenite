@@ -167,7 +167,9 @@ function cancelHomeSettle() {
 function updateHomeMode({ animate = true } = {}) {
   // 会话历史还在路上：空 / 非空尚未确定，别先抬到中间再落回去（见 beginHomeSettle）
   if (el.viewChat.dataset.homeLock) return;
-  const home = !el.thread.querySelector(".msg");
+  // 草稿页的拆解建议卡 / 多步模板卡也占线程，出现时不能继续判成首页态，
+  // 否则输入卡按首页居中（z2）压在卡片上，卡片中部和操作区被遮住（2026-12-20）。
+  const home = !el.thread.querySelector(".msg, .split-suggest-card, .task-template-card");
   const next = home ? "1" : "0";
   const changed = el.viewChat.dataset.home !== next;
   if (!animate && changed) el.viewChat.dataset.homeSettling = "1";

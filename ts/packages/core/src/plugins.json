@@ -40,6 +40,7 @@
 				"MEMORY_NIGHTLY_SPLIT",
 				"MEMORY_PROACTIVE",
 				"MEMORY_SPLIT",
+				"MEMORY_PROMOTION_ENABLED",
 				"MEMORY_IMPORT",
 				"MEMORY_IMPORT_SOURCES",
 				"AGENT_VERIFIED_ANSWER",
@@ -275,7 +276,7 @@
 		{
 			"key": "MEMORY_EXTERNAL",
 			"label": "外部记忆库入口",
-			"summary": "记忆页底部显示外部记忆库的库边界；关掉整块不显示。默认开，即时生效。",
+			"summary": "旧外接记忆库只读端点（/agent/memory/external）的开关；关掉端点 404。外接记忆库现改在 设置 → 注入 → MCP 页作为普通 MCP server 接入；该开关不影响它。默认开，即时生效。",
 			"group": "memory",
 			"type": "boolean",
 			"values": [
@@ -293,7 +294,7 @@
 		{
 			"key": "PERSONA_MEMORY_ENABLED",
 			"label": "一生记忆库（查）",
-			"summary": "问到很久以前的事、或要原文出处时，去当前外接记忆库检索证据。默认开；关掉 = recall 的外部槽直接回「已关闭」，轻召回与库目录也不跑。槽位与接入在 设置 → 注入 → 索引 → 记忆索引。",
+			"summary": "休眠外接槽位的读闸。默认开；关掉 = recall 的外部槽直接回「已关闭」，轻召回与库目录也不跑。外接记忆库现改在 设置 → 注入 → MCP 页作为普通 MCP server 接入；该开关只作用于休眠槽位。",
 			"group": "persona",
 			"type": "boolean",
 			"values": [
@@ -308,7 +309,7 @@
 		{
 			"key": "PERSONA_MEMORY_INJECT",
 			"label": "记忆自动带上（查）",
-			"summary": "每轮自动从当前外接记忆库带一点背景：固定一段「库的边界」目录 + 聊到旧事时消息尾部最多 3 条早年的记录。前置条件：当前槽位 = 外部接入（设置 → 注入 → 索引 → 记忆索引）。默认开；关掉只停自动注入，recall / remember 工具仍可用。",
+			"summary": "休眠外接槽位每轮自动带一点背景：固定一段「库的边界」目录 + 聊到旧事时消息尾部最多 3 条早年的记录。前置条件：当前槽位 = 外部接入。外接记忆库现改在 设置 → 注入 → MCP 页作为普通 MCP server 接入；该开关只作用于休眠槽位。默认开；关掉只停自动注入，recall / remember 工具仍可用。",
 			"group": "persona",
 			"type": "boolean",
 			"values": [
@@ -896,14 +897,14 @@
 		{
 			"key": "COMPACTION_ARCHIVE_ENABLED",
 			"label": "压缩摘要归档",
-			"summary": "每次上下文压缩产生的摘要，另存一份到本机归档库（.data/compaction-archive.sqlite，COMPACTION_ARCHIVE_DB_PATH 可改落点），供以后按会话回看；关 = 只停止写入，已有归档不受影响，主对话照跑。默认开，即时生效。",
+			"summary": "每次上下文压缩产生的摘要，另存一份到本机归档库（.data/compaction-archive.sqlite，COMPACTION_ARCHIVE_DB_PATH 可改落点），供以后按会话回看；关 = 只停止写入，已有归档不受影响，主对话照跑。默认关，需要时在设置里手动开，即时生效。",
 			"group": "ui",
 			"type": "boolean",
 			"values": [
 				"true",
 				"false"
 			],
-			"defaultValue": "true",
+			"defaultValue": "false",
 			"hot": true,
 			"freq": "偶尔",
 			"scene": "scene-ui"
@@ -911,14 +912,14 @@
 		{
 			"key": "COMPACTION_RECALL_ENABLED",
 			"label": "压缩摘要检索",
-			"summary": "给模型一个只读工具 history_recall：在当前会话已被压缩掉的历史摘要里按关键词找细节（文件路径、报错原文）；查不到会回最近几条。关 = 工具不上架，重启生效。依赖「压缩摘要归档」总闸。默认开。",
+			"summary": "给模型一个只读工具 history_recall：在当前会话已被压缩掉的历史摘要里按关键词找细节（文件路径、报错原文）；查不到会回最近几条。关 = 工具不上架，重启生效。依赖「压缩摘要归档」总闸。默认关，需要时在设置里手动开。",
 			"group": "ui",
 			"type": "boolean",
 			"values": [
 				"true",
 				"false"
 			],
-			"defaultValue": "true",
+			"defaultValue": "false",
 			"hot": false,
 			"requires": [
 				"COMPACTION_ARCHIVE_ENABLED"
@@ -929,14 +930,14 @@
 		{
 			"key": "CONSTRAINT_LEDGER_ENABLED",
 			"label": "压缩摘要硬约束账本",
-			"summary": "每次压缩后从摘要的「Constraints & Preferences」段抽出端口、路径、禁止项、偏好，按会话单独记账并按 key 去重更新（每会话最多 12 条 active）；关 = 不抽不注入，已有账本保留，主对话照跑。依赖「压缩摘要归档」总闸。默认开，即时生效。",
+			"summary": "每次压缩后从摘要的「Constraints & Preferences」段抽出端口、路径、禁止项、偏好，按会话单独记账并按 key 去重更新（每会话最多 12 条 active）；关 = 不抽不注入，已有账本保留，主对话照跑。依赖「压缩摘要归档」总闸。默认关，需要时在设置里手动开，即时生效。",
 			"group": "ui",
 			"type": "boolean",
 			"values": [
 				"true",
 				"false"
 			],
-			"defaultValue": "true",
+			"defaultValue": "false",
 			"hot": true,
 			"requires": [
 				"COMPACTION_ARCHIVE_ENABLED"
@@ -1833,6 +1834,24 @@
 			"scene": "scene-memory"
 		},
 		{
+			"key": "MEMORY_PROMOTION_ENABLED",
+			"label": "记忆晋升（情节→偏好 / 偏好→契约）",
+			"summary": "记忆页「晋升建议」卡：把反复出现 / 被召回的情节 / 事实 / 人事物，经你逐条确认后升为偏好；把反复出现 / 被召回 / 你明确教过的偏好，经你逐条确认后升为契约（每轮全文置顶注入）。暂不也由你点，不自动晋升。关 = 晋升端点 404、建议卡隐藏、注入跳过已有契约（库中记录保留）。前置：记忆总闸。默认开，即时生效。",
+			"group": "memory",
+			"type": "boolean",
+			"values": [
+				"true",
+				"false"
+			],
+			"requires": [
+				"MEMORY_ENABLED"
+			],
+			"defaultValue": "true",
+			"hot": true,
+			"freq": "偶尔",
+			"scene": "scene-memory"
+		},
+		{
 			"key": "MEMORY_IMPORT",
 			"label": "记忆导入总闸",
 			"summary": "记忆导入的总开关：关 = 手工导入与来源导入端点全部 404。前置：记忆总闸。默认开，即时生效。",
@@ -2063,6 +2082,7 @@
 				"MEMORY_NIGHTLY_SPLIT",
 				"MEMORY_PROACTIVE",
 				"MEMORY_SPLIT",
+				"MEMORY_PROMOTION_ENABLED",
 				"MEMORY_IMPORT",
 				"MEMORY_IMPORT_SOURCES",
 				"AGENT_VERIFIED_ANSWER",

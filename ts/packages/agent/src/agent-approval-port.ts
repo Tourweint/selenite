@@ -6,13 +6,7 @@
  * 装配层（index.ts）启动早期注入真实 store。
  */
 
-import type {
-	ApprovalCreateInput,
-	ApprovalGrant,
-	ApprovalOutcome,
-	ApprovalRecord,
-	PendingApproval,
-} from "@lifediary/core";
+import type { ApprovalCreateInput, ApprovalGrant, ApprovalOutcome, ApprovalRecord, PendingApproval } from "@lifediary/core/approval-types";
 
 export interface AgentApprovalStore {
 	load(options?: { expireLeftover?: boolean }): void;

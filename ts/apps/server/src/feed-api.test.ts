@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Hono } from "hono";
-import { createAuthMiddleware } from "@lifediary/core";
+import { createAuthMiddleware } from "@lifediary/core/auth";
 import {
 	FeedFeedbackResponseSchema,
 	FeedInstructionResponseSchema,

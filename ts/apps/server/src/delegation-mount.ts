@@ -24,7 +24,9 @@ import { ticketWorkerView } from "./ticket-worker.ts";
 import { cancelTicketAction, continueTaskReplyAction, defaultRetryRuntime, forwardWorkerMessageAction, groupTicketsOf, internalConversationId, retryTicketAction } from "./delegation-actions.ts";
 import { createDirectTask } from "./direct-task.ts";
 import { CreateDirectTaskSchema } from "@lifediary/shared";
-import { chancellorRuntimeEnabled } from "@lifediary/core";
+import { acceptanceInspectorEnabled, chancellorRuntimeEnabled, taskBillEnabled } from "@lifediary/core/flags";
+import { buildTicketBill } from "./task-bill.ts";
+import { acceptanceViewOf, readAcceptanceReport } from "./acceptance-inspect.ts";
 import { readChatMeta } from "@lifediary/agent/agent/session-meta.ts";
 import { TASK_CONVERSATION_PREFIX } from "@lifediary/agent/agent/shared.ts";
 import { chiefChatReportEnabled, deliverReportToVisibleChiefChat } from "@lifediary/agent/agent/chief-chat-report.ts";
@@ -197,6 +199,18 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 				const at = members.findIndex((member) => member.id === found.ticket.id);
 				groupIndex = at >= 0 ? at : null;
 			}
+			// 阶段 2.3 可选验收人（2026-12-20）：开关开且报告文件可读时才出现可选字段；
+			// 开关关 / 文件缺 / JSON 坏都不出现、不 500（坏文件只 warn）。
+			const acceptanceCheck = acceptanceInspectorEnabled()
+				? (() => {
+						try {
+							const file = readAcceptanceReport(found.store, found.ticket.id);
+							return file ? acceptanceViewOf(file) : null;
+						} catch {
+							return null;
+						}
+					})()
+				: null;
 			return c.json({
 				ok: true,
 				ticket: projected,
@@ -231,6 +245,8 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 				// 派活留言（2026-11-07）：谁在什么时候说了什么。老单没有记录 = 空数组。
 				// 2026-12-10：新单从 task-<票号> 会话投影，旧留言表只给存量单兜底。
 					messages: await messagesOf(found.ticket.id, workRootOf()),
+				// 阶段 2.3 验收检查（2026-12-20）：开关开且有可读报告时才出现（纯增量）。
+				...(acceptanceCheck ? { acceptanceCheck } : {}),
 				// 路径只给相对项目信息，不把 workRoot 绝对路径下发给客户端。
 				project: found.ticket.options.project ?? null,
 				// 计划附件（2026-11-09 §2.3）：可选字段，不出现 = 前端零影响。
@@ -261,6 +277,38 @@ export function mountDelegationApi(app: Hono, opts: DelegationApiOptions = {}): 
 					}
 				})(),
 			});
+		} finally {
+			found.store.close();
+		}
+	});
+
+	/**
+	 * 任务账单（2026-12-20，方案：2026-12-20-任务账单（单票用量·耗时·工具调用）方案.md）。
+	 *
+	 * 只读单票投影：用量 / 耗时 / 工具调用 / 卡在哪。鉴权沿用 /api/v1/* 中间件（失败 403 空体）；
+	 * 未知单 404；`TASK_BILL=false|0|off` → 404 `task_bill_disabled`（前端据此隐藏账单卡）。
+	 * 不暴露内部 conversationId；未知（外部 CLI / 老单）用 null 表示「未采集」，不填 0。
+	 */
+	app.get("/api/v1/tickets/:id/bill", (c) => {
+		if (!taskBillEnabled()) {
+			return c.json({ ok: false, error: "task_bill_disabled" }, 404);
+		}
+		const found = findTicket(workRootOf(), c.req.param("id"));
+		if (!found) return c.json({ ok: false, error: "not_found" }, 404);
+		try {
+			let canceled = false;
+			try {
+				canceled = storeOf().isCanceled(found.ticket.id);
+			} catch {
+				/* 簿记库挂了不挡账单：按未作废投影 */
+			}
+			const bill = buildTicketBill({
+				ticket: found.ticket,
+				tasks: found.store.tasksOf(found.ticket.id),
+				ticketDir: found.store.ticketDir(found.ticket.id),
+				canceled,
+			});
+			return c.json({ ok: true, ticketId: found.ticket.id, bill });
 		} finally {
 			found.store.close();
 		}

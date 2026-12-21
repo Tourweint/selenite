@@ -10,13 +10,13 @@ import { approvalStore } from "../agent-approval-port.ts";
 import { emitEvent } from "../agent-tools-port.ts";
 import { ASK_USER_TOOL_NAME, ASK_USER_WAITING_MESSAGE, askUserEnabled, createAskUserPending } from "../ask-user.ts";
 
-import { isAutonomyTurn } from "../autonomy-state.ts";
+import { isAutonomyTurn, writeToolAuditAuto } from "../autonomy-state.ts";
 import { bgJobWakePayload, canceledResult, moveToBackground, replacedResult, timeoutSecondsFromResult } from "../agent-tools-port.ts";
 import { getAgentDelegationPort, registerApprovalLevelSource } from "../agent-delegation-port.ts";
 import { runIdentityKey } from "../delegation-vocab.ts";
-import { failureStreak } from "@lifediary/core";
-import type { GateBlockCategory } from "@lifediary/core";
-import { auditGateBlock } from "@lifediary/core";
+import { failureStreak } from "@lifediary/core/failure-streak";
+import type { GateBlockCategory } from "@lifediary/core/gate-audit";
+import { auditGateBlock } from "@lifediary/core/gate-audit";
 import { loopGuardEnabled, loopGuardFor, resetLoopGuard } from "../loop-guard.ts";
 import type { RelayDeliverResult, RelaySenderContext } from "../partner-relay.ts";
 import { RELAY_AUTONOMY_BLOCK_MESSAGE, RELAY_CALLER_BLOCK_MESSAGE, RELAY_CHIEF_BLOCK_MESSAGE, RELAY_GROUP_BLOCK_MESSAGE, RELAY_HOP_BLOCK_MESSAGE, RELAY_TOOL_NAME, beginRelayRun, claimRelayTarget, clearRelayTarget, currentRelayRunKey, emitRelayReceipt, isRelayRun, markRelayRun, markRelayTarget, partnerRelayEnabled, partnerRelayReceiptEnabled, partnerRelayWhenBusy, relayDeliveryEntryOf, relayOutcomeEntry, relaySettledText } from "../partner-relay.ts";
@@ -25,7 +25,7 @@ import { partnersStore } from "../partner-rows.ts";
 import { partnerFixedSectionsSystemEnabled, partnerFixedSystemBlocks } from "./partner-context.ts";
 import { createPartnerSideSession, ensurePartnerSession } from "../partner-runtime.ts";
 import { partnerSelfSessionEnabled } from "../partner-session-role.ts";
-import { pathGuardBlockReason } from "@lifediary/core";
+import { pathGuardBlockReason } from "@lifediary/core/path-guard";
 // 记忆库槽位（2026-11-23 外部记忆库接入；2026-11-24 旧形态退役）：recall / remember 恒按槽位分发。
 import {
 	activeBank,
@@ -41,7 +41,7 @@ import { PROGRESS_TOOL_NAME, progressReportAllowed, progressReportEnabled } from
 import { projectsStore, workspaceRootsReal } from "../projects.ts";
 import { currentModels, contextWindowsByRef, readLlmConfig } from "@lifediary/llm";
 import { compactionSummary, readCompactionConfig } from "../compaction-settings.ts";
-import { isReadOnlyShellCommand, readAllowlistEnabled } from "@lifediary/core";
+import { isReadOnlyShellCommand, readAllowlistEnabled } from "@lifediary/core/read-allowlist";
 import { noteRequestInjections } from "../context-inspect.ts";
 import { buildHarnessSettings, reliabilitySummary } from "../reliability.ts";
 import { reminderTask, routineTask, routineEngine, routineSelfServiceEnabled } from "../agent-scheduler-port.ts";
@@ -51,7 +51,7 @@ import { searchModule } from "@lifediary/llm";
 import { makeSkillAdviceSaver, skillAdviceEnabled, skillAdvicePath } from "@lifediary/skills";
 import { WORKER_SKILL_OWNER, workerSkillScopeEnabled } from "@lifediary/skills";
 import { makeReminderAdviceSaver } from "../agent-scheduler-port.ts";
-import { reminderAdviceEnabled, reminderAdvicePath } from "@lifediary/core";
+import { reminderAdviceEnabled, reminderAdvicePath } from "@lifediary/core/reminder-types";
 import { capabilityOf } from "@lifediary/tools";
 import { markDeferred } from "../tool-index.ts";
 import { recordToolUse } from "../agent-tools-port.ts";
@@ -61,7 +61,7 @@ import { createTools } from "../agent-tools-port.ts";
 // 本地 MCP（2026-11-30 方案 §5.1）：空配置 / MCP_ENABLED=false 时返回 []，既有工具面逐字节不变。
 import { loadMcpTools } from "../agent-tools-port.ts";
 import { UNATTENDED_SKIP_MESSAGE, isUnattended, noteTurnToolError, noteUnattendedSkip, resolveUnattendedVerdict, unattendedDenyReason, unattendedPolicyEnabled } from "../unattended.ts";
-import { WORLD_STATE_TOOLS, confirmWorldStateEnabled, verifyWorldState, worldStateTarget } from "@lifediary/core";
+import { WORLD_STATE_TOOLS, confirmWorldStateEnabled, verifyWorldState, worldStateTarget } from "@lifediary/core/world-state";
 import { approvalArgsHash } from "./approval-key.ts";
 import { firstStackFrame } from "./error-log.ts";
 import { chancellorEnabled, memoryEngine, scopeOf, skillStore } from "./assist.ts";
@@ -96,7 +96,7 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { setProjectionDeps, wrapShellTool } from "@lifediary/tools";
 import type { AgentState, EntryRecord, Extension, PromptSection, ToolExecutionResult, ToolHookCall } from "@earendil-works/pi-durable";
 import type { CompactionArchiveStore } from "../compaction-archive.ts";
-import { flagEnabled } from "@lifediary/core";
+import { flagEnabled } from "@lifediary/core/flags";
 import { AgentDoc, GenerationTask, Harness, LiveDoc, ProviderDoc, ToolTask, createRegistry, defineExtension, hook, type Registry } from "@earendil-works/pi-durable";
 import {
 	installWorkerExtension,
@@ -107,6 +107,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { applyReadFileState } from "../read-file-state.ts";
 import { spillToolResult } from "../tool-result-spill.ts";
+import { applyToolResultTokenBudget } from "../tool-result-token-budget.ts";
 import { noteModelRequestTurn, noteWriteToolExecuted, retryingModels } from "../chat-retry.ts";
 import { reportDelegationResult, sayInChat, sayInConversation, switchThinkingOnTool } from "./lifecycle-thinking.ts";
 
@@ -1568,8 +1569,9 @@ async function openHarness(): Promise<Harness> {
 								? pathFailureHint(call, result, api.conversationId)
 								: undefined;
 						const finalResult = backgrounded ?? canceled ?? hinted ?? result;
-						// 阶段 1.1（2026-12-06）：先判「读文件未变」（同会话同 hash 换短桩），
-						// 再对剩下的结果判大小落盘。只替换模型可见的 output，结构化字段原样保留。
+						// 阶段 1.1（2026-12-06 / 2026-12-20）：先判「读文件未变」（同会话同 hash 换短桩），
+						// 再对剩下的结果判字符大小落盘，最后按 token 估算判预算（CJK 等高 token 密度）。
+						// 只替换模型可见的 output，结构化字段原样保留。
 						// 嵌套调用（工具内部 executeTool）不处理：它的 output 是给程序读的，
 						// 换成短桩等于改程序语义；顶层调用才是模型上下文。
 						let settledResult = finalResult;
@@ -1581,7 +1583,10 @@ async function openHarness(): Promise<Harness> {
 								cwd: sessionCwd(api.conversationId),
 							});
 							const spillOutcome = await spillToolResult(stateOutcome.result, { toolName: call.name });
-							settledResult = spillOutcome.result;
+							const budgetOutcome = await applyToolResultTokenBudget(spillOutcome.result, {
+								toolName: call.name,
+							});
+							settledResult = budgetOutcome.result;
 						}
 						emitPhase(api.conversationId, "thinking");
 						emitTool(api.conversationId, {
@@ -1628,6 +1633,8 @@ async function openHarness(): Promise<Harness> {
 										ok: settledResult.isError !== true,
 										bytes,
 										...(startedAt !== undefined ? { ms: Math.max(0, Date.now() - startedAt) } : {}),
+										// 审计（阶段 4.5）：自主轮里的写工具带 auto 标记；普通轮 / 开关关时不带这个键。
+										...writeToolAuditAuto(api.conversationId),
 									},
 								});
 							}

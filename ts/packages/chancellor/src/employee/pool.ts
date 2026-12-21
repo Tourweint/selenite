@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import type { EmployeeCapabilities, WorkerEscalation, WorkerThinkingLevel } from "../types.ts";
+import type { ChancellorBillEvent, EmployeeCapabilities, WorkerEscalation, WorkerThinkingLevel } from "../types.ts";
 import { effectiveWorkerTools, workerAllowedTools } from "../worker-tools-source.ts";
 import type { CliStepEvent } from "./steps.ts";
 import type { Employee, EmployeeOutcome, EmployeeTask } from "./index.ts";
@@ -243,6 +243,12 @@ export function createPoolEmployee(): Employee {
             if (event.type === "work") {
               const step = (event as { work?: CliStepEvent }).work;
               if (step) task.onStep?.(step);
+              return;
+            }
+            // 任务账单（2026-12-20）：池/host 执行器的用量与工具调用，只透传数字/枚举。
+            if (event.type === "bill") {
+              const bill = (event as { bill?: ChancellorBillEvent }).bill;
+              if (bill) task.onBill?.(bill);
             }
           },
           signal,

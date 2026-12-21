@@ -21,6 +21,7 @@ const SCOPES: ReadonlySet<string> = new Set<EventScope>([
 	"approval",
 	"memory",
 	"tool",
+	"autonomy",
 ]);
 
 export function mountEventsApi(app: Hono): void {

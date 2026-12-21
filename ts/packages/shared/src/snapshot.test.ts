@@ -30,6 +30,63 @@ import {
 	FeedInstructionResponseSchema,
 	FeedRefreshRequestSchema,
 	FeedRefreshResponseSchema,
+	TicketBillSchema,
+	TicketBillBriefSchema,
+	ExecutionCheckSchema,
+	SplitSuggestionSchema,
+	SplitSuggestionItemSchema,
+	SplitSuggestionItemInputSchema,
+	SplitSuggestionStatusSchema,
+	SplitSuggestionTicketResultSchema,
+	SplitSuggestionResultSchema,
+	CreateSplitSuggestionRequestSchema,
+	CommitSplitSuggestionRequestSchema,
+	SplitSuggestionResponseSchema,
+	SplitSuggestionCommitResponseSchema,
+	SplitSuggestionCancelResponseSchema,
+	TaskTemplateSourceSchema,
+	TaskTemplateStepInputSchema,
+	TaskTemplateStepSchema,
+	TaskTemplateSchema,
+	CreateTaskTemplateRequestSchema,
+	UpdateTaskTemplateRequestSchema,
+	ApplyTaskTemplateRequestSchema,
+	TaskTemplateResponseSchema,
+	TaskTemplateListResponseSchema,
+	TaskTemplateDeleteResponseSchema,
+	TaskTemplateApplyTicketSchema,
+	ApplyTaskTemplateResponseSchema,
+	RetrospectiveTriggerKindSchema,
+	RetrospectiveSubjectTypeSchema,
+	RetrospectiveStatusSchema,
+	RetrospectiveSuggestionKindSchema,
+	RetrospectiveSuggestionStatusSchema,
+	RetrospectiveNarrativeSchema,
+	RetrospectiveSuggestionPayloadSchema,
+	RetrospectiveSuggestionResultSchema,
+	RetrospectiveSuggestionSchema,
+	RetrospectiveSchema,
+	CreateRetrospectiveRequestSchema,
+	CreateRetrospectiveResponseSchema,
+	RetrospectiveListResponseSchema,
+	RetrospectiveResponseSchema,
+	ConfirmRetrospectiveSuggestionRequestSchema,
+	ConfirmRetrospectiveSuggestionResponseSchema,
+	RejectRetrospectiveSuggestionResponseSchema,
+	DismissRetrospectiveResponseSchema,
+	MilestoneStatusSchema,
+	MilestoneTicketRoleSchema,
+	MilestoneChangeKindSchema,
+	MilestoneChangeActorSchema,
+	MilestoneTicketLinkSchema,
+	MilestoneChangeSchema,
+	MilestoneSchema,
+	CreateMilestoneRequestSchema,
+	UpdateMilestoneRequestSchema,
+	MilestoneStatusActionSchema,
+	MilestoneStatusActionRequestSchema,
+	MilestoneTicketLinkRequestSchema,
+	ReanchorMilestoneRequestSchema,
 	createSseDecoder,
 	encodeSseEvent,
 	type ChatEvent,
@@ -138,6 +195,62 @@ const SCHEMAS = {
 	FeedInstructionResponseSchema,
 	FeedRefreshRequestSchema,
 	FeedRefreshResponseSchema,
+	TicketBillSchema,
+	TicketBillBriefSchema,
+	SplitSuggestionSchema,
+	SplitSuggestionItemSchema,
+	SplitSuggestionItemInputSchema,
+	SplitSuggestionStatusSchema,
+	SplitSuggestionTicketResultSchema,
+	SplitSuggestionResultSchema,
+	CreateSplitSuggestionRequestSchema,
+	CommitSplitSuggestionRequestSchema,
+	SplitSuggestionResponseSchema,
+	SplitSuggestionCommitResponseSchema,
+	SplitSuggestionCancelResponseSchema,
+	TaskTemplateSourceSchema,
+	TaskTemplateStepInputSchema,
+	TaskTemplateStepSchema,
+	TaskTemplateSchema,
+	CreateTaskTemplateRequestSchema,
+	UpdateTaskTemplateRequestSchema,
+	ApplyTaskTemplateRequestSchema,
+	TaskTemplateResponseSchema,
+	TaskTemplateListResponseSchema,
+	TaskTemplateDeleteResponseSchema,
+	TaskTemplateApplyTicketSchema,
+	ApplyTaskTemplateResponseSchema,
+	RetrospectiveTriggerKindSchema,
+	RetrospectiveSubjectTypeSchema,
+	RetrospectiveStatusSchema,
+	RetrospectiveSuggestionKindSchema,
+	RetrospectiveSuggestionStatusSchema,
+	RetrospectiveNarrativeSchema,
+	RetrospectiveSuggestionPayloadSchema,
+	RetrospectiveSuggestionResultSchema,
+	RetrospectiveSuggestionSchema,
+	RetrospectiveSchema,
+	CreateRetrospectiveRequestSchema,
+	CreateRetrospectiveResponseSchema,
+	RetrospectiveListResponseSchema,
+	RetrospectiveResponseSchema,
+	ConfirmRetrospectiveSuggestionRequestSchema,
+	ConfirmRetrospectiveSuggestionResponseSchema,
+	RejectRetrospectiveSuggestionResponseSchema,
+	DismissRetrospectiveResponseSchema,
+	MilestoneStatusSchema,
+	MilestoneTicketRoleSchema,
+	MilestoneChangeKindSchema,
+	MilestoneChangeActorSchema,
+	MilestoneTicketLinkSchema,
+	MilestoneChangeSchema,
+	MilestoneSchema,
+	CreateMilestoneRequestSchema,
+	UpdateMilestoneRequestSchema,
+	MilestoneStatusActionSchema,
+	MilestoneStatusActionRequestSchema,
+	MilestoneTicketLinkRequestSchema,
+	ReanchorMilestoneRequestSchema,
 };
 
 /** 步骤形状被两处引用（TranscriptStep / messages[].steps），抽出来免得改一处漏一处。 */
@@ -304,6 +417,336 @@ const FEED_ITEM_SHAPE = {
 		summary: { kind: "string" },
 		tags: { kind: "array", of: { kind: "string" } },
 		title: { kind: "string" },
+	},
+};
+
+/** 阶段 4.2 可执行验收（2026-12-20）：检查定义形状（assert | cmd 联合）。 */
+const EXECUTION_CHECK_SHAPE = {
+	kind: "union",
+	of: [
+		{
+			kind: "object",
+			fields: {
+				key: { kind: "string" },
+				kind: { kind: "literal", value: "assert" },
+				op: {
+					kind: "enum",
+					values: ["path_exists", "file_nonempty", "report_artifacts_exist"],
+				},
+				path: { kind: "optional", of: { kind: "string" } },
+			},
+		},
+		{
+			kind: "object",
+			fields: {
+				argv: { kind: "array", of: { kind: "string" } },
+				cwd: { kind: "optional", of: { kind: "string" } },
+				key: { kind: "string" },
+				kind: { kind: "literal", value: "cmd" },
+				timeoutMs: { kind: "optional", of: { kind: "number" } },
+			},
+		},
+	],
+};
+
+/** 阶段 2.7 自动拆解（2026-12-20）：建议 / 提交 / 响应形状。 */
+const SPLIT_SUGGESTION_ITEM_SHAPE = {
+
+	kind: "object",
+	fields: {
+		draftId: { kind: "string" },
+		title: { kind: "string" },
+		instruction: { kind: "string" },
+		doneWhen: { kind: "string" },
+		writes: { kind: "array", of: { kind: "string" } },
+		dependsOn: { kind: "array", of: { kind: "string" } },
+		checks: { kind: "optional", of: { kind: "array", of: EXECUTION_CHECK_SHAPE } },
+	},
+};
+const SPLIT_SUGGESTION_ITEM_INPUT_SHAPE = {
+
+	kind: "object",
+	fields: {
+		draftId: { kind: "string" },
+		title: { kind: "string" },
+		instruction: { kind: "string" },
+		doneWhen: { kind: "string" },
+		writes: { kind: "optional", of: { kind: "array", of: { kind: "string" } } },
+		dependsOn: { kind: "optional", of: { kind: "array", of: { kind: "string" } } },
+		checks: { kind: "optional", of: { kind: "array", of: EXECUTION_CHECK_SHAPE } },
+	},
+};
+const SPLIT_SUGGESTION_TICKET_SHAPE = {
+
+	kind: "object",
+	fields: {
+		draftId: { kind: "string" },
+		ticketId: { kind: "string" },
+		parentTicketId: { kind: "nullable", of: { kind: "string" } },
+		dependsOn: { kind: "array", of: { kind: "string" } },
+	},
+};
+const SPLIT_SUGGESTION_RESULT_SHAPE = {
+
+	kind: "object",
+	fields: {
+		parentTicketId: { kind: "nullable", of: { kind: "string" } },
+		tickets: { kind: "array", of: SPLIT_SUGGESTION_TICKET_SHAPE },
+	},
+};
+const SPLIT_SUGGESTION_SHAPE = {
+
+	kind: "object",
+	fields: {
+		suggestionId: { kind: "string" },
+		status: {
+			kind: "enum",
+			values: ["pending", "committed", "canceled", "expired", "failed"],
+		},
+		requirement: { kind: "string" },
+		projectId: { kind: "nullable", of: { kind: "string" } },
+		items: { kind: "array", of: SPLIT_SUGGESTION_ITEM_SHAPE },
+		risks: { kind: "array", of: { kind: "string" } },
+		estimatedConcurrency: { kind: "number" },
+		createdAt: { kind: "number" },
+		expiresAt: { kind: "number" },
+		committedAt: { kind: "nullable", of: { kind: "number" } },
+		result: { kind: "nullable", of: SPLIT_SUGGESTION_RESULT_SHAPE },
+		error: { kind: "nullable", of: { kind: "string" } },
+	},
+};
+
+
+const TASK_TEMPLATE_STEP_INPUT_SHAPE = {
+	kind: "object",
+	fields: {
+		ref: { kind: "string" },
+		title: { kind: "string" },
+		instruction: { kind: "string" },
+		doneWhen: { kind: "optional", of: { kind: "string" } },
+		writes: { kind: "optional", of: { kind: "array", of: { kind: "string" } } },
+		dependsOn: { kind: "optional", of: { kind: "array", of: { kind: "string" } } },
+		checks: { kind: "optional", of: { kind: "array", of: EXECUTION_CHECK_SHAPE } },
+	},
+};
+const TASK_TEMPLATE_STEP_SHAPE = {
+	kind: "object",
+	fields: {
+		stepId: { kind: "string" },
+		title: { kind: "string" },
+		instruction: { kind: "string" },
+		doneWhen: { kind: "string" },
+		writes: { kind: "array", of: { kind: "string" } },
+		dependsOn: { kind: "array", of: { kind: "string" } },
+		checks: { kind: "optional", of: { kind: "array", of: EXECUTION_CHECK_SHAPE } },
+	},
+};
+const TASK_TEMPLATE_SHAPE = {
+	kind: "object",
+	fields: {
+		templateId: { kind: "string" },
+		name: { kind: "string" },
+		description: { kind: "string" },
+		projectId: { kind: "nullable", of: { kind: "string" } },
+		executor: { kind: "optional", of: { kind: "string" } },
+		model: { kind: "optional", of: { kind: "string" } },
+		providerId: { kind: "optional", of: { kind: "string" } },
+		steps: { kind: "array", of: TASK_TEMPLATE_STEP_SHAPE },
+		source: {
+			kind: "enum",
+			values: ["manual", "draft", "orchestration", "suggestion", "retrospective"],
+		},
+		createdAt: { kind: "number" },
+		updatedAt: { kind: "number" },
+	},
+};
+const TASK_TEMPLATE_APPLY_TICKET_SHAPE = {
+	kind: "object",
+	fields: {
+		stepId: { kind: "string" },
+		ticketId: { kind: "string" },
+		parentTicketId: { kind: "nullable", of: { kind: "string" } },
+		dependsOn: { kind: "array", of: { kind: "string" } },
+	},
+};
+
+const CREATE_TASK_TEMPLATE_REQUEST_SHAPE = {
+	kind: "object",
+	fields: {
+		name: { kind: "string" },
+		description: { kind: "optional", of: { kind: "string" } },
+		project: { kind: "optional", of: { kind: "string" } },
+		executor: { kind: "optional", of: { kind: "string" } },
+		model: { kind: "optional", of: { kind: "string" } },
+		providerId: { kind: "optional", of: { kind: "string" } },
+		steps: { kind: "array", of: TASK_TEMPLATE_STEP_INPUT_SHAPE },
+		source: {
+			kind: "optional",
+			of: {
+				kind: "enum",
+				values: ["manual", "draft", "orchestration", "suggestion", "retrospective"],
+			},
+		},
+	},
+};
+const RETRO_NARRATIVE_SHAPE = {
+	kind: "object",
+	fields: {
+		did: { kind: "string" },
+		worked: { kind: "array", of: { kind: "string" } },
+		failed: { kind: "array", of: { kind: "string" } },
+		lessons: { kind: "array", of: { kind: "string" } },
+	},
+};
+const RETRO_RESULT_SHAPE = {
+	kind: "union",
+	of: [
+		{ kind: "object", fields: { type: { kind: "literal", value: "memory" }, recordId: { kind: "string" } } },
+		{ kind: "object", fields: { type: { kind: "literal", value: "skill" }, name: { kind: "string" } } },
+		{ kind: "object", fields: { type: { kind: "literal", value: "task_template" }, templateId: { kind: "string" } } },
+	],
+};
+const RETRO_PAYLOAD_SHAPE = {
+	kind: "union",
+	of: [
+		{
+			kind: "object",
+			fields: {
+				kind: { kind: "literal", value: "memory_preference" },
+				content: { kind: "string" },
+				reason: { kind: "optional", of: { kind: "string" } },
+			},
+		},
+		{
+			kind: "object",
+			fields: {
+				kind: { kind: "literal", value: "memory_contract" },
+				sourceMemoryId: { kind: "string" },
+				reason: { kind: "optional", of: { kind: "string" } },
+			},
+		},
+		{
+			kind: "object",
+			fields: {
+				kind: { kind: "literal", value: "skill" },
+				name: { kind: "string" },
+				summary: { kind: "string" },
+				content: { kind: "string" },
+			},
+		},
+		{
+			kind: "object",
+			fields: {
+				kind: { kind: "literal", value: "task_template" },
+				template: CREATE_TASK_TEMPLATE_REQUEST_SHAPE,
+			},
+		},
+	],
+};
+const RETRO_SUGGESTION_SHAPE = {
+	kind: "object",
+	fields: {
+		suggestionId: { kind: "string" },
+		kind: {
+			kind: "enum",
+			values: ["memory_preference", "memory_contract", "skill", "task_template"],
+		},
+		status: {
+			kind: "enum",
+			values: ["pending", "confirmed", "rejected", "stale"],
+		},
+		payload: RETRO_PAYLOAD_SHAPE,
+		createdAt: { kind: "number" },
+		decidedAt: { kind: "nullable", of: { kind: "number" } },
+		result: { kind: "nullable", of: RETRO_RESULT_SHAPE },
+	},
+};
+const MILESTONE_LINK_SHAPE = {
+	kind: "object",
+	fields: {
+		linkId: { kind: "string" },
+		ticketId: { kind: "nullable", of: { kind: "string" } },
+		groupId: { kind: "nullable", of: { kind: "string" } },
+		role: { kind: "enum", values: ["root", "member", "group"] },
+		linkSource: { kind: "enum", values: ["manual", "suggested_confirmed"] },
+		available: { kind: "boolean" },
+		createdAt: { kind: "number" },
+	},
+};
+const MILESTONE_CHANGE_SHAPE = {
+	kind: "object",
+	fields: {
+		changeId: { kind: "string" },
+		milestoneId: { kind: "string" },
+		changeKind: {
+			kind: "enum",
+			values: [
+				"created",
+				"updated",
+				"reordered",
+				"status_changed",
+				"ticket_linked",
+				"ticket_unlinked",
+				"archived",
+				"reopened",
+				"goal_reanchored",
+			],
+		},
+		actorKind: { kind: "enum", values: ["user", "system", "confirmed_suggestion"] },
+		source: { kind: "enum", values: ["api", "goal_mode", "suggestion"] },
+		before: { kind: "nullable", of: { kind: "record", of: { kind: "ZodUnknown" } } },
+		after: { kind: "nullable", of: { kind: "record", of: { kind: "ZodUnknown" } } },
+		reason: { kind: "nullable", of: { kind: "string" } },
+		createdAt: { kind: "number" },
+	},
+};
+const MILESTONE_SHAPE = {
+	kind: "object",
+	fields: {
+		milestoneId: { kind: "string" },
+		partnerId: { kind: "string" },
+		title: { kind: "string" },
+		description: { kind: "string" },
+		status: { kind: "enum", values: ["planned", "active", "paused", "done", "archived"] },
+		sortOrder: { kind: "number" },
+		projectId: { kind: "nullable", of: { kind: "string" } },
+		goalStale: { kind: "boolean" },
+		checks: { kind: "optional", of: { kind: "array", of: EXECUTION_CHECK_SHAPE } },
+		linkedTickets: { kind: "array", of: MILESTONE_LINK_SHAPE },
+		createdAt: { kind: "number" },
+		updatedAt: { kind: "number" },
+		completedAt: { kind: "nullable", of: { kind: "number" } },
+	},
+};
+const CREATE_MILESTONE_REQUEST_SHAPE = {
+	kind: "object",
+	fields: {
+		title: { kind: "string" },
+		description: { kind: "optional", of: { kind: "string" } },
+		project: { kind: "optional", of: { kind: "string" } },
+		sortOrder: { kind: "optional", of: { kind: "number" } },
+		checks: { kind: "optional", of: { kind: "array", of: EXECUTION_CHECK_SHAPE } },
+	},
+};
+const RETRO_SHAPE = {
+	kind: "object",
+	fields: {
+		retrospectiveId: { kind: "string" },
+		triggerKind: {
+			kind: "enum",
+			values: ["milestone_end", "parent_summary_end", "periodic", "manual"],
+		},
+		subjectType: { kind: "enum", values: ["milestone", "ticket_group", "period"] },
+		subjectId: { kind: "string" },
+		projectId: { kind: "nullable", of: { kind: "string" } },
+		windowStart: { kind: "nullable", of: { kind: "number" } },
+		windowEnd: { kind: "nullable", of: { kind: "number" } },
+		status: { kind: "enum", values: ["generating", "ready", "dismissed", "failed"] },
+		errorCode: { kind: "nullable", of: { kind: "string" } },
+		narrative: { kind: "nullable", of: RETRO_NARRATIVE_SHAPE },
+		suggestions: { kind: "array", of: RETRO_SUGGESTION_SHAPE },
+		createdAt: { kind: "number" },
+		updatedAt: { kind: "number" },
 	},
 };
 
@@ -484,6 +927,104 @@ const EXPECTED: Record<string, unknown> = {
 			payload: { kind: "object", fields: {} },
 		},
 	},
+
+	// 2026-12-20 任务账单：未知=null 的契约形状（加/删字段必须过 review）
+	TicketBillBriefSchema: {
+		kind: "object",
+		fields: {
+			calls: { kind: "nullable", of: { kind: "number" } },
+			elapsedMs: { kind: "nullable", of: { kind: "number" } },
+			partial: { kind: "boolean" },
+			tokens: { kind: "nullable", of: { kind: "number" } },
+		},
+	},
+	TicketBillSchema: {
+		kind: "object",
+		fields: {
+			elapsed: {
+				kind: "object",
+				fields: {
+					activeMs: { kind: "nullable", of: { kind: "number" } },
+					attempts: { kind: "number" },
+					elapsedMs: { kind: "nullable", of: { kind: "number" } },
+					queueMs: { kind: "nullable", of: { kind: "number" } },
+				},
+			},
+			generatedAt: { kind: "string" },
+			partial: { kind: "boolean" },
+			sources: {
+				kind: "object",
+				fields: {
+					elapsed: { kind: "enum", values: ["recorded", "estimated"] },
+					tokens: { kind: "enum", values: ["recorded", "unrecorded"] },
+					tools: { kind: "enum", values: ["recorded", "backfilled", "unrecorded"] },
+				},
+			},
+			stuck: {
+				kind: "object",
+				fields: {
+					blockedReason: { kind: "nullable", of: { kind: "string" } },
+					error: { kind: "nullable", of: { kind: "string" } },
+					failure: {
+						kind: "nullable",
+						of: {
+							kind: "object",
+							fields: {
+								attempt: { kind: "number" },
+								failureClass: { kind: "string" },
+								taskSeq: { kind: "number" },
+								taskSlug: { kind: "string" },
+							},
+						},
+					},
+					lastAction: { kind: "nullable", of: { kind: "string" } },
+					lastHeartbeat: { kind: "nullable", of: { kind: "string" } },
+					runState: {
+						kind: "enum",
+						values: ["queued", "running", "waiting", "stopped", "failed"],
+					},
+					status: { kind: "string" },
+					waitingFor: {
+						kind: "enum",
+						values: [
+							"worker",
+							"user",
+							"dependencies",
+							"queue",
+							"budget",
+							"file_lease",
+							"next_step",
+							"none",
+							"unknown",
+						],
+					},
+					waitingOn: { kind: "nullable", of: { kind: "string" } },
+				},
+			},
+			ticketId: { kind: "string" },
+			tokens: {
+				kind: "nullable",
+				of: {
+					kind: "object",
+					fields: {
+						cacheRead: { kind: "number" },
+						cacheWrite: { kind: "number" },
+						input: { kind: "number" },
+						output: { kind: "number" },
+						total: { kind: "number" },
+					},
+				},
+			},
+			tools: {
+				kind: "object",
+				fields: {
+					calls: { kind: "nullable", of: { kind: "number" } },
+					errors: { kind: "nullable", of: { kind: "number" } },
+					source: { kind: "enum", values: ["recorded", "backfilled", "unrecorded"] },
+				},
+			},
+		},
+	},
 	RelayInvokeAbortFrameSchema: {
 		kind: "object",
 		fields: {
@@ -557,6 +1098,300 @@ const EXPECTED: Record<string, unknown> = {
 			skipped: { kind: "number" },
 			throttled: { kind: "optional", of: { kind: "boolean" } },
 			total: { kind: "number" },
+		},
+	},
+	// 2026-12-20 阶段 2.7 自动拆解：建议 / 提交 / 响应契约
+	SplitSuggestionItemSchema: SPLIT_SUGGESTION_ITEM_SHAPE,
+	SplitSuggestionItemInputSchema: SPLIT_SUGGESTION_ITEM_INPUT_SHAPE,
+	SplitSuggestionStatusSchema: {
+		kind: "enum",
+		values: ["pending", "committed", "canceled", "expired", "failed"],
+	},
+	SplitSuggestionTicketResultSchema: SPLIT_SUGGESTION_TICKET_SHAPE,
+	SplitSuggestionResultSchema: SPLIT_SUGGESTION_RESULT_SHAPE,
+	ExecutionCheckSchema: EXECUTION_CHECK_SHAPE,
+	SplitSuggestionSchema: SPLIT_SUGGESTION_SHAPE,
+	CreateSplitSuggestionRequestSchema: {
+		kind: "object",
+		fields: {
+			requirement: { kind: "string" },
+			project: { kind: "optional", of: { kind: "string" } },
+			draftId: { kind: "optional", of: { kind: "string" } },
+			executor: { kind: "optional", of: { kind: "string" } },
+			model: { kind: "optional", of: { kind: "string" } },
+			providerId: { kind: "optional", of: { kind: "string" } },
+		},
+	},
+	CommitSplitSuggestionRequestSchema: {
+		kind: "object",
+		fields: {
+			items: { kind: "array", of: SPLIT_SUGGESTION_ITEM_INPUT_SHAPE },
+		},
+	},
+	SplitSuggestionResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			suggestion: SPLIT_SUGGESTION_SHAPE,
+		},
+	},
+	SplitSuggestionCommitResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			status: { kind: "literal", value: "committed" },
+			parentTicketId: { kind: "nullable", of: { kind: "string" } },
+			tickets: { kind: "array", of: SPLIT_SUGGESTION_TICKET_SHAPE },
+			conversationId: { kind: "nullable", of: { kind: "string" } },
+		},
+	},
+	SplitSuggestionCancelResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			status: { kind: "literal", value: "canceled" },
+		},
+	},
+	// 2026-12-20 阶段 2.6 任务模板
+	TaskTemplateSourceSchema: {
+		kind: "enum",
+		values: ["manual", "draft", "orchestration", "suggestion", "retrospective"],
+	},
+	TaskTemplateStepInputSchema: TASK_TEMPLATE_STEP_INPUT_SHAPE,
+	TaskTemplateStepSchema: TASK_TEMPLATE_STEP_SHAPE,
+	TaskTemplateSchema: TASK_TEMPLATE_SHAPE,
+	CreateTaskTemplateRequestSchema: {
+		kind: "object",
+		fields: {
+			name: { kind: "string" },
+			description: { kind: "optional", of: { kind: "string" } },
+			project: { kind: "optional", of: { kind: "string" } },
+			executor: { kind: "optional", of: { kind: "string" } },
+			model: { kind: "optional", of: { kind: "string" } },
+			providerId: { kind: "optional", of: { kind: "string" } },
+			steps: { kind: "array", of: TASK_TEMPLATE_STEP_INPUT_SHAPE },
+			source: {
+				kind: "optional",
+				of: {
+					kind: "enum",
+					values: ["manual", "draft", "orchestration", "suggestion", "retrospective"],
+				},
+			},
+		},
+	},
+	UpdateTaskTemplateRequestSchema: {
+		kind: "object",
+		fields: {
+			name: { kind: "string" },
+			description: { kind: "optional", of: { kind: "string" } },
+			project: { kind: "optional", of: { kind: "string" } },
+			executor: { kind: "optional", of: { kind: "string" } },
+			model: { kind: "optional", of: { kind: "string" } },
+			providerId: { kind: "optional", of: { kind: "string" } },
+			steps: { kind: "array", of: TASK_TEMPLATE_STEP_INPUT_SHAPE },
+			source: {
+				kind: "optional",
+				of: {
+					kind: "enum",
+					values: ["manual", "draft", "orchestration", "suggestion", "retrospective"],
+				},
+			},
+		},
+	},
+	ApplyTaskTemplateRequestSchema: {
+		kind: "object",
+		fields: {
+			applicationId: { kind: "string" },
+			project: { kind: "optional", of: { kind: "string" } },
+			executor: { kind: "optional", of: { kind: "string" } },
+			model: { kind: "optional", of: { kind: "string" } },
+			providerId: { kind: "optional", of: { kind: "string" } },
+		},
+	},
+	TaskTemplateResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			template: TASK_TEMPLATE_SHAPE,
+		},
+	},
+	TaskTemplateListResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			templates: { kind: "array", of: TASK_TEMPLATE_SHAPE },
+		},
+	},
+	TaskTemplateDeleteResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			deleted: { kind: "literal", value: true },
+		},
+	},
+	TaskTemplateApplyTicketSchema: TASK_TEMPLATE_APPLY_TICKET_SHAPE,
+	ApplyTaskTemplateResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			templateId: { kind: "string" },
+			applicationId: { kind: "string" },
+			parentTicketId: { kind: "nullable", of: { kind: "string" } },
+			tickets: { kind: "array", of: TASK_TEMPLATE_APPLY_TICKET_SHAPE },
+			conversationId: { kind: "nullable", of: { kind: "string" } },
+		},
+	},
+	// 2026-12-20 阶段 4.3 复盘与改进
+	RetrospectiveTriggerKindSchema: {
+		kind: "enum",
+		values: ["milestone_end", "parent_summary_end", "periodic", "manual"],
+	},
+	RetrospectiveSubjectTypeSchema: {
+		kind: "enum",
+		values: ["milestone", "ticket_group", "period"],
+	},
+	RetrospectiveStatusSchema: {
+		kind: "enum",
+		values: ["generating", "ready", "dismissed", "failed"],
+	},
+	RetrospectiveSuggestionKindSchema: {
+		kind: "enum",
+		values: ["memory_preference", "memory_contract", "skill", "task_template"],
+	},
+	RetrospectiveSuggestionStatusSchema: {
+		kind: "enum",
+		values: ["pending", "confirmed", "rejected", "stale"],
+	},
+	RetrospectiveNarrativeSchema: RETRO_NARRATIVE_SHAPE,
+	RetrospectiveSuggestionPayloadSchema: RETRO_PAYLOAD_SHAPE,
+	RetrospectiveSuggestionResultSchema: RETRO_RESULT_SHAPE,
+	RetrospectiveSuggestionSchema: RETRO_SUGGESTION_SHAPE,
+	RetrospectiveSchema: RETRO_SHAPE,
+	CreateRetrospectiveRequestSchema: {
+		kind: "object",
+		fields: {
+			subjectType: { kind: "literal", value: "ticket_group" },
+			subjectId: { kind: "string" },
+			project: { kind: "optional", of: { kind: "string" } },
+			requestId: { kind: "optional", of: { kind: "string" } },
+		},
+	},
+	CreateRetrospectiveResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			retrospective: RETRO_SHAPE,
+		},
+	},
+	RetrospectiveListResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			retrospectives: { kind: "array", of: RETRO_SHAPE },
+		},
+	},
+	RetrospectiveResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			retrospective: RETRO_SHAPE,
+		},
+	},
+	ConfirmRetrospectiveSuggestionRequestSchema: {
+		kind: "object",
+		fields: {
+			enable: { kind: "optional", of: { kind: "boolean" } },
+		},
+	},
+	ConfirmRetrospectiveSuggestionResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			suggestion: RETRO_SUGGESTION_SHAPE,
+			result: RETRO_RESULT_SHAPE,
+		},
+	},
+	RejectRetrospectiveSuggestionResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			suggestionId: { kind: "string" },
+			status: { kind: "literal", value: "rejected" },
+		},
+	},
+	DismissRetrospectiveResponseSchema: {
+		kind: "object",
+		fields: {
+			ok: { kind: "literal", value: true },
+			retrospectiveId: { kind: "string" },
+			status: { kind: "literal", value: "dismissed" },
+		},
+	},
+	// 2026-12-20 阶段 4.1 目标与里程碑
+	MilestoneStatusSchema: {
+		kind: "enum",
+		values: ["planned", "active", "paused", "done", "archived"],
+	},
+	MilestoneTicketRoleSchema: { kind: "enum", values: ["root", "member", "group"] },
+	MilestoneChangeKindSchema: {
+		kind: "enum",
+		values: [
+			"created",
+			"updated",
+			"reordered",
+			"status_changed",
+			"ticket_linked",
+			"ticket_unlinked",
+			"archived",
+			"reopened",
+			"goal_reanchored",
+		],
+	},
+	MilestoneChangeActorSchema: {
+		kind: "enum",
+		values: ["user", "system", "confirmed_suggestion"],
+	},
+	MilestoneTicketLinkSchema: MILESTONE_LINK_SHAPE,
+	MilestoneChangeSchema: MILESTONE_CHANGE_SHAPE,
+	MilestoneSchema: MILESTONE_SHAPE,
+	CreateMilestoneRequestSchema: CREATE_MILESTONE_REQUEST_SHAPE,
+	UpdateMilestoneRequestSchema: {
+		kind: "object",
+		fields: {
+			title: { kind: "optional", of: { kind: "string" } },
+			description: { kind: "optional", of: { kind: "string" } },
+			project: { kind: "optional", of: { kind: "nullable", of: { kind: "string" } } },
+			sortOrder: { kind: "optional", of: { kind: "number" } },
+			checks: { kind: "optional", of: { kind: "array", of: EXECUTION_CHECK_SHAPE } },
+			reason: { kind: "optional", of: { kind: "string" } },
+		},
+	},
+	MilestoneStatusActionSchema: {
+		kind: "enum",
+		values: ["activate", "pause", "resume", "complete", "reopen", "archive"],
+	},
+	MilestoneStatusActionRequestSchema: {
+		kind: "object",
+		fields: {
+			action: {
+				kind: "enum",
+				values: ["activate", "pause", "resume", "complete", "reopen", "archive"],
+			},
+			reason: { kind: "optional", of: { kind: "string" } },
+		},
+	},
+	MilestoneTicketLinkRequestSchema: {
+		kind: "object",
+		fields: {
+			ticketId: { kind: "optional", of: { kind: "string" } },
+			groupId: { kind: "optional", of: { kind: "string" } },
+			role: { kind: "optional", of: { kind: "enum", values: ["root", "member", "group"] } },
+		},
+	},
+	ReanchorMilestoneRequestSchema: {
+		kind: "object",
+		fields: {
+			reason: { kind: "optional", of: { kind: "string" } },
 		},
 	},
 };

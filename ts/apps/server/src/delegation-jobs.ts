@@ -12,6 +12,7 @@ import {
 	toTaskSessionMessages,
 } from "./host-transcript.ts";
 import type { RunSource } from "./run-source.ts";
+import type { TicketBillBrief } from "@lifediary/shared";
 import { projectRunSource } from "./run-source.ts";
 
 export function applyCancelProjection<T extends { status: string }>(
@@ -150,6 +151,8 @@ interface TicketSummary {
 	 * （`执行器池 · 模型 X`）。老票连 `employee` 都没有时**不出现这个键**。
 	 */
 	worker?: TaskWorkerView;
+	/** 任务账单短摘要（2026-12-20）：TASK_BILL 开时才出现；未知用 null，不是 0。 */
+	brief?: TicketBillBrief;
 }
 
 export { deadLetterStore, deadLetterStoreInstance, messagesOf, runSourceOfTicket };

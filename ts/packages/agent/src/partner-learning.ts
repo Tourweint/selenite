@@ -14,7 +14,7 @@
 
 import { join } from "node:path";
 import { contentText } from "@earendil-works/pi-ai";
-import { flagValue } from "@lifediary/core";
+import { flagValue } from "@lifediary/core/flags";
 import {
 	PARTNER_VOICE_LIMITS,
 	PartnerVoiceRuleSchema,
