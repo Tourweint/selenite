@@ -23,6 +23,7 @@ function upBytes(text) {
 export function aboutMeMarkup() {
   return `<div class="up-page">
     <div class="card pf-panel">
+      <p class="pf-hint" id="up-origin">本人自述 · 不一定由你本人写，但必须你确认后才生效；系统不会自动改写（「共享记忆（关于我）」是执事从对话里记下的，不是这里）。</p>
       <textarea class="pf-soul" id="up-text" spellcheck="false" aria-label="偏好"></textarea>
       <div class="pf-foot">
         <span class="pf-sec-note" id="up-count">0 / 8192 字节</span>

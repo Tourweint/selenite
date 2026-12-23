@@ -7,7 +7,7 @@
  *
  * **D18 底线（不可动摇）**：自动化只做强化 / 衰减 / 确定性同义收敛。
  * 本模块的模型调用**只产出建议**——一条都不执行；执行必须由人在设置页逐条点"应用"，
- * 走既有 `supersede()`（旧记录保留可追溯）。没有"全部应用"。
+ * 走既有 `supersede()`（旧记录保留可追溯）。逐条应用与 2026-12-23 的「全部应用」均人工触发。
  *
  * 红线（AGENTS.md）：日志只记条数 / 字数 / 耗时 / 枚举；正文不进日志，
  * 原始错误只留摘要（可能带上游地址）。
@@ -17,6 +17,6 @@
 
 export { CONSOLIDATE_PROMPT, MAX_PROPOSALS, MAX_REVIEW_RECORDS, consolidateLlmEnabled, memoryImportEnabled, parseProposalJson, renderReviewInput, reviewModelAvailable, validTargetScope } from "./memory-consolidate-parse-proposal-json.ts";
 export type { ConsolidateProposal, ProposalDraft, ProposalSide, ReviewGenerator, ReviewResult } from "./memory-consolidate-parse-proposal-json.ts";
-export { MAX_IMPORT_ITEMS, applyProposal, importMemory, pendingProposalCount, readPendingProposals, reviewScope } from "./memory-consolidate-review-scope.ts";
-export type { ApplyResult, ImportResult, ReviewJobHandle, ReviewState, StartReviewOptions } from "./memory-consolidate-review-scope.ts";
+export { MAX_IMPORT_ITEMS, applyAllProposals, applyProposal, importMemory, pendingProposalCount, readPendingProposals, reviewScope } from "./memory-consolidate-review-scope.ts";
+export type { ApplyAllResult, ApplyResult, ImportResult, ReviewJobHandle, ReviewState, StartReviewOptions } from "./memory-consolidate-review-scope.ts";
 export { dismissProposal, reviewState, startReview } from "./memory-consolidate-start-review.ts";

@@ -7,7 +7,7 @@
  *
  * **D18 底线（不可动摇）**：自动化只做强化 / 衰减 / 确定性同义收敛。
  * 本模块的模型调用**只产出建议**——一条都不执行；执行必须由人在设置页逐条点"应用"，
- * 走既有 `supersede()`（旧记录保留可追溯）。没有"全部应用"。
+ * 走既有 `supersede()`（旧记录保留可追溯）。逐条应用与 2026-12-23 的「全部应用」均人工触发。
  *
  * 红线（AGENTS.md）：日志只记条数 / 字数 / 耗时 / 枚举；正文不进日志，
  * 原始错误只留摘要（可能带上游地址）。
@@ -39,7 +39,9 @@ export function validTargetScope(scope: string): boolean {
 		scope === "global" ||
 		/^partner:[A-Za-z0-9._~%-]{1,80}$/.test(scope) ||
 		// 项目 scope（2026-11-15 项目记忆方案）：uuid 必须是登记项目，校验在调用方（importMemory）做
-		/^project:[0-9a-f-]{10,64}$/i.test(scope)
+		/^project:[0-9a-f-]{10,64}$/i.test(scope) ||
+		// 主题 scope（2026-12-23 记忆原料分类处置）：本机环境 / 未归类项目
+		/^topic:[A-Za-z0-9._~-]{1,64}$/.test(scope)
 	);
 }
 
@@ -47,6 +49,8 @@ function scopeOf(scope: string): MemoryScope | null {
 	if (scope === "global") return { type: "global" };
 	const match = /^partner:(.+)$/.exec(scope);
 	if (match) return { type: "partner", id: match[1]! };
+	const topic = /^topic:(.+)$/.exec(scope);
+	if (topic) return { type: "topic", name: topic[1]! };
 	const project = /^project:(.+)$/.exec(scope);
 	return project ? { type: "project", id: project[1]! } : null;
 }

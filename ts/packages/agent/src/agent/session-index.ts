@@ -152,6 +152,10 @@ export interface MemoryView {
 	mentionCount?: number;
 	promotedFrom?: string | null;
 	promotionEvidence?: string | null;
+	/** 来源指针（2026-12-23 记忆出处链）：`conversation:<外部 id>#turn:<轮 id>`；没有为 null。 */
+	sourceRef?: string | null;
+	/** 被标为过时的时间（2026-12-23）；未作废为 null。 */
+	supersededAt?: string | null;
 }
 
 export interface MemoryOverview {
@@ -191,6 +195,8 @@ function memoryView(record: MemoryRecord): MemoryView {
 		mentionCount: record.mentionCount ?? 0,
 		promotedFrom: record.promotedFrom ?? null,
 		promotionEvidence: record.promotionEvidence ?? null,
+		sourceRef: record.sourceRef ?? null,
+		supersededAt: record.supersededAt ?? null,
 	};
 }
 

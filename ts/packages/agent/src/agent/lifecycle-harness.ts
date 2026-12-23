@@ -64,7 +64,7 @@ import { UNATTENDED_SKIP_MESSAGE, isUnattended, noteTurnToolError, noteUnattende
 import { WORLD_STATE_TOOLS, confirmWorldStateEnabled, verifyWorldState, worldStateTarget } from "@lifediary/core/world-state";
 import { approvalArgsHash } from "./approval-key.ts";
 import { firstStackFrame } from "./error-log.ts";
-import { chancellorEnabled, memoryEngine, scopeOf, skillStore } from "./assist.ts";
+import { chancellorEnabled, memoryEngine, memoryOwnerScopeOf, scopeOf, skillStore } from "./assist.ts";
 import { acquireSessionDbLock } from "./db-single-writer-lock.ts";
 import { setChatKindsSource, setProjectBindingsSource, setProjectLabelResolver, setProjectStateResolver } from "./project-scope.ts";
 import { guardRelayDelivery } from "./injection-guard.ts";
@@ -937,6 +937,9 @@ async function openHarness(): Promise<Harness> {
 	const raw = createTools({
 		memory: memoryEngine,
 		scopeOf,
+		// 记忆归属（2026-12-23 总管记忆拆分）：总管 / 主对话 → `partner:chief`，真执事 → `partner:<id>`；
+		// 执事库读失败或 `CHIEF_MEMORY_PRIVATE=false` → null（回到旧口径 global + session）。
+		ownerScopeOf: memoryOwnerScopeOf,
 		skills: skillStore,
 		// 技能可见性归属（2026-11-21）：worker 会话走保留键 `worker`，不再回落 chief；
 		// 执事用真实 uuid，主对话 / 未链接旧会话仍是 chief。单测 / 探针不传 = 旧行为。

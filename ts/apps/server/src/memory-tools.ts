@@ -8,6 +8,7 @@ import { Type } from "typebox";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { findSimilarMemories, scopeKey, type MemoryEngine, type MemoryKind, type MemoryRecord, type MemoryScope } from "@lifediary/memory";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
+import { isChiefOwner, readScopeKeysOf, routeChiefWrite } from "@lifediary/agent/memory-ownership.ts";
 import { pruneSessionMemory } from "@lifediary/agent/memory-prune.ts";
 import { dropInjectedHits, injectedMemoryTextOf } from "@lifediary/agent/memory-injected.ts";
 import {
@@ -114,6 +115,11 @@ function similarPairsOf(
 export interface MemoryToolDeps {
 	memory: MemoryEngine | null;
 	scopeOf: (conversationId: number) => MemoryScope;
+	/**
+	 * 记忆归属（2026-12-23 总管记忆拆分）：总管 / 主对话 → `partner:chief`，真执事 → `partner:<id>`。
+	 * 不传或返回 null = 旧行为（总管读写 `global` + `session`）。
+	 */
+	ownerScopeOf?: (conversationId: number) => MemoryScope | null;
 	memoryBank?: MemoryBankAccess | null;
 }
 
@@ -277,6 +283,17 @@ export function createRememberTool(deps: MemoryToolDeps): ToolRegistration {
 					);
 				}
 				let scope = scopeOf(api.conversationId);
+				// 归属（2026-12-23 总管记忆拆分）：总管 / 主对话里用 remember 工具记下的东西
+				// = 用户明说的规矩 / 事实 → 共享事实层 global（与「教一句」一致），不再落本会话；
+				// 真执事会话（scopeOf 已是 partner:<id>）与开关关 / 未注入归属时保持旧口径。
+				const owner = deps.ownerScopeOf?.(api.conversationId) ?? null;
+				if (isChiefOwner(owner)) {
+					scope = routeChiefWrite({
+						kind: args.kind ?? "fact",
+						veracity: "stated",
+						source: args.taught ? "taught" : "user",
+					});
+				}
 				if (args.scope === "project") {
 					// 写入解析（2026-11-15 多挂载方案）：阶梯收在纯函数里（可单测），这里只把
 					// 会话解析成三个入参：显式指名 / 绑定项目 / 负责清单（含项目名）。
@@ -464,7 +481,12 @@ export function createRecallTool(deps: MemoryToolDeps): ToolRegistration {
 				];
 				const hits = engine.recall({
 					text: args.query,
-					scopes: ["global", ...new Set(projectKeys), scopeKey(scopeOf(api.conversationId))],
+					// 归属（2026-12-23 总管记忆拆分）：真执事 = global + partner:<id>（不变）；
+					// 总管 = global + partner:chief + 本会话；开关关 / 未注入 = 旧口径。
+					scopes: [
+						...readScopeKeysOf(deps.ownerScopeOf?.(api.conversationId) ?? null, Number(api.conversationId)),
+						...new Set(projectKeys),
+					],
 					limit: Math.max(1, Math.min(20, Math.floor(args.limit ?? 5))),
 					// 相关性闸门（2026-11-26）：默认只回与 query 有字面关键词交集的那批，
 					// 切不出关键词的短查询放行。回滚 MEMORY_RECALL_KEYWORD_GATE=false。

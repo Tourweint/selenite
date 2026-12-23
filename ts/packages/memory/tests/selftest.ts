@@ -2328,7 +2328,8 @@ CREATE TABLE memories (
 			["fact recallCount=3", { kind: "fact", recallCount: 3 }],
 			["episode usageCount=3", { kind: "episode", usageCount: 3 }],
 			["entity mentionCount=2", { kind: "entity", mentionCount: 2 }],
-			["fact inferred recallCount=3", { kind: "fact", veracity: "inferred", recallCount: 3 }],
+			// 2026-12-23：显式立规矩的源（user / taught）不看 veracity
+			["fact source=taught 但 veracity=inferred", { kind: "fact", source: "taught", veracity: "inferred", recallCount: 3 }],
 		];
 		for (const [label, overrides] of eligibleCases) {
 			const evaluation = evaluatePromotionEvidence(seed(`to-pref-${label}`, overrides), {
@@ -2345,6 +2346,12 @@ CREATE TABLE memories (
 			["intention 不收", { kind: "intention", recallCount: 3 }],
 			["impression 不收", { kind: "impression", recallCount: 3 }],
 			["contract 不收", { kind: "contract", recallCount: 3 }],
+			// 2026-12-23 公共语义闸门：推断 / 导入的源不再升成偏好（当天 8 条环境事实就是这么错的）
+			["fact inferred recallCount=3", { kind: "fact", veracity: "inferred", source: "extract:heuristic", recallCount: 3 }],
+			[
+				"fact imported recallCount=3",
+				{ kind: "fact", veracity: "imported", source: "import:zcode-projects", recallCount: 3 },
+			],
 			["跨 scope", { kind: "fact", scope: "session:s1", recallCount: 3 }],
 			["已 superseded", { kind: "fact", supersededBy: "other", recallCount: 3 }],
 			["已 archived", { kind: "fact", archivedAt: at.toISOString(), recallCount: 3 }],
@@ -2355,6 +2362,14 @@ CREATE TABLE memories (
 			});
 			assert(!evaluation.eligible, `${label} 不应命中情节→偏好晋升`);
 		}
+		// 回滚开关：requireSharedSource=false 逐字节回到 2026-12-23 之前（导入事实可升偏好）
+		assert(
+			evaluatePromotionEvidence(
+				seed("to-pref-rollback", { kind: "fact", veracity: "imported", source: "import:x", recallCount: 3 }),
+				{ targetKind: "preference", requireSharedSource: false },
+			).eligible,
+			"requireSharedSource=false 应回到旧口径",
+		);
 		const toPrefRecords = [
 			seed("p-fact", { kind: "fact", recallCount: 3 }),
 			seed("p-episode", { kind: "episode", mentionCount: 2 }),
@@ -2558,6 +2573,245 @@ CREATE TABLE memories (
 	}
 
 	console.log("✓ 记忆晋升：mentionCount / 两级判定 / 契约保护 / promote / 情节→偏好 / 置顶注入");
+}
+
+// ── 26. 记忆出处链（2026-12-23）：quote / sourceRef / supersededAt ─────────────
+{
+	const at = new Date("2026-12-23T10:00:00.000Z");
+	const messages: ExtractMessage[] = [
+		{ role: "user", content: "我真的不喜欢被追问太多，别老问我。以后都用中文回复我。" },
+	];
+	const generator = async () =>
+		JSON.stringify([
+			{ content: "用户不喜欢被追问太多", why: "用户明说", howToApply: "汇报一次说清", confidence: 0.9 },
+		]);
+
+	// 26.1 抽取时带出用户原话引文（quote）：逐字片段，没有首尾省略号。
+	const candidates = await new DialogueExtractor(generator).extract({
+		messages,
+		scope: { type: "global" },
+		now: at,
+	});
+	assert(candidates.length === 1, "抽取出 1 条偏好");
+	const quote = candidates[0]?.quote ?? null;
+	assert(typeof quote === "string" && quote.includes("不喜欢被追问太多"), "抽取候选应带原话 quote");
+	assert(!quote!.startsWith("…") && !quote!.endsWith("…"), "quote 去掉首尾省略号，是逐字片段");
+
+	// 26.2 ingestTurn 透传 sourceRef，落库记录带 quote + sourceRef。
+	const store = new InMemoryStore();
+	const engine = new MemoryEngine({ store, now: () => at, extractor: new DialogueExtractor(generator) });
+	const res = await engine.ingestTurn(messages, { type: "session", id: "s1" }, {
+		preferenceScope: { type: "global" },
+		sourceRef: "conversation:conv-1#turn:42",
+	});
+	const pref = res.added.find((record) => record.kind === "preference")!;
+	assert(Boolean(pref.quote && pref.quote.includes("不喜欢被追问")), "落库记录带 quote");
+	assert(pref.sourceRef === "conversation:conv-1#turn:42", "落库记录带 sourceRef");
+
+	// 26.3 重复提及补全出处、已有出处不被后续覆盖。
+	const cstore = new InMemoryStore();
+	const consolidator = new BasicConsolidator();
+	const baseCandidate = (extra: Partial<MemoryCandidate> = {}): MemoryCandidate => ({
+		kind: "preference",
+		scope: "global",
+		content: "用户偏好：汇报先给结论",
+		importance: 0.8,
+		veracity: "stated",
+		source: "extract:preference",
+		...extra,
+	});
+	const first = consolidator.consolidate([baseCandidate()], cstore, at);
+	assert(first.added.length === 1 && (first.added[0]?.quote ?? null) === null, "首次候选没有 quote 不硬造");
+	const second = consolidator.consolidate(
+		[baseCandidate({ quote: "以后汇报先给结论", sourceRef: "conversation:c#turn:1" })],
+		cstore,
+		at,
+	);
+	assert(second.reinforced.length === 1, "同文二次命中走强化");
+	const filled = cstore.get(first.added[0]!.id)!;
+	assert(filled.quote === "以后汇报先给结论" && filled.sourceRef === "conversation:c#turn:1", "重复提及补全 quote / sourceRef");
+	consolidator.consolidate(
+		[baseCandidate({ quote: "另一段原话", sourceRef: "conversation:c#turn:2" })],
+		cstore,
+		at,
+	);
+	const kept = cstore.get(first.added[0]!.id)!;
+	assert(kept.quote === "以后汇报先给结论" && kept.sourceRef === "conversation:c#turn:1", "已有出处不被后续覆盖");
+
+	// 26.4 remember 透传 · supersede 写 supersededAt · restore 清戳 · promote 沿用出处。
+	const sstore = new InMemoryStore();
+	const sengine = new MemoryEngine({ store: sstore, now: () => at });
+	const oldRec = sengine.remember({
+		kind: "fact",
+		scope: { type: "global" },
+		content: "旧说法",
+		quote: "我不住北京",
+		sourceRef: "conversation:c#turn:1",
+	});
+	assert(oldRec.quote === "我不住北京" && oldRec.sourceRef === "conversation:c#turn:1", "remember 透传 quote / sourceRef");
+	const newRec = sengine.remember({ kind: "fact", scope: { type: "global" }, content: "新说法" });
+	const sup = sengine.supersede(oldRec.id, newRec.id);
+	assert(sup?.supersededAt === at.toISOString(), "supersede 返回 supersededAt");
+	assert(sstore.get(oldRec.id)?.supersededAt === at.toISOString(), "supersededAt 落库");
+	sengine.restore(oldRec.id);
+	assert((sstore.get(oldRec.id)?.supersededAt ?? null) === null, "restore 清掉 supersededAt");
+
+	const pstore = new InMemoryStore();
+	const pengine = new MemoryEngine({ store: pstore, now: () => at });
+	const prefRec = pengine.remember({
+		kind: "preference",
+		scope: { type: "global" },
+		content: "以后先给结论再展开",
+		quote: "以后都先给结论",
+		sourceRef: "conversation:c#turn:9",
+		source: "taught",
+	});
+	const promoted = pengine.promote(prefRec.id, "contract");
+	assert(promoted.ok, "taught 偏好可晋升契约");
+	if (promoted.ok) {
+		assert(promoted.record.quote === "以后都先给结论", "晋升记录沿用 quote");
+		assert(promoted.record.sourceRef === "conversation:c#turn:9", "晋升记录沿用 sourceRef");
+		assert(pstore.get(prefRec.id)?.supersededAt === at.toISOString(), "晋升时源记录写 supersededAt");
+	}
+
+	// 26.5 SQLite 存储往返：新列 put / get / patch / rowToRecord 都通。
+	const sqlite = new SqliteMemoryStore(":memory:");
+	try {
+		sqlite.put({
+			...oldRec,
+			id: "sqlite-chain",
+			supersededBy: null,
+			supersededAt: null,
+		});
+		const got = sqlite.get("sqlite-chain");
+		assert(got?.sourceRef === "conversation:c#turn:1" && got?.quote === "我不住北京", "SQLite 往返保留 quote / sourceRef");
+		sqlite.patch("sqlite-chain", { supersededAt: at.toISOString(), supersededBy: "next" });
+		const patched = sqlite.get("sqlite-chain");
+		assert(patched?.supersededAt === at.toISOString() && patched?.supersededBy === "next", "SQLite patch 可写 supersededAt");
+	} finally {
+		sqlite.close();
+	}
+
+	console.log("✓ 记忆出处链：抽取 quote / sourceRef 落库 / 重复补全 / supersede 时间戳与 restore / promote 沿用 / SQLite 往返");
+}
+
+// ── 27. 记忆四层派生（2026-12-23）：注入快照 / 每日层 / 画像 / 提升共享 ──
+{
+	const now = new Date("2026-12-23T10:00:00");
+	const store = new InMemoryStore();
+	const engine = new MemoryEngine({ store, now: () => now });
+	const contract = engine.remember({
+		kind: "contract",
+		scope: { type: "global" },
+		content: "先给结论再展开",
+		source: "promoted",
+	});
+	const pref = engine.remember({
+		kind: "preference",
+		scope: { type: "global" },
+		content: "一次只问一个问题",
+	});
+	const fact = engine.remember({
+		kind: "fact",
+		scope: { type: "global" },
+		content: "住在呼和浩特",
+	});
+	const entity = engine.remember({
+		kind: "entity",
+		scope: { type: "global" },
+		content: "豆豆是一只猫",
+	});
+	const episode = engine.remember({
+		kind: "episode",
+		scope: { type: "global" },
+		content: "今天修好了记忆派生",
+	});
+	const impression = engine.remember({
+		kind: "impression",
+		scope: { type: "global" },
+		content: JSON.stringify({ subject: "owner", text: "今天心情不错", at: now.toISOString() }),
+	});
+	const privateRec = engine.remember({
+		kind: "preference",
+		scope: { type: "partner", id: "p1" },
+		content: "不喜欢被追问太多",
+		quote: "别一直问",
+		sourceRef: "conversation:c1#turn:2",
+	});
+
+	const derived = engine.rebuildLayers("global", { userProfile: "我是测试用户", now });
+	assert(derived.snapshots.length === 5, "注入快照 5 个 section");
+	const memorySnap = derived.snapshots.find((item) => item.section === "memory")!;
+	assert(memorySnap.contentMd.includes("## 定下的规矩") && memorySnap.contentMd.includes("先给结论再展开"), "MEMORY.md 含定下的规矩");
+	assert(memorySnap.contentMd.includes("## 长期事实") && memorySnap.contentMd.includes("住在呼和浩特"), "MEMORY.md 含长期事实");
+	assert(memorySnap.contentMd.includes("## 偏好") && memorySnap.contentMd.includes("一次只问一个问题"), "MEMORY.md 含偏好");
+	assert(memorySnap.contentMd.includes("## 人物关系") && memorySnap.contentMd.includes("豆豆是一只猫"), "MEMORY.md 含人物关系");
+	assert(memorySnap.contentMd.includes("## 近期") && memorySnap.contentMd.includes("今天修好了记忆派生"), "MEMORY.md 含近期");
+	assert(memorySnap.sourceClaimIds.length >= 5 && memorySnap.hash.length === 16, "快照带来源 id 与 hash");
+	const userSnap = derived.snapshots.find((item) => item.section === "user")!;
+	assert(userSnap.contentMd.includes("我是测试用户"), "USER.md 用关于我原文");
+	const alignSnap = derived.snapshots.find((item) => item.section === "alignment")!;
+	assert(alignSnap.contentMd.includes("一次只问一个问题"), "alignment.md 拼沟通与相处偏好");
+	const peopleSnap = derived.snapshots.find((item) => item.section === "people")!;
+	assert(peopleSnap.contentMd.includes("主人") || peopleSnap.contentMd.includes("豆豆"), "人物索引列出人物");
+	assert(engine.listInjectSnapshots("global").length === 5, "快照可从 store 读回");
+	const profiles = engine.listProfiles("global");
+	assert(profiles.some((item) => item.category === "people" && item.subjectKey === "owner"), "画像 people 从 impression 派生");
+	assert(profiles.some((item) => item.category === "people" && item.derivedFrom.includes(entity.id)), "画像带 derivedFrom");
+
+	// 作废源 claim → 画像标 stale；重算后清除 stale。
+	engine.supersede(entity.id, null);
+	assert(
+		engine.listProfiles("global").some((item) => item.derivedFrom.includes(entity.id) && item.status === "stale"),
+		"源 claim 作废后画像标 stale",
+	);
+	engine.rebuildLayers("global", { userProfile: "我是测试用户", now });
+	assert(
+		!engine.listProfiles("global").some((item) => item.derivedFrom.includes(entity.id)),
+		"重算只从 active claim 生成，stale 画像被清掉",
+	);
+
+	// 每日层按本地日期分桶，一天一个文件内容。
+	const buckets = engine.dailyBuckets("global");
+	assert(buckets.length === 1 && buckets[0]!.date === "2026-12-23", "每日层按 createdAt 本地日期分桶");
+	const dayClaims = engine.listDailyClaims("global", "2026-12-23");
+	assert(dayClaims.length >= 6, "每日层取出当天全部 claim（含已作废）");
+	const dailyMd = engine.renderDaily("global", "2026-12-23", now);
+	assert(dailyMd.includes("只读派生快照") && dailyMd.includes("今天修好了记忆派生"), "每日层 md 带只读头与正文");
+
+	// 统计。
+	const stats = engine.layerStats("global");
+	assert(stats.claims.total >= 6 && stats.claims.active >= 5 && stats.claims.superseded >= 1, "统计区分 active / superseded");
+	assert(Boolean(stats.lastSnapshotAt) && profiles.length > 0, "统计带派生时间");
+
+	// 提升共享：私有 → global 新 claim，保留原记录；幂等。
+	const shared = engine.shareFromPrivate(privateRec.id, { confirmedAt: now });
+	assert(shared.ok && !shared.existing && shared.record.scope === "global", "执事私有可提升为共享");
+	if (shared.ok) {
+		assert(shared.record.source === "shared-promoted" && shared.record.veracity === "stated", "提升后 source/veracity 正确");
+		assert(shared.record.promotedFrom === privateRec.id && shared.record.quote === "别一直问", "提升保留原出处与原话");
+	}
+	assert(engine.getRecord(privateRec.id)?.scope === "partner:p1", "原执事私有记录不删不搬");
+	const again = engine.shareFromPrivate(privateRec.id, { confirmedAt: now });
+	assert(again.ok && again.existing, "重复提升幂等返回已有共享条");
+	assert(!engine.shareFromPrivate(contract.id).ok, "global 记录不能再提升共享");
+
+	// 记忆来源不得是“共享”之外的脏数据：SQLite 两张新表往返。
+	const sqlite = new SqliteMemoryStore(":memory:");
+	try {
+		sqlite.replaceInjectSnapshots("global", derived.snapshots);
+		const gotSnaps = sqlite.listInjectSnapshots("global");
+		assert(gotSnaps.length === 5 && gotSnaps.find((item) => item.section === "memory")?.sourceClaimIds.length === memorySnap.sourceClaimIds.length, "SQLite 快照往返");
+		const prof = { ...profiles[0]!, status: "active" as const };
+		sqlite.replaceProfiles("global", [prof]);
+		assert(sqlite.listProfiles("global").length === 1, "SQLite 画像往返");
+		assert(sqlite.markProfilesStaleByClaims("global", [prof.derivedFrom[0]!]) === 1, "SQLite 标 stale");
+		assert(sqlite.listProfiles("global")[0]?.status === "stale", "SQLite stale 落库");
+	} finally {
+		sqlite.close();
+	}
+
+	console.log("✓ 记忆四层派生：注入快照 / USER / alignment / 人物索引 / 画像 stale / 每日分桶 / 统计 / 提升共享 / SQLite 往返");
 }
 
 console.log("✓ 记忆框架自测通过");

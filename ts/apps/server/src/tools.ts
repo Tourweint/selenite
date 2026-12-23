@@ -81,6 +81,12 @@ export interface ToolDeps {
 	memory: MemoryEngine | null;
 	/** 内部会话 id → 记忆作用域 */
 	scopeOf: (conversationId: number) => MemoryScope;
+	/**
+	 * 记忆归属（2026-12-23 总管记忆拆分）：总管 / 主对话 → `partner:chief`，
+	 * 真执事 → `partner:<id>`；不传或返回 null = 旧行为（总管读写 `global` + `session`）。
+	 * 只影响记忆读写范围，不改工具清单与 schema。
+	 */
+	ownerScopeOf?: (conversationId: number) => MemoryScope | null;
 	/** 技能库；为 null 时 skill 工具不上（技能目录不存在/为空，索引也不会渲染） */
 	skills?: SkillStore | null;
 	/**
@@ -322,10 +328,15 @@ export function createTools(deps: ToolDeps) {
 		...(deps.partnerSelfSession ? [createPartnerSelfSessionTool(deps)] : []),
 		...(deps.search ? [createWebSearchTool(deps)] : []),
 		...(deps.reminderAdviceSave ? [createSaveReminderAdviceTool(deps)] : []),
-		...createQueryTools({ memory, scopeOf, compactionArchive: deps.compactionArchive ?? null }),
+		...createQueryTools({
+			memory,
+			scopeOf,
+			ownerScopeOf: deps.ownerScopeOf,
+			compactionArchive: deps.compactionArchive ?? null,
+		}),
 		...createFileTools({ access: () => policy.access }),
 		...createAdminTools(),
-		...createMaintenanceTools({ memory, scopeOf }),
+		...createMaintenanceTools({ memory, scopeOf, ownerScopeOf: deps.ownerScopeOf }),
 		...createPersonaTools(),
 		...(settingsAdminToolsEnabled()
 			? createSettingsTools({

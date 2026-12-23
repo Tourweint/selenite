@@ -6,9 +6,9 @@
  */
 
 import { memoryRedactEnabled, redactSecrets } from "./redact.ts";
-import { MemoryDocument, MemoryRecord } from "./types.ts";
+import { MemoryDocument, MemoryInjectSnapshot, MemoryProfile, MemoryRecord, ProfileCategory, InjectSection } from "./types.ts";
 import { DatabaseSync } from "node:sqlite";
-import { COLUMNS, FTS_SCHEMA, SCHEMA, buildFtsMatch, rowToDocument, rowToRecord } from "./store-memory-store.ts";
+import { COLUMNS, FTS_SCHEMA, SCHEMA, buildFtsMatch, rowToDocument, rowToInjectSnapshot, rowToProfile, rowToRecord } from "./store-memory-store.ts";
 import type { MemoryStore, PruneOptions, SearchFilter, SqliteMemoryStoreOptions } from "./store-memory-store.ts";
 
 export class SqliteMemoryStore implements MemoryStore {
@@ -46,6 +46,8 @@ export class SqliteMemoryStore implements MemoryStore {
 			["mention_count", "INTEGER NOT NULL DEFAULT 0"],
 			["promoted_from", "TEXT"],
 			["promotion_evidence", "TEXT"],
+			["source_ref", "TEXT"],
+			["superseded_at", "TEXT"],
 		];
 		for (const [name, ddl] of additions) {
 			if (!names.has(name)) this.db.exec(`ALTER TABLE memories ADD COLUMN ${name} ${ddl}`);
@@ -103,7 +105,9 @@ export class SqliteMemoryStore implements MemoryStore {
 				   archived_at=excluded.archived_at,
 				   mention_count=excluded.mention_count,
 				   promoted_from=excluded.promoted_from,
-				   promotion_evidence=excluded.promotion_evidence`,
+				   promotion_evidence=excluded.promotion_evidence,
+				   source_ref=excluded.source_ref,
+				   superseded_at=excluded.superseded_at`,
 			)
 			.run(
 				record.id,
@@ -129,6 +133,8 @@ export class SqliteMemoryStore implements MemoryStore {
 				record.mentionCount ?? 0,
 				record.promotedFrom ?? null,
 				record.promotionEvidence ?? null,
+				record.sourceRef ?? null,
+				record.supersededAt ?? null,
 			);
 		// 镜像维护：put 一律 delete+insert（upsert 可能换了 content）
 		if (this.ftsEnabled) this.replaceFtsRow(record.id, content);
@@ -336,6 +342,8 @@ export class SqliteMemoryStore implements MemoryStore {
 			mentionCount: "mention_count",
 			promotedFrom: "promoted_from",
 			promotionEvidence: "promotion_evidence",
+			sourceRef: "source_ref",
+			supersededAt: "superseded_at",
 		};
 
 		const sets: string[] = [];
@@ -568,6 +576,93 @@ export class SqliteMemoryStore implements MemoryStore {
 			.prepare("SELECT COUNT(*) AS n FROM memory_documents WHERE scope = ?")
 			.get(scope) as { n: number };
 		return Number(row.n);
+	}
+
+	// ── 四层派生（2026-12-23）────────────────────────────────
+
+	replaceInjectSnapshots(scope: string, snapshots: MemoryInjectSnapshot[]): void {
+		this.db.prepare("DELETE FROM memory_inject_snapshots WHERE owner_scope = ?").run(scope);
+		const insert = this.db.prepare(
+			`INSERT INTO memory_inject_snapshots (owner_scope, section, content_md, source_claim_ids, generated_at, hash)
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+		);
+		for (const snapshot of snapshots) {
+			insert.run(
+				scope,
+				snapshot.section,
+				snapshot.contentMd,
+				JSON.stringify(snapshot.sourceClaimIds),
+				snapshot.generatedAt,
+				snapshot.hash,
+			);
+		}
+	}
+
+	listInjectSnapshots(scope: string, section?: InjectSection): MemoryInjectSnapshot[] {
+		const rows = section
+			? (this.db
+					.prepare("SELECT * FROM memory_inject_snapshots WHERE owner_scope = ? AND section = ?")
+					.all(scope, section) as Record<string, unknown>[])
+			: (this.db
+					.prepare("SELECT * FROM memory_inject_snapshots WHERE owner_scope = ? ORDER BY section")
+					.all(scope) as Record<string, unknown>[]);
+		return rows.map(rowToInjectSnapshot);
+	}
+
+	replaceProfiles(scope: string, profiles: MemoryProfile[]): void {
+		this.db.prepare("DELETE FROM memory_profiles WHERE owner_scope = ?").run(scope);
+		const insert = this.db.prepare(
+			`INSERT INTO memory_profiles (owner_scope, category, subject_key, content_md, derived_from, generated_at, status)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		);
+		for (const profile of profiles) {
+			insert.run(
+				scope,
+				profile.category,
+				profile.subjectKey,
+				profile.contentMd,
+				JSON.stringify(profile.derivedFrom),
+				profile.generatedAt,
+				profile.status,
+			);
+		}
+	}
+
+	listProfiles(scope: string, category?: ProfileCategory): MemoryProfile[] {
+		const rows = category
+			? (this.db
+					.prepare("SELECT * FROM memory_profiles WHERE owner_scope = ? AND category = ? ORDER BY category, subject_key")
+					.all(scope, category) as Record<string, unknown>[])
+			: (this.db
+					.prepare("SELECT * FROM memory_profiles WHERE owner_scope = ? ORDER BY category, subject_key")
+					.all(scope) as Record<string, unknown>[]);
+		return rows.map(rowToProfile);
+	}
+
+	markProfilesStaleByClaims(scope: string, claimIds: string[]): number {
+		if (!scope || claimIds.length === 0) return 0;
+		const wanted = new Set(claimIds);
+		const rows = this.db
+			.prepare("SELECT category, subject_key, derived_from FROM memory_profiles WHERE owner_scope = ? AND status = 'active'")
+			.all(scope) as Array<{ category?: unknown; subject_key?: unknown; derived_from?: unknown }>;
+		let changed = 0;
+		const update = this.db.prepare(
+			"UPDATE memory_profiles SET status = 'stale' WHERE owner_scope = ? AND category = ? AND subject_key = ?",
+		);
+		for (const row of rows) {
+			const ids = (() => {
+				try {
+					const parsed = JSON.parse(String(row.derived_from ?? "[]"));
+					return Array.isArray(parsed) ? parsed.map(String) : [];
+				} catch {
+					return [];
+				}
+			})();
+			if (!ids.some((id) => wanted.has(id))) continue;
+			update.run(scope, String(row.category), String(row.subject_key));
+			changed += 1;
+		}
+		return changed;
 	}
 
 	close(): void {

@@ -79,6 +79,15 @@ export interface EvaluatePromotionOptions {
 	targetKind?: PromotionTargetKind;
 	scope?: string;
 	thresholds?: PromotionEvidenceThresholds;
+	/**
+	 * 「情节 → 偏好」是否只收用户明说的源（2026-12-23）。
+	 *
+	 * 默认 true。原先这一级**不限 veracity**，只看召回 / 使用 / 提及计数，结果当天把 8 条
+	 * 导入的环境 / 项目事实（`import:*` + `veracity=imported`）升成了「偏好」并注入每轮上下文。
+	 * 与「偏好 → 契约」对齐后：源必须是 `veracity=stated`，或 `source` 为 `user` / `taught`。
+	 * 回滚：传 false（服务端读 `MEMORY_PROMOTION_SHARED_ONLY`）。
+	 */
+	requireSharedSource?: boolean;
 }
 
 export function promotionEvidenceOf(record: MemoryRecord): PromotionEvidenceSnapshot {
@@ -98,7 +107,8 @@ export function promotionEvidenceOf(record: MemoryRecord): PromotionEvidenceSnap
  *
  * 结构性条件（不满足直接 eligible=false）：
  *   - 偏好 → 契约：kind=preference、scope=global、veracity=stated、active；
- *   - 情节 → 偏好：kind ∈ fact/episode/entity、scope=global、active（不限 veracity）；
+ *   - 情节 → 偏好：kind ∈ fact/episode/entity、scope=global、active，且源必须是用户明说
+ *     （`veracity=stated` 或 `source` 为 `user` / `taught`；2026-12-23 起，`requireSharedSource=false` 可回滚）。
  * 证据条件（任一命中）：
  *   - 偏好 → 契约：taught 1 次 / recallCount≥3 / usageCount≥3 / mentionCount≥2；
  *   - 情节 → 偏好：recallCount≥3 / usageCount≥3 / mentionCount≥2（taught 已是偏好，不走此路）。
@@ -121,6 +131,11 @@ export function evaluatePromotionEvidence(
 	const sourceKinds = PROMOTION_SOURCE_KINDS[targetKind];
 	if (!sourceKinds.includes(record.kind)) reasons.push("kind");
 	if (targetKind === "contract" && record.veracity !== "stated") reasons.push("veracity");
+	// 公共语义闸门（2026-12-23）：「情节 → 偏好」也只收用户明说的源，见 EvaluatePromotionOptions。
+	const requireShared = options.requireSharedSource ?? true;
+	const sharedSource =
+		record.source === "user" || record.source === "taught" || record.veracity === "stated";
+	if (targetKind === "preference" && requireShared && !sharedSource) reasons.push("veracity");
 	if (record.scope !== scope) reasons.push("scope");
 	if (record.supersededBy !== null && record.supersededBy !== undefined) reasons.push("superseded");
 	if (record.archivedAt) reasons.push("archived");

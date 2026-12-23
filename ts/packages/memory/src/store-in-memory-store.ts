@@ -6,16 +6,26 @@
  */
 
 import { memoryRedactEnabled, redactSecrets } from "./redact.ts";
-import { MemoryDocument, MemoryRecord } from "./types.ts";
+import { MemoryDocument, MemoryInjectSnapshot, MemoryProfile, MemoryRecord, ProfileCategory, InjectSection } from "./types.ts";
 import type { InMemoryStoreOptions, MemoryStore, PruneOptions, SearchFilter } from "./store-memory-store.ts";
 
 export class InMemoryStore implements MemoryStore {
 	private readonly rows = new Map<string, MemoryRecord>();
 	private readonly documents = new Map<string, MemoryDocument>();
+	private readonly snapshots = new Map<string, MemoryInjectSnapshot>();
+	private readonly profiles = new Map<string, MemoryProfile>();
 	private readonly redact: boolean;
 
 	constructor(options: InMemoryStoreOptions = {}) {
 		this.redact = options.redact ?? memoryRedactEnabled();
+	}
+
+	private snapshotMapKey(scope: string, section: string): string {
+		return `${scope}\u0000${section}`;
+	}
+
+	private profileMapKey(scope: string, category: string, subjectKey: string): string {
+		return `${scope}\u0000${category}\u0000${subjectKey}`;
 	}
 
 	/**
@@ -42,6 +52,8 @@ export class InMemoryStore implements MemoryStore {
 			mentionCount: record.mentionCount ?? 0,
 			promotedFrom: record.promotedFrom ?? null,
 			promotionEvidence: record.promotionEvidence ?? null,
+			sourceRef: record.sourceRef ?? null,
+			supersededAt: record.supersededAt ?? null,
 		});
 	}
 
@@ -224,8 +236,61 @@ export class InMemoryStore implements MemoryStore {
 		return [...this.documents.values()].filter((document) => document.scope === scope).length;
 	}
 
+	// ── 四层派生（2026-12-23）────────────────────────────────
+
+	replaceInjectSnapshots(scope: string, snapshots: MemoryInjectSnapshot[]): void {
+		for (const [key, value] of [...this.snapshots]) {
+			if (value.ownerScope === scope) this.snapshots.delete(key);
+		}
+		for (const snapshot of snapshots) {
+			this.snapshots.set(this.snapshotMapKey(scope, snapshot.section), { ...snapshot, ownerScope: scope });
+		}
+	}
+
+	listInjectSnapshots(scope: string, section?: InjectSection): MemoryInjectSnapshot[] {
+		return [...this.snapshots.values()]
+			.filter((snapshot) => snapshot.ownerScope === scope && (!section || snapshot.section === section))
+			.sort((a, b) => a.section.localeCompare(b.section))
+			.map((snapshot) => ({ ...snapshot, sourceClaimIds: [...snapshot.sourceClaimIds] }));
+	}
+
+	replaceProfiles(scope: string, profiles: MemoryProfile[]): void {
+		for (const [key, value] of [...this.profiles]) {
+			if (value.ownerScope === scope) this.profiles.delete(key);
+		}
+		for (const profile of profiles) {
+			this.profiles.set(this.profileMapKey(scope, profile.category, profile.subjectKey), {
+				...profile,
+				ownerScope: scope,
+				derivedFrom: [...profile.derivedFrom],
+			});
+		}
+	}
+
+	listProfiles(scope: string, category?: ProfileCategory): MemoryProfile[] {
+		return [...this.profiles.values()]
+			.filter((profile) => profile.ownerScope === scope && (!category || profile.category === category))
+			.sort((a, b) => a.category.localeCompare(b.category) || a.subjectKey.localeCompare(b.subjectKey))
+			.map((profile) => ({ ...profile, derivedFrom: [...profile.derivedFrom] }));
+	}
+
+	markProfilesStaleByClaims(scope: string, claimIds: string[]): number {
+		if (!scope || claimIds.length === 0) return 0;
+		const wanted = new Set(claimIds);
+		let changed = 0;
+		for (const [key, profile] of this.profiles) {
+			if (profile.ownerScope !== scope || profile.status !== "active") continue;
+			if (!profile.derivedFrom.some((id) => wanted.has(id))) continue;
+			this.profiles.set(key, { ...profile, status: "stale" });
+			changed += 1;
+		}
+		return changed;
+	}
+
 	close(): void {
 		this.rows.clear();
 		this.documents.clear();
+		this.snapshots.clear();
+		this.profiles.clear();
 	}
 }

@@ -5,7 +5,15 @@
  * 内含：SearchFilter / PruneOptions / MemoryStore / COLUMNS …
  */
 
-import { MemoryDocument, MemoryKind, MemoryRecord } from "./types.ts";
+import {
+	MemoryDocument,
+	MemoryInjectSnapshot,
+	MemoryKind,
+	MemoryProfile,
+	MemoryRecord,
+	ProfileCategory,
+	InjectSection,
+} from "./types.ts";
 
 export interface SearchFilter {
 	/** 只在这些 scope 里找 */
@@ -127,6 +135,15 @@ export interface MemoryStore {
 	searchDocuments(filter: SearchFilter & { includeContent?: boolean }): MemoryDocument[];
 	/** 原文档案：某个 scope 的份数。 */
 	countDocuments(scope: string): number;
+	// ── 四层派生（2026-12-23）：注入快照 / 主题画像 ──
+	/** 整体替换某 scope 的注入快照（重算幂等；同一 scope 一个 section 一行）。 */
+	replaceInjectSnapshots(scope: string, snapshots: MemoryInjectSnapshot[]): void;
+	listInjectSnapshots(scope: string, section?: InjectSection): MemoryInjectSnapshot[];
+	/** 整体替换某 scope 的主题画像（重算幂等）。 */
+	replaceProfiles(scope: string, profiles: MemoryProfile[]): void;
+	listProfiles(scope: string, category?: ProfileCategory): MemoryProfile[];
+	/** 来源 claim 被作废 / 归档 / 删除时把引用它的画像标 stale；返回受影响条数。 */
+	markProfilesStaleByClaims(scope: string, claimIds: string[]): number;
 	close(): void;
 }
 
@@ -154,6 +171,8 @@ const COLUMNS = [
 	"mention_count",
 	"promoted_from",
 	"promotion_evidence",
+	"source_ref",
+	"superseded_at",
 ] as const;
 
 function rowToRecord(row: Record<string, unknown>): MemoryRecord {
@@ -190,6 +209,9 @@ function rowToRecord(row: Record<string, unknown>): MemoryRecord {
 			row.promotion_evidence === null || row.promotion_evidence === undefined
 				? null
 				: String(row.promotion_evidence),
+		sourceRef: row.source_ref === null || row.source_ref === undefined ? null : String(row.source_ref),
+		supersededAt:
+			row.superseded_at === null || row.superseded_at === undefined ? null : String(row.superseded_at),
 	};
 }
 
@@ -205,6 +227,38 @@ function rowToDocument(row: Record<string, unknown>): MemoryDocument {
 		chars: Number(row.chars ?? 0),
 		createdAt: String(row.created_at),
 		updatedAt: row.updated_at === null || row.updated_at === undefined ? null : String(row.updated_at),
+	};
+}
+
+function parseIdArray(raw: unknown): string[] {
+	try {
+		const parsed = JSON.parse(String(raw ?? "[]"));
+		return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+	} catch {
+		return [];
+	}
+}
+
+function rowToInjectSnapshot(row: Record<string, unknown>): MemoryInjectSnapshot {
+	return {
+		ownerScope: String(row.owner_scope),
+		section: String(row.section) as InjectSection,
+		contentMd: String(row.content_md),
+		sourceClaimIds: parseIdArray(row.source_claim_ids),
+		generatedAt: String(row.generated_at),
+		hash: String(row.hash),
+	};
+}
+
+function rowToProfile(row: Record<string, unknown>): MemoryProfile {
+	return {
+		ownerScope: String(row.owner_scope),
+		category: String(row.category) as ProfileCategory,
+		subjectKey: String(row.subject_key),
+		contentMd: String(row.content_md),
+		derivedFrom: parseIdArray(row.derived_from),
+		generatedAt: String(row.generated_at),
+		status: row.status === "stale" ? "stale" : "active",
 	};
 }
 
@@ -232,7 +286,9 @@ CREATE TABLE IF NOT EXISTS memories (
 	archived_at      TEXT,
 	mention_count    INTEGER NOT NULL DEFAULT 0,
 	promoted_from    TEXT,
-	promotion_evidence TEXT
+	promotion_evidence TEXT,
+	source_ref       TEXT,
+	superseded_at    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_memories_scope   ON memories(scope);
 CREATE INDEX IF NOT EXISTS idx_memories_created ON memories(created_at);
@@ -250,6 +306,27 @@ CREATE TABLE IF NOT EXISTS memory_documents (
 	updated_at  TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_memory_documents_scope ON memory_documents(scope, created_at);
+
+CREATE TABLE IF NOT EXISTS memory_inject_snapshots (
+	owner_scope      TEXT NOT NULL,
+	section          TEXT NOT NULL,
+	content_md       TEXT NOT NULL,
+	source_claim_ids TEXT NOT NULL DEFAULT '[]',
+	generated_at     TEXT NOT NULL,
+	hash             TEXT NOT NULL,
+	PRIMARY KEY (owner_scope, section)
+);
+
+CREATE TABLE IF NOT EXISTS memory_profiles (
+	owner_scope  TEXT NOT NULL,
+	category     TEXT NOT NULL,
+	subject_key  TEXT NOT NULL,
+	content_md   TEXT NOT NULL,
+	derived_from TEXT NOT NULL DEFAULT '[]',
+	generated_at TEXT NOT NULL,
+	status       TEXT NOT NULL DEFAULT 'active',
+	PRIMARY KEY (owner_scope, category, subject_key)
+);
 `;
 
 const FTS_SCHEMA = `
@@ -296,4 +373,4 @@ export interface InMemoryStoreOptions {
 	redact?: boolean;
 }
 
-export { COLUMNS, FTS_SCHEMA, MAX_FTS_GRAMS, SCHEMA, buildFtsMatch, rowToDocument, rowToRecord };
+export { COLUMNS, FTS_SCHEMA, MAX_FTS_GRAMS, SCHEMA, buildFtsMatch, rowToDocument, rowToInjectSnapshot, rowToProfile, rowToRecord };

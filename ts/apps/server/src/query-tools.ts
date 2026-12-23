@@ -11,7 +11,10 @@
  */
 import { Type } from "typebox";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
-import { redactSecrets, scopeKey, type MemoryEngine, type MemoryKind, type MemoryScope } from "@lifediary/memory";
+import { redactSecrets, type MemoryEngine, type MemoryKind, type MemoryScope } from "@lifediary/memory";
+// 纯函数模块（只依赖 memory + partner-contract 的常量），静态 import 不会绕出
+// tools → 查询工具 → agent → lifecycle → tools 的环。
+import { readScopeKeysOf } from "@lifediary/agent/memory-ownership.ts";
 import { listManagers } from "@lifediary/chancellor/manager/registry";
 import { Store } from "@lifediary/chancellor/store";
 import { listBgJobs, readBgJobLog } from "./bash-background.ts";
@@ -129,6 +132,11 @@ export interface QueryToolDeps {
 	memory: MemoryEngine | null;
 	scopeOf: (conversationId: number) => MemoryScope;
 	/**
+	 * 记忆归属（2026-12-23 总管记忆拆分）：总管 / 主对话 → `partner:chief`，真执事 → `partner:<id>`。
+	 * 不传或返回 null = 旧口径（global + 本会话）。
+	 */
+	ownerScopeOf?: (conversationId: number) => MemoryScope | null;
+	/**
 	 * 压缩摘要归档库（2026-12-05 P1）。装配层按 `COMPACTION_RECALL_ENABLED && store 已注入`
 	 * 传入；不传 = `history_recall` 不上架（一行回滚）。工具只读本会话，不跨会话。
 	 */
@@ -136,7 +144,7 @@ export interface QueryToolDeps {
 }
 
 export function createQueryTools(deps: QueryToolDeps): ToolRegistration[] {
-	const { memory, scopeOf, compactionArchive } = deps;
+	const { memory, compactionArchive } = deps;
 
 	const sessionList = defineTool({
 		name: "session_list",
@@ -431,10 +439,15 @@ export function createQueryTools(deps: QueryToolDeps): ToolRegistration[] {
 				);
 			}
 			const limit = clampInt(args.limit, 1, 50, 20);
-			const scope = scopeKey(scopeOf(Number(api.conversationId)));
+			// 归属（2026-12-23 总管记忆拆分）：真执事 = global + partner:<id>（不变）；
+			// 总管 = global + partner:chief + 本会话；未注入归属 = 旧口径。
+			const scopes = readScopeKeysOf(
+				deps.ownerScopeOf?.(Number(api.conversationId)) ?? null,
+				Number(api.conversationId),
+			);
 			const kinds = args.kind && MEMORY_KINDS.includes(args.kind) ? [args.kind] : undefined;
 			const browse = memory.browse({
-				scopes: ["global", scope],
+				scopes,
 				...(kinds ? { kinds } : {}),
 				...(args.query?.trim() ? { q: args.query.trim().slice(0, 200) } : {}),
 				limit,
@@ -442,7 +455,7 @@ export function createQueryTools(deps: QueryToolDeps): ToolRegistration[] {
 			});
 			return textToolResult(
 				ok({
-					scope: ["global", scope],
+					scope: scopes,
 					total: browse.total,
 					count: browse.items.length,
 					items: browse.items.map((item) => ({
@@ -476,7 +489,12 @@ export function createQueryTools(deps: QueryToolDeps): ToolRegistration[] {
 			const id = String(args.id ?? "").trim();
 			if (!id) return textToolResult(err("bad_request", "id 不能为空。"));
 			const record = memory.getRecord(id);
-			const allowed = new Set(["global", scopeKey(scopeOf(Number(api.conversationId)))]);
+			const allowed = new Set(
+				readScopeKeysOf(
+					deps.ownerScopeOf?.(Number(api.conversationId)) ?? null,
+					Number(api.conversationId),
+				),
+			);
 			if (!record || !allowed.has(record.scope)) {
 				return textToolResult(
 					err(
@@ -496,6 +514,10 @@ export function createQueryTools(deps: QueryToolDeps): ToolRegistration[] {
 					importance: record.importance,
 					source: record.source,
 					supersededBy: record.supersededBy,
+					// 出处链（2026-12-23）：原话引文 + 来源轮次 + 作废时间，供核对原话。
+					quote: record.quote ?? null,
+					sourceRef: record.sourceRef ?? null,
+					supersededAt: record.supersededAt ?? null,
 					recallCount: record.recallCount,
 					usageCount: record.usageCount ?? 0,
 				}),

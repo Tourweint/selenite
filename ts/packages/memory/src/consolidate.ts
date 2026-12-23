@@ -104,8 +104,13 @@ export class BasicConsolidator implements Consolidator {
 				const bumped = Math.min(IMPORTANCE_CEIL, existing.importance + 0.1);
 				// 重复提及独立计数（2026-12-20 3.1 晋升证据）：不改写正文，不折进 importance。
 				const mentionCount = (existing.mentionCount ?? 0) + 1;
-				store.patch(existing.id, { importance: bumped, mentionCount });
-				reinforced.push({ ...existing, importance: bumped, mentionCount });
+				// 出处补全（2026-12-23 记忆出处链）：老条目没记过原话 / 来源时，用这次候选补上；
+				// 已经有的一律不覆盖（第一条出处就是最原始的那次提及）。不参与重复计数之外的任何改动。
+				const patch: Partial<Omit<MemoryRecord, "id">> = { importance: bumped, mentionCount };
+				if (!existing.quote && candidate.quote) patch.quote = candidate.quote;
+				if (!existing.sourceRef && candidate.sourceRef) patch.sourceRef = candidate.sourceRef;
+				store.patch(existing.id, patch);
+				reinforced.push({ ...existing, ...patch });
 				continue;
 			}
 
@@ -123,6 +128,8 @@ export class BasicConsolidator implements Consolidator {
 				recallCount: 0,
 				lastRecalledAt: null,
 				expiresAt: candidate.expiresAt ?? null,
+				...(candidate.quote ? { quote: candidate.quote } : {}),
+				...(candidate.sourceRef ? { sourceRef: candidate.sourceRef } : {}),
 			};
 
 			store.put(record);

@@ -21,14 +21,20 @@ function fakeEngine(sink: RememberInput[]): MemoryEngine {
 	} as unknown as MemoryEngine;
 }
 
-test("答案沉淀：kind=fact / source=verified_answer / 会话 scope", () => {
+test("答案沉淀：kind=fact / source=verified_answer / 归属 scope（注入缝）", () => {
 	const sink: RememberInput[] = [];
+	const candidates: Array<{ kind: string; veracity: string; source: string }> = [];
 	const wrote = recordVerifiedAnswer({
 		conversationId: 42,
 		question: "账号用哪个？",
 		answer: "用工作号",
 		engine: fakeEngine(sink),
 		isGroup: () => false,
+		// 2026-12-23 总管记忆拆分：归属交给注入缝，单测不依赖进程内执事库 / 环境变量。
+		writeScopeOf: (_conversationId, candidate) => {
+			candidates.push(candidate);
+			return { type: "global" };
+		},
 	});
 	assert.equal(wrote, true);
 	assert.equal(sink.length, 1);
@@ -36,7 +42,8 @@ test("答案沉淀：kind=fact / source=verified_answer / 会话 scope", () => {
 	assert.equal(record.kind, "fact");
 	assert.equal(record.source, "verified_answer");
 	assert.equal(record.veracity, "stated");
-	assert.deepEqual(record.scope, { type: "session", id: "42" });
+	assert.deepEqual(record.scope, { type: "global" });
+	assert.deepEqual(candidates, [{ kind: "fact", veracity: "stated", source: "verified_answer" }]);
 	assert.equal(record.content, verifiedAnswerContent("账号用哪个？", "用工作号"));
 	assert.match(record.content, /^问：账号用哪个？\n答：用工作号$/);
 });

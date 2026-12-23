@@ -7,7 +7,8 @@ import { noteOwnerStyle } from "../partner-learning.ts";
 import { CHIEF_PARTNER_ID } from "../partner-contract.ts";
 import { partnersStore } from "../partner-rows.ts";
 import { appendPersonaExport, personaExportEnabled } from "../persona-export.ts";
-import { memoryEngine, preferenceScopeOf } from "./assist.ts";
+import { memoryEngine, memoryOwnerScopeOf, preferenceScopeOf } from "./assist.ts";
+import { isChiefOwner, routeChiefWrite } from "../memory-ownership.ts";
 import { TASK_CONVERSATION_PREFIX } from "./shared.ts";
 
 /**
@@ -72,12 +73,41 @@ export function turnSettledHandler(chat: SettledChat, messages: ChatMessage[]) {
 		// 任务专线（`task-` 前缀，2026-11-08 扫尾批 8g）不进记忆引擎：就算主人从会话页
 		// 直接点开它回话，也不该把"任务过程"沉淀成关于人的记忆（与研究回合同一口径）。
 		if (chat.externalId.startsWith(TASK_CONVERSATION_PREFIX)) return;
+		// 归属路由（2026-12-23 记忆四层与归属；同日总管记忆拆分）：
+		// - 执事私有层：执事会话抽出的经历 / 印象 / 推断全部落 `partner:<id>`；
+		// - 总管私有层（新增）：总管会话里用户明说（stated / user / taught）的稳定事实
+		//   （fact / entity / preference / experience / contract）进共享事实层 `global`；
+		//   其余（普通 episode、inferred 推断）落总管私有 `partner:chief`，不再散在会话里；
+		// - 回滚开关 `CHIEF_MEMORY_PRIVATE=false` / 执事库读失败：回到旧口径（其余留本会话）。
+		const ownerScope = memoryOwnerScopeOf(chat.internalId);
+		const partnerPrivate = ownerScope?.type === "partner" && !isChiefOwner(ownerScope);
+		const chiefPrivate = isChiefOwner(ownerScope);
 		// 刻意不 await —— 记忆写慢了不该拖慢任何东西
 		void memoryEngine
 			.ingestTurn(plain, scope, {
 				// 2026-11-06：偏好挂更宽的 scope（主人 global / 执事 partner:<id>），
-				// 其余仍落本会话。不传这个参数 = 全部落本会话，与旧行为一致。
+				// 其余仍落本会话。routeScope 会先于这条规则生效（2026-12-23）。
 				preferenceScope: preferenceScopeOf(chat.internalId),
+				routeScope: (candidate) => {
+					if (partnerPrivate && ownerScope) return ownerScope;
+					if (chiefPrivate) return routeChiefWrite(candidate);
+					const stableKind =
+						candidate.kind === "preference" ||
+						candidate.kind === "experience" ||
+						candidate.kind === "contract" ||
+						candidate.kind === "fact" ||
+						candidate.kind === "entity";
+					const stated =
+						candidate.veracity === "stated" ||
+						candidate.source === "user" ||
+						candidate.source === "taught";
+					if (stableKind && stated) return { type: "global" };
+					if (candidate.kind === "preference" || candidate.kind === "experience") return { type: "global" };
+					return undefined;
+				},
+				// 来源指针（2026-12-23 记忆出处链）：会话用对外 uuid、轮次用 durable 轮 id；
+				// 抽取出的每条记忆都带上它，以后能回查是哪次对话哪一轮说的。
+				sourceRef: `conversation:${chat.externalId}#turn:${String(record.id)}`,
 			})
 			.then((result) => {
 				if (result.added.length > 0 || result.reinforced.length > 0) {

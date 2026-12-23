@@ -170,6 +170,63 @@ export function applyProposal(scope: string, keepId: string, dropId: string): Ap
 	return { ok: true, scope, keepId, dropId, alreadyApplied: false };
 }
 
+export interface ApplyAllResult {
+	ok: true;
+	scope: string;
+	total: number;
+	applied: number;
+	skipped: number;
+	failed: Array<{ keepId: string; dropId: string; error: string; message: string }>;
+	remaining: number;
+}
+
+/**
+ * 一键应用一个 scope 下全部待决整理建议（2026-12-23 用户拍板）：
+ * 逐条走同一个 applyProposal（只做 supersede，旧条保留可追溯；失败不挡其余条）。
+ * 已应用过（drop 已指向 keep）计入 skipped 并顺手从待决里摘除；失败条目留在待决里等重试。
+ */
+export function applyAllProposals(
+	scope: string,
+): ApplyAllResult | { ok: false; status: number; error: string; message: string } {
+	if (!memoryEngine) {
+		return { ok: false, status: 404, error: "memory_disabled", message: "记忆未启用（MEMORY_ENABLED=false）" };
+	}
+	if (!validTargetScope(scope)) {
+		return { ok: false, status: 400, error: "bad_request", message: "scope 只能是 global 或 partner:<id>" };
+	}
+	const entry = readPendingProposals(scope);
+	const proposals = entry?.proposals ?? [];
+	let applied = 0;
+	let skipped = 0;
+	const failed: ApplyAllResult["failed"] = [];
+	for (const proposal of proposals) {
+		const result = applyProposal(scope, proposal.keepId, proposal.dropId);
+		if (result.ok) {
+			if (result.alreadyApplied) skipped += 1;
+			else applied += 1;
+			continue;
+		}
+		failed.push({ keepId: proposal.keepId, dropId: proposal.dropId, error: result.error, message: result.message });
+	}
+	// alreadyApplied 在 applyProposal 里提前返回、不会自己从待决里摘掉：这里统一清一次。
+	try {
+		const path = proposalsPath();
+		const pending = readPending(path);
+		const current = pending[scope];
+		if (current) {
+			const before = current.proposals.length;
+			current.proposals = current.proposals.filter((item) => {
+				const drop = memoryEngine!.getRecord(item.dropId);
+				return !(drop && drop.supersededBy === item.keepId);
+			});
+			if (current.proposals.length !== before) writePending(path, pending);
+		}
+	} catch (error) {
+		console.warn(`[memory] 待决建议清理失败: ${error instanceof Error ? error.message : String(error)}`);
+	}
+	return { ok: true, scope, total: proposals.length, applied, skipped, failed, remaining: pendingProposalCount(scope) };
+}
+
 export const MAX_IMPORT_ITEMS = 5000;
 
 export type ImportResult =

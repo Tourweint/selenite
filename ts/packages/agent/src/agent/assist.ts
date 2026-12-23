@@ -5,6 +5,15 @@ import { memoryExtractMode } from "@lifediary/core/memory-extract-mode";
 import { INJECTION_ORDER, type InjectionEntry, type InjectionProvider } from "./injection.ts";
 import { COMPANIONS_ENABLED, CHIEF_PARTNER_ID, chiefPartnerEnabled, chiefSkillsDir } from "../partner-contract.ts";
 import { ensureChiefPartner, partnersStore, resolvePartnerScope } from "../partner-rows.ts";
+import {
+	CHIEF_MEMORY_SCOPE,
+	chiefMemoryPrivateEnabled,
+	isChiefOwner,
+	MEMORY_TOPIC_SCOPES,
+	memoryTopicScopesEnabled,
+	routeChiefWrite,
+	type MemoryCandidate,
+} from "../memory-ownership.ts";
 import { createSkillStore, resolveSkillsDir, skillsIndexSummaryChars, type SkillStore } from "@lifediary/skills";
 import { isCoreSkill } from "@lifediary/skills";
 import { getSkillState, skillStateEnabled } from "@lifediary/skills";
@@ -282,6 +291,43 @@ export function preferenceScopeOf(conversationId: number): MemoryScope {
 	return partnerScopeOf(conversationId) ?? { type: "global" };
 }
 
+/**
+ * 记忆归属 scope（2026-12-23 总管记忆拆分）。
+ *
+ * - 真执事会话 → `partner:<id>`（与改动前一致）；
+ * - 总管 / 主对话 / 未链接会话 → `partner:chief`（总管私有笔记本，只总管读得到）；
+ * - `CHIEF_MEMORY_PRIVATE=false` 或执事库读失败 → `null`：调用方按旧口径走
+ *   （读写 `global` + `session`），不猜成总管——执事库读不到时把别人的会话记到总管名下
+ *   会破坏「执事记忆与主人隔离」。
+ *
+ * 刻意不改 `resolvePartnerScope`：它还被 proactive、结算钩子、人格导出等
+ * 「是不是执事会话」的判断共用，改了会连带改掉别的行为。
+ */
+export function memoryOwnerScopeOf(conversationId: number): MemoryScope | null {
+	if (COMPANIONS_ENABLED) {
+		try {
+			const partner = resolvePartnerScope(partnersStore(), conversationId);
+			if (partner) return partner;
+		} catch {
+			return null;
+		}
+	}
+	return chiefMemoryPrivateEnabled() ? CHIEF_MEMORY_SCOPE : null;
+}
+
+/**
+ * 一条记忆该写进哪个 scope（2026-12-23）：
+ * - 真执事会话：全部落它自己的键空间（不变）；
+ * - 总管会话：用户明说且长期成立 → 共享事实层 `global`；其余 → 总管私有 `partner:chief`；
+ * - 归属解析不出（开关关 / 读库失败）：按旧口径 `scopeOf()`（总管落本会话）。
+ */
+export function memoryWriteScopeOf(conversationId: number, candidate: MemoryCandidate): MemoryScope {
+	const owner = memoryOwnerScopeOf(conversationId);
+	if (!owner) return scopeOf(conversationId);
+	if (isChiefOwner(owner)) return routeChiefWrite(candidate);
+	return owner;
+}
+
 /** 召回失败绝不能让对话失败，所以一律吞掉并降级为空上下文。 */
 export function recallContext(conversationId: number, text: string): string {
 	return recallContextDetailed(conversationId, text).text;
@@ -309,13 +355,21 @@ export function recallContextDetailed(conversationId: number, text: string): Bui
 		// （归档不摘挂载、删除不清旧会话绑定），装配候选池前统一过活口检查；记忆仍在库里，
 		// 恢复归档后自动回来。
 		const partner = partnerScopeOf(conversationId);
+		// 记忆归属（2026-12-23 总管记忆拆分）：真执事 = partner；总管 = partner:chief（多带一个键）；
+		// 开关关 / 读库失败 = null（逐字节回到旧候选池）。proactive 仍只认真执事，不看归属。
+		const owner = memoryOwnerScopeOf(conversationId);
 		const project = projectScopeOfConversation(conversationId);
 		const boundProjectId =
 			project?.type === "project" && isRecallableProjectId(project.id) ? project.id : null;
 		const mounted = recallableProjectIds(personaProjectIdsOfConversation(conversationId));
 		// 项目 scope 组装收在纯函数里（可单测）：绑定全权进池，其余挂载一律走
 		// 「聊到才注入」硬闸（PROJECT_MEMORY_GATE 回滚开关 2026-11-21 退役）。
-		const gatedKeys = composeProjectRecallScopes(boundProjectId, mounted);
+		// 主题范围（2026-12-23 本机环境 / 未归类项目）同样走 gated：环境知识只在聊到时浮出，
+		// 不占每轮注入预算；开关 `MEMORY_TOPIC_SCOPES=false` 回到只有 global / 私有 / 项目。
+		const gatedKeys = [
+			...composeProjectRecallScopes(boundProjectId, mounted),
+			...(memoryTopicScopesEnabled() ? [...MEMORY_TOPIC_SCOPES] : []),
+		];
 		// 会话绑定的项目 scope（2026-12-05 W4）：只有它吃 ×1.2 加成；
 		// 其余挂载项目走 gatedScopes（聊到才进池），global / session 不加成。
 		const boundProjectScopeKey = boundProjectId
@@ -329,7 +383,7 @@ export function recallContextDetailed(conversationId: number, text: string): Bui
 				text,
 				scopes: [
 					"global",
-					...(partner ? [scopeKey(partner)] : []),
+					...(owner ? [scopeKey(owner)] : []),
 					...(boundProjectScopeKey ? [boundProjectScopeKey] : []),
 					scopeKey({ type: "session", id: String(conversationId) }),
 				],

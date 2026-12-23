@@ -1,14 +1,16 @@
-import type { MemoryEngine } from "@lifediary/memory";
-import { memoryEngine, scopeOf } from "./agent/assist.ts";
+import type { MemoryEngine, MemoryScope } from "@lifediary/memory";
+import { memoryEngine, memoryWriteScopeOf } from "./agent/assist.ts";
 import { partnersStore } from "./partner-rows.ts";
 import { flagEnabled } from "@lifediary/core/flags";
+import type { MemoryCandidate } from "./memory-ownership.ts";
 
 /**
  * 答案沉淀（2026-11-10 批 19 §二；全景调研二 §六）。
  *
  * `ask_user` 的答复是**人亲口确认过的事实**：同一个问题下次不该再问一遍。
  * 答复成功后把 `{question, answer}` 写成一条 `kind=fact`、`source="verified_answer"`
- * 的记忆，scope 用发起会话的 scope（与 recall 的检索范围同一套）。
+ * 的记忆，scope 走记忆归属（2026-12-23 总管记忆拆分：总管会话落共享事实层 `global`，
+ * 执事会话落自己的键空间；`CHIEF_MEMORY_PRIVATE=false` 回到旧的本会话 scope）。
  *
  * 边界：**群会话不落**（群不进个人记忆，2026-11-06 群组方案 §2.2）。
  * 失败只 warn（记条数 / 字数 / 错误摘要，不记正文），绝不挡答复主链路。
@@ -41,6 +43,8 @@ export interface VerifiedAnswerInput {
 	/** 注入缝（单测）：不传用进程内 memoryEngine / partnersStore。 */
 	engine?: MemoryEngine | null;
 	isGroup?: (conversationId: number) => boolean;
+	/** 注入缝（单测）：写入归属；不传用进程内 `memoryWriteScopeOf`（2026-12-23 总管记忆拆分）。 */
+	writeScopeOf?: (conversationId: number, candidate: MemoryCandidate) => MemoryScope;
 }
 
 /** 落一条答案记忆；返回是否真的写了。任何异常都吞掉，不挡答复。 */
@@ -66,7 +70,13 @@ export function recordVerifiedAnswer(input: VerifiedAnswerInput): boolean {
 	try {
 		engine.remember({
 			kind: "fact",
-			scope: scopeOf(input.conversationId),
+			// 归属（2026-12-23）：人亲口答的事实 = 公共语义 → 总管会话落共享事实层 global；
+			// 执事会话仍落它自己的键空间；开关关时回到旧口径（本会话）。
+			scope: (input.writeScopeOf ?? memoryWriteScopeOf)(input.conversationId, {
+				kind: "fact",
+				veracity: "stated",
+				source: "verified_answer",
+			}),
 			content: verifiedAnswerContent(question, answer),
 			// 人亲口答的：可信度高，但不必压过明确说「记住」的偏好
 			importance: 0.8,

@@ -24,7 +24,9 @@ import { flagEnabled } from "@lifediary/core/flags";
 import { consolidateLlmEnabled, reviewModelAvailable, startReview } from "./memory-consolidate.ts";
 import { runConsolidatePass } from "./memory-consolidate-pass.ts";
 import { applySplitPlan, buildSplitPlan, memorySplitEnabled } from "./memory-split.ts";
+import { rebuildMemoryLayers } from "./memory-layers.ts";
 import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
+import { CHIEF_MEMORY_SCOPE_KEY, chiefMemoryPrivateEnabled } from "@lifediary/agent/memory-ownership.ts";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
 
 const DEFAULT_AT = "03:30";
@@ -202,9 +204,13 @@ function writeState(state: NightlyState): void {
 	}
 }
 
-/** 本次要整理的范围：我的 + 每个在职执事（与 /memory/scopes 同一口径）。 */
+/** 本次要整理的范围：共享 + 总管私有 + 每个在职执事（与 /memory/scopes 同一口径）。 */
 function nightlyScopes(): Array<{ scope: string; label: string }> {
-	const scopes = [{ scope: "global", label: "我的记忆" }];
+	// 2026-12-23 P0 归属正名：global 是共享的「关于我」，不是「我的记忆」。
+	const scopes = [{ scope: "global", label: "共享记忆（关于我）" }];
+	// 总管私有（2026-12-23 总管记忆拆分）：与执事同口径参与每晚整理；`CHIEF_MEMORY_PRIVATE=false` 不列。
+	// 放在 COMPANIONS_ENABLED 判断之前：总管私有不依赖执事功能开关。
+	if (chiefMemoryPrivateEnabled()) scopes.push({ scope: CHIEF_MEMORY_SCOPE_KEY, label: "总管" });
 	if (!COMPANIONS_ENABLED) return scopes;
 	try {
 		for (const partner of partnersStore().list()) {
@@ -298,6 +304,18 @@ export async function runMemoryNightlyReview(now = new Date()): Promise<void> {
 				auditOk = false;
 				const detail = error instanceof Error ? error.message : String(error);
 				console.warn(`[memory] 每晚审计 ${item.label} 失败: ${detail.slice(0, 200)}`);
+			}
+
+			// 2.5) 四层派生渲染（2026-12-23）：模板拼装快照 / 画像，并落只读 md 到 .data/memory/rendered/。
+			// 零模型、幂等；失败只记摘要，不影响后面的对账建议。
+			try {
+				const rebuilt = rebuildMemoryLayers(item.scope);
+				console.log(
+					`[memory] 每晚渲染 ${item.label} 快照=${rebuilt.snapshotCount} 画像=${rebuilt.profileCount} 每日=${rebuilt.dailyFiles}`,
+				);
+			} catch (error) {
+				const detail = error instanceof Error ? error.message : String(error);
+				console.warn(`[memory] 每晚渲染 ${item.label} 失败: ${detail.slice(0, 200)}`);
 			}
 
 			// 3) 语义对账：只出建议，人逐条应用（D18）。

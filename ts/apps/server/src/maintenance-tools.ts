@@ -21,7 +21,10 @@
  */
 import { Type } from "typebox";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
-import { scopeKey, type MemoryEngine, type MemoryScope } from "@lifediary/memory";
+import { type MemoryEngine, type MemoryScope } from "@lifediary/memory";
+// 纯函数模块（只依赖 memory + partner-contract 的常量），静态 import 不会绕出
+// tools → 维护工具 → agent → lifecycle → tools 的环。
+import { readScopeKeysOf } from "@lifediary/agent/memory-ownership.ts";
 import { encodeToolResult, err, ok, type ToolResult } from "@lifediary/tools";
 
 /** 工具输出统一一行 JSON；与 tools.ts / query-tools.ts 的同名局部 helper 同形（3 行，不值得反向 import 造环）。 */
@@ -32,11 +35,19 @@ function textToolResult<T>(value: ToolResult<T>) {
 export interface MaintenanceToolDeps {
 	memory: MemoryEngine | null;
 	scopeOf: (conversationId: number) => MemoryScope;
+	/**
+	 * 记忆归属（2026-12-23 总管记忆拆分）：总管 / 主对话 → `partner:chief`，真执事 → `partner:<id>`。
+	 * 不传或返回 null = 旧口径（global + 本会话）。
+	 */
+	ownerScopeOf?: (conversationId: number) => MemoryScope | null;
 }
 
-/** 当前会话可见的记忆范围：全局 + 当前执事/会话的键空间（与 memory_list / memory_get 同口径）。 */
-function visibleScopesOf(scope: MemoryScope): Set<string> {
-	return new Set(["global", scopeKey(scope)]);
+/**
+ * 当前会话可见的记忆范围（与 memory_list / memory_get 同口径；2026-12-23 归属）：
+ * 真执事 = global + partner:<id>；总管 = global + partner:chief + 本会话；未注入归属 = global + 本会话。
+ */
+function visibleScopesOf(owner: MemoryScope | null, conversationId: number): Set<string> {
+	return new Set(readScopeKeysOf(owner, conversationId));
 }
 
 /** 取一条记忆并校验它在可见范围内；不存在或越界都返回 null（调用方统一按 memory_not_found 处理）。 */
@@ -50,7 +61,7 @@ function recordInScope(
 }
 
 export function createMaintenanceTools(deps: MaintenanceToolDeps): ToolRegistration[] {
-	const { memory, scopeOf } = deps;
+	const { memory } = deps;
 
 	const memoryDelete = defineTool({
 		name: "memory_delete",
@@ -69,7 +80,10 @@ export function createMaintenanceTools(deps: MaintenanceToolDeps): ToolRegistrat
 			}
 			const id = String(args.id ?? "").trim();
 			if (!id) return textToolResult(err("bad_request", "id 不能为空。"));
-			const visible = visibleScopesOf(scopeOf(Number(api.conversationId)));
+			const visible = visibleScopesOf(
+				deps.ownerScopeOf?.(Number(api.conversationId)) ?? null,
+				Number(api.conversationId),
+			);
 			const target = recordInScope(memory, id, visible);
 			if (!target) {
 				return textToolResult(
@@ -124,7 +138,10 @@ export function createMaintenanceTools(deps: MaintenanceToolDeps): ToolRegistrat
 			if (!id) return textToolResult(err("bad_request", "id 不能为空。"));
 			const byId =
 				typeof args.byId === "string" && args.byId.trim() ? args.byId.trim() : null;
-			const visible = visibleScopesOf(scopeOf(Number(api.conversationId)));
+			const visible = visibleScopesOf(
+				deps.ownerScopeOf?.(Number(api.conversationId)) ?? null,
+				Number(api.conversationId),
+			);
 			const target = recordInScope(memory, id, visible);
 			if (!target) {
 				return textToolResult(

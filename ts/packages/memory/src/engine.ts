@@ -12,19 +12,26 @@ import { RECALL_BOOST } from "./decay.ts";
 import { HeuristicExtractor, type ExtractMessage, type Extractor } from "./extract.ts";
 import { dedupeRecallHits, directlyRelevant, touchRecall, WeightedRetriever, type Retriever, type ScoreProfile } from "./recall.ts";
 import { buildPromotionEvidencePayload, evaluatePromotionEvidence, type PromotionTargetKind } from "./promotion.ts";
+import { dailyBuckets, deriveLayers, groupByLocalDay, renderDailyMarkdown, type DerivedLayers } from "./layers.ts";
 import type { MemoryStore } from "./store.ts";
 import {
 	scopeKey,
 	type BuiltMemoryContext,
 	type InjectOptions,
+	type InjectSection,
 	type InjectedMemoryRecord,
+	type MemoryDailyBucket,
 	type MemoryDocument,
+	type MemoryInjectSnapshot,
 	type MemoryKind,
+	type MemoryProfile,
 	type MemoryRecord,
 	type MemoryScope,
+	type ProfileCategory,
 	type RecallHit,
 	type RecallQuery,
 	type RememberInput,
+	type Veracity,
 } from "./types.ts";
 
 /**
@@ -170,6 +177,8 @@ export class MemoryEngine {
 			recallCount: 0,
 			lastRecalledAt: null,
 			expiresAt: input.expiresAt ?? null,
+			...(input.quote !== undefined ? { quote: input.quote } : {}),
+			...(input.sourceRef !== undefined ? { sourceRef: input.sourceRef } : {}),
 		};
 		this.store.put(record);
 		// 回读：store 在落盘前会做凭据打码（2026-11-09 T4 §2），
@@ -222,6 +231,7 @@ export class MemoryEngine {
 			archivedAt: this.now().toISOString(),
 			...(docId ? { docId } : {}),
 		});
+		this.store.markProfilesStaleByClaims(record.scope, [id]);
 		return this.store.get(id) ?? null;
 	}
 
@@ -233,23 +243,48 @@ export class MemoryEngine {
 	 * 凡是 `kind === "preference" || kind === "experience"` 的候选，写入前统一改挂到
 	 * 这个更宽的 scope（主人在 `global`，执事在 `partner:<id>`）。
 	 *
+	 * 2026-12-23 记忆四层归属路由：装配层可传 `routeScope(candidate)` 决定每条候选的
+	 * 归属（执事私有全部回落 `partner:<id>`；总管/主对话里用户明说的稳定事实回 `global`，
+	 * 其余留在会话）。`routeScope` 返回 null/undefined 表示按默认。
+	 *
 	 * 这个"重挂"刻意在 `Extractor` 之外做：抽取器只回答"是不是这两类"，
 	 * "该存哪"是装配层的知识（谁在跟谁说话）。接口不变。
 	 */
 	async ingestTurn(
 		messages: ExtractMessage[],
 		scope: MemoryScope,
-		options: { preferenceScope?: MemoryScope } = {},
+		options: {
+			preferenceScope?: MemoryScope;
+			sourceRef?: string;
+			routeScope?: (candidate: { kind: MemoryKind; veracity: Veracity; source: string; scope: string }) => MemoryScope | null | undefined;
+		} = {},
 	): Promise<ConsolidateResult> {
 		const at = this.now();
 		const candidates = await this.extractor.extract({ messages, scope, now: at });
 		const preferenceScope = options.preferenceScope;
-		if (preferenceScope) {
-			const key = scopeKey(preferenceScope);
-			for (const candidate of candidates) {
-				if (candidate.kind === "preference" || candidate.kind === "experience") {
-					candidate.scope = key;
+		const preferenceKey = preferenceScope ? scopeKey(preferenceScope) : null;
+		for (const candidate of candidates) {
+			if (options.routeScope) {
+				const routed = options.routeScope({
+					kind: candidate.kind,
+					veracity: candidate.veracity,
+					source: candidate.source,
+					scope: candidate.scope,
+				});
+				if (routed) {
+					candidate.scope = scopeKey(routed);
+					continue;
 				}
+			}
+			if (preferenceKey && (candidate.kind === "preference" || candidate.kind === "experience")) {
+				candidate.scope = preferenceKey;
+			}
+		}
+		// 出处指针（2026-12-23 记忆出处链）：整轮抽取的候选共享同一个来源轮次；
+		// 抽取器自己带了 sourceRef 的不覆盖。没传 = 旧行为。
+		if (options.sourceRef) {
+			for (const candidate of candidates) {
+				if (candidate.sourceRef === undefined) candidate.sourceRef = options.sourceRef;
 			}
 		}
 		return this.consolidator.consolidate(candidates, this.store, at);
@@ -264,8 +299,11 @@ export class MemoryEngine {
 	 *
 	 * 不删旧记录：`superseded_by IS NULL` 只影响召回候选，历史链仍然可查
 	 * （传 byId = null 表示"仅下线，没有替代者"）。
+	 *
+	 * 2026-12-23 记忆出处链：顺手记 `supersededAt`（何时作废；restore 清回）。
+	 * `options.at` 供测试注入时钟；不传 = 引擎的 now()。
 	 */
-	supersede(id: string, byId: string | null = null): MemoryRecord | null {
+	supersede(id: string, byId: string | null = null, options: { at?: Date } = {}): MemoryRecord | null {
 		const record = this.store.get(id);
 		if (!record) return null;
 		if (byId) {
@@ -273,19 +311,23 @@ export class MemoryEngine {
 			if (!this.store.get(byId)) return null;
 			if (byId === id) return null;
 		}
-		this.store.patch(id, { supersededBy: byId ?? id });
-		return { ...record, supersededBy: byId ?? id };
+		const supersededAt = (options.at ?? this.now()).toISOString();
+		this.store.patch(id, { supersededBy: byId ?? id, supersededAt });
+		this.store.markProfilesStaleByClaims(record.scope, [id]);
+		return { ...record, supersededBy: byId ?? id, supersededAt };
 	}
 
 	/**
 	 * 恢复一条被标为过时的记忆（2026-12-20 纠错闭环）：把 `supersededBy` 清回 null。
 	 * 不删记录、不改正文；记录不存在返回 null，已 active 幂等返回记录。
+	 * 2026-12-23：`supersededAt` 一并清回 null（不留半个作废戳）。
 	 */
 	restore(id: string): MemoryRecord | null {
 		const record = this.store.get(id);
 		if (!record) return null;
-		if (record.supersededBy === null) return record;
-		this.store.patch(id, { supersededBy: null });
+		if (record.supersededBy === null && (record.supersededAt ?? null) === null) return record;
+		this.store.patch(id, { supersededBy: null, supersededAt: null });
+		this.store.markProfilesStaleByClaims(record.scope, [id]);
 		return this.store.get(id) ?? null;
 	}
 
@@ -332,6 +374,9 @@ export class MemoryEngine {
 			mentionCount: 0,
 			promotedFrom: source.id,
 			promotionEvidence: JSON.stringify(evidencePayload),
+			// 出处随晋升延续（2026-12-23）：契约/偏好仍能看到它当初依据的原话与轮次。
+			...(source.quote ? { quote: source.quote } : {}),
+			...(source.sourceRef ? { sourceRef: source.sourceRef } : {}),
 		};
 		try {
 			this.store.put(record);
@@ -339,7 +384,7 @@ export class MemoryEngine {
 			return { ok: false, error: "write_failed" };
 		}
 		try {
-			if (!this.supersede(source.id, record.id)) throw new Error("supersede failed");
+			if (!this.supersede(source.id, record.id, { at })) throw new Error("supersede failed");
 		} catch {
 			// 补偿：新记录归档（不物理删），保留可查；源记录若已部分写入也尽量回滚。
 			try {
@@ -349,7 +394,7 @@ export class MemoryEngine {
 			}
 			try {
 				if (this.store.get(source.id)?.supersededBy === record.id) {
-					this.store.patch(source.id, { supersededBy: null });
+					this.store.patch(source.id, { supersededBy: null, supersededAt: null });
 				}
 			} catch {
 				/* 同上 */
@@ -663,7 +708,11 @@ export class MemoryEngine {
 
 	/** 删一条（2026-11-06，设置页）。返回是否真的删掉了。 */
 	forget(id: string): boolean {
-		return this.store.remove(id);
+		const record = this.store.get(id);
+		if (!record) return false;
+		const removed = this.store.remove(id);
+		if (removed) this.store.markProfilesStaleByClaims(record.scope, [id]);
+		return removed;
 	}
 
 	/**
@@ -811,5 +860,145 @@ export class MemoryEngine {
 
 	close(): void {
 		this.store.close();
+	}
+
+	// ── 四层派生（2026-12-23 记忆四层与归属）──────────────────
+
+	/** 取某 scope 的全量记录（含已作废 / 已归档，供每日层与派生计算）。 */
+	listAllRecords(scope: string): MemoryRecord[] {
+		return this.store.search({
+			scopes: [scope],
+			includeSuperseded: true,
+			includeArchived: true,
+			limit: 0,
+		});
+	}
+
+	/**
+	 * 重算某 scope 的注入快照与主题画像（零模型、幂等）。
+	 * 只从 active claim 派生；不写回 memories，不动 supersede 链。
+	 */
+	rebuildLayers(scope: string, options: { userProfile?: string; now?: Date } = {}): DerivedLayers {
+		const records = this.listAllRecords(scope);
+		const derived = deriveLayers(scope, records, options);
+		this.store.replaceInjectSnapshots(scope, derived.snapshots);
+		this.store.replaceProfiles(scope, derived.profiles);
+		return derived;
+	}
+
+	listInjectSnapshots(scope: string, section?: InjectSection): MemoryInjectSnapshot[] {
+		return this.store.listInjectSnapshots(scope, section);
+	}
+
+	listProfiles(scope: string, category?: ProfileCategory): MemoryProfile[] {
+		return this.store.listProfiles(scope, category);
+	}
+
+	dailyBuckets(scope: string): MemoryDailyBucket[] {
+		return dailyBuckets(this.listAllRecords(scope));
+	}
+
+	listDailyClaims(scope: string, date: string): MemoryRecord[] {
+		const buckets = groupByLocalDay(this.listAllRecords(scope));
+		return buckets.get(date) ?? [];
+	}
+
+	renderDaily(scope: string, date: string, generatedAt: Date = this.now()): string {
+		return renderDailyMarkdown(scope, date, this.listDailyClaims(scope, date), generatedAt);
+	}
+
+	/** 检索统计（只读）：claim 数 / 活跃·作废·归档 / 派生层最近生成时间。 */
+	ftsAvailable(): boolean {
+		return this.store.ftsAvailable();
+	}
+
+	layerStats(scope: string): {
+		claims: { total: number; active: number; superseded: number; archived: number; byKind: Record<string, number> };
+		lastSnapshotAt: string | null;
+		lastProfileAt: string | null;
+		profiles: { active: number; stale: number };
+	} {
+		const records = this.listAllRecords(scope);
+		const byKind: Record<string, number> = {};
+		let active = 0;
+		let superseded = 0;
+		let archived = 0;
+		for (const record of records) {
+			byKind[record.kind] = (byKind[record.kind] ?? 0) + 1;
+			if (record.supersededBy) superseded += 1;
+			if (record.archivedAt) archived += 1;
+			if (!record.supersededBy && !record.archivedAt) active += 1;
+		}
+		const snapshots = this.store.listInjectSnapshots(scope);
+		const profiles = this.store.listProfiles(scope);
+		return {
+			claims: { total: records.length, active, superseded, archived, byKind },
+			lastSnapshotAt: snapshots.map((item) => item.generatedAt).sort().at(-1) ?? null,
+			lastProfileAt: profiles.map((item) => item.generatedAt).sort().at(-1) ?? null,
+			profiles: {
+				active: profiles.filter((item) => item.status === "active").length,
+				stale: profiles.filter((item) => item.status === "stale").length,
+			},
+		};
+	}
+
+	/**
+	 * 执事私有记忆手动提升为共享（2026-12-23 已拍板）。
+	 *
+	 * 按新 claim 落 `global`（`source="shared-promoted"`、`veracity="stated"`，沿用原
+	 * quote / sourceRef / promotedFrom），**保留**原执事私有记录不删不 supersede；
+	 * global 已有等价 active claim 时幂等返回已有那条。
+	 */
+	shareFromPrivate(
+		recordId: string,
+		options: { confirmedAt?: Date } = {},
+	):
+		| { ok: true; record: MemoryRecord; existing: boolean }
+		| { ok: false; error: "not_found" | "not_private" | "not_active" | "write_failed" } {
+		const source = this.store.get(recordId);
+		if (!source) return { ok: false, error: "not_found" };
+		if (!source.scope.startsWith("partner:")) return { ok: false, error: "not_private" };
+		if (source.supersededBy || source.archivedAt) return { ok: false, error: "not_active" };
+		const normalize = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerCase();
+		const existing = this.store
+			.search({ scopes: ["global"], includeSuperseded: false, limit: 0 })
+			.find((row) => row.kind === source.kind && normalize(row.content) === normalize(source.content));
+		if (existing) return { ok: true, record: existing, existing: true };
+		const confirmedAt = (options.confirmedAt ?? this.now()).toISOString();
+		const record: MemoryRecord = {
+			id: crypto.randomUUID(),
+			kind: source.kind,
+			scope: "global",
+			content: source.content,
+			importance: source.importance,
+			veracity: "stated",
+			source: "shared-promoted",
+			createdAt: confirmedAt,
+			validUntil: null,
+			supersededBy: null,
+			recallCount: 0,
+			lastRecalledAt: null,
+			usageCount: 0,
+			lastUsedAt: null,
+			expiresAt: null,
+			archivedAt: null,
+			mentionCount: 0,
+			promotedFrom: source.id,
+			promotionEvidence: JSON.stringify({
+				from: "partner_private",
+				fromScope: source.scope,
+				sourceId: source.id,
+				confirmedAt,
+				confirmedBy: "user",
+			}),
+			...(source.quote ? { quote: source.quote } : {}),
+			...(source.sourceRef ? { sourceRef: source.sourceRef } : {}),
+		};
+		try {
+			this.store.put(record);
+		} catch {
+			return { ok: false, error: "write_failed" };
+		}
+		return { ok: true, record: this.store.get(record.id) ?? record, existing: false };
 	}
 }

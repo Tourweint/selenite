@@ -249,6 +249,61 @@ test("整理记忆：只出建议不动库；应用落 supersededBy；忽略无�
 	assert.equal(untouched.find((row) => row.id === keep2.id)!.supersededBy, null);
 });
 
+test("整理记忆：一键全部应用（apply-all）逐条幂等 supersede，重复调用只计 skipped", async () => {
+	const engine = memoryEngine!;
+	const keep1 = engine.remember({ kind: "fact", scope: { type: "global" }, content: "批量测试：我住在成都" });
+	const drop1 = engine.remember({ kind: "fact", scope: { type: "global" }, content: "批量测试：我搬到重庆了" });
+	const keep2 = engine.remember({ kind: "fact", scope: { type: "global" }, content: "批量测试：养了只狗" });
+	const drop2 = engine.remember({ kind: "fact", scope: { type: "global" }, content: "批量测试：狗叫旺财" });
+	const generate: Generator = async ({ user }) =>
+		JSON.stringify({
+			proposals: [
+				{ keepId: idOf(user, "我搬到重庆了"), dropId: idOf(user, "我住在成都"), reason: "后者已过时" },
+				{ keepId: idOf(user, "狗叫旺财"), dropId: idOf(user, "养了只狗"), reason: "前者更完整" },
+			],
+		});
+	const app = newApp(true, generate);
+	const reviewed = await app.request("/api/v1/agent/memory/consolidate/review", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ scope: "global" }),
+	});
+	assert.equal(reviewed.status, 200);
+	assert.ok(pendingProposalCount("global") >= 2);
+
+	const bad = await app.request("/api/v1/agent/memory/consolidate/apply-all", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({}),
+	});
+	assert.equal(bad.status, 400);
+
+	const all = await app.request("/api/v1/agent/memory/consolidate/apply-all", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ scope: "global" }),
+	});
+	assert.equal(all.status, 200);
+	const body = (await all.json()) as { ok: boolean; total: number; applied: number; skipped: number; failed: unknown[]; remaining: number };
+	assert.equal(body.ok, true);
+	assert.ok(body.applied >= 2);
+	assert.equal(body.failed.length, 0);
+	assert.equal(body.remaining, 0);
+	assert.equal(pendingProposalCount("global"), 0, "全部应用后待决文件应清空");
+	const rows = engine.list({ scopes: ["global"], includeSuperseded: true });
+	assert.equal(rows.find((row) => row.id === keep1.id)!.supersededBy, drop1.id);
+	assert.equal(rows.find((row) => row.id === keep2.id)!.supersededBy, drop2.id);
+
+	const again = await app.request("/api/v1/agent/memory/consolidate/apply-all", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ scope: "global" }),
+	});
+	assert.equal(again.status, 200);
+	const againBody = (await again.json()) as { applied: number; skipped: number };
+	assert.equal(againBody.applied, 0, "没有待决建议时不再应用");
+});
+
 test("整理记忆：没有可用模型（faux）→ 503 不假装", async () => {
 	const app = newApp();
 	const response = await app.request("/api/v1/agent/memory/consolidate/review", {
@@ -709,12 +764,22 @@ test("范围清单：未开执事时只回我的记忆，条数与列表一致",
 	const mine = body.scopes.find((row) => row.kind === "mine");
 	assert.ok(mine, "global（我的记忆）必须在");
 	assert.equal(mine.scope, "global");
-	assert.equal(mine.label, "我的记忆");
+	assert.equal(mine.label, "共享记忆（关于我）");
 	assert.equal(mine.count, list.counts.all);
+	// 2026-12-23 总管记忆拆分：总管私有一栏不依赖执事开关，默认就在，排在执事之前。
+	const chief = body.scopes.find((row) => row.kind === "chief");
+	assert.ok(chief, "总管私有范围必须在（CHIEF_MEMORY_PRIVATE 默认开）");
+	assert.equal(chief.scope, "partner:chief");
+	assert.equal(chief.label, "总管");
+	assert.equal(chief.count, 0, "测试库还没写总管私有记忆");
+	assert.equal(body.scopes[1]?.kind, "chief", "总管私有排在共享之后、执事之前");
 	assert.ok(!body.scopes.some((row) => row.scope === "__imported__"), "外部导入伪 scope 已撤，不该再下发");
 	for (const row of body.scopes) {
 		if (row.scope !== "global") {
-			assert.ok(row.kind === "project", `多出来的只能是项目，来的是 ${row.scope}(${row.kind})`);
+			assert.ok(
+				row.kind === "project" || row.kind === "chief",
+				`多出来的只能是项目或总管私有，来的是 ${row.scope}(${row.kind})`,
+			);
 		}
 	}
 });
@@ -857,4 +922,58 @@ test("纠错闭环：?superseded=1 只列作废行；POST /restore 恢复后可�
 	);
 	assert.equal(disabled.status, 404);
 	assert.equal(((await disabled.json()) as { error: string }).error, "memory_disabled");
+});
+
+test("范围清单：CHIEF_MEMORY_PRIVATE=false 不列总管私有", async () => {
+	process.env.CHIEF_MEMORY_PRIVATE = "false";
+	try {
+		const body = (await (await newApp().request("/api/v1/agent/memory/scopes")).json()) as {
+			scopes: Array<{ scope: string; kind: string }>;
+		};
+		assert.ok(!body.scopes.some((row) => row.kind === "chief"), "开关关着 = 不列总管私有");
+	} finally {
+		delete process.env.CHIEF_MEMORY_PRIVATE;
+	}
+});
+
+test("主题范围（2026-12-23 分类处置）：列表 / 范围清单 / 四层重建都认 topic:*，开关可回滚", async () => {
+	const record = memoryEngine!.remember({
+		kind: "fact",
+		scope: { type: "topic", name: "local-env" },
+		content: "本机 Everything 的 es.exe 装在 D:\\Projects\\apps",
+	});
+	assert.ok(record.id, "topic 范围应能写入");
+
+	const listed = (await (
+		await newApp().request("/api/v1/agent/memory?scope=topic%3Alocal-env&limit=50")
+	).json()) as { items: Array<{ id: string }> };
+	assert.ok(
+		listed.items.some((item) => item.id === record.id),
+		"列表应能按 topic 范围读",
+	);
+
+	const scopesBody = (await (await newApp().request("/api/v1/agent/memory/scopes")).json()) as {
+		scopes: Array<{ scope: string; kind: string; count: number }>;
+	};
+	const topicRow = scopesBody.scopes.find((row) => row.scope === "topic:local-env");
+	assert.ok(topicRow, "范围清单应列出有记忆的主题范围");
+	assert.equal(topicRow!.kind, "topic");
+	assert.ok(topicRow!.count >= 1);
+
+	const rebuild = await newApp().request("/api/v1/agent/memory/layers/rebuild", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ scope: "topic:local-env" }),
+	});
+	assert.equal(rebuild.status, 200, "四层重建应认 topic 范围");
+
+	process.env.MEMORY_TOPIC_SCOPES = "false";
+	try {
+		const off = (await (await newApp().request("/api/v1/agent/memory/scopes")).json()) as {
+			scopes: Array<{ scope: string }>;
+		};
+		assert.ok(!off.scopes.some((row) => row.scope.startsWith("topic:")), "开关关着 = 不列主题范围");
+	} finally {
+		delete process.env.MEMORY_TOPIC_SCOPES;
+	}
 });

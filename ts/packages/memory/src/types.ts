@@ -174,6 +174,14 @@ export interface MemoryRecord {
 	promotedFrom?: string | null;
 	/** 确认晋升时的证据快照 JSON（仅晋升产生的记录有值；不含对话原文）。 */
 	promotionEvidence?: string | null;
+	/**
+	 * 来源指针（2026-12-23 记忆出处链）：能回查到这条记忆从哪儿来的字符串。
+	 * 目前由会话结束抽取写入：`conversation:<会话外部 id>#turn:<轮 id>`。
+	 * 手写 / 导入等没有来源的为 null；旧数据缺省 null。
+	 */
+	sourceRef?: string | null;
+	/** 被标为过时（supersede）的时间（ISO）；`restore` 清回 null。旧数据缺省 null。 */
+	supersededAt?: string | null;
 }
 
 /**
@@ -208,6 +216,10 @@ export interface MemoryCandidate {
 	validUntil?: string | null;
 	/** 仅 intention 使用（2026-11-09 T4 §3）。 */
 	expiresAt?: string | null;
+	/** 原话引文（2026-12-23 记忆出处链）：从用户原话里逐字摘出的依据片段，可空。 */
+	quote?: string | null;
+	/** 来源指针（2026-12-23 记忆出处链）：如 `conversation:<外部 id>#turn:<轮 id>`。 */
+	sourceRef?: string | null;
 }
 
 export interface RecallQuery {
@@ -312,4 +324,46 @@ export interface RememberInput {
 	validUntil?: string | null;
 	/** 仅 intention 使用（2026-11-09 T4 §3）。 */
 	expiresAt?: string | null;
+	/** 原话引文（2026-12-23 记忆出处链，可空）。 */
+	quote?: string | null;
+	/** 来源指针（2026-12-23 记忆出处链，可空）。 */
+	sourceRef?: string | null;
+}
+
+/**
+ * 四层记忆的派生类型（2026-12-23 记忆四层与归属）。
+ *
+ * 红线：派生层不是新事实，不写回 `memories`，不参与 supersede 链；
+ * 全部由 active claim 模板拼装（零模型），带 `sourceClaimIds` / `derivedFrom` 可回溯。
+ */
+export type InjectSection = "memory" | "user" | "alignment" | "people" | "groups";
+
+export interface MemoryInjectSnapshot {
+	ownerScope: string;
+	section: InjectSection;
+	contentMd: string;
+	sourceClaimIds: string[];
+	generatedAt: string;
+	hash: string;
+}
+
+export type ProfileCategory = "people" | "groups" | "topics" | "shopping" | "travel";
+export type ProfileStatus = "active" | "stale";
+
+export interface MemoryProfile {
+	ownerScope: string;
+	category: ProfileCategory;
+	subjectKey: string;
+	contentMd: string;
+	derivedFrom: string[];
+	generatedAt: string;
+	status: ProfileStatus;
+}
+
+export interface MemoryDailyBucket {
+	date: string;
+	count: number;
+	active: number;
+	superseded: number;
+	archived: number;
 }

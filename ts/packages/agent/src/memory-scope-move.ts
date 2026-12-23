@@ -62,7 +62,7 @@ export function moveScopeChecked(
 			ok: false,
 			status: 400,
 			error: "bad_request",
-			message: "from / to 只能是 global、partner:<id> 或 project:<uuid>",
+			message: "from / to 只能是 global、partner:<id>、project:<uuid> 或 topic:<name>",
 		};
 	}
 	if (from === to) {

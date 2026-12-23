@@ -592,6 +592,15 @@ export class DialogueExtractor implements Extractor {
 			}
 			return true;
 		};
+		// 原话引文（2026-12-23 记忆出处链）：抽取时就把「用户当时怎么说的」摘出来存进
+		// `record.quote`，以后在记忆页/接口里能直接核对，不用再翻整段对话。
+		// 复用整理建议同款定位器（归一化匹配 → 原文窗口），去掉首尾省略号得到逐字片段。
+		const quoteOf = (draft: PreferenceDraft): string | null => {
+			const found = locateEvidence(userText, draft.content);
+			if (!found) return null;
+			const trimmed = found.replace(/^…/u, "").replace(/…$/u, "").trim();
+			return trimmed || null;
+		};
 		const { preferences, experiences } = parseExtractionJson(raw);
 		const keptPreferences = preferences.filter(grounded);
 		// 开关关着时经验栏整段丢弃：模型不守提示词（或注入的假实现回了新形状）也不落库
@@ -600,28 +609,36 @@ export class DialogueExtractor implements Extractor {
 			console.warn(`[memory-extract] 偏好/经验引文校验拒收 ${rejected} 条（用户原话里找不到依据）`);
 		}
 		return [
-			...keptPreferences.map((draft) => ({
-				kind: "preference" as const,
-				scope,
-				content: renderPreference(draft),
-				// 偏好天然比"今天吃了什么"重要；置信度只做微调，不主导排序
-				importance: Math.min(1, 0.72 + draft.confidence * 0.2),
-				// 偏好是用户自己说的（或当面转述的）：可信度最高
-				veracity: "stated" as const,
-				source: "extract:preference",
-				validUntil: null,
-			})),
+			...keptPreferences.map((draft) => {
+				const quote = quoteOf(draft);
+				return {
+					kind: "preference" as const,
+					scope,
+					content: renderPreference(draft),
+					// 偏好天然比"今天吃了什么"重要；置信度只做微调，不主导排序
+					importance: Math.min(1, 0.72 + draft.confidence * 0.2),
+					// 偏好是用户自己说的（或当面转述的）：可信度最高
+					veracity: "stated" as const,
+					source: "extract:preference",
+					validUntil: null,
+					...(quote ? { quote } : {}),
+				};
+			}),
 			// 经验与偏好同形状同权重档：都是"用户自己的判断"，比一次性事件重要。
 			// 偏好在前：巩固层按顺序处理，同一段话里"偏好"优先占位。
-			...keptExperiences.map((draft) => ({
-				kind: "experience" as const,
-				scope,
-				content: renderPreference(draft),
-				importance: Math.min(1, 0.72 + draft.confidence * 0.2),
-				veracity: "stated" as const,
-				source: "extract:experience",
-				validUntil: null,
-			})),
+			...keptExperiences.map((draft) => {
+				const quote = quoteOf(draft);
+				return {
+					kind: "experience" as const,
+					scope,
+					content: renderPreference(draft),
+					importance: Math.min(1, 0.72 + draft.confidence * 0.2),
+					veracity: "stated" as const,
+					source: "extract:experience",
+					validUntil: null,
+					...(quote ? { quote } : {}),
+				};
+			}),
 		];
 	}
 }

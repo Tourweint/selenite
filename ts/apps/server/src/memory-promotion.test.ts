@@ -553,6 +553,56 @@ test("模型工具边界：记住不能写 contract；契约 memory_delete / mem
 	assert.equal(engine.browse({ scopes: ["global"], kinds: ["contract"], limit: 100 }).total, before);
 });
 
+test("confirm-all：一键晋升全部待决建议，逐条确认、建契约并 supersede，重复调用幂等", async () => {
+	const engine = memoryEngine!;
+	const app = newApp();
+	const a = engine.remember({
+		kind: "preference",
+		scope: { type: "global" },
+		content: "批量晋升测试：先给结论再说理由",
+		source: "taught",
+	});
+	const b = engine.remember({
+		kind: "preference",
+		scope: { type: "global" },
+		content: "批量晋升测试：回答用中文",
+		source: "taught",
+	});
+	const beforeContracts = engine.browse({ scopes: ["global"], kinds: ["contract"], limit: 100 }).total;
+	const res = await app.request("/api/v1/agent/memory/promotions/confirm-all", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ scope: "global" }),
+	});
+	assert.equal(res.status, 200);
+	const body = await jsonOf<{ ok: boolean; confirmed: number; skipped: number; failed: unknown[]; remaining: number }>(res);
+	assert.equal(body.ok, true);
+	assert.ok(body.confirmed >= 2, "两条新偏好都应被晋升");
+	assert.equal(body.failed.length, 0);
+	assert.equal(engine.getRecord(a.id)!.supersededBy !== null, true);
+	assert.equal(engine.getRecord(b.id)!.supersededBy !== null, true);
+	assert.equal(
+		engine.browse({ scopes: ["global"], kinds: ["contract"], limit: 100 }).total,
+		beforeContracts + body.confirmed,
+	);
+
+	const again = await app.request("/api/v1/agent/memory/promotions/confirm-all", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ scope: "global" }),
+	});
+	assert.equal(again.status, 200);
+	const againBody = await jsonOf<{ confirmed: number; total: number }>(again);
+	assert.equal(againBody.confirmed, 0, "已确认的不再重复晋升");
+
+	const bad = await app.request("/api/v1/agent/memory/promotions/confirm-all", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ scope: "project:x" }),
+	});
+	assert.equal(bad.status, 400);
+});
+
 test("存储不可用：晋升端点读写失败回 503 storage_unavailable（不把服务打成 500）", async () => {
 	const app = newApp();
 	const original = process.env.LIFEDIARY_DB_PATH;
@@ -576,6 +626,57 @@ test("存储不可用：晋升端点读写失败回 503 storage_unavailable（�
 	} finally {
 		resetStorage();
 		process.env.LIFEDIARY_DB_PATH = original;
+	}
+});
+
+test("公共语义闸门（2026-12-23）：导入 / 推断的源事实不再升成偏好；用户明说照旧；开关可回滚", async () => {
+	const engine = memoryEngine!;
+	const db = new SqliteMemoryStore(process.env.MEMORY_DB_PATH as string, { fts: false });
+	const imported = engine.remember({
+		kind: "fact",
+		scope: { type: "global" },
+		content: "闸门测试：导入的本机环境事实",
+		source: "import:zcode-projects",
+		veracity: "imported",
+	});
+	const inferred = engine.remember({
+		kind: "fact",
+		scope: { type: "global" },
+		content: "闸门测试：推断出来的事实",
+		source: "extract:heuristic",
+		veracity: "inferred",
+	});
+	const stated = engine.remember({
+		kind: "fact",
+		scope: { type: "global" },
+		content: "闸门测试：用户明说的事实",
+		source: "user",
+		veracity: "stated",
+	});
+	db.patch(imported.id, { recallCount: 3 });
+	db.patch(inferred.id, { recallCount: 3 });
+	db.patch(stated.id, { recallCount: 3 });
+	db.close();
+
+	const app = newApp();
+	const listed = await jsonOf<{ items: PromoItem[] }>(
+		await app.request("/api/v1/agent/memory/promotions?scope=global"),
+	);
+	const bySource = new Map(listed.items.map((item) => [item.sourceId, item]));
+	assert.ok(!bySource.has(imported.id), "导入事实不应出 情节→偏好 卡");
+	assert.ok(!bySource.has(inferred.id), "推断事实不应出 情节→偏好 卡");
+	assert.ok(bySource.has(stated.id), "用户明说的事实仍应出卡");
+
+	process.env.MEMORY_PROMOTION_SHARED_ONLY = "false";
+	try {
+		const off = await jsonOf<{ items: PromoItem[] }>(
+			await app.request("/api/v1/agent/memory/promotions?scope=global"),
+		);
+		const offBySource = new Map(off.items.map((item) => [item.sourceId, item]));
+		assert.ok(offBySource.has(imported.id), "开关关着 = 回到旧口径，导入事实可出卡");
+		assert.ok(offBySource.has(inferred.id), "开关关着 = 回到旧口径，推断事实可出卡");
+	} finally {
+		delete process.env.MEMORY_PROMOTION_SHARED_ONLY;
 	}
 });
 
