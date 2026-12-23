@@ -1,0 +1,232 @@
+/*
+ * 记忆页重做（2026-12-23）
+ *
+ * 重做前的问题（截图取证）：右栏第一屏被「晋升建议」大卡整屏占满，记忆列表被挤出屏幕；
+ * 左栏三块各一张卡、字号 10.5–12.5px、范围行混着徽标；卡中套卡全是同一档米色，没有纵深。
+ *
+ * 这一份只管视觉与排布：id / class / data-* 一个没动，功能入口全在。
+ * 放最后，盖在 style-21（.mem-a-*）与 style-36（.mem-layer-*）之上；旧规则留着当底，
+ * 回滚 = 删掉 style.css 里这一行 @import。
+ *
+ * 三条口径：
+ * 1. 左栏是一整块面板（范围 / 视图 / 类型 / 工作台），不再三张卡各自为政；
+ * 2. 右栏只留三段：概览条（多少条 · 看的是谁 · 整理状态）、建议行、记忆分组手风琴；
+ * 3. 建议默认只露 3 条（.is-folded），展开才看全——建议是待办，不该把正文挤出首屏。
+ */
+
+/* ── 左栏：一整块面板 ───────────────────────────────────── */
+.mem-a-layout { gap: 18px; }
+
+.mem-a-rail {
+  flex: 0 0 clamp(248px, 24%, 292px);
+  gap: 0;
+  padding: 6px;
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--card-glow);
+}
+/* 栏内三块不再各带底色：靠一条细线分段 */
+.mem-a-rail-block { padding: 0; background: transparent; border-radius: 0; }
+.mem-a-nav-block { padding-bottom: 6px; }
+.mem-a-rail-block + .mem-a-rail-block,
+.mem-a-rail > .mem-a-workbench { border-top: 1px solid var(--divider); }
+
+.mem-a-rail-head { padding: 12px 12px 6px; }
+.mem-a-rail-head > span { font-size: 11px; letter-spacing: .1em; color: var(--text-3); }
+
+/* 范围：行高 34px、名字 13px；徽标退成一行灰字，不再是一枚底色胶囊。
+   清单不设自己的高度上限——整栏一起滚，免得多出一行被切掉半截。 */
+.mem-a-people { gap: 2px; padding: 0 6px 8px; max-height: none; overflow: visible; }
+.mem-a-person {
+  height: 34px; padding: 0 10px;
+  border-radius: 10px;
+  font-size: 13px; color: var(--text-2);
+}
+.mem-a-person:hover { background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--text); }
+.mem-a-person.on { background: var(--accent-soft); border-color: transparent; color: var(--text); }
+.mem-a-person b { font-size: 11.5px; color: var(--text-3); }
+.mem-a-person.on b { color: var(--text); }
+.mem-a-person-tag { padding: 0; background: transparent; color: var(--text-3); font-size: 10.5px; }
+
+/* 视图：图标 + 文字；选中态与范围行同一套（强调底 + 图标吃强调色） */
+.mem-layer-tabs { gap: 1px; padding: 0 6px 6px; }
+.mem-layer-tab { gap: 9px; padding: 8px 10px; border-radius: 10px; font-size: 13px; }
+.mem-layer-ico { width: 15px; height: 15px; flex: none; color: var(--text-3); }
+.mem-layer-tab:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.mem-layer-tab.on { background: var(--accent-soft); border-color: transparent; }
+.mem-layer-tab.on .mem-layer-ico { color: var(--accent); }
+
+/* 类型：记忆索引下的二级筛选，缩进 + 竖线挂住 */
+.mem-a-index-sub { margin: 2px 6px 8px 18px; padding: 4px 0 0 12px; }
+.mem-a-sub-head { padding: 4px 0 6px; }
+.mem-a-sub-head > span { font-size: 11px; letter-spacing: .1em; color: var(--text-3); }
+.mem-a-index-sub .mem-a-chips { gap: 5px; padding: 0 0 4px; }
+.mem-a-chip { padding: 3px 10px; font-size: 12px; background: var(--bg); }
+.mem-a-chip.on { background: var(--accent-soft); border-color: transparent; color: var(--text); }
+
+/* 工作台：折叠条与左栏其它块同高；五个操作排成两列，拆分记忆独占一行 */
+.mem-a-workbench { background: transparent; border-radius: 0; }
+.mem-a-workbench > summary { height: 42px; padding: 0 12px; border-radius: 10px; }
+.mem-a-workbench > summary:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.mem-a-workbench[open] > summary { background: transparent; border-radius: 10px; }
+.mem-a-wb-body { border-top: 0; }
+.mem-a-workbench .mem-a-head-actions {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+  padding: 4px 6px 10px;
+}
+.mem-a-workbench .mem-a-head-actions .mem-act,
+.mem-a-workbench .mem-a-head-actions .mem-a-split { flex: none; width: 100%; height: 30px; }
+.mem-a-workbench .mem-a-head-actions .mem-a-split { grid-column: 1 / -1; }
+
+/* ── 右栏：概览条 ───────────────────────────────────────── */
+.mem-a-main { gap: 12px; }
+.mem-layer-view { gap: 12px; }
+
+.mem-a-overview { align-items: center; gap: 18px; padding: 12px 18px; }
+.mem-a-overview-main { flex: 0 0 auto; }
+.mem-a-total { gap: 6px; }
+.mem-a-total b { font-size: 26px; }
+.mem-a-total span { font-size: 12.5px; color: var(--text-3); }
+.mem-a-overview-side {
+  flex: 1 1 auto; min-width: 0;
+  flex-direction: row; align-items: center; justify-content: flex-start;
+  gap: 12px; padding-left: 18px;
+}
+.mem-a-scope-name {
+  flex: 0 0 auto; max-width: 40%;
+  font-size: 13px; font-weight: var(--fw-medium); color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.mem-a-status { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--text-2); }
+.mem-a-audit { flex: 0 0 auto; font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
+/* 统一「全部接受」（2026-12-23）：批量只剩这一个入口，落在概览条右侧；
+   没有待处理建议时按钮带 [hidden]，由全局 reset 兜底隐藏。 */
+.mem-a-accept-all { flex: 0 0 auto; height: 30px; padding: 0 14px; font-size: 12.5px; }
+
+.mem-a-run { margin-top: 0; border-radius: var(--r-lg); }
+
+/* ── 右栏：建议卡（整理 / 沉淀 / 晋升）─────────────────────
+   卡头一行（标题 · 条数 · 批量动作），下面是一行一条的建议行，不再每条一张内嵌卡。 */
+.mem-a-props { margin-top: 0; }
+.mem-a-props-head { padding: 11px 16px; border-bottom: 1px solid var(--divider); }
+.mem-a-props-title { font-size: 13px; }
+.mem-a-count { padding: 1px 8px; background: var(--bg); color: var(--text-2); font-size: 11px; }
+.mem-prop-all { height: 26px; padding: 0 10px; font-size: 12px; }
+
+.mem-a-props-list { gap: 0; padding: 0; }
+.mem-a-props-list .mem-prop {
+  flex-direction: row; align-items: center; gap: 14px;
+  padding: 11px 16px; border-radius: 0; background: transparent;
+}
+.mem-a-props-list .mem-prop + .mem-prop { border-top: 1px solid var(--divider); }
+.mem-prop-main { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 4px; }
+.mem-prop-line { gap: 8px; }
+.mem-prop-tag {
+  padding: 0 7px; line-height: 1.7;
+  border-color: var(--divider); background: var(--bg); color: var(--text-2);
+}
+.mem-prop-text {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; font-size: 13px; line-height: 1.5;
+}
+.mem-prop-reason { font-size: 11.5px; line-height: 1.5; color: var(--text-3); }
+.mem-prop-scope { margin-bottom: 0; font-size: 11px; }
+.mem-prop-actions { flex: none; gap: 6px; }
+.mem-a-props-list .mem-act { height: 28px; padding: 0 11px; font-size: 12px; }
+.mem-prop-more { font-size: 11.5px; }
+.mem-prop-more > summary {
+  list-style: none; cursor: pointer; color: var(--accent);
+  width: fit-content;
+}
+.mem-prop-more > summary::-webkit-details-marker { display: none; }
+
+/* 超过 3 条默认只露 3 条；点「展开全部」把 .is-folded 摘掉 */
+.mem-a-fold {
+  width: 100%; height: 34px; padding: 0 16px;
+  border: 0; border-top: 1px solid var(--divider); border-radius: 0;
+  background: transparent; color: var(--text-3);
+  font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+}
+.mem-a-fold:hover { color: var(--text); background: color-mix(in srgb, var(--text) 4%, transparent); }
+.mem-a-props.is-folded .mem-a-props-list .mem-prop:nth-child(n+4) { display: none; }
+
+/* ── 右栏：记忆分组（一张卡里的手风琴）──────────────────── */
+.mem-a-groups {
+  gap: 0;
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--card-glow);
+  overflow: hidden;
+}
+.mem-a-groups > .set-hint { padding: 16px 18px; }
+.mem-a-group { background: transparent; border-radius: 0; }
+.mem-a-group + .mem-a-group { border-top: 1px solid var(--divider); }
+.mem-a-ghead { height: 46px; padding: 0 16px; gap: 10px; border-radius: 0; }
+.mem-a-ghead:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.mem-a-group.open .mem-a-ghead { background: transparent; border-radius: 0; }
+.mem-a-ghead + .mem-a-gbody { border-top: 1px solid var(--divider); }
+/* 组名左侧一颗色点：契约 / 偏好是每轮会注入的两档，给强调色；其余中性。
+   只给分组头（.mem-a-ghead），工作台 / 已作废 / 工作履历的折叠条不加点。 */
+.mem-a-gtitle { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: var(--fw-medium); }
+.mem-a-ghead .mem-a-gtitle::before {
+  content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--outline);
+}
+.mem-a-group[data-mem-group="contract"] .mem-a-gtitle::before { background: var(--accent); }
+.mem-a-group[data-mem-group="preference"] .mem-a-gtitle::before {
+  background: color-mix(in srgb, var(--accent) 50%, var(--card));
+}
+.mem-a-gcount { margin-left: auto; padding: 1px 8px; font-size: 11px; background: var(--bg); color: var(--text-2); }
+.mem-a-gbody { background: transparent; }
+
+.mem-a-item { padding: 11px 16px; gap: 12px; }
+.mem-a-item-text { font-size: 13px; line-height: 1.55; }
+.mem-a-item-meta { font-size: 11px; }
+/* 分组里已经按类型分开，行内不再重复类型标；已作废列表（不分类型）保留 */
+.mem-a-gbody .mem-a-item-kind { display: none; }
+.mem-a-item-kind { margin-right: 6px; padding: 0; border: 0; font-size: 11px; color: var(--text-2); }
+.mem-a-more { padding: 10px 16px 12px; font-size: 12px; }
+
+/* 已作废 / 工作履历：与分组同一套卡壳 */
+.mem-a-main .mem-a-work {
+  margin-top: 0;
+  border: 1px solid var(--card-border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--card-glow);
+}
+.mem-a-main .mem-a-work > summary { height: 46px; padding: 0 16px; border-radius: var(--r-lg); }
+.mem-a-main .mem-a-work > summary:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.mem-a-main .mem-a-work[open] > summary { background: transparent; border-radius: var(--r-lg); }
+.mem-a-main .mem-a-work .mem-a-gcount { margin-left: auto; }
+.mem-a-work-row { padding: 10px 16px; }
+
+/* ── 四层只读视图：与右栏同一套卡壳与选中态 ─────────────── */
+.mem-layer-card { padding: 14px 16px; gap: 10px; }
+.mem-layer-card-head { font-size: 13px; }
+.mem-layer-md { padding: 12px 14px; border-radius: 12px; font-size: 12.5px; }
+.mem-layer-head { padding: 2px 2px 0; }
+.mem-layer-stats { gap: 10px; }
+.mem-layer-stat { padding: 12px 14px; gap: 3px; }
+.mem-layer-stat b { font-size: 22px; letter-spacing: -.01em; }
+.mem-layer-stat span { font-size: 11.5px; color: var(--text-3); }
+.mem-layer-day { padding: 5px 10px; border-radius: 10px; }
+.mem-layer-day.on { background: var(--accent-soft); border-color: transparent; color: var(--text); }
+.mem-layer-project-list {
+  gap: 2px; padding: 6px; min-width: 200px; max-width: 240px;
+  background: var(--card); border: 1px solid var(--card-border); border-radius: var(--r-lg);
+}
+.mem-layer-project { border-radius: 10px; padding: 7px 10px; }
+.mem-layer-project.on { background: var(--accent-soft); border-color: transparent; }
+.mem-layer-doc { padding: 5px 10px; border-radius: 10px; }
+.mem-layer-doc.on { background: var(--accent-soft); border-color: transparent; color: var(--text); }
+
+/* ── 窄屏：概览条改两行；建议行的按钮换到正文下面 ─────────── */
+@media (max-width: 760px) {
+  .mem-a-overview { flex-direction: column; align-items: flex-start; gap: 8px; }
+  .mem-a-overview-side { padding-left: 0; border-left: 0; flex-wrap: wrap; }
+  .mem-a-scope-name { max-width: none; }
+  .mem-a-props-list .mem-prop { flex-direction: column; align-items: stretch; gap: 8px; }
+  .mem-a-props-list .mem-prop-actions { justify-content: flex-start; }
+}

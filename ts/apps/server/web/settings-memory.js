@@ -16,9 +16,10 @@ export const MEMORY_KIND_LABEL = {
   experience: "经验",
   episode: "经历",
   entity: "人事物",
+  impression: "印象",
   work: "履历",
 };
-export const MEMORY_KIND_ORDER = ["contract", "preference", "intention", "fact", "experience", "entity", "episode", "work"];
+export const MEMORY_KIND_ORDER = ["contract", "preference", "intention", "fact", "experience", "entity", "episode", "impression", "work"];
 /* 组头悬停解释（2026-11-08）：组标题挪到卡片外，"经历是干啥的"这类疑问悬停即答 */
 export const MEMORY_KIND_TIPS = {
   contract: "你确认过的规矩（由偏好晋升而来）：每轮全文置顶注入，不衰减、不自动合并或淘汰；模型不能删改。",
@@ -28,5 +29,6 @@ export const MEMORY_KIND_TIPS = {
   experience: "这类活下次可以怎么做。从你的纠正里提炼出来，不会过期。",
   entity: "重要的人、项目、东西的条目，聊到相关的就会想起。",
   episode: "聊过、经历过的事的记录，帮你想起「上次……」。日常经过，默认收起。",
+  impression: "人设结算留下的印象（从一段相处里提炼的整体感觉），不是你逐条说过的话。",
   work: "派单结算留下的履历，只增不改；记忆页下方「工作履历」里看。",
 };

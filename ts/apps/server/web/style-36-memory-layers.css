@@ -1,0 +1,205 @@
+/* 记忆页四层 Tab 与只读视图（2026-12-23 记忆四层与归属）：只新增 .mem-layer-*，复用设置页卡片与原子。 */
+
+/* 左栏「视图」导航 + 其下二级「类型」子菜单（2026-12-23 用户拍板：同框、分主次） */
+.mem-a-nav-block { padding-bottom: 8px; }
+.mem-layer-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 8px 4px;
+}
+.mem-layer-tab {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  border-radius: 8px;
+  padding: 7px 9px;
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+.mem-layer-tab:hover { color: var(--text); background: var(--surface-low); }
+.mem-layer-tab.on {
+  color: var(--text);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  font-weight: var(--fw-medium, 500);
+}
+.mem-a-index-sub {
+  margin: 0 8px 2px 18px;
+  padding: 2px 0 0 10px;
+  border-left: 1px solid var(--divider);
+}
+.mem-a-index-sub[hidden] { display: none !important; }
+.mem-a-sub-head { padding: 4px 0 3px; }
+.mem-a-sub-head > span {
+  font-size: 10.5px; letter-spacing: .14em; color: var(--text-3);
+}
+.mem-a-index-sub .mem-a-chips { margin-top: 0; padding: 0 0 6px; }
+.mem-layer-view[hidden] { display: none !important; }
+.mem-layer-view { display: flex; flex-direction: column; gap: 10px; }
+
+.mem-layer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.mem-layer-head-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mem-layer-title { font-size: 13.5px; font-weight: var(--fw-medium, 500); }
+.mem-layer-sub { font-size: 11.5px; color: var(--text-3); word-break: break-all; }
+.mem-layer-list { display: flex; flex-direction: column; gap: 8px; }
+.mem-layer-empty { padding: 18px 16px; font-size: 12.5px; color: var(--text-2); }
+.mem-layer-empty.is-error { color: var(--danger, #c04a3e); }
+
+.mem-layer-card { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.mem-layer-card-head,
+.mem-layer-claim-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.mem-layer-meta { font-size: 11.5px; color: var(--text-3); }
+.mem-layer-md {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-low);
+  color: var(--text);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 460px;
+  overflow: auto;
+}
+
+.mem-layer-days { display: flex; flex-wrap: wrap; gap: 6px; }
+.mem-layer-day {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--divider);
+  background: var(--card);
+  color: var(--text-2);
+  border-radius: 8px;
+  padding: 4px 9px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.mem-layer-day b { font-size: 11px; color: var(--text-3); }
+.mem-layer-day.on { color: var(--text); border-color: var(--accent-line, var(--divider)); background: var(--surface-low); }
+
+.mem-layer-claim { padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.mem-layer-kind {
+  border: 1px solid var(--divider);
+  border-radius: 6px;
+  padding: 1px 7px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.mem-layer-status {
+  border-radius: 6px;
+  padding: 1px 7px;
+  font-size: 11.5px;
+  background: var(--surface-low);
+  color: var(--text-2);
+}
+.mem-layer-status.is-stale { color: var(--warning, #9a6a1f); }
+.mem-layer-status.is-superseded,
+.mem-layer-status.is-archived { color: var(--text-3); }
+.mem-layer-claim-content { font-size: 13px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+.mem-layer-claim-foot { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+.mem-layer-claim-foot .mem-layer-share { margin-left: auto; }
+.mem-layer-quote,
+.mem-layer-source,
+.mem-layer-chain {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+  word-break: break-word;
+}
+.mem-layer-share { margin-left: auto; font-size: 11.5px; padding: 2px 8px; }
+
+.mem-layer-group { display: flex; flex-direction: column; gap: 8px; }
+.mem-layer-group-head { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--text-2); }
+.mem-layer-group-head b { font-size: 11.5px; color: var(--text-3); }
+.mem-layer-derived { font-size: 11.5px; color: var(--text-3); display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.mem-layer-chip {
+  border: 1px solid var(--divider);
+  border-radius: 6px;
+  background: var(--surface-low);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 11px;
+  padding: 1px 6px;
+  cursor: pointer;
+}
+.mem-layer-chip:hover { color: var(--text); }
+
+.mem-layer-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
+.mem-layer-stat { padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.mem-layer-stat b { font-size: 18px; line-height: 1.2; }
+.mem-layer-stat span { font-size: 11.5px; color: var(--text-2); }
+.mem-layer-kinds { display: flex; flex-wrap: wrap; gap: 6px; }
+.mem-layer-pill {
+  border: 1px solid var(--divider);
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.mem-layer-pill b { color: var(--text); }
+
+.mem-layer-projects { display: flex; gap: 12px; align-items: flex-start; }
+.mem-layer-project-list { display: flex; flex-direction: column; gap: 4px; min-width: 170px; max-width: 220px; }
+.mem-layer-project {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.mem-layer-project span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mem-layer-project small { font-size: 10.5px; color: var(--text-3); }
+.mem-layer-project b { font-size: 11px; color: var(--text-3); }
+.mem-layer-project:hover { background: var(--surface-low); color: var(--text); }
+.mem-layer-project.on { background: var(--surface-low); color: var(--text); border-color: var(--accent-line, var(--divider)); }
+.mem-layer-project-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.mem-layer-docs { display: flex; flex-wrap: wrap; gap: 6px; }
+.mem-layer-doc {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text-2);
+  padding: 4px 9px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.mem-layer-doc small { font-size: 10.5px; color: var(--text-3); }
+.mem-layer-doc.on { color: var(--text); border-color: var(--accent-line, var(--divider)); background: var(--surface-low); }
+
+@media (max-width: 860px) {
+  .mem-layer-projects { flex-direction: column; }
+  .mem-layer-project-list { flex-direction: row; flex-wrap: wrap; max-width: none; }
+}

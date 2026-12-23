@@ -12,8 +12,9 @@ import { swapFade, swapFadeLoad } from "./content-swap.js";
 import { el } from "./dom.js";
 import { chevSvg } from "./icons.js";
 import { attr, esc } from "./markdown.js";
-import { applyMemoryProposalA, clearMemoryProposalCard, dismissMemoryProposalA, forgetMemoryItem, loadMemoryGroup, loadMemoryReviewState, loadMemoryVoid, memoryItemMarkupA, memoryPromotionMarkupA, openMemoryConsolidateDialog, openMemoryItemFull, openMemorySplitDialog, refreshMemoryGroups, restoreMemoryItem, supersedeMemoryItem } from "./memory-items.js";
+import { applyMemoryProposalA, clearMemoryProposalCard, dismissMemoryProposalA, forgetMemoryItem, loadMemoryGroup, loadMemoryReviewState, loadMemoryVoid, memoryItemMarkupA, memoryPromotionMarkupA, openMemoryConsolidateDialog, openMemoryItemFull, openMemorySplitDialog, refreshMemoryGroups, restoreMemoryItem, supersedeMemoryItem, syncSuggestFold } from "./memory-items.js";
 import { request } from "./net.js";
+import { memoryLayerTabsMarkup, memoryLayerViewsMarkup, reloadActiveMemoryLayer, resetMemoryLayers, wireMemoryLayerTabs } from "./memory-layers.js";
 // 提醒沉淀（2026-11-19 批4）：入口动作与建议卡（采纳/忽略）走同一个轻模块。
 import { runReminderDistill } from "./reminder-distill.js";
 import { currentInjectTab, currentSettingsPage } from "./route.js";
@@ -182,6 +183,9 @@ function memorySourceLabel(source) {
   if (value === "imported" || value.startsWith("import:")) return "导入";
   if (value === "work") return "派单";
   if (value === "persona") return "长期库";
+  // 印象条目的两个来源（2026-12-23 随印象进列表补上，否则行内露英文枚举）。
+  if (value === "persona-settle") return "人设结算";
+  if (value === "persona-manual") return "人设手动";
   if (value === "promoted") return "晋升";
   if (value.startsWith("extract")) return "对话";
   return value || "—";
@@ -223,9 +227,13 @@ function memorySettingsMarkup() {
           <div class="mem-a-rail-head"><span>范围</span></div>
           <div class="mem-a-people" id="mem-a-people" role="tablist" aria-label="选择记忆范围"></div>
         </section>
-        <section class="mem-a-rail-block">
-          <div class="mem-a-rail-head"><span>类型</span></div>
-          <div class="mem-a-chips" id="mem-a-chips"></div>
+        <section class="mem-a-rail-block mem-a-nav-block">
+          <div class="mem-a-rail-head"><span>视图</span></div>
+          ${memoryLayerTabsMarkup()}
+          <div class="mem-a-index-sub" id="mem-a-index-sub">
+            <div class="mem-a-sub-head"><span>类型</span></div>
+            <div class="mem-a-chips" id="mem-a-chips"></div>
+          </div>
         </section>
         <details class="mem-a-workbench">
           <summary class="mem-a-wb-head">
@@ -240,7 +248,7 @@ function memorySettingsMarkup() {
                 data-tip="迁移 = 把这个范围的记忆整体搬到另一个项目或「我的记忆」。只搬家，不去重、不调模型；搬迁后原范围就空了。">迁移</button>
               <button class="ghost mem-act" type="button" id="mem-import" hidden>导入</button>
               <button class="ghost mem-act" type="button" id="mem-consolidate" hidden
-                data-tip="整理 = 让辅助模型回看最近的记忆，找出重复、过时、说法不一致的条目。&#10;&#10;它只给建议：你逐条点「应用」才会把旧的那条标成过时；不会自动删，也没有「全部应用」。&#10;&#10;这一步会调用一次辅助模型（单独请求，不占当前对话上下文），会消耗 token。">整理</button>
+                data-tip="整理 = 让辅助模型回看最近的记忆，找出重复、过时、说法不一致的条目。&#10;&#10;它只给建议：你逐条点「应用」才会把旧的那条标成过时；不会自动删。右上角「全部接受」可以一次处理当前所有待办建议（整理 + 沉淀 + 晋升）。&#10;&#10;这一步会调用一次辅助模型（单独请求，不占当前对话上下文），会消耗 token。">整理</button>
               <button class="btn-primary mem-a-split" type="button" id="mem-split" hidden
                 data-tip="拆分记忆 = 把一条超过 200 字、记了很多事的长记忆，拆成几条短原子；完整原文会存进「原文档案」，不删任何东西。&#10;&#10;纯代码拆分，不调用模型、不消耗 token；按文件摘要或正文句子机械切分。">拆分记忆</button>
             </div>
@@ -256,13 +264,16 @@ function memorySettingsMarkup() {
         </details>
       </aside>
       <div class="mem-a-main">
+        <div class="mem-layer-view" id="mem-layer-index">
         <div class="card mem-a-overview">
           <div class="mem-a-overview-main">
             <div class="mem-a-total"><b id="mem-a-total">—</b><span>条记忆</span></div>
           </div>
           <div class="mem-a-overview-side">
+            <div class="mem-a-scope-name" id="mem-a-scope-name"></div>
             <div class="mem-a-status" id="mem-a-status">读取中…</div>
             <div class="mem-a-audit" id="mem-a-audit" hidden></div>
+            <button class="btn-primary mem-a-accept-all" type="button" id="mem-a-accept-all" data-mem-accept-all hidden>全部接受</button>
           </div>
         </div>
         <div class="mem-a-run" id="mem-a-run" hidden>
@@ -272,10 +283,11 @@ function memorySettingsMarkup() {
         </div>
         <div class="card mem-a-props" id="mem-a-props-card" hidden>
           <div class="mem-a-props-head">
-            <span class="mem-a-props-title" data-tip="整理 = 让模型回看最近的记忆，找出重复、过时、说法不一致的条目。它只给建议：你逐条点「应用」才会把旧的那条标成过时；不会自动改，也没有「全部应用」。">整理建议</span>
+            <span class="mem-a-props-title" data-tip="整理 = 让模型回看最近的记忆，找出重复、过时、说法不一致的条目。它只给建议：点「应用」才会把旧的那条标成过时；不会自动改。右上角「全部接受」可以一次处理当前所有建议。">整理建议</span>
             <span class="mem-a-count" id="mem-a-prop-count"></span>
           </div>
           <div class="mem-a-props-list" id="mem-a-props"></div>
+          <button class="mem-a-fold" type="button" data-sugg-fold hidden></button>
         </div>
         <div class="card mem-a-props" id="mem-a-remcard" hidden>
           <div class="mem-a-props-head">
@@ -283,13 +295,15 @@ function memorySettingsMarkup() {
             <span class="mem-a-count" id="mem-a-rem-count"></span>
           </div>
           <div class="mem-a-props-list" id="mem-a-rem-list"></div>
+          <button class="mem-a-fold" type="button" data-sugg-fold hidden></button>
         </div>
         <div class="card mem-a-props" id="mem-a-promocard" hidden>
           <div class="mem-a-props-head">
-            <span class="mem-a-props-title" data-tip="晋升建议 = 反复出现 / 被召回 / 你明确教过的偏好可升为契约（每轮全文置顶注入）；反复出现 / 被召回的情节 / 事实 / 人事物可升为偏好。只建议，经你逐条确认才写库，不自动晋升。">晋升建议</span>
+            <span class="mem-a-props-title" data-tip="晋升建议 = 反复出现 / 被召回 / 你明确教过的偏好可升为契约（每轮全文置顶注入）；反复出现 / 被召回的情节 / 事实 / 人事物可升为偏好。只建议，确认后才写库。">晋升建议</span>
             <span class="mem-a-count" id="mem-a-promo-count"></span>
           </div>
           <div class="mem-a-props-list" id="mem-a-promo-list"></div>
+          <button class="mem-a-fold" type="button" data-sugg-fold hidden></button>
         </div>
         <div class="mem-a-groups" id="mem-a-groups"><div class="set-hint">读取中…</div></div>
         <details class="mem-a-work" id="mem-a-void" hidden>
@@ -308,6 +322,8 @@ function memorySettingsMarkup() {
           </summary>
           <div class="mem-a-work-body" id="mem-a-work-list"></div>
         </details>
+        </div>
+        ${memoryLayerViewsMarkup()}
       </div>
     </div>
     <button class="mem-a-backtop" type="button" id="mem-a-backtop" hidden
@@ -325,6 +341,7 @@ async function wireMemorySettings() {
   stopMemoryPolling();
   stopMemoryBacktop();
   wireMemoryBacktop(gen);
+  resetMemoryLayers();
   memoryPageState.scope = "global";
   memoryPageState.kind = "";
   memoryPageState.counts = { all: 0, byKind: {}, superseded: 0 };
@@ -481,7 +498,6 @@ async function wireMemorySettings() {
     const ignore = event.target.closest?.("[data-prop-ignore]");
     if (ignore) void dismissMemoryProposalA(ignore.closest(".mem-prop"), gen);
   });
-
   // 提醒沉淀（2026-11-19 批4）：入口 + 建议卡的采纳 / 忽略。
   document.getElementById("mem-distill")?.addEventListener("click", (event) => {
     void runReminderDistill(event.currentTarget);
@@ -505,7 +521,23 @@ async function wireMemorySettings() {
     const reject = event.target.closest?.("[data-promo-reject]");
     if (reject) void rejectMemoryPromotion(reject.closest(".mem-prop"), gen);
   });
+  // 三张建议卡共用的「展开全部 / 收起」（2026-12-23 重做）：默认只露 3 条，别把记忆列表挤出首屏。
+  for (const cardId of ["mem-a-props-card", "mem-a-remcard", "mem-a-promocard"]) {
+    const card = document.getElementById(cardId);
+    card?.addEventListener("click", (event) => {
+      if (!event.target.closest?.("[data-sugg-fold]")) return;
+      card.classList.toggle("is-expanded");
+      syncSuggestFold(card);
+    });
+  }
+  // 批量只有一个入口（2026-12-23 用户拍板：一个「全部接受」，去掉三张卡各自的批量按钮）：
+  // 概览条右侧，三类建议一次确认、逐类执行。
+  document.getElementById("mem-a-accept-all")?.addEventListener("click", () => {
+    void acceptAllMemorySuggestions(gen);
+  });
+  wireMemoryLayerTabs(gen, () => memoryPageState.scope);
   await Promise.all(builtinMemoryJobs(gen));
+  void reloadActiveMemoryLayer(gen, memoryPageState.scope);
 }
 
 function builtinMemoryJobs(gen) {
@@ -533,6 +565,7 @@ async function loadMemoryPromotions(gen) {
     card.hidden = true;
     list.replaceChildren();
     if (count) count.textContent = "";
+    updateAcceptAllButton();
     return;
   }
   try {
@@ -545,6 +578,7 @@ async function loadMemoryPromotions(gen) {
       card.hidden = true;
       list.replaceChildren();
       if (count) count.textContent = "";
+      updateAcceptAllButton();
       return;
     }
     const data = await response.json().catch(() => ({}));
@@ -554,15 +588,19 @@ async function loadMemoryPromotions(gen) {
       card.hidden = true;
       list.replaceChildren();
       if (count) count.textContent = "";
+      updateAcceptAllButton();
       return;
     }
     card.hidden = false;
     if (count) count.textContent = `${items.length} 条`;
     list.innerHTML = items.map((item) => memoryPromotionMarkupA(item)).join("");
+    syncSuggestFold(card);
+    updateAcceptAllButton();
   } catch (error) {
     if (!memoryPageAlive(gen) || error.message === "forbidden") return;
     card.hidden = true;
     list.replaceChildren();
+    updateAcceptAllButton();
   }
 }
 
@@ -594,6 +632,7 @@ async function confirmMemoryPromotion(card, gen) {
     card.classList.add("is-done");
     const actions = card.querySelector(".mem-prop-actions");
     if (actions) actions.innerHTML = `<span class="mem-prop-status">已晋升</span>`;
+    updateAcceptAllButton();
     toast(target === "contract" ? "已晋升：契约会每轮置顶注入" : "已晋升：已记为用户偏好");
     await refreshMemoryGroups(gen);
   } catch (error) {
@@ -622,9 +661,213 @@ async function rejectMemoryPromotion(card, gen) {
     const remaining = list ? list.querySelectorAll(".mem-prop:not(.is-done)").length : 0;
     if (count) count.textContent = remaining ? `${remaining} 条` : "";
     if (remaining === 0 && cardEl) cardEl.hidden = true;
+    syncSuggestFold(cardEl);
+    updateAcceptAllButton();
   } catch (error) {
     if (error.message !== "forbidden") toast(`操作失败：${error.message}`);
   }
+}
+
+/* ── 批量接受（2026-12-23 用户拍板：一个入口「全部接受」，去掉三张卡各自的批量按钮）──
+ * 三个「全部…」旧入口合成一个：概览条右侧的「全部接受 N」。
+ * 一次二次确认 → 整理 / 沉淀 / 晋升逐类执行 → 聚合成一条提示 → 三张卡 + 分组 + 已作废 + 概览一起重拉。
+ * 范围口径：整理按每条建议自带的 scope 分组；沉淀端点本身全局（无 scope 参数）；
+ * 晋升跟随当前范围（服务端目前只接受 global，非 global 时卡片不出现，也就没有待决行可处理）。 */
+
+/** 待处理建议条数（三类分别数；按 DOM 全量算 —— 折叠只是 CSS 藏行，不影响计数）。 */
+function pendingSuggestionCounts() {
+  const proposals = memoryPageState.batch?.proposals?.length
+    ? memoryPageState.batch.proposals.length
+    : (memoryPageState.status?.proposals?.length ?? 0);
+  const remCard = document.getElementById("mem-a-remcard");
+  const remList = document.getElementById("mem-a-rem-list");
+  const reminder =
+    remCard && !remCard.hidden && remList ? remList.querySelectorAll("[data-rem-item]").length : 0;
+  const promoCard = document.getElementById("mem-a-promocard");
+  const promoList = document.getElementById("mem-a-promo-list");
+  const promotion =
+    promoCard && !promoCard.hidden && promoList
+      ? promoList.querySelectorAll(".mem-prop:not(.is-done)").length
+      : 0;
+  return { proposals, reminder, promotion, total: proposals + reminder + promotion };
+}
+
+/** 统一入口按钮：没有待处理建议就不出现（不给一个点了没反应的按钮）。 */
+function updateAcceptAllButton() {
+  const button = document.getElementById("mem-a-accept-all");
+  if (!button) return;
+  const { total } = pendingSuggestionCounts();
+  button.hidden = total === 0;
+  button.textContent = total ? `全部接受 ${total}` : "全部接受";
+}
+
+/** 整理建议全量执行：按当前建议的 scope 分组，逐个 scope 调 apply-all（幂等，重复调用只计 skipped）。 */
+async function applyAllProposalsCore() {
+  const proposals = memoryPageState.batch?.proposals?.length
+    ? memoryPageState.batch.proposals
+    : (memoryPageState.status?.proposals ?? []);
+  if (!proposals.length) return { applied: 0, skipped: 0, failed: [] };
+  const scopes = [...new Set(proposals.map((item) => String(item.scope || memoryPageState.scope)))];
+  let applied = 0;
+  let skipped = 0;
+  const failed = [];
+  for (const scope of scopes) {
+    const response = await request("/api/v1/agent/memory/consolidate/apply-all", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scope }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      failed.push({ scope, message: data.message || String(response.status) });
+      continue;
+    }
+    applied += Number(data.applied) || 0;
+    skipped += Number(data.skipped) || 0;
+    for (const item of data.failed || []) failed.push({ scope, ...item });
+  }
+  // 失败的那些留在清单里（前端状态与库保持一致），已应用的先从前端状态里剔掉。
+  const failedKeys = new Set(
+    failed.map((item) => `${String(item.scope || "")}\u0000${String(item.keepId || "")}\u0000${String(item.dropId || "")}`),
+  );
+  const keep = (item) => {
+    const scope = String(item.scope || memoryPageState.scope);
+    if (!scopes.includes(scope)) return true;
+    return failedKeys.has(`${scope}\u0000${item.keepId}\u0000${item.dropId}`);
+  };
+  if (memoryPageState.status?.proposals) {
+    memoryPageState.status.proposals = memoryPageState.status.proposals.filter(keep);
+  }
+  if (memoryPageState.batch?.proposals) {
+    memoryPageState.batch.proposals = memoryPageState.batch.proposals.filter(keep);
+  }
+  renderMemoryReviewState();
+  return { applied, skipped, failed };
+}
+
+/** 沉淀建议全量采纳：复用 PUT /reminder-advice 的批量 actions（端点本身全局，无 scope）。 */
+async function adoptAllAdviceCore() {
+  const list = document.getElementById("mem-a-rem-list");
+  const texts = [...(list?.querySelectorAll("[data-rem-item]") || [])]
+    .map((node) => node.getAttribute("data-rem-item") || "")
+    .filter(Boolean);
+  if (!texts.length) return { adopted: 0, duplicates: 0 };
+  const response = await request("/api/v1/agent/reminder-advice", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ actions: texts.map((text) => ({ text, action: "adopt" })) }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.message || String(response.status));
+  return { adopted: Number(data.adopted) || 0, duplicates: Number(data.duplicates) || 0 };
+}
+
+/** 晋升建议全量确认：走服务端 confirm-all（逐条确认，失效/已处理跳过）。跟随当前范围。 */
+async function confirmAllPromotionsCore() {
+  const list = document.getElementById("mem-a-promo-list");
+  const cards = list ? [...list.querySelectorAll(".mem-prop:not(.is-done)")] : [];
+  if (!cards.length) return { confirmed: 0, skipped: 0, failed: 0 };
+  const response = await request("/api/v1/agent/memory/promotions/confirm-all", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ scope: memoryPageState.scope }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.message || String(response.status));
+  return {
+    confirmed: Number(data.confirmed) || 0,
+    skipped: Number(data.skipped) || 0,
+    failed: Array.isArray(data.failed) ? data.failed.length : 0,
+  };
+}
+
+/**
+ * 统一「全部接受」：一次二次确认，把当前所有待处理建议（整理 / 沉淀 / 晋升）按类依次处理。
+ * 某一类失败不阻断其它类；最后聚合成一条提示，并重拉三张卡 + 分组 + 已作废 + 概览。
+ */
+async function acceptAllMemorySuggestions(gen) {
+  const counts = pendingSuggestionCounts();
+  if (!counts.total) return;
+  const parts = [];
+  if (counts.proposals) parts.push(`整理 ${counts.proposals} 条`);
+  if (counts.reminder) parts.push(`沉淀 ${counts.reminder} 条`);
+  if (counts.promotion) parts.push(`晋升 ${counts.promotion} 条`);
+  const ok = await openConfirm({
+    title: "全部接受",
+    message: `把当前 ${counts.total} 条建议全部接受？（${parts.join(" · ")}）`,
+    detail:
+      "整理：把「收编」的那条标为过时（不删除、可恢复）；沉淀：写进偏好（永不删）；晋升：偏好升为契约（每轮全文置顶注入）或情节/事实升为偏好。已处理过的自动跳过，都不会删除原记录。",
+    confirmText: "全部接受",
+  });
+  if (!ok) return;
+  const button = document.getElementById("mem-a-accept-all");
+  if (button) button.disabled = true;
+  const done = [];
+  const errors = [];
+  let accepted = 0;
+  let skipped = 0;
+  let failed = 0;
+  let forbidden = false;
+  try {
+    if (counts.proposals) {
+      try {
+        const result = await applyAllProposalsCore();
+        accepted += result.applied;
+        skipped += result.skipped;
+        failed += result.failed.length;
+        if (result.applied || result.skipped || result.failed.length) done.push(`整理 ${result.applied}`);
+      } catch (error) {
+        if (error.message === "forbidden") forbidden = true;
+        else errors.push(`整理：${error.message}`);
+      }
+    }
+    if (!forbidden && counts.reminder) {
+      try {
+        const result = await adoptAllAdviceCore();
+        accepted += result.adopted;
+        skipped += result.duplicates;
+        if (result.adopted || result.duplicates) done.push(`沉淀 ${result.adopted}`);
+      } catch (error) {
+        if (error.message === "forbidden") forbidden = true;
+        else errors.push(`沉淀：${error.message}`);
+      }
+    }
+    if (!forbidden && counts.promotion) {
+      try {
+        const result = await confirmAllPromotionsCore();
+        accepted += result.confirmed;
+        skipped += result.skipped;
+        failed += result.failed;
+        if (result.confirmed || result.skipped || result.failed) done.push(`晋升 ${result.confirmed}`);
+      } catch (error) {
+        if (error.message === "forbidden") forbidden = true;
+        else errors.push(`晋升：${error.message}`);
+      }
+    }
+  } finally {
+    if (button) button.disabled = false;
+  }
+  if (!memoryPageAlive(gen)) return;
+  // 三张卡 + 分组 + 已作废 + 概览一起重拉（任何一类落库都可能改条数 / 作废列表）。
+  await Promise.all([
+    loadMemoryReviewState(gen),
+    loadMemoryReminderAdvice(gen),
+    loadMemoryPromotions(gen),
+    refreshMemoryGroups(gen),
+    loadMemoryVoid(gen),
+    loadMemorySummary(gen),
+  ]);
+  updateAcceptAllButton();
+  if (forbidden) return; // 登录失效：全局已有提示条，这里不重复刷
+  const head = accepted > 0
+    ? `已接受 ${accepted} 条${done.length ? `（${done.join(" · ")}）` : ""}`
+    : errors.length
+      ? "有建议没能接受"
+      : "没有需要处理的建议";
+  const tail = [skipped ? `跳过 ${skipped} 条` : "", failed ? `失败 ${failed} 条` : ""]
+    .filter(Boolean)
+    .join("，");
+  toast([head, tail, errors.join("；")].filter(Boolean).join("；"));
 }
 
 /* ── 提醒沉淀（2026-11-19 批4）──────────────────────────────
@@ -643,6 +886,7 @@ async function loadMemoryReminderAdvice(gen) {
     if (response.status === 404) {
       if (distill) distill.hidden = true;
       if (card) card.hidden = true;
+      updateAcceptAllButton();
       return;
     }
     if (distill) distill.hidden = false;
@@ -654,6 +898,7 @@ async function loadMemoryReminderAdvice(gen) {
       if (card) card.hidden = true;
       if (list) list.replaceChildren();
       if (count) count.textContent = "";
+      updateAcceptAllButton();
       return;
     }
     card.hidden = false;
@@ -661,7 +906,9 @@ async function loadMemoryReminderAdvice(gen) {
     if (list) {
       list.innerHTML = items
         .map((text) => `<div class="mem-prop" data-rem-item="${attr(String(text))}">
-          <div class="mem-prop-line"><span class="mem-prop-tag is-keep">建议</span><span class="mem-prop-text">${esc(String(text))}</span></div>
+          <div class="mem-prop-main">
+            <div class="mem-prop-line"><span class="mem-prop-tag is-keep">建议</span><span class="mem-prop-text">${esc(String(text))}</span></div>
+          </div>
           <div class="mem-prop-actions">
             <button class="ghost mem-act" type="button" data-rem-adopt>采纳</button>
             <button class="ghost mem-act" type="button" data-rem-dismiss>忽略</button>
@@ -669,10 +916,13 @@ async function loadMemoryReminderAdvice(gen) {
         </div>`)
         .join("");
     }
+    syncSuggestFold(card);
+    updateAcceptAllButton();
   } catch (error) {
     if (!memoryPageAlive(gen) || error.message === "forbidden") return;
     // 读失败不挡页面：卡片收起，入口照常（收集端点可能仍是好的）
     if (card) card.hidden = true;
+    updateAcceptAllButton();
   }
 }
 
@@ -1101,10 +1351,13 @@ async function loadMemoryPeople(gen) {
       .filter((row) => row.scope !== "__imported__")
       .map((row) => ({
         scope: row.scope,
-        label: String(row.label || (row.scope === "global" ? "我的记忆" : "执事")),
+        label: String(row.label || (row.scope === "global" ? "共享记忆（关于我）" : "执事")),
         count: Number(row.count) || 0,
-        // 2026-11-15：kind 扩了 project（项目记忆）；2026-11-17 扩 orphan（已删除项目的孤儿记忆）
-        kind: ["partner", "project", "orphan"].includes(row.kind) ? row.kind : "mine",
+        // 2026-11-15：kind 扩了 project（项目记忆）；2026-11-17 扩 orphan（已删除项目的孤儿记忆）；
+        // 2026-12-23 扩 chief（总管私有）与 topic（本机环境 / 未归类项目）
+        kind: ["chief", "partner", "project", "orphan", "topic"].includes(row.kind) ? row.kind : "mine",
+        ownership: ["shared", "private", "project", "orphan", "topic"].includes(row.ownership) ? row.ownership : "",
+        tag: typeof row.tag === "string" ? row.tag : "",
       }));
     renderMemoryPeople();
   } catch (error) {
@@ -1115,31 +1368,45 @@ async function loadMemoryPeople(gen) {
   }
 }
 
+/** 右栏概览条上的「当前范围名」（2026-12-23 重做）：左栏有选中态，右栏也得能一眼看出在看谁。 */
+function paintMemoryScopeName() {
+  const box = document.getElementById("mem-a-scope-name");
+  if (!box) return;
+  const person = memoryPageState.people?.find((item) => item.scope === memoryPageState.scope);
+  box.textContent = person?.label || "";
+}
+
 function renderMemoryPeople() {
   const box = document.getElementById("mem-a-people");
   if (!box) return;
   const people = memoryPageState.people;
   if (!people || people.length === 0) {
-    box.innerHTML = `<button class="mem-a-person on" type="button" data-mem-scope="global" role="tab" aria-selected="true"><span class="mem-a-person-name">我的记忆</span></button>`;
+    box.innerHTML = `<button class="mem-a-person on" type="button" data-mem-scope="global" role="tab" aria-selected="true"><span class="mem-a-person-name">共享记忆（关于我）</span></button>`;
+    paintMemoryScopeName();
     return;
   }
   box.innerHTML = people
     .map((person) => {
       const on = person.scope === memoryPageState.scope;
       const badge =
-        person.kind === "partner"
-          ? `<span class="mem-a-person-tag">同事</span>`
-          : person.kind === "project"
+        person.kind === "chief"
+          ? `<span class="mem-a-person-tag">${esc(person.tag || "总管私有")}</span>`
+          : person.kind === "partner"
+            ? `<span class="mem-a-person-tag">${esc(person.tag || "执事私有")}</span>`
+            : person.kind === "project"
             ? `<span class="mem-a-person-tag">项目</span>`
-            : person.kind === "orphan"
-              ? `<span class="mem-a-person-tag">已删除</span>`
-              : "";
+            : person.kind === "topic"
+              ? `<span class="mem-a-person-tag">${esc(person.tag || "主题")}</span>`
+              : person.kind === "orphan"
+                ? `<span class="mem-a-person-tag">已删除</span>`
+                : "";
       return `<button class="mem-a-person ${on ? "on" : ""}" type="button"
         data-mem-scope="${attr(person.scope)}" role="tab" aria-selected="${on}">
         <span class="mem-a-person-name">${esc(person.label)}</span>${badge}<b>${person.count}</b>
       </button>`;
     })
     .join("");
+  paintMemoryScopeName();
 }
 
 async function scopeCount(scope) {
@@ -1155,7 +1422,7 @@ async function scopeCount(scope) {
 
 /** 旧服务端兼容：用 /partners + 逐 scope 计数拼出同一份"范围清单"。 */
 async function loadMemoryPeopleFallback(gen) {
-  const rows = [{ scope: "global", label: "我的记忆", count: 0, kind: "mine" }];
+  const rows = [{ scope: "global", label: "共享记忆（关于我）", count: 0, kind: "mine", tag: "" }];
   try {
     const response = await request("/api/v1/partners", { cache: "no-store" });
     if (response.ok) {
@@ -1167,6 +1434,7 @@ async function loadMemoryPeopleFallback(gen) {
           label: String(partner.name || "执事"),
           count: 0,
           kind: "partner",
+          tag: "执事私有",
         });
       }
     }
@@ -1208,6 +1476,7 @@ function switchMemoryScope(scope, gen) {
   void loadMemoryDocuments(gen);
   void loadMemoryReviewState(gen);
   void loadMemoryPromotions(gen);
+  void reloadActiveMemoryLayer(gen, scope);
   return summary;
 }
 
@@ -1414,6 +1683,19 @@ function updateMemoryControls() {
     split.disabled = running;
     split.textContent = running ? "拆分中…" : "拆分记忆";
   }
+  updateAcceptAllButton();
+}
+
+/**
+ * 分类顺序（2026-12-23 修口径）：固定表里的类型在前，库里出现但表里没有的类型追加在后。
+ * 以前只遍历固定表，于是印象这类记忆只进概览总数、不进 chip 也不进分组（「概览 1 条、列表空」）。
+ */
+function memoryKindsFor(counts) {
+  const byKind = counts?.byKind || {};
+  const extra = Object.keys(byKind)
+    .filter((kind) => kind && kind !== "work" && !MEMORY_KIND_ORDER.includes(kind))
+    .sort();
+  return [...MEMORY_KIND_ORDER.filter((kind) => kind !== "work"), ...extra];
 }
 
 function renderMemoryChips() {
@@ -1423,8 +1705,7 @@ function renderMemoryChips() {
   const parts = [
     `<button class="mem-a-chip ${memoryPageState.kind ? "" : "on"}" type="button" data-mem-kind="all">全部<b>${counts.all}</b></button>`,
   ];
-  for (const kind of MEMORY_KIND_ORDER) {
-    if (kind === "work") continue;
+  for (const kind of memoryKindsFor(counts)) {
     const count = Number(counts.byKind[kind]) || 0;
     if (count <= 0 && memoryPageState.kind !== kind) continue;
     const on = memoryPageState.kind === kind ? "on" : "";
@@ -1441,9 +1722,12 @@ function renderMemoryGroups(gen) {
   const counts = memoryPageState.counts.byKind;
   const kinds = memoryPageState.kind
     ? [memoryPageState.kind]
-    : MEMORY_KIND_ORDER.filter((kind) => kind !== "work" && (Number(counts[kind]) || 0) > 0);
+    : memoryKindsFor(memoryPageState.counts).filter((kind) => (Number(counts[kind]) || 0) > 0);
   if (kinds.length === 0) {
-    box.innerHTML = `<div class="set-hint">还没有记忆。聊几次之后，偏好会自动出现在这里；也可以直接对助手说「记住：……」。</div>`;
+    const all = Number(memoryPageState.counts.all) || 0;
+    box.innerHTML = all > 0
+      ? `<div class="set-hint">这个范围有 ${all} 条记忆，但都不在分类表里（服务端新增了类型，前端还没跟上）。</div>`
+      : `<div class="set-hint">还没有记忆。聊几次之后，偏好会自动出现在这里；也可以直接对助手说「记住：……」。</div>`;
     return;
   }
   box.innerHTML = kinds
@@ -1487,4 +1771,4 @@ function renderMemoryGroupBody(kind) {
   body.innerHTML = memoryGroupBodyMarkup(memoryGroupOf(kind), kind);
 }
 
-export { MEMORY_A_DEFAULT_OPEN, MEMORY_A_PAGE_SIZE, loadMemoryDocuments, loadMemoryPeople, loadMemorySummary, loadMemoryVoid, memoryElapsedSeconds, memoryGroupBodyMarkup, memoryGroupOf, memoryPageAlive, memoryPageState, memorySettingsMarkup, memoryShortDate, memorySourceLabel, memoryStatusTime, openMemoryImportDialog, renderMemoryChips, renderMemoryGroupBody, renderMemoryGroups, renderMemoryPeople, startMemoryPolling, stopMemoryPolling, switchMemoryScope, updateMemoryControls, wireMemorySettings };
+export { MEMORY_A_DEFAULT_OPEN, MEMORY_A_PAGE_SIZE, acceptAllMemorySuggestions, loadMemoryDocuments, loadMemoryPeople, loadMemorySummary, loadMemoryVoid, memoryElapsedSeconds, memoryGroupBodyMarkup, memoryGroupOf, memoryPageAlive, memoryPageState, memorySettingsMarkup, memoryShortDate, memorySourceLabel, memoryStatusTime, openMemoryImportDialog, pendingSuggestionCounts, renderMemoryChips, renderMemoryGroupBody, renderMemoryGroups, renderMemoryPeople, startMemoryPolling, stopMemoryPolling, switchMemoryScope, updateAcceptAllButton, updateMemoryControls, wireMemorySettings };

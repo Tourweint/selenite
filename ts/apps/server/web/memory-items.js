@@ -8,7 +8,7 @@
  */
 
 import { attr, esc } from "./markdown.js";
-import { MEMORY_A_PAGE_SIZE, loadMemoryDocuments, loadMemorySummary, memoryElapsedSeconds, memoryGroupOf, memoryPageAlive, memoryPageState, memoryShortDate, memorySourceLabel, memoryStatusTime, renderMemoryGroupBody, startMemoryPolling, stopMemoryPolling, switchMemoryScope, updateMemoryControls } from "./memory-page.js";
+import { MEMORY_A_PAGE_SIZE, loadMemoryDocuments, loadMemorySummary, memoryElapsedSeconds, memoryGroupOf, memoryPageAlive, memoryPageState, memoryShortDate, memorySourceLabel, memoryStatusTime, renderMemoryGroupBody, startMemoryPolling, stopMemoryPolling, switchMemoryScope, updateAcceptAllButton, updateMemoryControls } from "./memory-page.js";
 import { request } from "./net.js";
 import { MEMORY_KIND_LABEL } from "./settings-memory.js";
 import { closeModal, openConfirm, openModal, toast } from "./ui-atoms.js";
@@ -51,8 +51,21 @@ async function loadMemoryGroup(kind, gen, { append = false } = {}) {
   }
 }
 
+/** 印象条目的 content 落库是一段 JSON（{id, subject, text, at, source, tierChange?}）：
+ *  行内只给人看 text，解析不出来就原样返回（不猜、不吞内容）。 */
+function impressionTextA(raw) {
+  try {
+    const parsed = JSON.parse(raw);
+    const text = typeof parsed?.text === "string" ? parsed.text.trim() : "";
+    return text || raw;
+  } catch {
+    return raw;
+  }
+}
+
 function memoryItemMarkupA(item) {
-  const raw = String(item.content || "");
+  const stored = String(item.content || "");
+  const raw = item.kind === "impression" ? impressionTextA(stored) : stored;
   // 预览只取第一行非空文本；其余行不再在行内铺开
   const filled = raw.split("\n").filter((line) => line.trim());
   let head = filled[0] || "";
@@ -77,7 +90,7 @@ function memoryItemMarkupA(item) {
   if (item.id) {
     // 重渲染同一行时先删再插，把它挪到最新，避免被当成最旧的清掉
     memoryItemFullText.delete(item.id);
-    memoryItemFullText.set(item.id, { content: raw, when, source });
+    memoryItemFullText.set(item.id, { content: raw, when, source, quote: item.quote || "" });
     while (memoryItemFullText.size > MEMORY_ITEM_FULL_LIMIT) {
       memoryItemFullText.delete(memoryItemFullText.keys().next().value);
     }
@@ -85,7 +98,7 @@ function memoryItemMarkupA(item) {
   return `<div class="mem-a-item" data-memory-id="${esc(item.id)}">
     <div class="mem-a-item-main">
       <div class="mem-a-item-text">${esc(head)}</div>
-      <div class="mem-a-item-meta">${esc(when)} · ${esc(source)}${esc(recalled)}${esc(expiry)}</div>
+      <div class="mem-a-item-meta"><span class="mem-a-item-kind">${esc(MEMORY_KIND_LABEL[item.kind] || item.kind || "记忆")}</span>${esc(when)} · ${esc(source)}${esc(recalled)}${esc(expiry)}</div>
     </div>
     <div class="mem-a-item-actions">
       ${hasMore ? `<button class="mem-a-icon" type="button" data-mem-view="${esc(item.id)}" title="看全文" aria-label="看全文">
@@ -122,7 +135,7 @@ function memorySupersededItemMarkupA(item) {
   const hasMore = filled.length > 1 || raw.length > 120;
   if (item.id) {
     memoryItemFullText.delete(item.id);
-    memoryItemFullText.set(item.id, { content: raw, when, source });
+    memoryItemFullText.set(item.id, { content: raw, when, source, quote: item.quote || "" });
     while (memoryItemFullText.size > MEMORY_ITEM_FULL_LIMIT) {
       memoryItemFullText.delete(memoryItemFullText.keys().next().value);
     }
@@ -130,7 +143,7 @@ function memorySupersededItemMarkupA(item) {
   return `<div class="mem-a-item mem-a-item-void" data-memory-id="${esc(item.id)}">
     <div class="mem-a-item-main">
       <div class="mem-a-item-text">${esc(head)}</div>
-      <div class="mem-a-item-meta">${esc(when)} · ${esc(source)} · 已作废</div>
+      <div class="mem-a-item-meta"><span class="mem-a-item-kind">${esc(MEMORY_KIND_LABEL[item.kind] || item.kind || "记忆")}</span>${esc(when)} · ${esc(source)} · 已作废</div>
     </div>
     <div class="mem-a-item-actions">
       ${hasMore ? `<button class="mem-a-icon" type="button" data-mem-view="${esc(item.id)}" title="看全文" aria-label="看全文">
@@ -208,8 +221,11 @@ function openMemoryItemFull(id) {
     return;
   }
   openModal("记忆全文", (body) => {
+    // 原话引文（2026-12-23 记忆出处链）：抽取类记忆带用户当时的原话片段，可直接核对。
+    const quote = entry.quote ? `<div class="mem-doc-quote">原话：${esc(String(entry.quote))}</div>` : "";
     body.innerHTML = `<div class="mem-doc-meta">${esc([entry.when, entry.source].filter(Boolean).join(" · "))}</div>
       <pre class="mem-doc-body">${esc(entry.content)}</pre>
+      ${quote}
       <div class="modal-actions"><button class="modal-primary" type="button" data-modal-ok>关闭</button></div>`;
     body.querySelector("[data-modal-ok]")?.addEventListener("click", closeModal);
   }, { className: "modal-doc" });
@@ -382,6 +398,7 @@ function clearMemoryProposalCard() {
   const box = document.getElementById("mem-a-props");
   if (card) card.hidden = true;
   if (box) box.replaceChildren();
+  updateAcceptAllButton();
 }
 
 function renderMemoryProposalCards() {
@@ -397,6 +414,7 @@ function renderMemoryProposalCards() {
     card.hidden = true;
     box.replaceChildren();
     if (count) count.textContent = "";
+    updateAcceptAllButton();
     return;
   }
   card.hidden = false;
@@ -409,6 +427,8 @@ function renderMemoryProposalCards() {
         : "只建议，不会自动改";
   }
   box.innerHTML = proposals.map((item) => memoryProposalMarkupA(item)).join("");
+  syncSuggestFold(card);
+  updateAcceptAllButton();
 }
 
 function memoryProposalMarkupA(item) {
@@ -419,10 +439,12 @@ function memoryProposalMarkupA(item) {
   const scopeLabel = String(item.scopeLabel || "");
   // 证据引文（原始出处反查）已退役（2026-11-17）：原子化后逐字匹配条条落空，服务端不再下发 evidence。
   return `<div class="mem-prop" data-keep="${esc(item.keepId)}" data-drop="${esc(item.dropId)}" data-scope="${attr(scope)}">
-    ${scopeLabel ? `<div class="mem-prop-scope">来自：${esc(scopeLabel)}</div>` : ""}
-    <div class="mem-prop-line"><span class="mem-prop-tag is-keep">保留</span><span class="mem-prop-text">${esc(keep)}</span></div>
-    <div class="mem-prop-line"><span class="mem-prop-tag is-drop">收编</span><span class="mem-prop-text">${esc(drop)}</span></div>
-    ${reason ? `<div class="mem-prop-reason">${esc(reason)}</div>` : ""}
+    <div class="mem-prop-main">
+      ${scopeLabel ? `<div class="mem-prop-scope">来自：${esc(scopeLabel)}</div>` : ""}
+      <div class="mem-prop-line"><span class="mem-prop-tag is-keep">保留</span><span class="mem-prop-text">${esc(keep)}</span></div>
+      <div class="mem-prop-line"><span class="mem-prop-tag is-drop">收编</span><span class="mem-prop-text">${esc(drop)}</span></div>
+      ${reason ? `<div class="mem-prop-reason">${esc(reason)}</div>` : ""}
+    </div>
     <div class="mem-prop-actions">
       <button class="ghost mem-act" type="button" data-prop-apply>应用</button>
       <button class="ghost mem-act" type="button" data-prop-ignore>忽略</button>
@@ -1081,9 +1103,11 @@ function memoryPromotionMarkupA(item) {
   const long = content.length > 120 || content.includes("\n");
   const preview = content.length > 120 ? `${content.slice(0, 120)}…` : content;
   return `<div class="mem-prop" data-promo-id="${attr(String(item?.id || ""))}" data-promo-target="${attr(String(item?.targetKind || "contract"))}">
-    <div class="mem-prop-line"><span class="mem-prop-tag is-keep">${esc(`${sourceLabel} → ${targetLabel}`)}</span><span class="mem-prop-text">${esc(preview)}</span></div>
-    ${long ? `<details class="mem-prop-more"><summary>看全文</summary><div class="mem-prop-reason">${esc(content)}</div></details>` : ""}
-    <div class="mem-prop-reason">${esc(parts.join(" · "))}</div>
+    <div class="mem-prop-main">
+      <div class="mem-prop-line"><span class="mem-prop-tag is-keep">${esc(`${sourceLabel} → ${targetLabel}`)}</span><span class="mem-prop-text">${esc(preview)}</span></div>
+      ${long ? `<details class="mem-prop-more"><summary>看全文</summary><div class="mem-prop-reason">${esc(content)}</div></details>` : ""}
+      <div class="mem-prop-reason">${esc(parts.join(" · "))}</div>
+    </div>
     <div class="mem-prop-actions">
       <button class="ghost mem-act" type="button" data-promo-confirm>确认晋升</button>
       <button class="ghost mem-act" type="button" data-promo-reject>暂不</button>
@@ -1091,4 +1115,20 @@ function memoryPromotionMarkupA(item) {
   </div>`;
 }
 
-export { applyMemoryProposalA, clearMemoryProposalCard, dismissMemoryProposalA, forgetMemoryItem, loadMemoryGroup, loadMemoryReviewState, loadMemoryVoid, memoryItemMarkupA, memoryPromotionMarkupA, memoryProposalMarkupA, memorySupersededItemMarkupA, openMemoryConsolidateDialog, openMemoryItemFull, openMemorySplitDialog, refreshMemoryGroups, renderMemoryProposalCards, renderMemoryReviewState, restoreMemoryItem, runMemoryConsolidateA, supersedeMemoryItem };
+/** 建议卡折叠（2026-12-23 重做）：超过 3 条默认只露 3 条，点「展开全部」看全。
+ *  折叠只藏 DOM（CSS display:none），条目都还在：批量动作与计数照旧按全部算。 */
+const SUGGEST_FOLD_LIMIT = 3;
+
+function syncSuggestFold(card) {
+  if (!card) return;
+  const list = card.querySelector(".mem-a-props-list");
+  const fold = card.querySelector("[data-sugg-fold]");
+  if (!list || !fold) return;
+  const total = list.querySelectorAll(".mem-prop").length;
+  const expanded = card.classList.contains("is-expanded");
+  card.classList.toggle("is-folded", !expanded);
+  fold.hidden = total <= SUGGEST_FOLD_LIMIT;
+  fold.textContent = expanded ? "收起" : `展开全部 ${total} 条`;
+}
+
+export { applyMemoryProposalA, clearMemoryProposalCard, dismissMemoryProposalA, forgetMemoryItem, loadMemoryGroup, loadMemoryReviewState, loadMemoryVoid, memoryItemMarkupA, memoryPromotionMarkupA, memoryProposalMarkupA, memorySupersededItemMarkupA, openMemoryConsolidateDialog, openMemoryItemFull, openMemorySplitDialog, refreshMemoryGroups, renderMemoryProposalCards, renderMemoryReviewState, restoreMemoryItem, runMemoryConsolidateA, supersedeMemoryItem, syncSuggestFold };

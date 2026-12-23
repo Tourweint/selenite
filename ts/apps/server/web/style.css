@@ -58,3 +58,7 @@
 @import url("./style-35-task-templates.css");
 /* 动态页（2026-12-17）：个人动态流独立视图 #/feed；只新增 .feed-* / #view-feed，放最后。 */
 @import url("./style-35-feed.css");
+/* 记忆页四层 Tab（2026-12-23）：只新增 .mem-layer-*，放最后。 */
+@import url("./style-36-memory-layers.css");
+/* 记忆页重做（2026-12-23）：左栏一整块面板 + 右栏「概览条 / 建议行 / 分组手风琴」。放最后，盖在 style-21 / style-36 之上；回滚 = 删掉这一行。 */
+@import url("./style-37-memory-redesign.css");
