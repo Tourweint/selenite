@@ -1,25 +1,33 @@
 /**
- * 个人动态（推荐流）生成、打分与刷新（2026-12-17 E-2）。
+ * 个人动态（推荐流）生成、打分与刷新（2026-12-17 E-2；2026-12-23 V2）。
  *
- * 方案：`docs/设计方案/2026-12-17-Muse式个人动态（推荐流）方案.md` §5。
- * - 一次 refresh：采集（`feed-sources`）→ 去重 / 抑制 → 预排截断（≤24）→ 有界 LLM 生成
- *   （≤1 次调用、maxTokens 1500、temperature 0.2、可注入超时）→ 缺失类别走确定性本地生成 →
- *   按 `dedupe_key` 唯一去重入库 → 清理。
+ * 方案：`docs/设计方案/2026-12-17-Muse式个人动态（推荐流）方案.md` §5；
+ * V2：`docs/设计方案/2026-12-23-个人动态V2-用个人记忆与动态版块说明筛选AIHOT资讯.md`。
+ * - 一次 refresh：采集（`feed-sources`）→ 去重 / 抑制 / 预排截断（≤24，资讯优先占位）→
+ *   有界 LLM 生成（≤1 次调用、maxTokens 2500、temperature 0.2、可注入超时；输入含
+ *   动态版块说明、长期画像、近期记忆摘要、辅助关键词与候选）→ 模型正常返回时按结果出卡
+ *   （允许 0 条，不本地补位）→ 按 `dedupe_key` 唯一去重入库 → 清理。
  * - 无 LLM key / `isFaux()` / 调用失败 / 超时 / 输出不可解析：全部走确定性本地生成，不空转、
- *   不造假卡。只要候选非空，本次刷新至少产出 1 张卡。
+ *   不造假卡。
  * - 排序：`0.40*recency + 0.25*interest + 0.20*importance + 0.15*sourceWeight`；
- *   列表按 `rank_score DESC, published_at DESC, id DESC`；模型可选哪些候选、怎么写文案，
- *   但排序仍用确定公式。
+ *   列表按 `rank_score DESC, published_at DESC, id DESC`；模型决定哪些候选入选与文案，
+ *   排序仍用确定公式。
+ * - 反馈信号（2026-12-23）：点赞 / 不感兴趣只影响未来候选——模型输入的正负样例 +
+ *   打分的亲和度项（从 interest 里让位，权重随反馈条数从 0 升到 0.10）+ 跳过表指纹；
+ *   不改已入库卡片分数与顺序；按当前 feedback 现算，`clear` 可完全回退；无反馈时零影响。
+ *   `FEED_FEEDBACK_SIGNAL=false` 回到 2026-12-23 之前（同源硬屏蔽、反馈不进模型与打分）。
  * - 单飞 + 节流：并发 refresh 共用一个 Promise；距上次成功刷新不足
  *   `FEED_MIN_REFRESH_SECONDS` 且非 `force` 返回 `generatedBy:"throttled"`。
  * - 日志红线：只记 `[feed]` 前缀 + 计数 / 耗时 / 枚举；不记标题 / 摘要 / 理由 / 正文 /
  *   工具输出 / 令牌 / 完整 URL。
  */
 
+import { createHash } from "node:crypto";
 import type { FeedKind, FeedRefreshResponse } from "@lifediary/shared";
 import {
 	DEFAULT_FEED_INSTRUCTION,
 	feedDislikeSuppressDays,
+	feedFeedbackSignalEnabled,
 	feedKeepItems,
 	feedLlmTimeoutMs,
 	feedMaxItemsPerRefresh,
@@ -35,20 +43,33 @@ import {
 	type FeedSourceBundle,
 	type FeedSourceDeps,
 } from "./feed-sources.ts";
-import type { FeedGenerator, FeedItemInsert, FeedStore } from "./feed-store.ts";
+import type {
+	FeedFeedbackRow,
+	FeedGenerator,
+	FeedItemInsert,
+	FeedStore,
+} from "./feed-store.ts";
 
 const DAY_MS = 86_400_000;
 const MAX_LLM_CANDIDATES = 24;
 const MAX_LLM_CARDS = 12;
-const MAX_LLM_INPUT_CHARS = 8000;
+const MAX_LLM_INPUT_CHARS = 16_000;
+const MAX_LLM_OUTPUT_TOKENS = 2500;
+const MAX_PROFILE_CHARS = 6000;
+const MAX_RECENT_MEMORIES = 10;
+const MAX_RECENT_MEMORY_CHARS = 160;
 /** 说明文字最多补充的关键词数（避免默认说明里的长短语 / 怪词泛滥）。 */
 const MAX_INSTRUCTION_KEYWORDS = 8;
+/** 模型已评审但未入选的资讯跳过记录（存 feed_meta，不新增表结构）。 */
+const EVALUATED_SKIP_META_KEY = "news_evaluated_skips";
+const EVALUATED_SKIP_TTL_MS = DAY_MS;
+const MAX_EVALUATED_SKIPS = 300;
 
 const KIND_CAP: Record<FeedKind, number> = {
 	memory: 10,
 	conversation: 6,
 	agent: 6,
-	news: 12,
+	news: 20,
 };
 
 const SOURCE_WEIGHT: Record<FeedKind, number> = {
@@ -57,6 +78,181 @@ const SOURCE_WEIGHT: Record<FeedKind, number> = {
 	agent: 0.85,
 	news: 0.7,
 };
+
+// ── 反馈信号（点赞 / 不感兴趣，2026-12-23）──────────────────────
+// 方案：`docs/设计方案/2026-12-23-动态反馈权重（点赞与不感兴趣如何影响筛选）.md`。
+// - 只影响未来候选：模型输入的正负样例 + 打分的"亲和度"项；不改已入库卡片分数与顺序。
+// - 现算、不落新表：按 `feed_items` 当前 feedback 统计，`clear` 后影响完全回退。
+// - 冷启动零影响：没有反馈时权重为 0、样例不进输入、提示词不加反馈段。
+
+/** 参与信号的反馈回看天数（两倍半衰期）。 */
+const FEEDBACK_LOOKBACK_DAYS = 180;
+/** 反馈影响的时间半衰期（天）。 */
+const FEEDBACK_HALF_LIFE_DAYS = 90;
+/** 单次最多读多少条反馈行（聚合用；样例另取前几条）。 */
+const FEEDBACK_MAX_ROWS = 200;
+/** 喂给模型的正 / 负样例条数上限。 */
+const FEEDBACK_MAX_EXAMPLES = 5;
+/** 单条样例字符上限。 */
+const FEEDBACK_EXAMPLE_CHARS = 120;
+/** 亲和度项权重上限（从 interest 的 0.25 里让位）。 */
+const FEEDBACK_AFFINITY_MAX_WEIGHT = 0.1;
+/** 反馈条数达到多少条时亲和度权重到顶。 */
+const FEEDBACK_FULL_CONFIDENCE_COUNT = 5;
+/** 收缩常数：样本越少，净比越向中性 0.5 收缩。 */
+const FEEDBACK_SHRINK_K = 2;
+/** 点赞卡片最多补充多少个兴趣关键词。 */
+const FEEDBACK_MAX_EXTRA_KEYWORDS = 8;
+/** 分类维度的相对权重（负样本只到来源 / 标签级，分类级降幅更小）。 */
+const FEEDBACK_CATEGORY_WEIGHT = 0.5;
+const NEUTRAL_AFFINITY = 0.5;
+
+export interface FeedAffinityInput {
+	kind: FeedKind;
+	sourceName?: string;
+	category?: string;
+	tags?: readonly string[];
+}
+
+export interface FeedFeedbackScoring {
+	/** 亲和度项权重（0 = 与现状一致）。 */
+	weight: number;
+	affinityFor(candidate: FeedAffinityInput): number;
+}
+
+export interface FeedbackSignal {
+	/** 参与信号的反馈条数（like + dislike）。 */
+	count: number;
+	/** 亲和度权重（随条数从 0 平滑升到上限）。 */
+	weight: number;
+	likedExamples: string[];
+	dislikedExamples: string[];
+	likedKeywords: string[];
+	/** 反馈指纹：进跳过表指纹，点赞 / 踩之后未入选资讯重新评估。 */
+	fingerprint: string;
+	affinityFor(candidate: FeedAffinityInput): number;
+}
+
+interface FeedbackTally {
+	pos: number;
+	neg: number;
+}
+
+function feedbackDecay(atIso: string | null, fallbackIso: string, nowMs: number): number {
+	const ms = Date.parse(atIso ?? "") || Date.parse(fallbackIso) || nowMs;
+	const ageDays = Math.max(0, (nowMs - ms) / DAY_MS);
+	return Math.pow(0.5, ageDays / FEEDBACK_HALF_LIFE_DAYS);
+}
+
+function feedbackKeyAffinity(tally: FeedbackTally | undefined): number | null {
+	if (!tally) return null;
+	const total = tally.pos + tally.neg;
+	if (!(total > 0)) return null;
+	const net = (tally.pos - tally.neg) / (total + FEEDBACK_SHRINK_K);
+	return clamp01(NEUTRAL_AFFINITY + 0.5 * net);
+}
+
+function feedbackTagsOf(row: FeedFeedbackRow): string[] {
+	try {
+		const parsed = JSON.parse(row.tags_json) as unknown;
+		if (!Array.isArray(parsed)) return [];
+		return parsed.filter(
+			(tag): tag is string => typeof tag === "string" && tag.trim().length > 0,
+		);
+	} catch {
+		return [];
+	}
+}
+
+function feedbackExampleText(row: FeedFeedbackRow): string {
+	const parts = [row.title, row.reason, row.source_name ?? "", row.category ?? ""]
+		.map((part) => sanitizeFeedText(String(part ?? ""), FEEDBACK_EXAMPLE_CHARS))
+		.filter(Boolean);
+	return truncateChars(parts.join("｜"), FEEDBACK_EXAMPLE_CHARS);
+}
+
+function feedbackKeyOf(value: string | null | undefined): string {
+	return String(value ?? "").trim().toLowerCase();
+}
+
+/** 由当前仍生效的反馈行现算反馈信号；空数组 = 零影响。 */
+export function buildFeedbackSignal(
+	rows: readonly FeedFeedbackRow[],
+	now: Date,
+): FeedbackSignal {
+	const nowMs = now.getTime();
+	const bySource = new Map<string, FeedbackTally>();
+	const byCategory = new Map<string, FeedbackTally>();
+	const byTag = new Map<string, FeedbackTally>();
+	const likedExamples: string[] = [];
+	const dislikedExamples: string[] = [];
+	const likedTexts: string[] = [];
+	const fingerprintParts: string[] = [];
+
+	const add = (map: Map<string, FeedbackTally>, key: string, weight: number, like: boolean): void => {
+		if (!key) return;
+		const tally = map.get(key) ?? { pos: 0, neg: 0 };
+		if (like) tally.pos += weight;
+		else tally.neg += weight;
+		map.set(key, tally);
+	};
+
+	for (const row of rows) {
+		const like = row.feedback === "like";
+		if (!like && row.feedback !== "dislike") continue;
+		const weight = feedbackDecay(row.feedback_at, row.updated_at, nowMs);
+		add(bySource, feedbackKeyOf(row.source_name), weight, like);
+		add(byCategory, feedbackKeyOf(row.category), weight, like);
+		const tags = feedbackTagsOf(row);
+		for (const tag of tags) add(byTag, feedbackKeyOf(tag), weight, like);
+		fingerprintParts.push(`${row.id}:${row.feedback}`);
+
+		const example = feedbackExampleText(row);
+		if (like) {
+			if (example && likedExamples.length < FEEDBACK_MAX_EXAMPLES) likedExamples.push(example);
+			likedTexts.push(`${row.title} ${row.reason} ${tags.join(" ")}`);
+		} else if (example && dislikedExamples.length < FEEDBACK_MAX_EXAMPLES) {
+			dislikedExamples.push(example);
+		}
+	}
+
+	const count = fingerprintParts.length;
+	const weight =
+		FEEDBACK_AFFINITY_MAX_WEIGHT * Math.min(1, count / FEEDBACK_FULL_CONFIDENCE_COUNT);
+
+	const affinityFor = (candidate: FeedAffinityInput): number => {
+		let sum = 0;
+		let total = 0;
+		const source = feedbackKeyAffinity(bySource.get(feedbackKeyOf(candidate.sourceName)));
+		if (source !== null) {
+			sum += source;
+			total += 1;
+		}
+		const category = feedbackKeyAffinity(byCategory.get(feedbackKeyOf(candidate.category)));
+		if (category !== null) {
+			sum += category * FEEDBACK_CATEGORY_WEIGHT;
+			total += FEEDBACK_CATEGORY_WEIGHT;
+		}
+		const tagScores = (candidate.tags ?? [])
+			.map((tag) => feedbackKeyAffinity(byTag.get(feedbackKeyOf(tag))))
+			.filter((value): value is number => value !== null);
+		if (tagScores.length > 0) {
+			sum += tagScores.reduce((acc, value) => acc + value, 0) / tagScores.length;
+			total += 1;
+		}
+		return total > 0 ? clamp01(sum / total) : NEUTRAL_AFFINITY;
+	};
+
+	return {
+		count,
+		weight,
+		likedExamples,
+		dislikedExamples,
+		likedKeywords: extractInterestKeywords(likedTexts),
+		fingerprint: fingerprintParts.sort().join("|"),
+		affinityFor,
+	};
+}
 
 // ── 确定性本地生成 ────────────────────────────────────────────
 
@@ -224,11 +420,13 @@ function publishedMs(iso: string): number {
 	return Number.isFinite(ms) ? ms : 0;
 }
 
-/** 方案 §5.3 打分公式（0..1）。 */
+/** 方案 §5.3 打分公式（0..1）；给了 `feedback` 时从 interest 里让位给"亲和度"项。 */
 export function rankScoreFor(
-	candidate: Pick<FeedCandidate, "kind" | "title" | "detail" | "publishedAt" | "importance">,
+	candidate: Pick<FeedCandidate, "kind" | "title" | "detail" | "publishedAt" | "importance"> &
+		Partial<Pick<FeedCandidate, "sourceName" | "category" | "tags">>,
 	keywords: readonly string[],
 	now: Date,
+	feedback?: FeedFeedbackScoring,
 ): number {
 	const at = publishedMs(candidate.publishedAt);
 	const ageDays = at > 0 ? Math.max(0, (now.getTime() - at) / DAY_MS) : 0;
@@ -237,7 +435,11 @@ export function rankScoreFor(
 	const interest = Math.min(1, hits / 3);
 	const importance = clamp01(candidate.importance);
 	const sourceWeight = SOURCE_WEIGHT[candidate.kind] ?? 0.7;
-	return 0.4 * recency + 0.25 * interest + 0.2 * importance + 0.15 * sourceWeight;
+	const feedbackWeight = feedback && feedback.weight > 0 ? feedback.weight : 0;
+	const base =
+		0.4 * recency + (0.25 - feedbackWeight) * interest + 0.2 * importance + 0.15 * sourceWeight;
+	if (feedbackWeight <= 0) return base;
+	return base + feedbackWeight * clamp01(feedback!.affinityFor(candidate));
 }
 
 function firstSentence(text: string): string {
@@ -426,6 +628,8 @@ export function prepareCandidates(
 		existingDedupeKeys?: ReadonlySet<string>;
 		suppressedSourceRefs?: ReadonlySet<string>;
 		suppressedDedupeKeys?: ReadonlySet<string>;
+		/** 反馈信号（可选）：只影响本次候选打分，不改已入库卡片。 */
+		feedback?: FeedFeedbackScoring;
 	},
 ): { selected: ScoredCandidate[]; skipped: number } {
 	const existing = options.existingDedupeKeys ?? new Set<string>();
@@ -455,7 +659,7 @@ export function prepareCandidates(
 	for (const candidate of filtered) {
 		const scored: ScoredCandidate = {
 			...candidate,
-			rankScore: rankScoreFor(candidate, options.keywords, options.now),
+			rankScore: rankScoreFor(candidate, options.keywords, options.now, options.feedback),
 		};
 		const current = bySourceRef.get(candidate.sourceRef);
 		if (!current) {
@@ -509,12 +713,17 @@ export function prepareCandidates(
 		if (bucket.length < KIND_CAP[candidate.kind]) bucket.push(candidate);
 		else skipped += 1;
 	}
-	const merged = (Object.values(perKind) as ScoredCandidate[][])
-		.flat()
-		.sort(compareScored);
+	const merged = (Object.values(perKind) as ScoredCandidate[][]).flat();
 	const cap = Math.max(1, Math.min(MAX_LLM_CANDIDATES, options.maxItems));
-	if (merged.length > cap) skipped += merged.length - cap;
-	return { selected: merged.slice(0, cap), skipped };
+	// 动态页展示的是资讯（kind=news）：先给资讯占位，再用其余类别按分数填满剩余名额，
+	// 避免内部记忆/会话候选把真正要筛选的 AIHOT 资讯挤出模型输入。
+	const news = perKind.news.slice(0, cap);
+	const others = [...perKind.memory, ...perKind.conversation, ...perKind.agent].sort(compareScored);
+	const othersCap = Math.max(0, cap - news.length);
+	const selected = [...news, ...others.slice(0, othersCap)];
+	const skippedByTotal = merged.length - selected.length;
+	if (skippedByTotal > 0) skipped += skippedByTotal;
+	return { selected, skipped };
 }
 
 // ── LLM 生成（有界一次调用）───────────────────────────────────
@@ -531,22 +740,35 @@ export interface FeedLlmDeps {
 }
 
 const FEED_LLM_SYSTEM_PROMPT = [
-	"你在为一位用户生成「个人动态」推荐卡片。",
-	"只根据给定的候选素材，从候选里挑出最多 12 条值得看的，输出每条的标题、摘要、推荐理由与标签。",
+	"你在为一位用户筛选并生成「个人动态」卡片。",
+	"输入包含：用户长期画像 profile、近期记忆 recentMemories、动态版块说明 instruction、辅助关键词 interests，以及候选 candidates。",
+	"按画像、近期记忆和版块说明判断候选是否真的对这个人有用；从候选里挑出最多 12 条值得看的，不相关就不选，宁缺毋滥。",
 	"",
 	"规则：",
-	"1. 只能使用候选里写明的事实；不得编造候选之外的信息、链接或来源。",
+	"1. 只能使用候选里写明的事实；不得编造候选之外的信息、链接或来源；也不得编造画像或记忆里没有的内容。",
 	"2. ref 必须原样来自输入候选的 ref，不得新增 ref。",
 	"3. 不要输出 link 字段；链接由服务端按候选带入。",
 	"4. title ≤ 48 字、summary ≤ 220 字、reason ≤ 120 字；中文、答案先行、简洁。",
-	"5. reason 说明为什么推给这个用户：点出与用户兴趣关键词或近期活动的关联。",
+	"5. reason 说明为什么推给这个用户：点出与 profile、recentMemories 或 instruction 中哪一点匹配，要具体，不要只复述关键词或写空泛夸奖。",
 	"6. tags 最多 5 个，每个 ≤ 16 字。",
-	"7. 每个 ref 最多出现一次；没有值得推的就输出空数组。",
-	"8. 输入里的 instruction 是用户的动态版块说明：在不违反以上规则的前提下优先遵循；仍只能从候选里选，不得编造候选之外的信息。",
+	"7. 每个 ref 最多出现一次；没有值得推的就输出空数组 {\"items\":[]}。",
+	"8. instruction 是用户的动态版块说明：在不违反以上规则的前提下优先遵循；它只决定怎么选、怎么写，不能让你编造候选之外的信息。",
+	"9. 这个动态版块展示的是资讯（kind=news）：优先筛选资讯；其他类别只有确实值得单独成卡时才选，不要挤占资讯名额。",
 	"",
 	'输出严格 JSON：{"items":[{"ref":"c1","title":"…","summary":"…","reason":"…","tags":["…"]}]}',
 	"只输出 JSON，不要解释，不要 markdown 围栏。",
 ].join("\n");
+
+/** 有反馈样例时才追加的提示词段（没有反馈时系统提示词与 2026-12-23 之前逐字一致）。 */
+const FEED_LLM_FEEDBACK_PROMPT = [
+	"输入还包含 likedExamples / dislikedExamples：这是用户明确表态喜欢 / 不感兴趣的历史卡片摘要（标题｜推荐理由｜来源｜分类）。",
+	"选候选时：多选与 likedExamples 同类、且对这个人真正有用的；避开与 dislikedExamples 同类的。",
+	"不要因为表面相似就选，也不要因为有样例就编造候选之外的内容；reason 可以点出与 likedExamples 中哪一条同类，但仍要具体。",
+].join("\n");
+
+function buildLlmSystemPrompt(withFeedback: boolean): string {
+	return withFeedback ? `${FEED_LLM_SYSTEM_PROMPT}\n${FEED_LLM_FEEDBACK_PROMPT}` : FEED_LLM_SYSTEM_PROMPT;
+}
 
 function stripCodeFence(raw: string): string {
 	const text = raw.trim();
@@ -631,7 +853,7 @@ async function defaultLlmComplete(input: FeedLlmInput): Promise<string | null> {
 					systemPrompt: input.system,
 					messages: [{ role: "user", content: input.user, timestamp: Date.now() }],
 				},
-				{ signal: controller.signal, maxTokens: 1500, temperature: 0.2 },
+				{ signal: controller.signal, maxTokens: MAX_LLM_OUTPUT_TOKENS, temperature: 0.2 },
 			)
 			.then((response) => {
 				if (response.stopReason === "error" || response.stopReason === "aborted") return null;
@@ -674,6 +896,11 @@ async function generateWithLlm(
 	prepared: readonly ScoredCandidate[],
 	keywords: readonly string[],
 	instruction: string,
+	context: {
+		profile: string;
+		recentMemories: string[];
+		feedback?: { likedExamples: string[]; dislikedExamples: string[] };
+	},
 	llm: FeedLlmDeps | undefined,
 	timeoutMs: number,
 ): Promise<LlmGenerationResult> {
@@ -688,6 +915,18 @@ async function generateWithLlm(
 	if (!isAvailable) return { state: "off", cards: [] };
 
 	const complete = llm?.complete ?? defaultLlmComplete;
+	const likedExamples = context.feedback?.likedExamples ?? [];
+	const dislikedExamples = context.feedback?.dislikedExamples ?? [];
+	const basePayload: Record<string, unknown> = {
+		instruction,
+		profile: truncateChars(context.profile, MAX_PROFILE_CHARS),
+		recentMemories: context.recentMemories.slice(0, MAX_RECENT_MEMORIES),
+		interests: keywords,
+	};
+	// 冷启动零影响：没有反馈样例时不加这两个键。
+	if (likedExamples.length > 0) basePayload.likedExamples = likedExamples;
+	if (dislikedExamples.length > 0) basePayload.dislikedExamples = dislikedExamples;
+	const system = buildLlmSystemPrompt(likedExamples.length > 0 || dislikedExamples.length > 0);
 	const refMap = new Map<string, ScoredCandidate>();
 	const entries: Array<Record<string, unknown>> = [];
 	const sorted = [...prepared].sort(compareScored);
@@ -703,23 +942,19 @@ async function generateWithLlm(
 			importance: candidate.importance,
 		};
 		const trialEntries = [...entries, attempt];
-		const trialUser = JSON.stringify({
-			instruction,
-			interests: keywords,
-			candidates: trialEntries,
-		});
+		const trialUser = JSON.stringify({ ...basePayload, candidates: trialEntries });
 		if (trialUser.length > MAX_LLM_INPUT_CHARS && entries.length > 0) break;
 		entries.push(attempt);
 		refMap.set(ref, candidate);
 	}
 	if (entries.length === 0) return { state: "fail", cards: [] };
 
-	const user = JSON.stringify({ instruction, interests: keywords, candidates: entries });
+	const user = JSON.stringify({ ...basePayload, candidates: entries });
 	let raw: string | null = null;
 	try {
 		raw = await withTimeout(
 			Promise.resolve().then(() =>
-				complete({ system: FEED_LLM_SYSTEM_PROMPT, user, timeoutMs }),
+				complete({ system, user, timeoutMs }),
 			),
 			timeoutMs,
 			null,
@@ -777,6 +1012,71 @@ function buildInterestTexts(bundle: FeedSourceBundle): string[] {
 	return texts;
 }
 
+/** 给模型的近期记忆摘要：最近 10 条，每条「类型：内容」截到 160 字。 */
+function buildRecentMemories(bundle: FeedSourceBundle): string[] {
+	return bundle.candidates
+		.filter((c) => c.kind === "memory")
+		.sort((a, b) => publishedMs(b.publishedAt) - publishedMs(a.publishedAt))
+		.slice(0, MAX_RECENT_MEMORIES)
+		.map((candidate) => {
+			const label = memoryKindLabel(candidate.memoryKind ?? "");
+			const text = `${label}：${candidate.detail || candidate.title}`;
+			return truncateChars(sanitizeFeedText(text, MAX_RECENT_MEMORY_CHARS), MAX_RECENT_MEMORY_CHARS);
+		})
+		.filter(Boolean);
+}
+
+function feedSkipFingerprint(instruction: string, profile: string, feedback = ""): string {
+	const seed = feedback
+		? `${instruction}\n${profile}\n${feedback}`
+		: `${instruction}\n${profile}`;
+	return createHash("sha256").update(seed, "utf8").digest("hex").slice(0, 16);
+}
+
+function loadEvaluatedNewsSkips(
+	store: FeedStore,
+	nowMs: number,
+	fingerprint: string,
+): Map<string, number> {
+	const out = new Map<string, number>();
+	try {
+		const raw = store.getMeta(EVALUATED_SKIP_META_KEY);
+		if (!raw) return out;
+		const parsed = JSON.parse(raw) as { fp?: unknown; items?: unknown };
+		if (!parsed || parsed.fp !== fingerprint || !parsed.items || typeof parsed.items !== "object") {
+			return out;
+		}
+		for (const [key, value] of Object.entries(parsed.items as Record<string, unknown>)) {
+			const ts = typeof value === "number" ? value : Date.parse(String(value));
+			if (!key || !Number.isFinite(ts)) continue;
+			if (nowMs - ts >= EVALUATED_SKIP_TTL_MS) continue;
+			out.set(key, ts);
+		}
+	} catch {
+		/* 脏元数据 = 没有跳过记录 */
+	}
+	return out;
+}
+
+function recordEvaluatedNewsSkips(
+	store: FeedStore,
+	nowMs: number,
+	fingerprint: string,
+	dedupeKeys: readonly string[],
+): void {
+	if (dedupeKeys.length === 0) return;
+	try {
+		const merged = loadEvaluatedNewsSkips(store, nowMs, fingerprint);
+		for (const key of dedupeKeys) if (key) merged.set(key, nowMs);
+		const items: Record<string, number> = {};
+		const kept = [...merged.entries()].sort((a, b) => b[1] - a[1]).slice(0, MAX_EVALUATED_SKIPS);
+		for (const [key, ts] of kept) items[key] = ts;
+		store.setMeta(EVALUATED_SKIP_META_KEY, JSON.stringify({ fp: fingerprint, items }));
+	} catch {
+		/* 元数据写失败不影响刷新结果 */
+	}
+}
+
 export function createFeedRuntime(options: FeedRuntimeOptions): FeedRuntime {
 	const env = options.env ?? process.env;
 	const log = options.log ?? ((line: string) => console.log(line));
@@ -818,15 +1118,42 @@ export function createFeedRuntime(options: FeedRuntimeOptions): FeedRuntime {
 		const instruction = store.getInstruction()?.instruction ?? DEFAULT_FEED_INSTRUCTION;
 		const baseKeywords = extractInterestKeywords(buildInterestTexts(bundle));
 		const instructionKeywords = extractInterestKeywords([instruction]);
-		const keywords = mergeInstructionKeywords(
+		const mergedKeywords = mergeInstructionKeywords(
 			baseKeywords,
 			instructionKeywords,
 			MAX_INSTRUCTION_KEYWORDS,
 		);
 
+		// 反馈信号（2026-12-23）：只读现算；关掉开关 = 回到之前（同源硬屏蔽、不进模型、不进打分）。
+		const feedbackEnabled = feedFeedbackSignalEnabled(env);
+		const feedbackRows = feedbackEnabled
+			? store.recentFeedback(
+					new Date(now.getTime() - FEEDBACK_LOOKBACK_DAYS * DAY_MS).toISOString(),
+					FEEDBACK_MAX_ROWS,
+				)
+			: [];
+		const signal = buildFeedbackSignal(feedbackRows, now);
+		const keywords =
+			signal.likedKeywords.length > 0
+				? mergeInstructionKeywords(
+						mergedKeywords,
+						signal.likedKeywords,
+						FEEDBACK_MAX_EXTRA_KEYWORDS,
+					)
+				: mergedKeywords;
+
+		const skipFingerprint = feedSkipFingerprint(
+			instruction,
+			bundle.profileText,
+			signal.fingerprint,
+		);
+		const evaluatedSkips = new Set(
+			loadEvaluatedNewsSkips(store, now.getTime(), skipFingerprint).keys(),
+		);
 		const existingKeys = store.existingDedupeKeys(
 			bundle.candidates.map((candidate) => candidate.dedupeKey),
 		);
+		const excludedKeys = new Set<string>([...existingKeys, ...evaluatedSkips]);
 		const suppressDays = feedDislikeSuppressDays(env);
 		const suppressed = store.recentDisliked(
 			new Date(now.getTime() - suppressDays * DAY_MS).toISOString(),
@@ -836,9 +1163,15 @@ export function createFeedRuntime(options: FeedRuntimeOptions): FeedRuntime {
 			keywords,
 			now,
 			maxItems,
-			existingDedupeKeys: existingKeys,
-			suppressedSourceRefs: suppressed.sourceRefs,
-			suppressedDedupeKeys: suppressed.dedupeKeys,
+			existingDedupeKeys: excludedKeys,
+			// 反馈信号开：不感兴趣只屏蔽这一条（已在库 → 天然不再出），同来源改由亲和度降权；
+			// 关掉开关则回到 2026-12-23 之前的同源硬屏蔽。
+			suppressedSourceRefs: feedbackEnabled ? new Set<string>() : suppressed.sourceRefs,
+			suppressedDedupeKeys: feedbackEnabled ? new Set<string>() : suppressed.dedupeKeys,
+			feedback:
+				signal.weight > 0
+					? { weight: signal.weight, affinityFor: signal.affinityFor }
+					: undefined,
 		});
 		let skipped = prepared.skipped;
 
@@ -847,12 +1180,17 @@ export function createFeedRuntime(options: FeedRuntimeOptions): FeedRuntime {
 			prepared.selected,
 			keywords,
 			instruction,
+			{
+				profile: bundle.profileText,
+				recentMemories: buildRecentMemories(bundle),
+				feedback: {
+					likedExamples: signal.likedExamples,
+					dislikedExamples: signal.dislikedExamples,
+				},
+			},
 			options.llm,
 			timeoutMs,
 		);
-
-		const kindHasLlm = new Set<FeedKind>();
-		for (const card of llmResult.cards) kindHasLlm.add(card.candidate.kind);
 
 		const cards: Array<{
 			candidate: ScoredCandidate;
@@ -865,19 +1203,16 @@ export function createFeedRuntime(options: FeedRuntimeOptions): FeedRuntime {
 			...card,
 			generator: "llm" as FeedGenerator,
 		}));
-		let localUsed = false;
 
-		const kindsInPrepared = new Set<FeedKind>(
-			prepared.selected.map((candidate) => candidate.kind),
-		);
-		const missingKinds = new Set<FeedKind>();
-		for (const kind of kindsInPrepared) {
-			if (!kindHasLlm.has(kind)) missingKinds.add(kind);
-		}
-
-		if (missingKinds.size > 0) {
+		if (llmResult.state === "ok") {
+			// 模型正常返回 = 已评审：未选中的候选直接跳过（允许 0 条），不本地补位。
+			const picked = new Set(llmResult.cards.map((card) => card.candidate.dedupeKey));
 			for (const candidate of prepared.selected) {
-				if (!missingKinds.has(candidate.kind)) continue;
+				if (!picked.has(candidate.dedupeKey)) skipped += 1;
+			}
+		} else {
+			// 模型不可用 / 失败 / 超时 / 输出不可解析：整批走确定性本地生成。
+			for (const candidate of prepared.selected) {
 				const local = localCardFor(candidate, keywords);
 				if (!local.title || !local.summary || !local.reason) {
 					skipped += 1;
@@ -891,17 +1226,7 @@ export function createFeedRuntime(options: FeedRuntimeOptions): FeedRuntime {
 					tags: local.tags,
 					generator: "local",
 				});
-				localUsed = true;
 			}
-		}
-
-		// LLM 成功但某类有 LLM 卡片时，其余未选中候选视为 skipped
-		for (const candidate of prepared.selected) {
-			if (!kindHasLlm.has(candidate.kind)) continue;
-			const picked = llmResult.cards.some(
-				(card) => card.candidate.dedupeKey === candidate.dedupeKey,
-			);
-			if (!picked) skipped += 1;
 		}
 
 		cards.sort((a, b) => compareScored(a.candidate, b.candidate));
@@ -936,6 +1261,13 @@ export function createFeedRuntime(options: FeedRuntimeOptions): FeedRuntime {
 			else skipped += 1;
 		}
 
+		if (llmResult.state === "ok") {
+			const evaluatedButNotInserted = prepared.selected
+				.filter((candidate) => candidate.kind === "news" && !insertedKeys.has(candidate.dedupeKey))
+				.map((candidate) => candidate.dedupeKey);
+			recordEvaluatedNewsSkips(store, now.getTime(), skipFingerprint, evaluatedButNotInserted);
+		}
+
 		store.prune({
 			nowIso,
 			retentionDays: feedRetentionDays(env),
@@ -943,10 +1275,8 @@ export function createFeedRuntime(options: FeedRuntimeOptions): FeedRuntime {
 		});
 		store.setMeta("last_refresh_at", nowIso);
 
-		let generatedBy: FeedRefreshResponse["generatedBy"];
-		if (llmResult.cards.length === 0) generatedBy = "local";
-		else if (localUsed) generatedBy = "mixed";
-		else generatedBy = "llm";
+		const generatedBy: FeedRefreshResponse["generatedBy"] =
+			llmResult.state === "ok" ? "llm" : "local";
 		store.setMeta("last_generator", generatedBy);
 
 		const total = store.countAll();

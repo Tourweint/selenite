@@ -86,9 +86,9 @@ const FEED_ORIGIN_FILTERS = [
   { id: "overseas", label: "海外" },
 ];
 
-/** 外部资讯源：AIHOT 匿名只读公开 API（无需 Key；后端再加缓存与筛选）。 */
+/** 外部资讯源：AIHOT 匿名只读公开 API（无需 Key；后端再加缓存与筛选）。基址由服务端 FEED_AIHOT_BASE_URL 配置。 */
 const FEED_AIHOT_API_URL =
-  "https://aihot.news/api/v1/items?mode=selected&window=24h&limit=100&lang=zh";
+  "{FEED_AIHOT_BASE_URL}/api/v1/items?mode=selected&window=24h&limit=100";
 
 /** 「动态版块说明」端点 / 上限 / 默认值（与后端 feed-config.ts 和接口-端点8 一致）。 */
 const FEED_INSTRUCTION_ENDPOINT = "/api/v1/agent/feed/instruction";

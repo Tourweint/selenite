@@ -53,6 +53,60 @@ export function feedAihotTimeoutMs(env: NodeJS.ProcessEnv = process.env): number
 	return intEnv(env.FEED_AIHOT_TIMEOUT_MS, 5000, 1, 60_000);
 }
 
+/** 一路外部资讯源（采集站）。`key` 只用于缓存主键命名空间与日志，不进卡片正文。 */
+export interface FeedNewsSource {
+	key: string;
+	baseUrl: string;
+	/** 取数口径：`selected` = 对方的精选；`all` = 全部公开动态（对方仍按自己的分数下限过滤）。 */
+	mode: "selected" | "all";
+}
+
+/** 资讯条目路径（各采集站同构：AIHOT 引擎的公开只读接口）。 */
+export const FEED_NEWS_ITEMS_PATH = "/api/v1/items?mode=selected&window=24h&limit=100";
+
+/** 按取数口径拼条目路径；默认仍是精选。 */
+export function feedNewsItemsPath(mode: "selected" | "all"): string {
+	return mode === "all"
+		? "/api/v1/items?mode=all&window=24h&limit=100"
+		: FEED_NEWS_ITEMS_PATH;
+}
+
+/**
+ * 外部资讯源清单（2026-12-23 多采集站）。
+ *
+ * - **未配 `FEED_NEWS_SOURCES`** → 只有一路，沿用 `FEED_AIHOT_BASE_URL`（默认线上站），
+ *   `key` 固定 `aihot`：缓存主键、meta 键、`sourceRef` 与 2026-12-23 之前逐字节一致（零迁移）。
+ * - **配了** → 逗号分隔，每项 `key=baseUrl` 或裸 `baseUrl`（裸项按出现顺序生成 `news1`、`news2`…），
+ *   可选后缀 `;all` 取对方的全部公开动态（缺省 `;selected` 精选）。
+ *   非法项（不是 http(s)、key 不是短名、key 重复）直接跳过；全部非法时退回单源，避免把动态清空。
+ *
+ * 回滚：删掉 `FEED_NEWS_SOURCES` 这一行即回到单源。
+ */
+export function feedNewsSources(env: NodeJS.ProcessEnv = process.env): FeedNewsSource[] {
+	const raw = env.FEED_NEWS_SOURCES?.trim();
+	if (!raw) return [{ key: "aihot", baseUrl: feedAihotBaseUrl(env), mode: "selected" }];
+	const out: FeedNewsSource[] = [];
+	const seen = new Set<string>();
+	for (const part of raw.split(",")) {
+		const text = part.trim();
+		if (!text) continue;
+		const [head, modeRaw] = text.split(";");
+		const entry = (head ?? "").trim();
+		if (!entry) continue;
+		const mode = (modeRaw ?? "").trim().toLowerCase() === "all" ? "all" : "selected";
+		const eq = entry.indexOf("=");
+		const key = eq > 0 ? entry.slice(0, eq).trim() : "";
+		const baseUrl = (eq > 0 ? entry.slice(eq + 1) : entry).trim().replace(/\/+$/, "");
+		if (!/^https?:\/\//i.test(baseUrl)) continue;
+		const resolvedKey = key || `news${out.length + 1}`;
+		if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(resolvedKey)) continue;
+		if (seen.has(resolvedKey)) continue;
+		seen.add(resolvedKey);
+		out.push({ key: resolvedKey, baseUrl, mode });
+	}
+	return out.length > 0 ? out : [{ key: "aihot", baseUrl: feedAihotBaseUrl(env), mode: "selected" }];
+}
+
 /** 新闻缓存 TTL（分钟，最小 1）。 */
 export function feedAihotCacheMinutes(env: NodeJS.ProcessEnv = process.env): number {
 	return intEnv(env.FEED_AIHOT_CACHE_MINUTES, 10, 1, 24 * 60);
@@ -88,6 +142,14 @@ export function feedRefreshIntervalMinutes(env: NodeJS.ProcessEnv = process.env)
 /** 不感兴趣后同源抑制天数（默认 14）。 */
 export function feedDislikeSuppressDays(env: NodeJS.ProcessEnv = process.env): number {
 	return intEnv(env.FEED_DISLIKE_SUPPRESS_DAYS, 14, 1, 3650);
+}
+
+/**
+ * 反馈信号开关（2026-12-23）：默认开；仅 false / 0 / off 关。
+ * 关 = 回到 2026-12-23 之前：不感兴趣同源硬屏蔽、反馈不进模型输入、不进打分。
+ */
+export function feedFeedbackSignalEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return !isOff(env.FEED_FEEDBACK_SIGNAL);
 }
 
 /** 「动态版块说明」默认值（未保存过时返回 / 使用）。 */

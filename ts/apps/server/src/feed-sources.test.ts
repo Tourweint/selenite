@@ -15,6 +15,7 @@ import {
 	collectFeedSources,
 	collectMemoryCandidates,
 	collectNewsCandidates,
+	readFeedProfileText,
 	sanitizeFeedText,
 	type FeedSourceDeps,
 } from "./feed-sources.ts";
@@ -353,7 +354,7 @@ test("来源·资讯：AIHOT 成功写缓存、缓存期内不再请求、失败
 	assert.equal(fetchCalls, 1);
 	assert.equal(
 		seenUrl,
-		"https://aihot.example.test/api/v1/items?mode=selected&window=24h&limit=100&lang=zh",
+		"https://aihot.example.test/api/v1/items?mode=selected&window=24h&limit=100",
 	);
 	assert.equal(first.length, 1);
 	const card = first[0]!;
@@ -504,6 +505,19 @@ test("来源·汇总：内部源坏 / 画像读取失败只影响该路，其他
 	}
 });
 
+test("来源·画像：读取完整正文（不再截 1200 字），秘密内容仍脱敏", async () => {
+	const tail = "尾部偏好：关注 Agent 记忆与自建工具";
+	const raw = `开头 密码：hunter2 ${"画".repeat(1300)} ${tail}`;
+	const text = await readFeedProfileText({
+		env: {},
+		userProfileEnabled: () => true,
+		readUserProfile: () => raw,
+	});
+	assert.ok(text.length > 1300, "超过 1200 字的画像正文保留");
+	assert.ok(text.includes(tail), "尾部内容不被截掉");
+	assert.ok(!text.includes("hunter2"), "秘密标签被脱敏");
+});
+
 test("来源·文本消毒：路径只留文件名，URL 只留 origin，秘密标签去掉", () => {
 	const text =
 		"读 C:\\Users\\alice\\Documents\\report.docx 和 /home/alice/app/src/main.ts " +
@@ -649,4 +663,163 @@ test("来源·资讯：fetch 不响应 signal 且永不 settle 时仍按 Promise
 	assert.equal(store.getMeta("last_aihot_error_at"), NOW.toISOString());
 	assert.ok(logs.some((line) => line.includes("aihot fetch failed")));
 	assert.ok(logs.every((line) => line.startsWith("[feed] ") && !line.includes("http")));
+});
+
+test("来源·资讯：多采集站（FEED_NEWS_SOURCES）逐源抓取、失败隔离、缓存主键带命名空间", async () => {
+	const root = mkdtempSync(join(tmpdir(), "lifediary-feed-news-multi-"));
+	const store = new FeedStore(join(root, "feed.sqlite"));
+	const seenUrls: string[] = [];
+	const logs: string[] = [];
+	const fakeFetch = (async (input: Parameters<typeof fetch>[0]) => {
+		const url = String(input);
+		seenUrls.push(url);
+		if (url.startsWith("http://127.0.0.1:3001")) {
+			return {
+				ok: true,
+				status: 200,
+				json: async () => ({
+					items: [
+						{
+							id: "L1",
+							title: "本地站的一条",
+							summary: "摘要",
+							source: { name: "本地站" },
+							links: { original: "https://local.example/l1", aihot: "http://127.0.0.1:3001/items/L1" },
+							publishedAt: "2026-12-17T10:00:00.000Z",
+							category: "ai",
+							score: 70,
+							selected: true,
+						},
+					],
+				}),
+			} as Response;
+		}
+		return { ok: false, status: 500, json: async () => ({}) } as Response;
+	}) as typeof fetch;
+
+	const rows = await collectNewsCandidates(
+		{
+			env: {
+				FEED_AIHOT_ENABLED: "true",
+				FEED_NEWS_SOURCES: "local=http://127.0.0.1:3001,official=https://aihot.news",
+				FEED_AIHOT_TIMEOUT_MS: "500",
+				FEED_AIHOT_CACHE_MINUTES: "10",
+			},
+			store,
+			fetch: fakeFetch,
+			log: (line) => logs.push(line),
+			now: () => NOW,
+		},
+		NOW,
+	);
+
+	assert.deepEqual(seenUrls, [
+		"http://127.0.0.1:3001/api/v1/items?mode=selected&window=24h&limit=100",
+		"https://aihot.news/api/v1/items?mode=selected&window=24h&limit=100",
+	]);
+	assert.equal(rows.length, 1, "失败的那一路不影响成功的那一路");
+	assert.equal(rows[0]!.sourceRef, "aihot:local:L1");
+	assert.equal(rows[0]!.dedupeKey, "news:aihot:local:L1");
+	assert.equal(rows[0]!.sourceName, "本地站");
+	assert.equal(store.getMeta("last_news_fetch_at:local"), NOW.toISOString());
+	assert.equal(store.getMeta("last_news_error_at:official"), NOW.toISOString());
+	assert.equal(store.getMeta("last_aihot_fetch_at"), null, "多源时不再写默认单源键");
+	assert.ok(logs.some((line) => line.includes("news source=local fetch ok")));
+	assert.ok(logs.some((line) => line.includes("news source=official fetch failed")));
+	assert.ok(logs.every((line) => line.startsWith("[feed] ") && !line.includes("http")));
+});
+
+test("来源·资讯：未配 FEED_NEWS_SOURCES 时仍走单源（缓存主键与 meta 键不变）", async () => {
+	const root = mkdtempSync(join(tmpdir(), "lifediary-feed-news-single-"));
+	const store = new FeedStore(join(root, "feed.sqlite"));
+	const fakeFetch = (async () => ({
+		ok: true,
+		status: 200,
+		json: async () => ({
+			items: [
+				{
+					id: "s1",
+					title: "单源一条",
+					summary: "摘要",
+					source: { name: "官方站" },
+					links: { original: "https://example.com/s1", aihot: "https://aihot.news/items/s1" },
+					publishedAt: "2026-12-17T09:00:00.000Z",
+					category: "ai",
+					score: 60,
+					selected: true,
+				},
+			],
+		}),
+	})) as unknown as typeof fetch;
+
+	const rows = await collectNewsCandidates(
+		{
+			env: { FEED_AIHOT_ENABLED: "true", FEED_AIHOT_BASE_URL: "https://aihot.example.test" },
+			store,
+			fetch: fakeFetch,
+			log: () => {},
+			now: () => NOW,
+		},
+		NOW,
+	);
+	assert.equal(rows.length, 1);
+	assert.equal(rows[0]!.sourceRef, "aihot:s1", "默认源不加命名空间，旧缓存与回填 SQL 不受影响");
+	assert.equal(rows[0]!.dedupeKey, "news:aihot:s1");
+	assert.equal(store.getMeta("last_aihot_fetch_at"), NOW.toISOString());
+});
+
+test("来源·资讯：某一路带 ;all 时取全部公开动态，未精选条目也进候选", async () => {
+	const root = mkdtempSync(join(tmpdir(), "lifediary-feed-news-all-"));
+	const store = new FeedStore(join(root, "feed.sqlite"));
+	const seenUrls: string[] = [];
+	const fakeFetch = (async (input: Parameters<typeof fetch>[0]) => {
+		const url = String(input);
+		seenUrls.push(url);
+		const local = url.startsWith("http://127.0.0.1:3001");
+		return {
+			ok: true,
+			status: 200,
+			json: async () => ({
+				items: [
+					{
+						id: local ? "A1" : "B1",
+						title: local ? "本地未精选的一条" : "官方未精选的一条",
+						summary: "摘要",
+						source: { name: local ? "本地站" : "官方站" },
+						links: {
+							original: local ? "https://local.example/a1" : "https://aihot.news/b1",
+							aihot: local ? "http://127.0.0.1:3001/items/A1" : "https://aihot.news/items/B1",
+						},
+						publishedAt: "2026-12-17T10:00:00.000Z",
+						category: "ai",
+						score: 41,
+						selected: false,
+					},
+				],
+			}),
+		} as Response;
+	}) as typeof fetch;
+
+	const rows = await collectNewsCandidates(
+		{
+			env: {
+				FEED_AIHOT_ENABLED: "true",
+				FEED_NEWS_SOURCES: "local=http://127.0.0.1:3001;all,official=https://aihot.news",
+				FEED_AIHOT_TIMEOUT_MS: "500",
+				FEED_AIHOT_CACHE_MINUTES: "10",
+			},
+			store,
+			fetch: fakeFetch,
+			log: () => {},
+			now: () => NOW,
+		},
+		NOW,
+	);
+
+	assert.deepEqual(seenUrls, [
+		"http://127.0.0.1:3001/api/v1/items?mode=all&window=24h&limit=100",
+		"https://aihot.news/api/v1/items?mode=selected&window=24h&limit=100",
+	]);
+	assert.equal(rows.length, 1, "全部动态口径收未精选条目；精选口径仍只收精选");
+	assert.equal(rows[0]!.sourceRef, "aihot:local:A1");
 });

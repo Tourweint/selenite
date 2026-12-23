@@ -480,7 +480,7 @@ test("常量：只留资讯 / 分类与地区筛选清单 / 接口清单（含�
 	assert.deepEqual(feed.FEED_ORIGIN_FILTERS.map((row) => row.id), ["all", "domestic", "overseas"]);
 	assert.equal(
 		feed.FEED_AIHOT_API_URL,
-		"https://aihot.news/api/v1/items?mode=selected&window=24h&limit=100&lang=zh",
+		"{FEED_AIHOT_BASE_URL}/api/v1/items?mode=selected&window=24h&limit=100",
 	);
 	const paths = feed.FEED_API_ENDPOINTS.map((row) => `${row.method} ${row.path}`);
 	assert.deepEqual(paths, [
@@ -692,7 +692,7 @@ test("加载骨架：按数量渲染占位卡，标题占位在第一行，无�
 test("来源与接口弹层：只留资讯口径（AIHOT / 六个端点 / 鉴权 / 分类与地区口径 / 当前资讯统计）", () => {
 	const stats = feed.feedStatsOf(FIXTURE);
 	const html = feed.feedSourcesHtml(stats);
-	assert.ok(html.includes("https://aihot.news/api/v1/items?mode=selected&amp;window=24h&amp;limit=100&amp;lang=zh"));
+	assert.ok(html.includes("{FEED_AIHOT_BASE_URL}/api/v1/items?mode=selected&amp;window=24h&amp;limit=100"));
 	assert.ok(html.includes("匿名只读"));
 	assert.ok(html.includes("/api/v1/agent/feed?kind=news&amp;limit=50"));
 	assert.ok(html.includes("/api/v1/agent/feed/refresh"));

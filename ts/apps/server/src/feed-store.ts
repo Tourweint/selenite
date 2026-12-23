@@ -41,6 +41,20 @@ export interface FeedRow {
 	read_at: string | null;
 }
 
+/** 反馈信号用的行视图（`recentFeedback`）：只取口味相关字段，不含摘要与链接。 */
+export interface FeedFeedbackRow {
+	id: string;
+	kind: string;
+	category: string | null;
+	source_name: string | null;
+	tags_json: string;
+	title: string;
+	reason: string;
+	feedback: string;
+	feedback_at: string | null;
+	updated_at: string;
+}
+
 export interface FeedItemInsert {
 	kind: FeedKind;
 	/** 资讯分类（AIHOT category slug，如 `ai-models`）；非资讯 / 旧数据无值 = null。 */
@@ -494,6 +508,25 @@ export class FeedStore {
 			if (typeof row.dedupe_key === "string" && row.dedupe_key) dedupeKeys.add(row.dedupe_key);
 		}
 		return { sourceRefs, dedupeKeys };
+	}
+
+	/**
+	 * 当前仍生效的反馈（`like` / `dislike`），按反馈时间倒序，最多 `limit` 条。
+	 * 只读现算、不落新表：`clear` 之后该行不再出现，所以下游影响可完全回退。
+	 */
+	recentFeedback(sinceIso: string, limit: number): FeedFeedbackRow[] {
+		const rows = this.db
+			.prepare(
+				`SELECT id, kind, category, source_name, tags_json, title, reason, feedback,
+				        feedback_at, updated_at
+				 FROM feed_items
+				 WHERE feedback IN ('like', 'dislike')
+				   AND COALESCE(feedback_at, updated_at) >= ?
+				 ORDER BY COALESCE(feedback_at, updated_at) DESC, id DESC
+				 LIMIT ?`,
+			)
+			.all(sinceIso, Math.max(1, Math.floor(limit))) as unknown as FeedFeedbackRow[];
+		return rows;
 	}
 
 	/**

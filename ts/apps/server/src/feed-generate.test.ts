@@ -9,9 +9,11 @@ import type { TaskChatDetail } from "./task-chat-index.ts";
 import type { TaskTranscriptReadResult } from "./host-transcript.ts";
 import type { TranscriptMessage } from "@lifediary/shared";
 import { FeedStore, feedItemView } from "./feed-store.ts";
+import type { FeedFeedbackRow } from "./feed-store.ts";
 import { DEFAULT_FEED_INSTRUCTION } from "./feed-config.ts";
 import type { FeedCandidate, FeedSourceBundle, FeedSourceDeps } from "./feed-sources.ts";
 import {
+	buildFeedbackSignal,
 	createFeedRuntime,
 	extractInterestKeywords,
 	localCardFor,
@@ -317,7 +319,8 @@ test("候选预处理：已有去重键 / 不感兴趣抑制 / 同源留新 / �
 	});
 	assert.equal(capped.selected.length, 24, "总数截到 24");
 	assert.ok(capped.selected.filter((item) => item.kind === "memory").length <= 10);
-	assert.ok(capped.selected.filter((item) => item.kind === "news").length <= 12);
+	assert.ok(capped.selected.filter((item) => item.kind === "news").length > 12, "资讯优先占位，超过旧 12 条上限");
+	assert.ok(capped.selected.filter((item) => item.kind === "news").length <= 20);
 	assert.ok(capped.selected.filter((item) => item.kind === "conversation").length <= 6);
 	assert.ok(capped.selected.filter((item) => item.kind === "agent").length <= 6);
 });
@@ -382,7 +385,7 @@ test("刷新：无可用模型 / faux 走全量本地确定性生成，四类各
 	assert.ok(!logs.join("\n").includes("example.com"));
 });
 
-test("刷新：LLM 输入带动态版块说明（未保存用默认，保存后用存储值），system 声明优先遵循", async () => {
+test("刷新：LLM 输入带动态版块说明、长期画像与近期记忆（未保存用默认，保存后用存储值），system 声明优先遵循", async () => {
 	const captures: Array<{ system: string; user: string }> = [];
 	const llm: FeedLlmDeps = {
 		available: async () => true,
@@ -399,19 +402,28 @@ test("刷新：LLM 输入带动态版块说明（未保存用默认，保存后�
 	};
 
 	// 未保存过：使用默认说明，且原有兴趣关键词仍在前面、说明关键词有上限
-	const first = makeRuntime(bundleOf([candidate("memory")]), llm);
+	const first = makeRuntime(bundleOf([candidate("memory")], "长期画像：关注自建工具与 UI 设计"), llm);
 	await first.runtime.refresh(true);
 	assert.equal(captures.length, 1);
 	const firstUser = JSON.parse(captures[0]!.user) as {
 		instruction: string;
+		profile: string;
+		recentMemories: string[];
 		interests: string[];
 		candidates: unknown[];
 	};
 	assert.equal(firstUser.instruction, DEFAULT_FEED_INSTRUCTION);
-	assert.ok(firstUser.interests.includes("咖啡"), "原有兴趣关键词不丢");
+	assert.equal(firstUser.profile, "长期画像：关注自建工具与 UI 设计");
+	assert.ok(firstUser.recentMemories.some((line) => line.includes("喜欢手冲咖啡")), "近期记忆摘要进入模型输入");
+	assert.ok(
+		firstUser.interests.some((keyword) => keyword.includes("咖啡")),
+		"原有兴趣关键词不丢",
+	);
 	assert.ok(firstUser.interests.length <= 48, "40 个原有词 + 最多 8 个说明词");
 	assert.ok(captures[0]!.system.includes("instruction"), "system 规则应提到 instruction");
 	assert.ok(captures[0]!.system.includes("优先遵循"));
+	assert.ok(captures[0]!.system.includes("profile"), "system 规则应提到长期画像");
+	assert.ok(captures[0]!.system.includes("宁缺毋滥"), "system 规则声明不相关就不选");
 	assert.ok(captures[0]!.system.includes("只输出 JSON"));
 
 	// 保存过：使用存储值
@@ -661,7 +673,7 @@ test("刷新：资讯 category 独立落库、LLM 标签不覆盖分类，本地
 	assert.equal(feedItemView(memRow).category, null);
 });
 
-test("刷新：LLM 只出部分类别时其余类别本地补位，generatedBy=mixed", async () => {
+test("刷新：LLM 正常返回只选部分类别时，其余类别不本地补位（模型未选即不推）", async () => {
 	const candidates = [
 		candidate("memory"),
 		candidate("conversation"),
@@ -680,16 +692,15 @@ test("刷新：LLM 只出部分类别时其余类别本地补位，generatedBy=m
 	};
 	const { store, runtime } = makeRuntime(bundleOf(candidates), llm);
 	const result = await runtime.refresh(false);
-	assert.equal(result.added, 4);
-	assert.equal(result.generatedBy, "mixed");
+	assert.equal(result.added, 1);
+	assert.equal(result.skipped, 3);
+	assert.equal(result.generatedBy, "llm");
 	const rows = store.list({ limit: 20 }).rows;
-	const byKind = new Map(rows.map((row) => [row.kind, row]));
-	assert.equal(byKind.get("memory")!.generator, "llm");
-	assert.equal(byKind.get("memory")!.title, "模型记忆卡");
-	assert.equal(byKind.get("conversation")!.generator, "local");
-	assert.equal(byKind.get("agent")!.generator, "local");
-	assert.equal(byKind.get("news")!.generator, "local");
-	assert.equal(byKind.get("news")!.link, "https://example.com/a1");
+	assert.equal(rows.length, 1);
+	assert.equal(rows[0]!.kind, "memory");
+	assert.equal(rows[0]!.generator, "llm");
+	assert.equal(rows[0]!.title, "模型记忆卡");
+	assert.equal(store.getByDedupeKey("news:aihot:default"), null, "模型没选的资讯不本地补位");
 });
 
 test("刷新：LLM 不可解析 / 抛错 / 超时均降级为本地生成，不崩不空转", async () => {
@@ -716,7 +727,7 @@ test("刷新：LLM 不可解析 / 抛错 / 超时均降级为本地生成，不�
 	}
 });
 
-test("刷新：去重键不重复入库、不覆盖已有反馈；不感兴趣抑制同源且 clear 后恢复", async () => {
+test("刷新：去重键不重复入库、不覆盖已有反馈；不感兴趣默认只屏蔽这条、关掉反馈信号才同源硬屏蔽", async () => {
 	const m1 = candidate("memory", { sourceRef: "memory:m1", dedupeKey: "memory:m1", title: "第一张" });
 	const m2 = candidate("memory", { sourceRef: "memory:m2", dedupeKey: "memory:m2", title: "第二张", detail: "另一条不同内容" });
 	const { store, runtime } = makeRuntime(bundleOf([m1, m2]), NO_LLM);
@@ -735,42 +746,60 @@ test("刷新：去重键不重复入库、不覆盖已有反馈；不感兴趣�
 	assert.equal(after.feedback, "like", "重复刷新不能覆盖已有反馈");
 	assert.equal(after.title, titleBefore, "重复刷新不覆盖已有卡片");
 
-	// 不感兴趣抑制：旧卡片 sourceRef 命中即过滤候选（即使 dedupeKey 不同）
-	const seedId = store.insertItem(
-		{
-			kind: "memory",
-			category: null,
-			dedupeKey: "seed:old-key",
-			title: "被踩过的旧卡",
-			summary: "旧摘要",
-			reason: "旧理由",
-			tags: [],
-			link: null,
-			sourceRef: "memory:suppressed",
-			sourceName: null,
-			publishedAt: RECENT,
-			rankScore: 0.1,
-			generator: "local",
-		},
-		NOW.toISOString(),
-	)!;
-	store.setFeedback(seedId, "dislike", NOW.toISOString());
-	const suppressedCandidate = candidate("memory", {
+	// 不感兴趣（默认反馈信号开）：只屏蔽被踩的那条，同来源的新候选照常入库（改为亲和度降权）
+	const dislikedSeed = (target: FeedStore): string =>
+		target.insertItem(
+			{
+				kind: "memory",
+				category: null,
+				dedupeKey: "seed:old-key",
+				title: "被踩过的旧卡",
+				summary: "旧摘要",
+				reason: "旧理由",
+				tags: [],
+				link: null,
+				sourceRef: "memory:suppressed",
+				sourceName: null,
+				publishedAt: RECENT,
+				rankScore: 0.1,
+				generator: "local",
+			},
+			NOW.toISOString(),
+		)!;
+	const sameSourceCandidate = candidate("memory", {
 		sourceRef: "memory:suppressed",
 		dedupeKey: "memory:suppressed",
 		title: "同源新候选",
 		detail: "新的内容不同",
 	});
-	const { runtime: runtime2 } = makeRuntime(bundleOf([suppressedCandidate]), NO_LLM, {}, store);
-	const suppressedResult = await runtime2.refresh(true);
-	assert.equal(suppressedResult.added, 0);
-	assert.equal(suppressedResult.skipped, 1);
-	assert.equal(store.getByDedupeKey("memory:suppressed"), null);
 
-	store.setFeedback(seedId, "clear", NOW.toISOString());
-	const clearedResult = await runtime2.refresh(true);
-	assert.equal(clearedResult.added, 1);
-	assert.ok(store.getByDedupeKey("memory:suppressed"));
+	const storeA = tempStore();
+	const seedA = dislikedSeed(storeA);
+	storeA.setFeedback(seedA, "dislike", NOW.toISOString());
+	const runA = makeRuntime(bundleOf([sameSourceCandidate]), NO_LLM, {}, storeA);
+	const resultA = await runA.runtime.refresh(true);
+	assert.equal(resultA.added, 1, "默认只屏蔽被踩的那条，同来源新候选仍可入库");
+	assert.ok(storeA.getByDedupeKey("memory:suppressed"));
+
+	// 关掉反馈信号：回到 2026-12-23 之前的同源硬屏蔽，clear 后恢复
+	const storeB = tempStore();
+	const seedB = dislikedSeed(storeB);
+	storeB.setFeedback(seedB, "dislike", NOW.toISOString());
+	const runB = makeRuntime(
+		bundleOf([sameSourceCandidate]),
+		NO_LLM,
+		{ FEED_FEEDBACK_SIGNAL: "false" },
+		storeB,
+	);
+	const resultB = await runB.runtime.refresh(true);
+	assert.equal(resultB.added, 0, "关掉反馈信号时同来源被硬屏蔽");
+	assert.equal(resultB.skipped, 1);
+	assert.equal(storeB.getByDedupeKey("memory:suppressed"), null);
+
+	storeB.setFeedback(seedB, "clear", NOW.toISOString());
+	const clearedResult = await runB.runtime.refresh(true);
+	assert.equal(clearedResult.added, 1, "clear 后恢复");
+	assert.ok(storeB.getByDedupeKey("memory:suppressed"));
 });
 
 test("刷新：并发单飞共用一次采集，60 秒内节流返回 throttled，force 放行但仍单飞", async () => {
@@ -814,7 +843,7 @@ test("刷新：并发单飞共用一次采集，60 秒内节流返回 throttled�
 	assert.equal(forced.added, 0, "同 dedupe_key 不重复入库");
 });
 
-test("刷新：候选输入有界（≤24 条、≤8000 字、摘要 ≤240）与空候选不编造卡片", async () => {
+test("刷新：候选输入有界（资讯优先、≤24 条、≤16000 字、摘要 ≤240），LLM 返回空数组时尊重零条不补位", async () => {
 	const many = Array.from({ length: 30 }, (_, i) =>
 		candidate(i % 2 === 0 ? "memory" : "news", {
 			sourceRef: `${i % 2 === 0 ? "memory" : "aihot"}:${i}`,
@@ -835,20 +864,78 @@ test("刷新：候选输入有界（≤24 条、≤8000 字、摘要 ≤240）�
 	const result = await runtime.refresh(false);
 	const userJson = JSON.parse(captured) as {
 		interests: string[];
-		candidates: Array<{ detail: string }>;
+		candidates: Array<{ detail: string; kind: string }>;
 	};
 	assert.ok(userJson.candidates.length <= 24);
-	assert.ok(captured.length <= 8000);
+	assert.ok(captured.length <= 16_000);
 	assert.ok(userJson.candidates.every((c) => c.detail.length <= 240));
-	assert.equal(result.generatedBy, "local", "LLM 返回空数组时仍由本地补位");
-	assert.ok(result.added >= 1, "候选非空至少产出 1 张");
-	assert.ok(store.countAll() >= 1);
+	assert.equal(
+		userJson.candidates.filter((c) => c.kind === "news").length,
+		15,
+		"15 条资讯全部进入模型输入，不被内部记忆候选挤掉",
+	);
+	assert.equal(result.generatedBy, "llm", "模型正常返回零条时由模型评审结果决定");
+	assert.equal(result.added, 0, "模型返回空数组时不本地补位");
+	assert.equal(store.countAll(), 0);
 
 	const empty = makeRuntime(bundleOf([], ""), NO_LLM);
 	const emptyResult = await empty.runtime.refresh(false);
 	assert.equal(emptyResult.added, 0);
 	assert.equal(emptyResult.total, 0);
 	assert.equal(empty.store.countAll(), 0, "无候选不插入占位卡片");
+});
+
+test("刷新：模型未选中的资讯记入跳过表，不反复送模型；画像或动态版块说明变化后重新评估", async () => {
+	const newsA = candidate("news", {
+		sourceRef: "aihot:a",
+		dedupeKey: "news:aihot:a",
+		title: "Agent 记忆新工具发布",
+		detail: "开源 Agent 长期记忆方案",
+	});
+	const newsB = candidate("news", {
+		sourceRef: "aihot:b",
+		dedupeKey: "news:aihot:b",
+		title: "消费品牌融资消息",
+		detail: "某消费品牌完成新融资",
+	});
+	let calls = 0;
+	let pickedTitle = "Agent 记忆新工具发布";
+	const llm: FeedLlmDeps = {
+		available: async () => true,
+		complete: async (input) => {
+			calls += 1;
+			const parsed = JSON.parse(input.user) as {
+				candidates: Array<{ ref: string; title: string; kind: string }>;
+			};
+			const hit = parsed.candidates.find((c) => c.kind === "news" && c.title === pickedTitle);
+			return JSON.stringify({
+				items: hit
+					? [{ ref: hit.ref, title: hit.title, summary: "摘要", reason: "匹配画像", tags: ["Agent"] }]
+					: [],
+			});
+		},
+	};
+	const bundle = bundleOf([newsA, newsB], "长期关注 Agent 记忆与编程工具");
+	const { store, runtime } = makeRuntime(bundle, llm);
+	const first = await runtime.refresh(false);
+	assert.equal(first.added, 1);
+	assert.equal(first.skipped, 1);
+	assert.equal(calls, 1);
+	assert.equal(store.getByDedupeKey("news:aihot:a")?.title, "Agent 记忆新工具发布");
+	assert.equal(store.getByDedupeKey("news:aihot:b"), null, "未选中的资讯不落库");
+
+	// 同一份画像与说明：被淘汰的 B 不再送模型，其他都没新候选，不再调用模型
+	const second = await runtime.refresh(true);
+	assert.equal(second.added, 0);
+	assert.equal(calls, 1, "已评估但未入选的资讯不重复送模型");
+
+	// 改了动态版块说明：指纹变化，B 重新获得评估机会
+	store.setInstruction("这次放宽到消费与商业新闻", NOW.toISOString());
+	pickedTitle = "消费品牌融资消息";
+	const third = await runtime.refresh(true);
+	assert.equal(calls, 2, "说明变化后跳过记录失效，重新评估");
+	assert.equal(third.added, 1);
+	assert.equal(store.getByDedupeKey("news:aihot:b")?.title, "消费品牌融资消息");
 });
 
 test("刷新：每次刷新后按保留期清理旧卡（未点赞才删）", async () => {
@@ -1122,4 +1209,192 @@ test("刷新：外部 AIHOT 失败（500 / 超时）时内部来源照常生成�
 	const text = logs.join("\n");
 	assert.ok(!text.includes("喜欢安静的工作环境"), "日志不含正文");
 	assert.ok(!text.includes("aihot.fail.example"), "日志不含 URL");
+});
+
+test("反馈信号：点赞样例进模型输入并加提示词段，无反馈 / clear 后不带（可完全回退）", async () => {
+	const store = tempStore();
+	const seedId = store.insertItem(
+		{
+			kind: "news",
+			category: "ai-models",
+			dedupeKey: "news:aihot:seed",
+			title: "被赞的旧资讯",
+			summary: "旧摘要",
+			reason: "旧理由",
+			tags: ["资讯", "Agent"],
+			link: null,
+			sourceRef: "aihot:seed",
+			sourceName: "机器之心",
+			publishedAt: RECENT,
+			rankScore: 0.5,
+			generator: "llm",
+		},
+		NOW.toISOString(),
+	)!;
+
+	let capturedUser = "";
+	let capturedSystem = "";
+	const llm: FeedLlmDeps = {
+		available: async () => true,
+		complete: async (input) => {
+			capturedUser = input.user;
+			capturedSystem = input.system;
+			const parsed = JSON.parse(input.user) as {
+				candidates: Array<{ ref: string; kind: string }>;
+			};
+			const ref = parsed.candidates.find((c) => c.kind === "news")?.ref;
+			return JSON.stringify({
+				items: ref
+					? [{ ref, title: "模型标题", summary: "模型摘要", reason: "模型理由", tags: ["Agent"] }]
+					: [],
+			});
+		},
+	};
+	const freshNews = (suffix: string) =>
+		candidate("news", {
+			sourceRef: `aihot:${suffix}`,
+			dedupeKey: `news:aihot:${suffix}`,
+			title: `Agent 记忆工具实测 ${suffix}`,
+			detail: "长期记忆方案对比",
+			sourceName: "机器之心",
+			category: "ai-models",
+			tags: ["资讯", "Agent"],
+		});
+
+	const cold = makeRuntime(bundleOf([freshNews("cold")]), llm, {}, store);
+	await cold.runtime.refresh(true);
+	const coldJson = JSON.parse(capturedUser) as Record<string, unknown>;
+	assert.ok(!("likedExamples" in coldJson), "无反馈时不带 likedExamples");
+	assert.ok(!("dislikedExamples" in coldJson), "无反馈时不带 dislikedExamples");
+	assert.ok(!capturedSystem.includes("likedExamples"), "无反馈时提示词不加反馈段");
+
+	store.setFeedback(seedId, "like", NOW.toISOString());
+	const warm = makeRuntime(bundleOf([freshNews("warm")]), llm, {}, store);
+	await warm.runtime.refresh(true);
+	const warmJson = JSON.parse(capturedUser) as { likedExamples?: string[] };
+	assert.equal(warmJson.likedExamples?.length, 1, "点赞样例进模型输入");
+	assert.ok((warmJson.likedExamples?.[0] ?? "").length <= 120, "样例长度受限");
+	assert.ok(capturedSystem.includes("likedExamples"), "有反馈时提示词加反馈段");
+
+	store.setFeedback(seedId, "clear", NOW.toISOString());
+	const cleared = makeRuntime(bundleOf([freshNews("cleared")]), llm, {}, store);
+	await cleared.runtime.refresh(true);
+	const clearedJson = JSON.parse(capturedUser) as Record<string, unknown>;
+	assert.ok(!("likedExamples" in clearedJson), "clear 后样例消失");
+});
+
+test("反馈信号：亲和度按来源 / 分类 / 标签现算，小样本向中性收缩，零反馈时与现状一致", () => {
+	const feedbackRow = (
+		feedback: "like" | "dislike",
+		sourceName: string,
+		category: string | null = "ai-models",
+		tags: string[] = ["资讯", "Agent"],
+	): FeedFeedbackRow => ({
+		id: `${feedback}:${sourceName}`,
+		kind: "news",
+		category,
+		source_name: sourceName,
+		tags_json: JSON.stringify(tags),
+		title: "历史卡片标题",
+		reason: "历史推荐理由",
+		feedback,
+		feedback_at: NOW.toISOString(),
+		updated_at: NOW.toISOString(),
+	});
+
+	const liked = {
+		kind: "news" as const,
+		title: "无关键词",
+		detail: "",
+		publishedAt: NOW.toISOString(),
+		importance: 0.5,
+		sourceName: "机器之心",
+		category: "ai-models",
+		tags: ["Agent"],
+	};
+	const other = { ...liked, sourceName: "别的来源", category: "industry", tags: ["融资"] };
+	const base = rankScoreFor(liked, [], NOW);
+	assert.equal(rankScoreFor(other, [], NOW), base, "无反馈时同条件同分");
+
+	const empty = buildFeedbackSignal([], NOW);
+	assert.equal(empty.weight, 0);
+	assert.equal(empty.fingerprint, "");
+	assert.equal(empty.likedExamples.length, 0);
+	assert.equal(
+		rankScoreFor(liked, [], NOW, { weight: empty.weight, affinityFor: empty.affinityFor }),
+		base,
+		"零反馈时打分与现状一致",
+	);
+
+	const oneLike = buildFeedbackSignal([feedbackRow("like", "机器之心")], NOW);
+	assert.ok(oneLike.weight > 0 && oneLike.weight < 0.1, `单条反馈权重未到顶：${oneLike.weight}`);
+	const likedScore = rankScoreFor(liked, [], NOW, {
+		weight: oneLike.weight,
+		affinityFor: oneLike.affinityFor,
+	});
+	const otherScore = rankScoreFor(other, [], NOW, {
+		weight: oneLike.weight,
+		affinityFor: oneLike.affinityFor,
+	});
+	assert.ok(likedScore > otherScore, "赞过的来源得分高于未知来源");
+	const affinity = oneLike.affinityFor(liked);
+	assert.ok(affinity > 0.5 && affinity < 1, `小样本向中性收缩：${affinity}`);
+
+	const oneDislike = buildFeedbackSignal([feedbackRow("dislike", "机器之心")], NOW);
+	assert.ok(oneDislike.affinityFor(liked) < 0.5, "踩过的来源亲和度下降");
+	assert.equal(oneDislike.dislikedExamples.length, 1);
+
+	const five = buildFeedbackSignal(
+		Array.from({ length: 5 }, (_, i) => feedbackRow("like", `来源${i}`)),
+		NOW,
+	);
+	assert.ok(Math.abs(five.weight - 0.1) < 1e-9, "五条反馈权重到顶");
+});
+
+test("反馈信号：点赞后此前未入选的资讯重新评估（跳过表指纹随反馈失效）", async () => {
+	const newsA = candidate("news", {
+		sourceRef: "aihot:a",
+		dedupeKey: "news:aihot:a",
+		title: "Agent 记忆新工具发布",
+		detail: "开源 Agent 长期记忆方案",
+	});
+	const newsB = candidate("news", {
+		sourceRef: "aihot:b",
+		dedupeKey: "news:aihot:b",
+		title: "消费品牌融资消息",
+		detail: "某消费品牌完成新融资",
+	});
+	let calls = 0;
+	let pickedTitle = "Agent 记忆新工具发布";
+	const llm: FeedLlmDeps = {
+		available: async () => true,
+		complete: async (input) => {
+			calls += 1;
+			const parsed = JSON.parse(input.user) as {
+				candidates: Array<{ ref: string; title: string; kind: string }>;
+			};
+			const hit = parsed.candidates.find((c) => c.kind === "news" && c.title === pickedTitle);
+			return JSON.stringify({
+				items: hit
+					? [{ ref: hit.ref, title: hit.title, summary: "摘要", reason: "匹配画像", tags: ["Agent"] }]
+					: [],
+			});
+		},
+	};
+	const store = tempStore();
+	const { runtime } = makeRuntime(bundleOf([newsA, newsB], "长期关注 Agent 记忆"), llm, {}, store);
+	const first = await runtime.refresh(false);
+	assert.equal(first.added, 1);
+	assert.equal(calls, 1);
+
+	const second = await runtime.refresh(true);
+	assert.equal(calls, 1, "未入选资讯 24 小时内不重复送模型");
+
+	const rowA = store.getByDedupeKey("news:aihot:a")!;
+	store.setFeedback(rowA.id, "like", NOW.toISOString());
+	pickedTitle = "消费品牌融资消息";
+	const third = await runtime.refresh(true);
+	assert.equal(calls, 2, "点赞后跳过表失效，未入选资讯重新评估");
+	assert.equal(third.added, 1);
+	assert.equal(store.getByDedupeKey("news:aihot:b")?.title, "消费品牌融资消息");
 });

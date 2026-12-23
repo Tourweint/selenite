@@ -8,7 +8,8 @@
  *   3. 电脑活动：`listTaskChatDetails(30)` → 近 7 天最多 5 票 → `readTaskTranscript` 最后 8 条；
  *      抽成功且有输出的工具步骤（排除控制类，脱敏 + 去绝对路径）与每票最多一条汇报；
  *   4. 外部资讯：AIHOT 公开只读 API（匿名），带 `feed_news_cache` 缓存、超时与失败降级。
- * 另外读取 `user-profile.md` 前 1200 字，仅用于确定性提取兴趣关键词，不直接出卡。
+ * 另外读取 `user-profile.md`（上限 8192 字节的完整正文，脱敏后最多 8000 字），既用于确定性提取兴趣关键词，
+ * 也作为 LLM 筛选的个人画像；不直接出卡、不落库。
  *
  * 日志红线：本模块只经注入的 `log` 输出 `[feed]` 前缀 + 计数 / 耗时 / 枚举，
  * 不输出标题 / 摘要 / 正文 / 工具输出 / 令牌 / URL（失败也不输出原始错误消息）。
@@ -24,10 +25,12 @@ import type { ReadTaskTranscriptInput, TaskTranscriptReadResult } from "./host-t
 import type { TranscriptMessage, TranscriptStep } from "@lifediary/shared";
 import type { FeedNewsCacheInput, FeedStore } from "./feed-store.ts";
 import {
-	feedAihotBaseUrl,
 	feedAihotCacheMinutes,
 	feedAihotEnabled,
 	feedAihotTimeoutMs,
+	feedNewsItemsPath,
+	feedNewsSources,
+	type FeedNewsSource,
 } from "./feed-config.ts";
 
 const DAY_MS = 86_400_000;
@@ -593,9 +596,14 @@ function validHttpUrl(value: unknown): string | null {
 	return text;
 }
 
-function mapAihotItem(item: AihotItemLike): FeedNewsCacheInput | null {
+function mapAihotItem(
+	item: AihotItemLike,
+	sourceKey: string,
+	mode: "selected" | "all",
+): FeedNewsCacheInput | null {
 	if (!item || typeof item !== "object") return null;
-	if (item.selected === false) return null;
+	// 精选口径下对方只会给精选；全部动态口径下未精选的条目也要（分数由对方的下限把关）。
+	if (mode === "selected" && item.selected === false) return null;
 	const id = typeof item.id === "string" ? item.id.trim() : "";
 	const title = typeof item.title === "string" ? item.title.trim() : "";
 	if (!id || !title) return null;
@@ -611,7 +619,7 @@ function mapAihotItem(item: AihotItemLike): FeedNewsCacheInput | null {
 	const published =
 		normalizeIso(item.publishedAt) ?? normalizeIso(item.discoveredAt);
 	return {
-		itemId: id,
+		itemId: sourceKey === "aihot" ? id : `${sourceKey}:${id}`,
 		title,
 		summary,
 		reason,
@@ -668,23 +676,32 @@ function newsCandidateFromCache(row: {
 	};
 }
 
-export async function collectNewsCandidates(
+/** 缓存 / 错误时间在 `feed_meta` 里的键：默认源沿用旧键，其它源按 key 分开。 */
+function newsMetaKeys(key: string): { fetched: string; error: string } {
+	return key === "aihot"
+		? { fetched: "last_aihot_fetch_at", error: "last_aihot_error_at" }
+		: { fetched: `last_news_fetch_at:${key}`, error: `last_news_error_at:${key}` };
+}
+
+/** 抓一路资讯源进共享缓存；失败只记该源自己的错误时间，不影响其它源。 */
+async function fetchNewsFromSource(
 	deps: FeedSourceDeps,
 	now: Date,
-): Promise<FeedCandidate[]> {
+	source: FeedNewsSource,
+): Promise<void> {
 	const env = deps.env ?? process.env;
-	if (!feedAihotEnabled(env)) return [];
 	const store = deps.store;
-	if (!store) return [];
+	if (!store) return;
 
 	const nowMs = now.getTime();
 	const cacheMinutes = feedAihotCacheMinutes(env);
 	const timeoutMs = feedAihotTimeoutMs(env);
-	const baseUrl = feedAihotBaseUrl(env);
+	const meta = newsMetaKeys(source.key);
+	const label = source.key === "aihot" ? "aihot" : `news source=${source.key}`;
 	const log = deps.log ?? ((line: string) => console.log(line));
 
-	const lastFetchMs = Date.parse(store.getMeta("last_aihot_fetch_at") ?? "");
-	const lastErrorMs = Date.parse(store.getMeta("last_aihot_error_at") ?? "");
+	const lastFetchMs = Date.parse(store.getMeta(meta.fetched) ?? "");
+	const lastErrorMs = Date.parse(store.getMeta(meta.error) ?? "");
 	const cacheFresh =
 		Number.isFinite(lastFetchMs) &&
 		nowMs - lastFetchMs < cacheMinutes * 60_000;
@@ -697,7 +714,7 @@ export async function collectNewsCandidates(
 		const fetchImpl = deps.fetch ?? globalThis.fetch;
 		if (typeof fetchImpl === "function") {
 			const started = Date.now();
-			const url = `${baseUrl}/api/v1/items?mode=selected&window=24h&limit=100&lang=zh`;
+			const url = `${source.baseUrl}${feedNewsItemsPath(source.mode)}`;
 			let fetched = false;
 			let rows: FeedNewsCacheInput[] = [];
 			try {
@@ -713,11 +730,13 @@ export async function collectNewsCandidates(
 							: null;
 					if (items) {
 						rows = items
-							.map((item) => mapAihotItem(item as AihotItemLike))
+							.map((item) =>
+								mapAihotItem(item as AihotItemLike, source.key, source.mode),
+							)
 							.filter((item): item is FeedNewsCacheInput => item !== null);
 						const fetchedAt = now.toISOString();
 						store.upsertNews(rows, fetchedAt);
-						store.setMeta("last_aihot_fetch_at", fetchedAt);
+						store.setMeta(meta.fetched, fetchedAt);
 						store.pruneNewsCache(new Date(nowMs - 7 * DAY_MS).toISOString());
 						fetched = true;
 					}
@@ -727,19 +746,39 @@ export async function collectNewsCandidates(
 			}
 			if (fetched) {
 				log(
-					`[feed] aihot fetch ok items=${rows.length} durationMs=${Date.now() - started}`,
+					`[feed] ${label} fetch ok items=${rows.length} durationMs=${Date.now() - started}`,
 				);
 			} else {
 				try {
-					store.setMeta("last_aihot_error_at", now.toISOString());
+					store.setMeta(meta.error, now.toISOString());
 				} catch {
 					/* 存储失败不抛出到采集层 */
 				}
-				log(`[feed] aihot fetch failed durationMs=${Date.now() - started}`);
+				log(`[feed] ${label} fetch failed durationMs=${Date.now() - started}`);
 			}
 		}
 	}
 
+}
+
+/**
+ * 外部资讯候选（2026-12-23 多采集站）：按 `feedNewsSources()` 逐源抓取，各源独立失败 /
+ * 独立冷却；再从共享缓存按发布时间取前 20 条（跨源合并，模型输入上限不变）。
+ */
+export async function collectNewsCandidates(
+	deps: FeedSourceDeps,
+	now: Date,
+): Promise<FeedCandidate[]> {
+	const env = deps.env ?? process.env;
+	if (!feedAihotEnabled(env)) return [];
+	const store = deps.store;
+	if (!store) return [];
+
+	for (const source of feedNewsSources(env)) {
+		await fetchNewsFromSource(deps, now, source);
+	}
+
+	const nowMs = now.getTime();
 	const cutoffIso = new Date(nowMs - 7 * DAY_MS).toISOString();
 	const cacheRows = store.readNewsCache(cutoffIso);
 	const picked = cacheRows
@@ -758,7 +797,10 @@ export async function collectNewsCandidates(
 	return candidates;
 }
 
-// ── 画像文本（只用于兴趣关键词，不出卡）────────────────────────
+// ── 画像文本（进入模型筛选与兴趣关键词，不出卡、不落库）──────────
+
+/** 「关于我」正文上限 8192 字节；这里按字符留足余量，避免把中文长文截断。 */
+const PROFILE_TEXT_MAX_CHARS = 8000;
 
 export async function readFeedProfileText(deps: FeedSourceDeps): Promise<string> {
 	const env = deps.env ?? process.env;
@@ -772,7 +814,7 @@ export async function readFeedProfileText(deps: FeedSourceDeps): Promise<string>
 		const raw = deps.readUserProfile
 			? deps.readUserProfile()
 			: await import("@lifediary/agent/user-profile.ts").then((mod) => mod.readUserProfile(env));
-		return sanitizeFeedText(raw, 1200);
+		return sanitizeFeedText(raw, PROFILE_TEXT_MAX_CHARS);
 	} catch {
 		return "";
 	}
