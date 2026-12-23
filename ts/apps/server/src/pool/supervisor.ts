@@ -502,6 +502,8 @@ export class WorkerPoolSupervisor implements PoolClient {
 				WORKER_POOL_DB_DIR: this.dbDir,
 				WORKER_POOL_TOKEN: this.token,
 				WORKER_POOL_PORT: "0",
+				// 工人 MCP 回调宿主内部 API（2026-12-22 方案 A）：回环地址；令牌随 process.env 继承。
+				WORKER_HOST_URL: `http://127.0.0.1:${Number(process.env.PORT ?? 39847)}`,
 			});
 		} catch {
 			slot.launching = false;

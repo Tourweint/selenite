@@ -162,9 +162,9 @@ export interface FileToolDeps {
 	 * 可读根目录。给原始路径即可，内部统一 realpath；空数组 = 没有根，
 	 * 按方案回落 cwd。缺省取 workspaceRootsReal()（主工作区 + 已登记项目根）。
 	 */
-	roots?: () => readonly string[];
+	roots?: (conversationId?: number) => readonly string[];
 	/** 相对路径的基准、以及根为空时的回落目录；缺省 process.cwd()。 */
-	cwd?: () => string;
+	cwd?: (conversationId?: number) => string;
 	/**
 	 * 运行期权限档（2026-12-06）。`full` 时不做根目录边界判定，只保留路径归一与
 	 * 存在性校验——与 path-guard 同口径（full 下 read 类不限根）。
@@ -174,8 +174,8 @@ export interface FileToolDeps {
 }
 
 export function createFileTools(deps: FileToolDeps = {}): ToolRegistration[] {
-	const cwdOf = (): string => {
-		const value = deps.cwd ? deps.cwd().trim() : "";
+	const cwdOf = (conversationId?: number): string => {
+		const value = deps.cwd ? deps.cwd(conversationId)?.trim() ?? "" : "";
 		return value || process.cwd();
 	};
 
@@ -188,8 +188,8 @@ export function createFileTools(deps: FileToolDeps = {}): ToolRegistration[] {
 	};
 
 	/** 生效根集合（realpath 归一、去重）；一个都没有时只认 cwd，绝不放大范围。 */
-	const effectiveRoots = (): string[] => {
-		const raw = deps.roots ? deps.roots() : workspaceRootsReal();
+	const effectiveRoots = (conversationId?: number): string[] => {
+		const raw = deps.roots ? deps.roots(conversationId) : workspaceRootsReal();
 		const roots: string[] = [];
 		for (const item of raw) {
 			if (typeof item !== "string" || !item.trim()) continue;
@@ -205,8 +205,9 @@ export function createFileTools(deps: FileToolDeps = {}): ToolRegistration[] {
 	 */
 	const resolveTarget = (
 		raw: unknown,
+		conversationId?: number,
 	): { ok: true; target: string } | { ok: false; error: ToolErr } => {
-		const roots = effectiveRoots();
+		const roots = effectiveRoots(conversationId);
 		const base = roots[0] as string;
 		const requested = typeof raw === "string" ? raw.trim() : "";
 		const candidate = requested ? (isAbsolute(requested) ? requested : resolve(base, requested)) : base;
@@ -240,8 +241,9 @@ export function createFileTools(deps: FileToolDeps = {}): ToolRegistration[] {
 				}),
 			),
 		}),
-		execute: async (args) => {
-			const resolved = resolveTarget(args.path);
+		execute: async (args, context) => {
+			const cid = Number(context.conversationId);
+			const resolved = resolveTarget(args.path, cid);
 			if (!resolved.ok) return textToolResult(resolved.error);
 			const stat = statOf(resolved.target);
 			if (!stat) {
@@ -299,10 +301,10 @@ export function createFileTools(deps: FileToolDeps = {}): ToolRegistration[] {
 				}),
 			),
 		}),
-		execute: async (args) => {
+		execute: async (args, context) => {
 			const pattern = typeof args.pattern === "string" ? args.pattern.trim() : "";
 			if (!pattern) return textToolResult(err("bad_request", "pattern 不能为空。"));
-			const resolved = resolveTarget(args.path);
+			const resolved = resolveTarget(args.path, Number(context.conversationId));
 			if (!resolved.ok) return textToolResult(resolved.error);
 			const stat = statOf(resolved.target);
 			if (!stat) {
@@ -351,7 +353,7 @@ export function createFileTools(deps: FileToolDeps = {}): ToolRegistration[] {
 			glob: Type.Optional(Type.String({ description: "可选文件名过滤，如 *.ts 或 **/*.md" })),
 			ignoreCase: Type.Optional(Type.Boolean({ description: "true = 忽略大小写，默认 false" })),
 		}),
-		execute: async (args) => {
+		execute: async (args, context) => {
 			const pattern = typeof args.pattern === "string" ? args.pattern : "";
 			if (!pattern.trim()) return textToolResult(err("bad_request", "pattern 不能为空。"));
 			let regex: RegExp;
@@ -366,7 +368,7 @@ export function createFileTools(deps: FileToolDeps = {}): ToolRegistration[] {
 					),
 				);
 			}
-			const resolved = resolveTarget(args.path);
+			const resolved = resolveTarget(args.path, Number(context.conversationId));
 			if (!resolved.ok) return textToolResult(resolved.error);
 			const stat = statOf(resolved.target);
 			if (!stat) {

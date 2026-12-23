@@ -528,6 +528,51 @@ export function taskBillEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	return !(raw === "false" || raw === "0" || raw === "off");
 }
 
+/** 纯 env 布尔判关：`false` / `0` / `off`（大小写不敏感）都算关。 */
+function envSwitchOff(raw: string | undefined): boolean {
+	const value = (raw ?? "").trim().toLowerCase();
+	return value === "false" || value === "0" || value === "off";
+}
+
+/**
+ * 派活工人扩容总闸（2026-12-22 设计 §七）：默认开；`WORKER_EXPANDED=false` / `0` / `off`
+ * 退回旧 7 件工具 + 旧九段，新增段 / 新工具全部不生效。纯 env 活读，不进 plugins.json。
+ */
+export function workerExpandedEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return !envSwitchOff(env.WORKER_EXPANDED);
+}
+
+/** 分项扩容开关：总闸关着一律回旧形态；分项再各自判关。 */
+function expandedSubEnabled(flag: string, env: NodeJS.ProcessEnv): boolean {
+	if (!workerExpandedEnabled(env)) return false;
+	return !envSwitchOff(env[flag]);
+}
+
+/** 只读探索三件套（ls / glob / grep）开关。 */
+export function workerReadToolsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return expandedSubEnabled("WORKER_READ_TOOLS", env);
+}
+
+/** 技能索引 + `skill` 工具开关。 */
+export function workerSkillsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return expandedSubEnabled("WORKER_SKILLS", env);
+}
+
+/** `web_search` 开关。 */
+export function workerWebSearchEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return expandedSubEnabled("WORKER_WEB_SEARCH", env);
+}
+
+/** 工人可用 MCP server 白名单工具开关。 */
+export function workerMcpEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return expandedSubEnabled("WORKER_MCP", env);
+}
+
+/** 项目约定（AGENTS.md）段开关；关着整段不注入且不读文件。 */
+export function workerProjectAgentsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return expandedSubEnabled("WORKER_PROJECT_AGENTS", env);
+}
+
 /**
  * 自主动作审计时间线回滚开关（2026-12-20 阶段 4.5）：
  * `AUDIT_TIMELINE=false` / `0` / `off`（大小写不敏感）= 关；默认开。

@@ -1,11 +1,11 @@
 /**
- * 派活工人注入九段（persona 之外的 8 段）覆盖存储与端点（2026-12-17）。
+ * 派活工人注入十段（persona 之外的 9 段）覆盖存储与端点（2026-12-17，2026-12-22 扩 project_agents）。
  *
  * 落点：池 `.data/worker-context.json`（`WORKER_CONTEXT_PATH`），
  * host `.data/worker-context-host.json`（`WORKER_CONTEXT_HOST_PATH`）；两档互不读对方文件。
  * 文件形如 `{"sections":{"<key>":"<template>",...},"disabled":["<key>",...]}`：
  * `sections` 只存被覆盖的段；`disabled` 是段开关（缺字段 = 全开，老文件兼容），
- * 只认 8 个可编辑段 key。缺文件 / 坏 JSON 一律当无覆盖、无禁用（回代码默认，不卡派活）。
+ * 只认 9 个可编辑段 key。缺文件 / 坏 JSON 一律当无覆盖、无禁用（回代码默认，不卡派活）。
  * 写盘 = 临时文件 + rename 原子写；无覆盖且 disabled 空时删文件。
  *
  * 注入侧（`pool/task-profile.ts`）每单现读文件，改完下一单生效；persona 仍走
@@ -57,7 +57,7 @@ export function workerContextPath(
 	return env.WORKER_CONTEXT_PATH?.trim() || ".data/worker-context.json";
 }
 
-/** 只认 8 个可编辑段 key 的字符串，去重、保留原顺序；未知项 / 非字符串丢弃。 */
+/** 只认 9 个可编辑段 key 的字符串，去重、保留原顺序；未知项 / 非字符串丢弃。 */
 function normalizeDisabled(raw: unknown): EditableTaskProfileSectionKey[] {
 	if (!Array.isArray(raw)) return [];
 	const out: EditableTaskProfileSectionKey[] = [];

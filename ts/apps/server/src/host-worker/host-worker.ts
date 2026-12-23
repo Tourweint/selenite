@@ -17,6 +17,15 @@ import type {
 } from "../pool/run-queue.ts";
 import { RunQueue } from "../pool/run-queue.ts";
 import { buildPoolRegistry, releasePoolConversation } from "../pool/pool-tools.ts";
+import { buildWorkerExtraTools } from "../pool/worker-expanded.ts";
+import {
+	callWorkerMcpTool,
+	filterWorkerMcpDefs,
+	loadMcpTools,
+	workerMcpDefinitions,
+} from "../mcp-tools.ts";
+import { workerMcpEnabled } from "@lifediary/core/flags";
+import { workerToolsPayload } from "../worker-tools.ts";
 import { bashTimeoutSeconds, poolHarnessSettings, questionEndsTurn } from "../pool/pool-settings.ts";
 import { createPoolModels, configurePoolModel } from "../pool/pool-models.ts";
 import { runTicketOnHarness, type TicketRunState } from "../pool/run-ticket.ts";
@@ -372,6 +381,24 @@ export class HostWorkerSupervisor {
 	}
 
 	/**
+	 * host 侧扩容工具装配（2026-12-22 扩容 §三）：目录边界按会话号路由；MCP 白名单取
+	 * host 档 `worker-tools.json`，定义来自宿主已加载表，调用直连宿主执行函数（不过 HTTP）。
+	 */
+	private hostExtraTools(states: Map<number, HostTicketState>): ReturnType<typeof buildWorkerExtraTools> {
+		const whitelist = workerToolsPayload(process.env, "host").mcpServers;
+		const defs = filterWorkerMcpDefs([...workerMcpDefinitions().values()], whitelist);
+		return buildWorkerExtraTools({
+			env: process.env,
+			rootsOf: (conversationId) =>
+				conversationId === undefined ? [] : (states.get(conversationId)?.dirs ?? []),
+			workDirOf: (conversationId) =>
+				(conversationId === undefined ? undefined : states.get(conversationId)?.workDir) ?? process.cwd(),
+			mcpDefs: defs,
+			mcpCall: callWorkerMcpTool,
+		});
+	}
+
+	/**
 	 * 一份 registry 依赖：按**给定的**按会话表路由（旧 host 库 / 主 Harness 各一份）。
 	 * 闭包里只拿 Map 引用，不拿"当前票"——票结束时表自然清。
 	 */
@@ -380,6 +407,8 @@ export class HostWorkerSupervisor {
 			// host 并发多票：按会话号路由，取不到（票已结算 / 空闲）= 空数组 = 一律 block。
 			dirsOf: (conversationId) =>
 				conversationId === undefined ? [] : (states.get(conversationId)?.dirs ?? []),
+			// 扩容工具（ls/glob/grep、skill、web_search、白名单 MCP 代理）；host 同进程直调宿主 MCP。
+			...this.hostExtraTools(states),
 			bashTimeoutSeconds: bashTimeoutSeconds(process.env),
 			submitEscalation: async (conversationId, input) => {
 				const state = conversationId === undefined ? undefined : states.get(conversationId);
@@ -468,6 +497,16 @@ export class HostWorkerSupervisor {
 		this.models = models;
 		this.armFaux = armFaux ?? null;
 
+		// host 旧库独立 Harness 不走主 Harness 的 openHarness：worker 白名单非空且宿主
+		// MCP 还没装配时先懒加载一次，让 hostExtraTools 拿得到定义（loadMcpTools 同配置幂等）。
+		const hostWhitelist = workerToolsPayload(process.env, "host").mcpServers;
+		if (
+			hostWhitelist.length > 0 &&
+			workerMcpEnabled(process.env) &&
+			workerMcpDefinitions().size === 0
+		) {
+			await loadMcpTools();
+		}
 		const registry = buildPoolRegistry(this.workerDeps(this.states));
 		this.registry = registry;
 

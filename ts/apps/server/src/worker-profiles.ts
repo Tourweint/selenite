@@ -34,6 +34,10 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync
 import path from "node:path";
 
 import { POOL_TOOL_NAMES } from "@lifediary/chancellor/work-task-profile";
+import {
+	WORKER_CHECKABLE_TOOL_NAMES,
+	WORKER_EXTENDED_TOOL_NAMES,
+} from "@lifediary/chancellor/worker-tools-source";
 import type {
 	EmployeePermission,
 	WorkerProfileSnapshot,
@@ -51,6 +55,23 @@ export const WORKER_PROFILE_PERSONA_LIMIT = 8192;
 const PROFILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 const PERMISSIONS: ReadonlySet<string> = new Set(["read", "edit", "full"]);
+
+/**
+ * profile `tools:` 可写的工具名：协议三件 + 基础四件 + 扩展可勾选工具
+ * （ls/glob/grep/skill/web_search，2026-12-22 扩容）。`delegate` / `delegate_batch` 不在内。
+ */
+const PROFILE_TOOL_KNOWN: ReadonlySet<string> = new Set([
+	...POOL_TOOL_NAMES,
+	...WORKER_CHECKABLE_TOOL_NAMES,
+]);
+
+/** 按固定顺序输出：POOL_TOOL_NAMES 在前，扩展工具按可勾选序在后。 */
+function orderProfileTools(selected: ReadonlySet<string>): string[] {
+	return [
+		...POOL_TOOL_NAMES.filter((name) => selected.has(name)),
+		...WORKER_EXTENDED_TOOL_NAMES.filter((name) => selected.has(name)),
+	];
+}
 
 export interface WorkerProfile extends WorkerProfileSnapshot {
   /** 文件绝对路径（只给服务端用，不落票面快照）。 */
@@ -508,18 +529,17 @@ export function renderWorkerProfileText(
 
 	if (draft.tools !== undefined) {
 		const wanted = draft.tools.map((item) => String(item ?? "").trim()).filter(Boolean);
-		const known = new Set<string>(POOL_TOOL_NAMES);
-		const unknown = [...new Set(wanted.filter((item) => !known.has(item)))];
+		const unknown = [...new Set(wanted.filter((item) => !PROFILE_TOOL_KNOWN.has(item)))];
 		if (unknown.length > 0) {
 			return {
 				ok: false,
 				message:
-					`非法工具：${unknown.join("、")}（只允许 ${POOL_TOOL_NAMES.join(" / ")}；` +
+					`非法工具：${unknown.join("、")}（只允许 ${[...PROFILE_TOOL_KNOWN].join(" / ")}；` +
 					"delegate / delegate_batch 不能授予）",
 			};
 		}
 		const selected = new Set(wanted);
-		const tools = POOL_TOOL_NAMES.filter((tool) => selected.has(tool));
+		const tools = orderProfileTools(selected);
 		// 全 7 件与「省略 tools」同义：不写冗余行；零件写 `tools: []`。
 		if (tools.length !== POOL_TOOL_NAMES.length) {
 			lines.push(`tools: ${tools.length > 0 ? tools.join(", ") : "[]"}`);
@@ -651,16 +671,15 @@ function parseTools(
     .split(/[\s,]+/)
     .map((item) => item.trim())
     .filter(Boolean);
-  const known = new Set<string>(POOL_TOOL_NAMES);
-  const unknown = [...new Set(wanted.filter((item) => !known.has(item)))];
+  const unknown = [...new Set(wanted.filter((item) => !PROFILE_TOOL_KNOWN.has(item)))];
   if (unknown.length > 0) {
     return {
       ok: false,
       message:
-        `非法工具：${unknown.join("、")}（只允许 ${POOL_TOOL_NAMES.join(" / ")}；` +
+        `非法工具：${unknown.join("、")}（只允许 ${[...PROFILE_TOOL_KNOWN].join(" / ")}；` +
         "delegate / delegate_batch 不能授予）",
     };
   }
   const selected = new Set(wanted);
-  return { ok: true, tools: POOL_TOOL_NAMES.filter((tool) => selected.has(tool)) };
+  return { ok: true, tools: orderProfileTools(selected) };
 }

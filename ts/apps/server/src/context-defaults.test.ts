@@ -165,6 +165,7 @@ test("dispatch-worker：池任务 profile 的九段 + 五件工具（2026-11-22�
     "task",
     "project_memory",
     "upstream",
+    "project_agents",
     "delivery_contract",
     "boundary",
   ]) {

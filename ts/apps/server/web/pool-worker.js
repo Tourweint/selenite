@@ -69,6 +69,7 @@ const PW_SECTION_KEYS = [
   "task",
   "project_memory",
   "upstream",
+  "project_agents",
   "delivery_contract",
   "boundary",
 ];
@@ -82,6 +83,7 @@ const PW_PANE_TITLES = {
   task: "任务与完成标准",
   project_memory: "项目记忆",
   upstream: "前置任务结果",
+  project_agents: "项目约定（AGENTS.md）",
   delivery_contract: "交付契约",
   boundary: "工作边界",
   tools: "工具",
@@ -102,6 +104,7 @@ const PW_NAV_GROUPS = [
       "task",
       "project_memory",
       "upstream",
+      "project_agents",
     ],
   },
   { key: "tools", label: "工具定义", panes: ["tools"] },
@@ -147,6 +150,7 @@ function pwRuntimeState() {
     disabled: [],
     escalate: true,
     escalateLoaded: false,
+    mcpServers: [],
     sectionsLoaded: false,
     sectionsLoading: false,
     sectionsError: "",
@@ -409,6 +413,16 @@ function pwToolsMarkup(view, runtime) {
         <span class="pf-row-label">发消息</span>
         <span class="pw-tail">${switchMarkup(st.escalate !== false, { label: "发消息开关" })}</span>
       </div>
+      ${
+        st.mcpServers.length
+          ? `<div class="pf-row pw-mcp-row">
+        <span class="pf-row-label">联网工具（MCP）</span>
+        <span class="pw-tail">${st.mcpServers
+          .map((id) => `<span class="pw-mcp-chip">${esc(id)}</span>`)
+          .join(" ")}</span>
+      </div>`
+          : ""
+      }
       <p class="pf-hint pw-escalate-warn" id="pw-escalate-warn"${st.escalate === false ? "" : " hidden"}>已关闭：工人中途不能发消息（reply / escalate），只能收尾用 REPORT 汇报</p>`;
   }
   return `<div class="pw-tool-list" id="pw-tool-rows">${body}</div>`;
@@ -425,7 +439,7 @@ function pwSyncMarkup(view, runtime) {
     <div class="pf-row">
       <div class="pw-main">
         <span class="pf-row-label">内容</span>
-        <span class="pw-sub">人设正文 + 四件工具的勾选</span>
+        <span class="pw-sub">人设正文 + 工具勾选</span>
       </div>
       <span class="pw-tail">不含头像 / 模型 / 权限</span>
     </div>
@@ -582,6 +596,7 @@ function pwMount(root, view) {
     const applyToolsPayload = (payload, fallbackDisabled, fallbackEscalate) => {
       st.disabled = Array.isArray(payload.disabled) ? [...payload.disabled] : fallbackDisabled;
       st.escalate = typeof payload.escalate === "boolean" ? payload.escalate : fallbackEscalate;
+      st.mcpServers = Array.isArray(payload.mcpServers) ? [...payload.mcpServers] : st.mcpServers;
       st.escalateLoaded = true;
       if (escalateSw) setSwitchChecked(escalateSw, st.escalate);
       if (escalateWarn) escalateWarn.hidden = st.escalate !== false;
@@ -735,6 +750,7 @@ function pwMount(root, view) {
       st.catalog = Array.isArray(data.catalog) ? data.catalog : [];
       st.disabled = Array.isArray(data.disabled) ? [...data.disabled] : [];
       st.escalate = data.escalate !== false;
+      st.mcpServers = Array.isArray(data.mcpServers) ? [...data.mcpServers] : [];
       st.escalateLoaded = true;
       st.toolsLoaded = true;
       st.toolsError = "";
@@ -1084,6 +1100,7 @@ function pwMount(root, view) {
     const host = view.runtimes.host;
     host.catalog = Array.isArray(toolsBody.catalog) ? toolsBody.catalog : host.catalog;
     host.disabled = Array.isArray(toolsBody.disabled) ? [...toolsBody.disabled] : host.disabled;
+    host.mcpServers = Array.isArray(toolsBody.mcpServers) ? [...toolsBody.mcpServers] : host.mcpServers;
     host.toolsLoaded = true;
     host.toolsError = "";
     refreshChrome();

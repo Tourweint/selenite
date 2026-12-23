@@ -11,6 +11,7 @@ import {
 } from "@lifediary/agent/agent/worker-extension.ts";
 import { POOL_MAX_TURNS } from "./pool-settings.ts";
 import { POOL_TOOL_NAMES } from "./task-profile.ts";
+import { releaseWorkerConversation } from "./worker-expanded.ts";
 
 /**
  * 池进程的工具面与写入边界（设计文档 §5.6 / §5.7，P2 骨架）。
@@ -92,10 +93,12 @@ export function releasePoolConversation(
 	const state = registryStates.get(registry);
 	if (state) {
 		state.worker.releaseConversation(conversationId);
-		return;
+	} else {
+		// 主 Harness 的 registry 不走 `buildPoolRegistry`：按 registry 反查装过的工人扩展。
+		installedWorkerExtension(registry)?.releaseConversation(conversationId);
 	}
-	// 主 Harness 的 registry 不走 `buildPoolRegistry`：按 registry 反查装过的工人扩展。
-	installedWorkerExtension(registry)?.releaseConversation(conversationId);
+	// 清本会话技能冻结（2026-12-22 扩容 §五）：进程级技能目录 / 宿主 MCP 连接不清。
+	releaseWorkerConversation(conversationId);
 }
 
 /**

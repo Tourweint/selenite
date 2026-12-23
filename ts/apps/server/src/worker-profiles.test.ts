@@ -58,6 +58,13 @@ test("合法 profile：tools 收敛成 canonical 顺序，正文进 persona", ()
 	assert.ok(result.profile.persona.indexOf("只读审查员") < result.profile.persona.indexOf("不改文件"));
 });
 
+test("扩容工具名：profile tools 可写 skill / 探索三件 / web_search，按固定顺序回", () => {
+	const result = parse(["---", "description: 普通模板", "tools: read, skill, reply, glob", "---", ""].join("\n"));
+	assert.equal(result.ok, true);
+	if (!result.ok) return;
+	assert.deepEqual(result.profile.tools, ["read", "reply", "glob", "skill"]);
+});
+
 test("没写 tools = 全 7 件（旧行为）", () => {
 	const result = parse(["---", "description: 普通模板", "---", ""].join("\n"));
 	assert.equal(result.ok, true);

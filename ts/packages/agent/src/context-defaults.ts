@@ -409,8 +409,8 @@ function buildDispatchSections(runtime: WorkerConfigRuntime): Array<{ key: strin
   );
   // 2026-12-17 段开关：被关的段（含 project_memory / upstream 的 0 字槽位）预览也消失。
   const disabled = new Set(workerContextDisabled(process.env, runtime));
-  // 固定顺序；project_memory / upstream 即使预览里没有内容也保留 0 字槽位，
-  // 用户才知道“这两段存在、只是这单没有”。
+  // 固定顺序；project_memory / upstream / project_agents 即使预览里没有内容也保留 0 字槽位，
+  // 用户才知道“这三段存在、只是这单没有”。
   const order = [
     "worker_rules",
     "injection_guard",
@@ -419,6 +419,7 @@ function buildDispatchSections(runtime: WorkerConfigRuntime): Array<{ key: strin
     "task",
     "project_memory",
     "upstream",
+    "project_agents",
     "delivery_contract",
     "boundary",
   ];
@@ -426,7 +427,7 @@ function buildDispatchSections(runtime: WorkerConfigRuntime): Array<{ key: strin
     .filter(
       (key) =>
         !disabled.has(key) &&
-        (byKey.has(key) || key === "project_memory" || key === "upstream"),
+        (byKey.has(key) || key === "project_memory" || key === "upstream" || key === "project_agents"),
     )
     .map((key) => {
       // persona 只展示可编辑的正文；「## 你是谁」标题与冲突说明是固定的代码包装，

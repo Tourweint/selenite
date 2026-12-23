@@ -18,7 +18,7 @@ test("canonical 四件：read / write / edit / bash", () => {
 test("effectiveWorkerTools：只认 canonical、去重、保序；乱值筛空就是真零", () => {
   assert.deepEqual(effectiveWorkerTools(["write", "read"]), ["read", "write"]);
   assert.deepEqual(effectiveWorkerTools(["bash", "bash", "edit"]), ["edit", "bash"]);
-  assert.deepEqual(effectiveWorkerTools(["web_search", "delegate"]), [], "外来工具一律筛掉");
+  assert.deepEqual(effectiveWorkerTools(["web_search", "delegate"]), ["web_search"], "扩展工具放行；delegate 仍筛掉");
   assert.deepEqual(effectiveWorkerTools([]), [], "空数组 = 真零工具，不回退全开");
   assert.deepEqual(effectiveWorkerTools(null), []);
   assert.deepEqual(effectiveWorkerTools(undefined), []);

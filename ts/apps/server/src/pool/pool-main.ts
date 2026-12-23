@@ -13,6 +13,12 @@ import { serve } from "@hono/node-server";
 import { RunQueue, type QueuedRun, type RunHandle, type RunResult, type TicketEvent } from "./run-queue.ts";
 import { createPoolServer } from "./pool-server.ts";
 import { buildPoolRegistry, releasePoolConversation } from "./pool-tools.ts";
+import {
+  buildWorkerExtraTools,
+  createWorkerMcpHttpClient,
+  type WorkerMcpCall,
+} from "./worker-expanded.ts";
+import type { WorkerMcpToolDef } from "../mcp-tools.ts";
 import { bashTimeoutSeconds, poolHarnessSettings, questionEndsTurn } from "./pool-settings.ts";
 import { createPoolModels, configurePoolModel } from "./pool-models.ts";
 import { runTicketOnHarness, type TicketRunState } from "./run-ticket.ts";
@@ -48,6 +54,32 @@ type PoolCurrentTicket = TicketRunState & {
 /** 正在跑的那一票；工具边界、faux 脚本、escalate 出口都靠它取"当前"。 */
 let current: PoolCurrentTicket | null = null;
 
+/**
+ * 池进程启动时从宿主内部 API 拉本票白名单 MCP 工具定义（2026-12-22 方案 A）。
+ * 池进程不持 MCP 配置 / 连接；拉不到（宿主未起 / 鉴权失败 / 无白名单）就回空集，
+ * 不影响其余工具面。
+ */
+async function loadPoolWorkerMcp(): Promise<{ defs: WorkerMcpToolDef[]; call: WorkerMcpCall | undefined }> {
+	const baseUrl = process.env.WORKER_HOST_URL?.trim();
+	const token = process.env.AGENT_TOKEN?.trim() ?? "";
+	if (!baseUrl) return { defs: [], call: undefined };
+	try {
+		const res = await fetch(`${baseUrl}/api/v1/agent/worker-mcp/tools?runtime=pool`, {
+			headers: { authorization: token ? `Bearer ${token}` : "" },
+		});
+		if (!res.ok) return { defs: [], call: undefined };
+		const body = (await res.json().catch(() => null)) as { tools?: unknown };
+		const defs = Array.isArray(body.tools)
+			? (body.tools as WorkerMcpToolDef[]).filter(
+					(def) => def && typeof def.name === "string" && typeof def.serverId === "string",
+				)
+			: [];
+		return { defs, call: createWorkerMcpHttpClient(baseUrl, token) };
+	} catch {
+		return { defs: [], call: undefined };
+	}
+}
+
 async function main(): Promise<void> {
 	if (!token) {
 		console.error("[pool] WORKER_POOL_TOKEN 为空：只监听回环、不校验鉴权（仅本机调试）");
@@ -64,10 +96,22 @@ async function main(): Promise<void> {
 	let currentModel = { provider: "pool-bailian", modelId: "" };
 	let currentContextWindow = 200_000;
 
+	// 扩容工具（ls/glob/grep、skill、web_search、白名单 MCP 代理）：目录边界按当前票现取；
+	// MCP 走 HTTP 回调宿主（方案 A），池进程不建连接。
+	const poolMcp = await loadPoolWorkerMcp();
+	const extra = buildWorkerExtraTools({
+		env: process.env,
+		rootsOf: () => current?.dirs ?? [],
+		workDirOf: () => current?.workDir ?? process.cwd(),
+		mcpDefs: poolMcp.defs,
+		mcpCall: poolMcp.call,
+	});
+
 	const registry = buildPoolRegistry({
 		// 池进程串行跑票、一次只有一张"当前票"：忽略会话号，行为与旧的 currentDirs 闭包等价。
 		// host 运行时并发多票时才会按 conversationId 路由（2026-12-05 双运行时方案 §4.3）。
 		dirsOf: () => current?.dirs ?? [],
+		...extra,
 		bashTimeoutSeconds: bashTimeoutSeconds(process.env),
 		submitEscalation: async (_conversationId, input) => {
 			if (!current) return { ok: false, message: "当前没有在跑的票" };

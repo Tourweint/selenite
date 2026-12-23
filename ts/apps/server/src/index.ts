@@ -119,6 +119,7 @@ import { installInternalAsk } from "@lifediary/llm";
 import { installWorkerPersonaDispatch } from "./worker-persona.ts";
 import { installWorkerToolsDispatch, mountWorkerToolsRoutes, workerToolsPayload } from "./worker-tools.ts";
 import { mountWorkerContextRoutes, workerContextDisabled } from "./worker-context.ts";
+import { mountWorkerMcpRoutes } from "./worker-mcp-api.ts";
 import { mountCompanions } from "./companion-api.ts";
 import { mountGroups } from "@lifediary/agent/group-api.ts";
 // 搜索配置（2026-11-07，2026-11-12 多供应商）：设置页配搜索源 + 连接测试。
@@ -918,6 +919,9 @@ mountWorkerToolsRoutes(app);
 
 // 派活工人注入九段 GET/PUT（2026-12-17）：池 / 宿主内各一份段覆盖；鉴权同上。
 mountWorkerContextRoutes(app);
+
+// 工人 MCP 宿主代理内部 API（2026-12-22 方案 A）：列定义 + 按最终名调用；鉴权同上。
+mountWorkerMcpRoutes(app);
 
 // 2026-12-07 修复 D 批拆分遗漏：内容级跨会话搜索（原位置在 worker 工具面之后）。
 mountAgentSearchApi(app);

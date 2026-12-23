@@ -68,3 +68,60 @@ test("profile 工具集不能授予白名单外的名字", () => {
 	assert.equal(workerToolAllowed("delegate_batch", null, ["delegate_batch"]), false);
 	assert.equal(workerToolAllowed("unknown", null, ["unknown"]), false);
 });
+
+/**
+ * 扩容收窄（2026-12-22 设计 §三）：扩展工具（ls/glob/grep/skill/web_search）必须在
+ * 本票注册集合里才放行；MCP 工具只认本票 mcpTools 集合；协议三件恒开。纯函数直喂。
+ */
+
+test("扩展工具：只在注册集合里放行，仍受全局 / profile 交集约束", () => {
+	// 注册了 ls，但全局没勾 ls → 不放行；勾了才放行。
+	assert.equal(
+		workerToolAllowed("ls", null, undefined, { extended: ["ls"] }),
+		true,
+	);
+	assert.equal(
+		workerToolAllowed("ls", ["read"], undefined, { extended: ["ls"] }),
+		false,
+		"全局没勾 ls 不放行",
+	);
+	assert.equal(
+		workerToolAllowed("ls", null, ["read"], { extended: ["ls"] }),
+		false,
+		"profile 没写 ls 不放行",
+	);
+	// 没在注册集合里：即使全局 / profile 都写了也不放行。
+	assert.equal(
+		workerToolAllowed("glob", null, ["glob"], { extended: ["ls"] }),
+		false,
+	);
+});
+
+test("MCP 工具：只放行本票注册集合里的 mcp__<server>__<tool>；白名单空 = 一个都不给", () => {
+	const mcp = "mcp__filesystem__read_file";
+	assert.equal(workerToolAllowed(mcp, null, undefined, { mcpTools: [mcp] }), true);
+	assert.equal(workerToolAllowed(mcp, null, undefined, { mcpTools: [] }), false);
+	// MCP 走独立 server 白名单，不走全局勾选 / profile 精确集合收窄。
+	assert.equal(
+		workerToolAllowed(mcp, ["read"], ["read"], { mcpTools: [mcp] }),
+		true,
+	);
+	assert.equal(workerToolAllowed("mcp__other__tool", null, undefined, { mcpTools: [mcp] }), false);
+});
+
+test("profile 精确集合：[\"read\",\"skill\",\"reply\"] 只留这几件 + 协议三件", () => {
+	const profileTools = ["read", "skill", "reply"];
+	const registry = [...four, ...protocol, "ls", "glob", "grep", "skill", "web_search"];
+	const allowed = new Set(
+		registry.filter((name) =>
+			workerToolAllowed(name, null, profileTools, { extended: registry, mcpTools: [] }),
+		),
+	);
+	assert.deepEqual([...allowed].sort(), [...["read", "skill", ...protocol]].sort());
+});
+
+test("协议三件恒开：即使全局 / profile 都把它们摘掉", () => {
+	for (const name of protocol) {
+		assert.equal(workerToolAllowed(name, ["read"], [], {}), true, `${name} 恒开`);
+	}
+});

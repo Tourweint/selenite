@@ -13,7 +13,8 @@ import type { QueuedRun, TicketEvent } from "../pool/run-queue.ts";
  * - 开关三档解析与选路（单 task 新票 / 多 task / 旧票 / off / host-read）；
  * - 真实 `MemoryStorage` Harness 下，host-worker 建出 `task-<票号>` 执行会话，
  *   `Chats.byExternal` / `ChatKinds=task` / `session.json store:"main"` 都落盘；
- * - 首次与续跑都整套 configure（任务提示词 / 工具面 / 模型 / 推理档 / cwd）；
+ * - 新票整套 configure（任务提示词 / 工具面 / 模型 / 推理档 / cwd）；续跑不重写
+ *   instructions / tools / extensions，模型 / 推理档 / cwd 仍按票面写（2026-12-22 扩容口径）；
  * - 续跑同一会话不新建；
  * - 主 registry 装了工人扩展后普通会话工具面不变。
  *

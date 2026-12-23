@@ -358,6 +358,91 @@ export interface McpToolPlan {
 	oversized: number;
 	/** 实际占用的全局名额（= registrations.length）。 */
 	consumed: number;
+	/** 供工人代理工具复用的定义（最终名 → serverId / 远程名 / 描述 / 参数 schema）。 */
+	defs: WorkerMcpToolDef[];
+}
+
+/**
+ * 工人（池 / host）代理 MCP 工具的定义表（2026-12-22 扩容 §3.3 方案 A）。
+ *
+ * 池进程不持 MCP 配置、不建连接；它只按这张表注册同名同 schema 的代理工具，
+ * execute 回调宿主内部 API；host 同进程路径直接调 `callWorkerMcpTool`。
+ * 表随 `loadMcpTools` 重建：连接关闭 / 配置清空时一并清。
+ */
+export interface WorkerMcpToolDef {
+	/** 最终注册名 `mcp__<server>__<tool>`。 */
+	name: string;
+	serverId: string;
+	remoteName: string;
+	description: string;
+	parameters: Record<string, unknown>;
+}
+
+const workerMcpDefs = new Map<string, WorkerMcpToolDef>();
+
+function registerWorkerMcpDefs(defs: readonly WorkerMcpToolDef[]): void {
+	workerMcpDefs.clear();
+	for (const def of defs) workerMcpDefs.set(def.name, def);
+}
+
+/** 当前进程已加载的工人 MCP 工具定义（最终名 → 定义）。只读视图。 */
+export function workerMcpDefinitions(): ReadonlyMap<string, WorkerMcpToolDef> {
+	return workerMcpDefs;
+}
+
+/** 按最终注册名取一条定义；没注册过 = undefined。 */
+export function workerMcpDefinition(name: string): WorkerMcpToolDef | undefined {
+	return workerMcpDefs.get(name);
+}
+
+/** 清空工人 MCP 定义表（进程级；宿主 MCP 连接本身由 `closeActiveManager` 管，不在此清）。 */
+export function clearWorkerMcpDefinitions(): void {
+	workerMcpDefs.clear();
+}
+
+/** 测试 / 装配注入：按白名单外的全量定义重建工人表（同 loadMcpTools 成功路径口径）。 */
+export function seedWorkerMcpDefsForTests(defs: readonly WorkerMcpToolDef[]): void {
+	registerWorkerMcpDefs(defs);
+}
+
+/** 按工人白名单 server id 过滤 MCP 定义（保序）；白名单空 = 一个都不给。 */
+export function filterWorkerMcpDefs(
+	defs: readonly WorkerMcpToolDef[],
+	whitelist: readonly string[],
+): WorkerMcpToolDef[] {
+	const allowed = new Set(whitelist);
+	return defs.filter((def) => allowed.has(def.serverId));
+}
+
+const WORKER_MCP_CALL_TIMEOUT_MS = 30_000;
+
+/**
+ * 工人路径直接调宿主已连接的 MCP 工具（host 同进程路径用）。
+ *
+ * 与主进程工具执行同一份结果映射 / 失败兜底；找不到定义或连接已关回失败结果，
+ * 不抛——工人执行循环不能被一次 MCP 调用打断。
+ */
+export async function callWorkerMcpTool(
+	name: string,
+	args: Record<string, unknown>,
+	timeoutMs: number = WORKER_MCP_CALL_TIMEOUT_MS,
+): Promise<ToolExecutionResult> {
+	const def = workerMcpDefs.get(name);
+	if (!def) return callFailureResult(`MCP 工具未注册：${name}`);
+	if (!activeManager) return callFailureResult("MCP 连接不可用");
+	try {
+		const raw = await activeManager.call(def.serverId, def.remoteName, args, timeoutMs);
+		return mapMcpCallResult(raw);
+	} catch (error) {
+		const timeout = error instanceof McpCallTimeout;
+		const category = timeout
+			? "timeout"
+			: error instanceof McpCallFailed
+				? error.category
+				: "call";
+		logMcpCallFailure(def.serverId, def.remoteName, category);
+		return callFailureResult(timeout ? error.message : "连接或协议错误");
+	}
 }
 
 export function planMcpServerTools(input: McpToolPlanInput): McpToolPlan {
@@ -370,6 +455,7 @@ export function planMcpServerTools(input: McpToolPlanInput): McpToolPlan {
 	const registrations: ToolRegistration[] = [];
 	const display: McpToolState[] = [];
 	const capabilities: ToolCapability[] = [];
+	const defs: WorkerMcpToolDef[] = [];
 	let truncated = false;
 	let schemaSimplified = false;
 	let oversized = 0;
@@ -430,6 +516,14 @@ export function planMcpServerTools(input: McpToolPlanInput): McpToolPlan {
 				}
 			},
 		});
+		// 工人代理工具复用同一份定义（最终名 / serverId / 远程名 / 描述 / schema）。
+		defs.push({
+			name,
+			serverId: server.id,
+			remoteName: remote.name,
+			description,
+			parameters: cleaned.schema as unknown as Record<string, unknown>,
+		});
 	}
 
 	return {
@@ -440,6 +534,7 @@ export function planMcpServerTools(input: McpToolPlanInput): McpToolPlan {
 		schemaSimplified,
 		oversized,
 		consumed: registrations.length,
+		defs,
 	};
 }
 
@@ -506,6 +601,7 @@ let activeManager: McpManager | null = null;
 let appliedServerIds: string[] = [];
 let appliedSignature: string | null = null;
 let lastStates: McpServerRuntimeState[] = [];
+let lastRegistrations: ToolRegistration[] = [];
 
 /** 当前进程实际尝试加载过的 server id（配置与它不同 = restartPending）。 */
 export function appliedMcpServers(): string[] {
@@ -540,17 +636,26 @@ export async function loadMcpTools(
 	options: { env?: NodeJS.ProcessEnv } = {},
 ): Promise<ToolRegistration[]> {
 	const env = options.env ?? process.env;
+	const enabled = mcpEnabled(env);
+	const config = enabled ? readMcpConfig(env) : null;
+	const connectable = config ? connectableMcpServers(config, env) : [];
+	const nextSignature = connectable.length > 0 ? mcpConfigSignature(connectable) : null;
+	// 同配置幂等：主 Harness、host 旧路径、池的 MCP 定义拉取可能先后调用本函数；
+	// 配置没变就复用当前连接与已注册工具，别把另一条路径正在用的 manager 关掉。
+	if (enabled && activeManager && nextSignature !== null && appliedSignature === nextSignature) {
+		return [...lastRegistrations];
+	}
 	await closeActiveManager();
 	clearRuntimeToolCapabilities();
+	clearWorkerMcpDefinitions();
+	lastRegistrations = [];
 	appliedServerIds = [];
 	appliedSignature = null;
 	lastStates = [];
 
-	if (!mcpEnabled(env)) return [];
-	const config = readMcpConfig(env);
-	const connectable = connectableMcpServers(config, env);
+	if (!enabled || !config) return [];
 	appliedServerIds = connectable.map((server) => server.id);
-	appliedSignature = mcpConfigSignature(connectable);
+	appliedSignature = nextSignature;
 	if (connectable.length === 0) return [];
 
 	const manager = new McpManager();
@@ -559,6 +664,7 @@ export async function loadMcpTools(
 		const results = await manager.connectAll(connectable);
 		const registrations: ToolRegistration[] = [];
 		const capabilities = new Map<string, ToolCapability>();
+		const workerDefs: WorkerMcpToolDef[] = [];
 		const usedNames = new Set<string>();
 		let total = 0;
 
@@ -574,6 +680,7 @@ export async function loadMcpTools(
 					manager.call(result.server.id, toolName, args, timeoutMs),
 			});
 			registrations.push(...plan.registrations);
+			workerDefs.push(...plan.defs);
 			total += plan.consumed;
 			for (const capability of plan.capabilities) capabilities.set(capability.name, capability);
 
@@ -601,7 +708,9 @@ export async function loadMcpTools(
 		}
 
 		registerRuntimeToolCapabilities(capabilities);
+		registerWorkerMcpDefs(workerDefs);
 		lastStates = manager.states();
+		lastRegistrations = registrations;
 		return registrations;
 	} catch {
 		// 走到这里说明是装配代码本身出错（不是单台 server 的错）。按"No MCP tools"处理，
@@ -609,6 +718,8 @@ export async function loadMcpTools(
 		console.warn("[mcp] load-failed");
 		await manager.close();
 		activeManager = null;
+		clearWorkerMcpDefinitions();
+		lastRegistrations = [];
 		appliedServerIds = [];
 		appliedSignature = null;
 		registerRuntimeToolCapabilities(new Map());

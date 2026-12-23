@@ -20,6 +20,15 @@ export const WORKER_TOOL_NAMES = ["read", "write", "edit", "bash"] as const;
 
 export type WorkerToolName = (typeof WORKER_TOOL_NAMES)[number];
 
+/**
+ * 扩容后可勾选的扩展工具（2026-12-22 设计 §三）：只读探索三件 + 技能 + 联网搜索。
+ * 协议三件恒开，不在勾选里。
+ */
+export const WORKER_EXTENDED_TOOL_NAMES = ["ls", "glob", "grep", "skill", "web_search"] as const;
+
+/** 工人可勾选的全部工具名（基础四件 ∪ 扩展工具）。 */
+export const WORKER_CHECKABLE_TOOL_NAMES = [...WORKER_TOOL_NAMES, ...WORKER_EXTENDED_TOOL_NAMES] as const;
+
 export type WorkerToolsSource = () => string[] | null;
 
 /** 两档本机运行时（2026-12-05 双运行时方案 §五）：池与宿主内各一份来源，缺省 pool。 */
@@ -70,7 +79,7 @@ export function workerAllowedTools(
 }
 
 /**
- * 把宿主给的名单收敛成合法白名单：只认 canonical 四件、去重、保序。
+ * 把宿主给的名单收敛成合法白名单：只认可勾选工具（基础四件 ∪ 扩展工具）、去重、保序。
  * null / undefined / 空 / 乱值全部筛掉——筛完为空就是真的零工具，不回退全开。
  * 纯函数，单测直接喂。
  */
@@ -79,9 +88,7 @@ export function effectiveWorkerTools(
 ): readonly string[] {
   if (!Array.isArray(raw)) return [];
   const wanted = new Set(
-    raw.filter((item): item is WorkerToolName =>
-      (WORKER_TOOL_NAMES as readonly string[]).includes(item),
-    ),
+    raw.filter((item) => (WORKER_CHECKABLE_TOOL_NAMES as readonly string[]).includes(item)),
   );
-  return WORKER_TOOL_NAMES.filter((name) => wanted.has(name));
+  return WORKER_CHECKABLE_TOOL_NAMES.filter((name) => wanted.has(name));
 }

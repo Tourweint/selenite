@@ -9,16 +9,26 @@ import type { FauxResponseFactory } from "@earendil-works/pi-ai";
 
 import type { AgentMessage, AgentParty, ThinkingLevel } from "@lifediary/shared";
 import type { WorkerConfigRuntime } from "@lifediary/agent/delegation-vocab.ts";
-import type { WorkerExtensionSelection } from "@lifediary/agent/agent/worker-extension.ts";
+import { WORKER_EXTENSION_NAME, type WorkerExtensionSelection } from "@lifediary/agent/agent/worker-extension.ts";
 import { agentMessageEnabled } from "@lifediary/agent/agent-message-write.ts";
 import { agentMessageEntryOf } from "@lifediary/agent/agent-message.ts";
 
 import type { QueuedRun, RunHandle, RunInputAuthor, RunResult } from "./run-queue.ts";
 import { poolBoundaryDirs, resetPoolTurnCalls } from "./pool-tools.ts";
-import { buildTaskProfile } from "./task-profile.ts";
+import { buildTaskProfile, readProjectAgentsSnapshot } from "./task-profile.ts";
 import { poolEscalationWaitMs } from "./pool-settings.ts";
 import { poolFauxResponseFactory } from "./pool-models.ts";
-import { workerToolAllowed } from "@lifediary/chancellor/work-task-profile";
+import {
+	isMcpToolName,
+	workerToolAllowed,
+} from "@lifediary/chancellor/work-task-profile";
+import { WORKER_EXTENDED_TOOL_NAMES } from "@lifediary/chancellor/worker-tools-source";
+import { workerSkillsEnabled } from "@lifediary/core/flags";
+import {
+	bindWorkerSkillSnapshot,
+	prepareWorkerSkillSnapshot,
+	type WorkerSkillSnapshot,
+} from "./worker-expanded.ts";
 import type { WorkerSessionStore } from "@lifediary/chancellor/employee/session-store";
 // 续行预算 / 无进展保险丝 / REPORT 状态解析：与 worker-main 共用同一套纯函数
 // （`worker-continue.ts` 是 chancellor 的零 IO 模块，宿主 import 它不破依赖方向）。
@@ -173,6 +183,28 @@ export function firstInputOf(
 	return "开始";
 }
 
+function readStoredSkillSnapshot(sessionDir: string): WorkerSkillSnapshot | null {
+	try {
+		const raw = readFileSync(path.join(sessionDir, "session.json"), "utf8");
+		const parsed = JSON.parse(raw) as { workerSkills?: unknown };
+		const snapshot = parsed.workerSkills;
+		if (
+			snapshot &&
+			typeof snapshot === "object" &&
+			Array.isArray((snapshot as { names?: unknown }).names) &&
+			typeof (snapshot as { indexText?: unknown }).indexText === "string"
+		) {
+			return {
+				names: (snapshot as { names: string[] }).names.filter((name) => typeof name === "string"),
+				indexText: (snapshot as { indexText: string }).indexText,
+			};
+		}
+		return null;
+	} catch {
+		return null;
+	}
+}
+
 export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult> {
 	const {
 		harness,
@@ -203,6 +235,10 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 		// faux 自测：每票换一份新脚本（步数从 1 起）。
 		armFaux?.(poolFauxResponseFactory(() => run.dir));
 
+		// 续跑判定提前到拼 profile 之前：续跑沿用会话里已有的 instructions / 技能索引 /
+		// AGENTS.md 快照，不重读磁盘、不重扫技能目录（设计 §五/§六、验收 ⑦）。
+		const resumingTicket = run.resumeConversationId !== undefined;
+
 		const profile = buildTaskProfile({
 			persona,
 			...(args.runtime ? { runtime: args.runtime } : {}),
@@ -217,22 +253,60 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 			// 2026-12-08 P2-A：正文由首条输入承载后，任务段不再重复整段任务书。
 			hasMessageBody: Boolean(run.messageBody?.trim()),
 			replyEnabled: agentMessageEnabled(),
+			// 项目约定（AGENTS.md）快照：开关关着 / 无项目 / 无文件 / 空文件都回空，不出段。
+			// 续跑不再读文件（沿用会话里已有的 instructions 快照）。
+			agentsMd: resumingTicket ? "" : readProjectAgentsSnapshot(run.roots ?? [], run.workDir, process.env),
 		});
 
-		// 工具面（2026-11-22；2026-12-11 AgentProfile 一期）：全局勾选（canonical 四件）
-		// 仍是上限；`run.profileTools` 是模板给的 7 件子集，只减不加。
-		// `write_plan` / `escalate` / `reply` 是协议通道，恒开——任何一层都摘不掉。
+		// 技能索引（2026-12-22 扩容 §四）：票开工冻结 names + 索引摘要；摘要进系统提示，
+		// 全文按需调 `skill` 取。续跑沿用 session.json 里的旧快照，不重读目录 / 开关；
+		// WORKER_SKILLS / 总闸关着时既不读目录，也不往提示词里加索引。
+		const skillsEnabled = workerSkillsEnabled(process.env);
+		const storedSnapshot = resumingTicket ? readStoredSkillSnapshot(sessionDir) : null;
+		const emptySkillSnapshot: WorkerSkillSnapshot = { names: [], indexText: "" };
+		const skillSnapshot: WorkerSkillSnapshot = skillsEnabled
+			? (storedSnapshot ?? (resumingTicket ? emptySkillSnapshot : prepareWorkerSkillSnapshot(process.env)))
+			: (storedSnapshot ?? emptySkillSnapshot);
+		if (skillsEnabled && skillSnapshot.indexText.trim()) {
+			profile.systemPrompt = `${profile.systemPrompt.trim()}\n\n## 可用技能\n\n${skillSnapshot.indexText.trim()}`;
+		}
+
+		// 工具面（2026-11-22；2026-12-11 AgentProfile 一期；2026-12-22 扩容）：
+		// 全局勾选仍是上限；`run.profileTools` 是模板给的子集，只减不加。
+		// 协议三件恒开（发消息开关关闭时由 profile.tools 剔除 escalate/reply）；
+		// 扩展工具（探索 / 技能 / 搜索）与 MCP 工具只放行本票注册集合里的。
+		// 只取工人扩展自己的工具：主 Harness registry 还装着 lifediary 全量工具（含主进程
+		// skill / web_search / MCP），它们同名也不能被工人拣进来。
 		const globalAllowed = Array.isArray(run.tools) ? run.tools : null;
 		const profileTools = Array.isArray(run.profileTools) ? run.profileTools : undefined;
-		const registrations = registry
+		const allTools = registry
 			.snapshot()
 			.tools()
-			.map((entry) => entry.tool)
 			.filter(
-				(tool) =>
-					profile.tools.includes(tool.name) &&
-					workerToolAllowed(tool.name, globalAllowed, profileTools),
-			);
+				(entry) =>
+					entry.extension === undefined ||
+					entry.extension.name === WORKER_EXTENSION_NAME ||
+					entry.extension.name === "coding-tools",
+			)
+			.map((entry) => entry.tool);
+		const extendedSet = new Set<string>(WORKER_EXTENDED_TOOL_NAMES);
+		// 本票技能集为空：`skill` 工具不出现（空集不注册进本票工具面）。
+		if (skillSnapshot.names.length === 0) extendedSet.delete("skill");
+		const presentExtended = allTools
+			.filter((tool) => extendedSet.has(tool.name))
+			.map((tool) => tool.name);
+		const presentMcp = allTools.filter((tool) => isMcpToolName(tool.name)).map((tool) => tool.name);
+		const registrations = allTools.filter((tool) => {
+			// 旧七件（含协议三件）的剔除口径仍听 profile.tools（例如发消息关闭时去掉
+			// escalate/reply）；扩容新增的扩展与 MCP 走各自的注册集合 / 白名单。
+			const allowedByProfile =
+				profile.tools.includes(tool.name) || extendedSet.has(tool.name) || isMcpToolName(tool.name);
+			if (!allowedByProfile) return false;
+			return workerToolAllowed(tool.name, globalAllowed, profileTools, {
+				extended: presentExtended,
+				mcpTools: presentMcp,
+			});
+		});
 
 		// 续跑同一个池会话（2026-12-02）：上一轮落过 conversation id 就重新打开；
 		// 读不到（老单 / 换了池库）才新建——新建时第一条输入仍是主人的返工说明。
@@ -243,14 +317,18 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 		// 不查 `resumeConversationId`、也不新建；在提交前把整套 configure 写全。
 		let conversation = givenConversation;
 		let resumed = conversation !== undefined;
+		// 续跑沿用建单快照（2026-12-22 设计 §六）：旧票续跑不重写 instructions / tools，
+		// 避免突然多出扩容工具或新系统提示；模型 / 推理档 / cwd / 扩展选择仍按票面写。
+		// 判定：带 resumeConversationId 且在库里找回了既有会话；主 Harness 路径的
+		// `givenConversation` 同时覆盖新票与续跑，不能单凭它判续跑。
+		let isResume = run.resumeConversationId !== undefined && conversation !== undefined;
 		if (conversation) {
 			const effectiveModel = configure?.model ?? model;
 			const effectiveCwd = configure?.cwd ?? args.agentCwd;
 			await conversation.configure(
 				{
-					instructions: configure?.instructions ?? profile.systemPrompt,
-					tools: configure?.tools ? [...configure.tools] : registrations,
-					...(configure?.extensions ? { extensions: configure.extensions } : {}),
+					// 续跑不重写 extensions（与 instructions / tools 同口径）；模型 / 推理档 / cwd 仍按票面写。
+					...(configure?.extensions && !isResume ? { extensions: configure.extensions } : {}),
 					...(effectiveModel ? { model: effectiveModel } : {}),
 					// 主 Harness 的执行会话要显式写票面档位（含 off / 清空），不吃主聊天默认档。
 					...(configure?.thinkingLevel !== undefined
@@ -259,6 +337,12 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 							? { thinkingLevel: run.reasoning }
 							: {}),
 					...(effectiveCwd ? { cwd: effectiveCwd } : {}),
+					...(isResume
+						? {}
+						: {
+								instructions: configure?.instructions ?? profile.systemPrompt,
+								tools: configure?.tools ? [...configure.tools] : registrations,
+							}),
 				},
 				ctx,
 			);
@@ -270,6 +354,7 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 				? await harness.conversation(run.resumeConversationId as ConversationId, ctx)
 				: undefined;
 			resumed = conversation !== undefined;
+			isResume = run.resumeConversationId !== undefined && conversation !== undefined;
 			if (conversation && run.reasoning) {
 				// 续跑沿用建单快照（2026-12-12）：老会话可能建立在本功能之前（thinkingLevel=off），
 				// 这里把快照里的档位显式写回同一会话；没有快照的老单一个字节都不动。
@@ -295,6 +380,8 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 
 		// 会话一建立就交给调用方：工具边界 / 上报出口都要能按会话号找到这一票。
 		boundConversationId = conversation.id;
+		// 技能快照绑到会话号：本票 skill 工具只认冻结的 names；续跑已从快照恢复。
+		bindWorkerSkillSnapshot(conversation.id, skillSnapshot);
 		{
 			const selfConversation = conversation;
 			state.appendSelfMessage = async (agent: AgentMessage): Promise<void> => {
@@ -320,6 +407,8 @@ export async function runTicketOnHarness(args: TicketRunArgs): Promise<RunResult
 					// 会话在哪个库（2026-12-12 切片 B 铺路）：放在 extra 之后，声明值不会被覆盖；
 					// 旧票缺省时读取方按 runtime 推断。
 					store,
+					// 技能快照（2026-12-22 扩容 §四）：续跑直接读回，不重读目录 / 开关。
+					workerSkills: skillSnapshot,
 					updatedAt: new Date().toISOString(),
 					...(resumed && run.resumeConversationId ? { resumedFrom: run.resumeConversationId } : {}),
 				}),

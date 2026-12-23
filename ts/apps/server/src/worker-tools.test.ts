@@ -35,10 +35,13 @@ after(() => {
   }
 });
 
-test("目录：canonical 四件，server 不新增工具", () => {
+/** 可勾选全集（与 chancellor `WORKER_CHECKABLE_TOOL_NAMES` 同序）。 */
+const CHECKABLE = ["read", "write", "edit", "bash", "ls", "glob", "grep", "skill", "web_search"];
+
+test("目录：可勾选全集（基础四件 + 扩展五件）", () => {
   assert.deepEqual(
     WORKER_TOOL_CATALOG.map((item) => item.name),
-    ["read", "write", "edit", "bash"],
+    CHECKABLE,
   );
 });
 
@@ -47,7 +50,8 @@ test("默认（无文件）：全部可用，granted = 全集，dispatch 开，e
   assert.equal(payload.ok, true);
   assert.equal(payload.runtime, "pool");
   assert.deepEqual(payload.disabled, []);
-  assert.deepEqual(payload.granted, ["read", "write", "edit", "bash"]);
+  assert.deepEqual(payload.granted, CHECKABLE);
+  assert.deepEqual(payload.mcpServers, []);
   assert.equal(payload.enabled.read, true);
   assert.equal(payload.dispatch, true);
   assert.equal(payload.escalate, true);
@@ -58,15 +62,15 @@ test("两档分开：host 缺文件 = 全开、不读池文件；响应带 runti
     writeFileSync(POOL_FILE, JSON.stringify({ disabled: ["bash"] }), "utf8");
     rmSync(HOST_FILE, { force: true });
     const pool = workerToolsPayload(env, "pool");
-    assert.deepEqual(pool.granted, ["read", "write", "edit"]);
+    assert.deepEqual(pool.granted, CHECKABLE.filter((name) => name !== "bash"));
     assert.equal(pool.runtime, "pool");
     const host = workerToolsPayload(env, "host");
     assert.deepEqual(host.disabled, [], "host 缺文件回全开，不读池文件");
-    assert.deepEqual(host.granted, ["read", "write", "edit", "bash"]);
+    assert.deepEqual(host.granted, CHECKABLE);
     assert.equal(host.runtime, "host");
     writeFileSync(HOST_FILE, JSON.stringify({ disabled: ["read"] }), "utf8");
-    assert.deepEqual(workerToolsPayload(env, "host").granted, ["write", "edit", "bash"]);
-    assert.deepEqual(workerToolsPayload(env, "pool").granted, ["read", "write", "edit"], "写 host 不影响池");
+    assert.deepEqual(workerToolsPayload(env, "host").granted, CHECKABLE.filter((name) => name !== "read"));
+    assert.deepEqual(workerToolsPayload(env, "pool").granted, CHECKABLE.filter((name) => name !== "bash"), "写 host 不影响池");
   } finally {
     rmSync(POOL_FILE, { force: true });
     rmSync(HOST_FILE, { force: true });
@@ -83,7 +87,7 @@ test("PUT 端点：写取消名单并回读；未知工具 400 带名单；坏 b
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-  const ok = await put({ disabled: ["edit", "bash", "edit"] });
+  const ok = await put({ disabled: ["edit", "bash", "edit"], mcpServers: ["filesystem"] });
   assert.equal(ok.status, 200);
   const okBody = (await ok.json()) as {
     ok: boolean;
@@ -91,21 +95,31 @@ test("PUT 端点：写取消名单并回读；未知工具 400 带名单；坏 b
     disabled: string[];
     granted: string[];
     enabled: Record<string, boolean>;
+    mcpServers: string[];
   };
   assert.equal(okBody.runtime, "pool");
   assert.deepEqual(okBody.disabled, ["edit", "bash"]);
-  assert.deepEqual(okBody.granted, ["read", "write"]);
+  assert.deepEqual(okBody.granted, CHECKABLE.filter((name) => !["edit", "bash"].includes(name)));
   assert.equal(okBody.enabled.edit, false);
+  assert.deepEqual(okBody.mcpServers, ["filesystem"]);
 
-  const unknown = await put({ disabled: ["web_search"] });
+  const unknown = await put({ disabled: ["delegate"] });
   assert.equal(unknown.status, 400);
   const unknownBody = (await unknown.json()) as { unknown?: string[] };
-  assert.deepEqual(unknownBody.unknown, ["web_search"]);
+  assert.deepEqual(unknownBody.unknown, ["delegate"]);
 
   const bad = await put({ disabled: "read" });
   assert.equal(bad.status, 400);
   const badBody = (await bad.json()) as { error?: string };
   assert.equal(badBody.error, "bad_request");
+
+  const badMcp = await put({ disabled: [], mcpServers: 42 });
+  assert.equal(badMcp.status, 400);
+
+  const badMcpId = await put({ disabled: [], mcpServers: ["bad name", "Filesystem"] });
+  assert.equal(badMcpId.status, 400);
+  const badMcpIdBody = (await badMcpId.json()) as { unknown?: string[] };
+  assert.deepEqual(badMcpIdBody.unknown, ["bad name", "Filesystem"]);
 
   rmSync(POOL_FILE, { force: true });
 });
@@ -123,13 +137,8 @@ test("端点 runtime：PUT host 落 host 文件、池不变；非法 runtime 400
   assert.equal(putHost.status, 200);
   const body = (await putHost.json()) as { runtime: string; granted: string[] };
   assert.equal(body.runtime, "host");
-  assert.deepEqual(body.granted, ["read", "write", "edit"]);
-  assert.deepEqual(workerToolsPayload(env, "pool").granted, [
-    "read",
-    "write",
-    "edit",
-    "bash",
-  ], "写 host 不动池文件");
+  assert.deepEqual(body.granted, CHECKABLE.filter((name) => name !== "bash"));
+  assert.deepEqual(workerToolsPayload(env, "pool").granted, CHECKABLE, "写 host 不动池文件");
 
   const bad = await app.request("/api/v1/agent/worker-tools?runtime=cli");
   assert.equal(bad.status, 400);
@@ -145,7 +154,7 @@ test("写盘文件坏 JSON → 回落全开，不让配置卡派活", () => {
   writeFileSync(brokenEnv.WORKER_TOOLS_PATH, "{oops", "utf8");
   const payload = workerToolsPayload(brokenEnv);
   assert.deepEqual(payload.disabled, []);
-  assert.deepEqual(payload.granted, ["read", "write", "edit", "bash"]);
+  assert.deepEqual(payload.granted, CHECKABLE);
   assert.equal(payload.escalate, true, "坏 JSON = 发消息开");
 });
 
@@ -153,7 +162,7 @@ test("回滚开关：WORKER_TOOLS_DISPATCH=false → granted 全集 + 来源不�
   assert.equal(workerToolsDispatchEnabled({}), true);
   assert.equal(workerToolsDispatchEnabled({ WORKER_TOOLS_DISPATCH: "off" }), false);
   const payload = workerToolsPayload({ ...env, WORKER_TOOLS_DISPATCH: "false" });
-  assert.deepEqual(payload.granted, ["read", "write", "edit", "bash"]);
+  assert.deepEqual(payload.granted, CHECKABLE);
   assert.equal(payload.dispatch, false);
 });
 
@@ -162,13 +171,13 @@ test("installWorkerToolsDispatch：两档来源都推、每单现读；关 → �
     writeFileSync(POOL_FILE, JSON.stringify({ disabled: ["edit"] }), "utf8");
     writeFileSync(HOST_FILE, JSON.stringify({ disabled: ["bash"] }), "utf8");
     assert.equal(installWorkerToolsDispatch(env), true);
-    assert.deepEqual(workerAllowedTools("pool"), ["read", "write", "bash"]);
-    assert.deepEqual(workerAllowedTools("host"), ["read", "write", "edit"]);
-    assert.deepEqual(workerAllowedTools(), ["read", "write", "bash"], "缺省 runtime = pool，旧调用不变");
+    assert.deepEqual(workerAllowedTools("pool"), CHECKABLE.filter((name) => name !== "edit"));
+    assert.deepEqual(workerAllowedTools("host"), CHECKABLE.filter((name) => name !== "bash"));
+    assert.deepEqual(workerAllowedTools(), CHECKABLE.filter((name) => name !== "edit"), "缺省 runtime = pool，旧调用不变");
     // 改文件（模拟下一单前用户在界面改了）：来源惰性，现读生效
     writeFileSync(
       env.WORKER_TOOLS_PATH,
-      JSON.stringify({ disabled: ["read", "write", "edit", "bash"] }),
+      JSON.stringify({ disabled: [...CHECKABLE] }),
       "utf8",
     );
     assert.deepEqual(workerAllowedTools("pool"), [], "全关也如实下发空集");
@@ -189,7 +198,7 @@ test("老文件缺 escalate 字段 → 默认 true", () => {
   try {
     writeFileSync(POOL_FILE, JSON.stringify({ disabled: ["bash"] }), "utf8");
     const payload = workerToolsPayload(env);
-    assert.deepEqual(payload.granted, ["read", "write", "edit"]);
+    assert.deepEqual(payload.granted, CHECKABLE.filter((name) => name !== "bash"));
     assert.equal(payload.escalate, true);
   } finally {
     rmSync(POOL_FILE, { force: true });
@@ -216,6 +225,7 @@ test("PUT escalate：落盘 + 回读 + host 不受影响；不带 escalate 保�
   assert.deepEqual(JSON.parse(readFileSync(POOL_FILE, "utf8")), {
     disabled: [],
     escalate: false,
+    mcpServers: [],
   });
 
   const host = await app.request("/api/v1/agent/worker-tools?runtime=host");
@@ -228,6 +238,7 @@ test("PUT escalate：落盘 + 回读 + host 不受影响；不带 escalate 保�
   assert.deepEqual(JSON.parse(readFileSync(POOL_FILE, "utf8")), {
     disabled: ["bash"],
     escalate: false,
+    mcpServers: [],
   });
 
   const on = await put({ disabled: ["bash"], escalate: true });

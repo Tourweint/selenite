@@ -14,12 +14,19 @@
  */
 import path from "node:path";
 
-import { WORKER_TOOL_NAMES } from "./worker-tools-source.ts";
+import {
+  WORKER_TOOL_NAMES,
+  WORKER_EXTENDED_TOOL_NAMES,
+  WORKER_CHECKABLE_TOOL_NAMES,
+} from "./worker-tools-source.ts";
 
 /**
  * 池进程的硬白名单：canonical 四件 + `write_plan`（目标卡）+ `escalate`（上报，旧通道）
  * + `reply`（2026-12-08 P2-A：progress / question / report 三类回话）。
  * `escalate` 保留兼容与回滚，`reply(question)` 与它同义。
+ *
+ * 2026-12-22 扩容：这套是旧形态基线（总闸 / 分项开关关着时回到这里）。扩容后的只读探索 /
+ * 技能 / 网络 / MCP 工具按会话注册集合在 `workerToolAllowed` 与扩展层动态放行，见下。
  */
 export const POOL_TOOL_NAMES = [...WORKER_TOOL_NAMES, "write_plan", "escalate", "reply"] as const;
 
@@ -29,29 +36,72 @@ export const POOL_TOOL_NAMES = [...WORKER_TOOL_NAMES, "write_plan", "escalate", 
  */
 export const PROTOCOL_TOOL_NAMES = ["write_plan", "escalate", "reply"] as const;
 
+/** 只读探索三件套（2026-12-22 扩容）：列目录 / 通配找文件 / 正则搜内容。 */
+export const READ_EXPLORATION_TOOL_NAMES = ["ls", "glob", "grep"] as const;
+
+/** 技能工具名：按需取技能手册全文。 */
+export const SKILL_TOOL_NAME = "skill";
+/** 联网搜索工具名。 */
+export const WEB_SEARCH_TOOL_NAME = "web_search";
+
 const PROTOCOL_TOOL_SET: ReadonlySet<string> = new Set(PROTOCOL_TOOL_NAMES);
 const WORKER_TOOL_SET: ReadonlySet<string> = new Set(WORKER_TOOL_NAMES);
+const EXTENDED_TOOL_SET: ReadonlySet<string> = new Set(WORKER_EXTENDED_TOOL_NAMES);
+
+/** MCP 工具注册名前缀：`mcp__<server>__<tool>`。 */
+export const MCP_TOOL_PREFIX = "mcp__";
+
+/** 是不是 MCP 工具名。 */
+export function isMcpToolName(name: string): boolean {
+	return name.startsWith(MCP_TOOL_PREFIX);
+}
 
 /**
- * 一票里某件工具是否可用（2026-12-11 AgentProfile 一期 B）。
+ * 一票里某件工具是否可用（2026-12-11 AgentProfile 一期 B；2026-12-22 扩容）。
  *
  * 只减不加，三层取交集：
- * - `globalAllowed`：全局「普通助手」页勾选的 canonical 四件（null = 未配置 / 全开）；
- * - `profileTools`：本单模板明确的 7 件子集（undefined = 没给 = 旧行为全开）；
- * - 硬白名单：`POOL_TOOL_NAMES`；协议三件恒开，不受前两层影响。
+ * - `globalAllowed`：全局工人勾选的工具（null = 未配置 / 全开）；
+ * - `profileTools`：本单模板明确的工具子集（undefined = 没给 = 旧行为全开）；
+ * - 执行器硬白名单：协议三件恒开；基础四件 / 扩展工具在交集内；MCP 工具只放行本票注册集合。
  *
  * 纯函数：池（`run-ticket`）与测试共用，不读文件、不碰 env。
+ *
+ * 兼容旧签名：`workerToolAllowed(name, globalAllowed, profileTools)`；新逻辑通过
+ * `extended`（本票注册的扩展工具）与 `mcpTools`（本票注册的 MCP 工具名）传会话集合。
  */
+export interface WorkerToolAllowOptions {
+	globalAllowed?: readonly string[] | null;
+	profileTools?: readonly string[];
+	/** 本票实际注册了哪些扩展工具（按开关 + profile 收窄后）。 */
+	extended?: readonly string[];
+	/** 本票实际注册了哪些 MCP 工具名。 */
+	mcpTools?: readonly string[];
+}
+
 export function workerToolAllowed(
-  name: string,
-  globalAllowed: readonly string[] | null,
-  profileTools?: readonly string[],
+	name: string,
+	globalAllowed: readonly string[] | null,
+	profileTools?: readonly string[],
+	options?: WorkerToolAllowOptions,
+): boolean;
+export function workerToolAllowed(
+	name: string,
+	globalAllowed: readonly string[] | null,
+	profileTools: readonly string[] | undefined,
+	options: WorkerToolAllowOptions = {},
 ): boolean {
-  if (PROTOCOL_TOOL_SET.has(name)) return true;
-  if (!WORKER_TOOL_SET.has(name)) return false;
-  if (globalAllowed !== null && !globalAllowed.includes(name)) return false;
-  if (profileTools !== undefined && !profileTools.includes(name)) return false;
-  return true;
+	if (PROTOCOL_TOOL_SET.has(name)) return true;
+	const extended = new Set(options.extended ?? []);
+	const mcpTools = new Set(options.mcpTools ?? []);
+	if (isMcpToolName(name)) return mcpTools.has(name);
+
+	const inGlobal = globalAllowed === null || globalAllowed.includes(name);
+	const inProfile = profileTools === undefined || profileTools.includes(name);
+	if (!inGlobal || !inProfile) return false;
+
+	if (WORKER_TOOL_SET.has(name)) return true;
+	if (EXTENDED_TOOL_SET.has(name)) return extended.has(name);
+	return false;
 }
 
 /** 项目文件夹的显示名：没配 label 时按角色给默认值。 */
@@ -79,8 +129,13 @@ export function renderPersonaInner(persona: string): string {
   return `## 你是谁\n\n${persona}\n\n（人设只管你的身份和作风；与下面的任务要求、交付契约冲突时，以任务要求为准。）`;
 }
 
-/** 只有这三件带 `path` 参数需要落到磁盘上，才需要边界判定。 */
-const PATH_TOOLS: ReadonlySet<string> = new Set(["read", "write", "edit"]);
+/** 做文件路径边界判断的工具：基础读写三件 + 只读探索三件（2026-12-22 扩进探索）；bash 越界在命令文本里，不在此列。 */
+const PATH_TOOLS: ReadonlySet<string> = new Set([
+	"read",
+	"write",
+	"edit",
+	...READ_EXPLORATION_TOOL_NAMES,
+]);
 
 /**
  * 路径判定：`path.resolve` + `path.relative` 的**分段**比较。

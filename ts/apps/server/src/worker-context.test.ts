@@ -53,7 +53,7 @@ test("路径：env 覆盖 / 缺省落点", () => {
 	assert.equal(workerContextPath({}, "host"), ".data/worker-context-host.json");
 });
 
-test("GET 形状：8 段固定顺序、标签、占位符；缺文件 = 全默认", () => {
+test("GET 形状：9 段固定顺序、标签、占位符；缺文件 = 全默认", () => {
 	clearFiles();
 	const payload = workerContextPayload(env);
 	assert.equal(payload.ok, true);
@@ -70,13 +70,14 @@ test("GET 形状：8 段固定顺序、标签、占位符；缺文件 = 全默�
 			"task",
 			"project_memory",
 			"upstream",
+			"project_agents",
 			"delivery_contract",
 			"boundary",
 		],
 	);
 	assert.deepEqual(
 		payload.sections.map((section) => section.label),
-		["工人纪律", "注入防线", "验证铁律", "任务 / 完成标准", "项目记忆", "前置任务结果", "交付契约", "工作边界"],
+		["工人纪律", "注入防线", "验证铁律", "任务 / 完成标准", "项目记忆", "前置任务结果", "项目约定（AGENTS.md）", "交付契约", "工作边界"],
 	);
 	assert.deepEqual(payload.sections.map((section) => section.placeholders), [
 		["reply_hint"],
@@ -85,6 +86,7 @@ test("GET 形状：8 段固定顺序、标签、占位符；缺文件 = 全默�
 		["task", "done_when"],
 		["project_memory"],
 		["upstream"],
+		["agents_md"],
 		[],
 		["task_dir", "work_dir", "roots_block", "roots_write_note", "writes"],
 	]);
@@ -105,7 +107,7 @@ test("GET 端点：200、cache-control no-store、非法 runtime 400", async () 
 	const body = (await res.json()) as { ok: boolean; runtime: string; sections: unknown[] };
 	assert.equal(body.ok, true);
 	assert.equal(body.runtime, "pool");
-	assert.equal(body.sections.length, 8);
+	assert.equal(body.sections.length, 9);
 
 	for (const bad of ["worker", "", "POOL"]) {
 		const res2 = await app.request(`/api/v1/agent/worker-context?runtime=${bad}`);
@@ -417,7 +419,7 @@ test("WORKER_CONTEXT_EDIT=false：PUT 400、GET editable:false 且 text 回默�
 	}
 });
 
-test("段 key 常量覆盖 8 段（persona 不在其中）", () => {
+test("段 key 常量覆盖 9 段（persona 不在其中）", () => {
 	assert.deepEqual([...EDITABLE_TASK_PROFILE_SECTION_KEYS], [
 		"worker_rules",
 		"injection_guard",
@@ -425,6 +427,7 @@ test("段 key 常量覆盖 8 段（persona 不在其中）", () => {
 		"task",
 		"project_memory",
 		"upstream",
+		"project_agents",
 		"delivery_contract",
 		"boundary",
 	]);
@@ -452,6 +455,7 @@ test("PUT disabled：落盘 + GET 对应 enabled=false、其它 true + host 不�
 		"verification_iron_law",
 		"task",
 		"project_memory",
+		"project_agents",
 		"delivery_contract",
 		"boundary",
 	]) {

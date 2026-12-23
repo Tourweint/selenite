@@ -12,6 +12,7 @@ import {
 	type Registry,
 	type RegistryReader,
 	type ToolHookCall,
+	type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import {
 	makeStep,
@@ -135,6 +136,14 @@ export interface WorkerToolDeps {
 	maxTurns?: number;
 	/** 防打转日志前缀；缺省 `worker`。池 / host 传 `pool` 保持旧日志可 grep。 */
 	logPrefix?: string;
+	/**
+	 * 扩容后装配层追加的工具（2026-12-22 设计 §三）：只读探索 / 技能 / 联网搜索 / 白名单 MCP。
+	 * 执行回调由装配层接好：池进程不持 MCP 配置、不建连接；host 同进程直调宿主 MCP，
+	 * pool 独立进程走宿主内部 HTTP 回调。不传 = 旧形态（只有协议三件 + 内核 CodingTools）。
+	 */
+	extraTools?: readonly ToolRegistration[];
+	/** 追加工具的名字集合（含 `mcp__<server>__<tool>`）；`beforeTool` 白名单在此放行。 */
+	extraToolNames?: readonly string[];
 }
 
 /**
@@ -471,6 +480,7 @@ export interface WorkerExtensionHandle {
 export function createWorkerExtension(deps: WorkerToolDeps): WorkerExtensionHandle {
 	const turnCalls = new Map<number, number>();
 	const logPrefix = deps.logPrefix ?? "worker";
+	const extraToolSet = new Set(deps.extraToolNames ?? []);
 
 	const extension = defineExtension({
 		name: WORKER_EXTENSION_NAME,
@@ -479,13 +489,16 @@ export function createWorkerExtension(deps: WorkerToolDeps): WorkerExtensionHand
 			buildWritePlanTool(deps.emitWork),
 			// 回滚开关（设计 §11）：关掉 = 不注册 reply，工人回到只能 escalate 的旧形态。
 			...(agentMessageEnabled() ? [buildReplyTool(deps)] : []),
+			// 扩容追加工具（探索 / 技能 / 搜索 / MCP）：回调已在装配层接好。
+			...(deps.extraTools ?? []),
 		],
 		hooks: [
 			hook(ToolTask, {
 				beforeTool: (call: ToolHookCall, api) => {
-					// (a) 白名单：内核给的面比七件大（CodingTools 之外还可能有别的扩展），
-					//     不在名单里的一律不解释参数，连路径都不必看。
-					if (!POOL_ALLOWED_TOOLS.has(call.name)) {
+					// (a) 白名单：内核给的面比旧七件大（CodingTools 之外还可能有别的扩展），
+					//     不在名单里的一律不解释参数，连路径都不必看。扩容追加的工具
+					//     （探索 / 技能 / 搜索 / MCP）在 `extraToolSet` 里放行。
+					if (!POOL_ALLOWED_TOOLS.has(call.name) && !extraToolSet.has(call.name)) {
 						return { block: `工具 ${call.name} 未获授权` };
 					}
 					// (b) 单轮工具调用上限：宿主 `MAX_TURNS` 的同口径（内核 1.4.0 没有 maxTurns，
