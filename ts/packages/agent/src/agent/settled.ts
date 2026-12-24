@@ -8,6 +8,7 @@ import { CHIEF_PARTNER_ID } from "../partner-contract.ts";
 import { partnersStore } from "../partner-rows.ts";
 import { appendPersonaExport, personaExportEnabled } from "../persona-export.ts";
 import { memoryEngine, memoryOwnerScopeOf, preferenceScopeOf } from "./assist.ts";
+import { noteExtractSkipped } from "../memory-extract-stats.ts";
 import { isChiefOwner, routeChiefWrite } from "../memory-ownership.ts";
 import { TASK_CONVERSATION_PREFIX } from "./shared.ts";
 
@@ -69,10 +70,20 @@ export function turnSettledHandler(chat: SettledChat, messages: ChatMessage[]) {
 				console.warn(`[persona] 结算钩子装配失败（不影响对话）: ${detail.slice(0, 200)}`);
 			}
 		}
-		if (!memoryEngine || record.status !== "done") return;
+		if (record.status !== "done") {
+			noteExtractSkipped("not_done");
+			return;
+		}
+		if (!memoryEngine) {
+			noteExtractSkipped("memory_disabled");
+			return;
+		}
 		// 任务专线（`task-` 前缀，2026-11-08 扫尾批 8g）不进记忆引擎：就算主人从会话页
 		// 直接点开它回话，也不该把"任务过程"沉淀成关于人的记忆（与研究回合同一口径）。
-		if (chat.externalId.startsWith(TASK_CONVERSATION_PREFIX)) return;
+		if (chat.externalId.startsWith(TASK_CONVERSATION_PREFIX)) {
+			noteExtractSkipped("task_conversation");
+			return;
+		}
 		// 归属路由（2026-12-23 记忆四层与归属；同日总管记忆拆分）：
 		// - 执事私有层：执事会话抽出的经历 / 印象 / 推断全部落 `partner:<id>`；
 		// - 总管私有层（新增）：总管会话里用户明说（stated / user / taught）的稳定事实

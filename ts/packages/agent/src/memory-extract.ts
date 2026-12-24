@@ -26,6 +26,13 @@ import {
 import { auxiliaryModel } from "@lifediary/llm";
 import { currentModels, isFaux, readLlmConfig } from "@lifediary/llm";
 import { flagEnabled } from "@lifediary/core/flags";
+import {
+	memoryExtractStats,
+	noteExtractAttempt,
+	noteExtractModelAnswered,
+	noteExtractModelNull,
+	noteExtractOutcome,
+} from "./memory-extract-stats.ts";
 
 export type { MemoryExtractMode } from "@lifediary/core/memory-extract-mode";
 export { memoryExtractMode } from "@lifediary/core/memory-extract-mode";
@@ -55,6 +62,23 @@ export function episodeExtractionEnabled(env: NodeJS.ProcessEnv = process.env): 
 const PREFERENCE_TIMEOUT_MS = 20_000;
 
 /**
+ * 一次抽取没拿到模型输出：计数 + 同类原因只提示一次（2026-12-24）。
+ *
+ * 以前这里是**完全静默**的 null：没配模型 / faux / 模型解析不出来 / 上游报错都一个样，
+ * 于是"链路断了"和"这轮没东西可抽"在日志里长得一模一样。计数落在 memory-extract-stats.ts。
+ */
+const warnedNullReasons = new Set<string>();
+
+function noteNull(reason: string): null {
+	noteExtractModelNull(reason);
+	if (!warnedNullReasons.has(reason)) {
+		warnedNullReasons.add(reason);
+		console.warn(`[memory] 偏好抽取这轮没拿到模型输出：${reason}（同类原因只提示一次）`);
+	}
+	return null;
+}
+
+/**
  * 一次性模型调用：**独立请求、不进主会话**。
  *
  * 用 `completeSimple` 而不是再开一个 durable 会话：
@@ -68,15 +92,15 @@ const PREFERENCE_TIMEOUT_MS = 20_000;
  */
 async function generateOnce(messages: ExtractMessage[]): Promise<string | null> {
 	const config = readLlmConfig();
-	if (!config) return null;
+	if (!config) return noteNull("no_llm_config");
 	// faux 是"真实 durable 链路 + 假模型"，它的输出对抽取没有意义；
 	// 走它只会把假文本写成偏好，所以直接当"没有模型"。
-	if (isFaux()) return null;
+	if (isFaux()) return noteNull("faux");
 
 	const ref = auxiliaryModel("extract", { current: config.model }) ?? config.model;
 	const models = currentModels();
 	const model = models.getModel(ref.provider, ref.modelId);
-	if (!model) return null;
+	if (!model) return noteNull("model_not_resolved");
 
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), PREFERENCE_TIMEOUT_MS);
@@ -95,13 +119,17 @@ async function generateOnce(messages: ExtractMessage[]): Promise<string | null> 
 			},
 			{ signal: controller.signal, maxTokens: 600, temperature: 0 },
 		);
-		if (response.stopReason === "error" || response.stopReason === "aborted") return null;
-		return contentText(response.content) || null;
+		if (response.stopReason === "error") return noteNull("upstream_error");
+		if (response.stopReason === "aborted") return noteNull("aborted");
+		const text = contentText(response.content);
+		if (!text) return noteNull("empty_output");
+		noteExtractModelAnswered();
+		return text;
 	} catch (error) {
 		const detail = error instanceof Error ? error.message : String(error);
 		// 只有错误摘要，没有对话正文
 		console.warn(`[memory] 偏好抽取调用失败: ${detail.slice(0, 200)}`);
-		return null;
+		return noteNull(controller.signal.aborted ? "timeout" : "upstream_error");
 	} finally {
 		clearTimeout(timer);
 	}
@@ -137,6 +165,7 @@ export class LayeredExtractor implements Extractor {
 		now: Date;
 	}): Promise<MemoryCandidate[]> {
 		const started = Date.now();
+		noteExtractAttempt(input.now);
 		// 合成指令（审批续跑 / 结构化提问回答等）既不该进规则记忆，也不该喂给偏好判断：
 		// 那几句里常带"不要…""继续…"，喂进去只会污染抽取。（噪声过滤恒开，2026-11-21。）
 		const messages = input.messages.filter(
@@ -144,16 +173,33 @@ export class LayeredExtractor implements Extractor {
 		);
 		const cleanInput = messages.length === input.messages.length ? input : { ...input, messages };
 		const [judged, episodes] = await Promise.all([
-			this.judgment.extract(cleanInput).catch(() => [] as MemoryCandidate[]),
+			this.judgment.extract(cleanInput).catch((error: unknown) => {
+				const detail = error instanceof Error ? error.message : String(error);
+				console.warn(`[memory] 偏好抽取异常: ${detail.slice(0, 200)}`);
+				return [] as MemoryCandidate[];
+			}),
 			this.fallback ? this.fallback.extract(cleanInput) : Promise.resolve([] as MemoryCandidate[]),
 		]);
 		// 只记条数与枚举，不记内容（D8）。经验关着时恒为 0，等于旧的"偏好抽取 +N 条"。
 		const preferenceCount = judged.filter((candidate) => candidate.kind === "preference").length;
 		const experienceCount = judged.filter((candidate) => candidate.kind === "experience").length;
+		noteExtractOutcome({
+			preferences: preferenceCount,
+			experiences: experienceCount,
+			episodes: episodes.length,
+		});
 		if (preferenceCount + experienceCount > 0) {
 			console.log(
 				`[memory] 偏好/经验抽取 +${preferenceCount + experienceCount} 条（偏好${preferenceCount}/经验${experienceCount}，${Date.now() - started}ms，输入 ${renderTranscript(cleanInput.messages).length} 字）`,
 			);
+		} else {
+			// 零产出也要留痕（2026-12-24）：每连续 10 回合说一句，只数数不记内容。
+			const stats = memoryExtractStats();
+			if (stats.zeroStreak > 0 && stats.zeroStreak % 10 === 0) {
+				console.log(
+					`[memory] 抽取连续 ${stats.zeroStreak} 回合 0 条（累计尝试 ${stats.attempts}，模型应答 ${stats.modelAnswered}，没拿到输出 ${stats.modelNull}）`,
+				);
+			}
 		}
 		// 偏好在前：巩固层按顺序处理，同一段话里"偏好"优先占位（DialogueExtractor 已保证，这里兜一层）
 		return [...judged, ...episodes];
