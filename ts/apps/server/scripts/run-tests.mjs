@@ -31,6 +31,7 @@ const FILES = [
 	"../../packages/agent/src/loop-guard.test.ts",
 	"../../packages/agent/src/autonomy-risk.test.ts",
 	"../../packages/agent/src/memory-extract-episode.test.ts",
+	"../../packages/agent/src/memory-vector.test.ts",
 	"src/cron.test.ts",
 	"../../packages/llm/src/model-chain.test.ts",
 	"src/minister-dispatch.test.ts",

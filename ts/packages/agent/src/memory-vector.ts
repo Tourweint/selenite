@@ -3,23 +3,32 @@
  *
  * memory 包早就把向量这一路写完了（provider / 回填 / 语义闸门 / 留痕），但装配层一直没接：
  * 引擎建出来不带 embedding provider，每轮注入也不算 query 向量，所以线上一直是纯字面。
- * 这个模块只做一件事——**读 env、建 provider、给出引擎选项**，把那条路真正接上。
+ * 这个模块只做一件事——**定配置、建 provider、给出引擎选项**，把那条路真正接上。
+ *
+ * 配置来源（优先级从高到低）：
+ *   1. 进程 env（`MEMORY_VECTOR_*` / `MEMORY_SEMANTIC_THRESHOLD` / `MEMORY_EMBEDDING_*`）——
+ *      排查与一行回滚用，显式写了就压过设置页；
+ *   2. 设置页存下来的 `.data/embedding-model.json`（与 `agent-model-api.ts` 同一个文件，
+ *      **只存变量名不存密钥**）；
+ *   3. 内置默认（dashscope 兼容端点 / `text-embedding-v4` / 1024 维 / 阈值 0.5 / TopN 40）。
  *
  * 口径：
- *   - 默认**开**（`MEMORY_VECTOR_ENABLED`）；缺 key 自动降级成纯字面，只 warn 一次，
- *     绝不因为没配密钥把记忆整体搞哑；
- *   - 密钥只从 env 读（`DASHSCOPE_API_KEY`，兼容 `MEMORY_EMBEDDING_API_KEY`），
- *     **不进日志、不进异常消息、不进文档**；
+ *   - 没存过设置 = **默认开**（2026-12-24 用户明确要走阿里云向量）；存过设置就按设置里的 `enabled` 走；
+ *   - 密钥只从进程 env 读（设置页给的是变量名），**不进日志、不进异常消息、不进文档**；
  *   - 阈值 / TopN / 维度 / 超时都能用 env 调，非法值回落默认，不因坏 env 卡死；
- *   - 纯函数收 env（单测直接喂对象），与 `memory-inject.ts` 同款。
+ *   - 引擎在进程启动时建 provider（早于 `.env` 载入），所以**改设置页后要重启服务**才生效；
+ *     `GET /api/v1/agent/memory/vector-status` 能直接问活着的进程现在是什么配置。
  */
 
+import { readFileSync } from "node:fs";
 import { createOpenAiEmbeddingProvider, type EmbeddingProvider, type MemoryEngine } from "@lifediary/memory";
+import { EmbeddingModelSettingsSchema, type EmbeddingModelSettings } from "@lifediary/shared";
 
 /** 只作默认值与边界，改这里 = 改行为，必须进变更记录。 */
 export const MEMORY_VECTOR_DEFAULTS = {
 	/** 阿里云百炼（dashscope）OpenAI 兼容端点。 */
 	baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+	/** 2026-12-24 实测可用；设置页缺省写的是 v3，两者都在上游可用。 */
 	model: "text-embedding-v4",
 	dimensions: 1024,
 	/** 语义相关阈值 cos；memory 包实测同义改写 0.77–0.87、无关句 0.40–0.47。 */
@@ -34,12 +43,16 @@ export const MEMORY_VECTOR_DEFAULTS = {
 
 const THRESHOLD_BOUNDS = { min: 0, max: 1 } as const;
 const TOP_N_BOUNDS = { min: 1, max: 200 } as const;
-const DIMENSIONS_BOUNDS = { min: 64, max: 4096 } as const;
+const DIMENSIONS_BOUNDS = { min: 64, max: 8192 } as const;
 const TIMEOUT_BOUNDS = { min: 500, max: 60000 } as const;
 
 function envFlagOn(raw: string | undefined): boolean {
 	const value = (raw ?? "").trim().toLowerCase();
 	return value !== "false" && value !== "0" && value !== "off";
+}
+
+function envPresent(raw: string | undefined): boolean {
+	return (raw ?? "").trim().length > 0;
 }
 
 function readInt(
@@ -66,38 +79,86 @@ function readFloat(
 	return Math.min(bounds.max, Math.max(bounds.min, value));
 }
 
-/** 语义召回总开关。`MEMORY_VECTOR_ENABLED=false` = 纯字面（一行回滚）。 */
+/** 设置页存下来的向量模型设置（没有 / 不合法 = null，调用方回落 env 与默认值）。 */
+export function memoryVectorSettings(env: NodeJS.ProcessEnv = process.env): EmbeddingModelSettings | null {
+	const path = memoryVectorSettingsPath(env);
+	try {
+		const parsed = EmbeddingModelSettingsSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
+		if (parsed.success) return parsed.data;
+		console.warn("[memory] 向量模型设置不合法，忽略并回落 env / 默认值");
+	} catch {
+		// 没配过 = 没有设置文件
+	}
+	return null;
+}
+
+/** 设置文件落点：与设置页（`agent-model-api.ts`）同一个文件；`MEMORY_EMBEDDING_MODEL_CONFIG` 可改。 */
+export function memoryVectorSettingsPath(env: NodeJS.ProcessEnv = process.env): string {
+	return env.MEMORY_EMBEDDING_MODEL_CONFIG?.trim() || ".data/embedding-model.json";
+}
+
+/**
+ * 语义召回总开关。
+ * env 显式写了就按 env；否则看设置页的 `enabled`；没存过设置 = 默认开。
+ */
 export function memoryVectorEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-	return envFlagOn(env.MEMORY_VECTOR_ENABLED);
+	if (envPresent(env.MEMORY_VECTOR_ENABLED)) return envFlagOn(env.MEMORY_VECTOR_ENABLED);
+	const settings = memoryVectorSettings(env);
+	return settings ? settings.enabled : true;
 }
 
 /** 向量服务密钥；只读不外泄（调用方禁止把它写进日志 / 文档 / 异常）。 */
 export function memoryVectorApiKey(env: NodeJS.ProcessEnv = process.env): string {
-	return (env.MEMORY_EMBEDDING_API_KEY ?? env.DASHSCOPE_API_KEY ?? "").trim();
+	const explicit = env.MEMORY_EMBEDDING_API_KEY?.trim();
+	if (explicit) return explicit;
+	const settings = memoryVectorSettings(env);
+	const fromSettings = settings ? env[settings.keyEnv]?.trim() : "";
+	if (fromSettings) return fromSettings;
+	return env.DASHSCOPE_API_KEY?.trim() ?? "";
 }
 
 export function memoryVectorBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
-	const raw = (env.MEMORY_EMBEDDING_BASE_URL ?? "").trim();
-	return raw || MEMORY_VECTOR_DEFAULTS.baseUrl;
+	const explicit = env.MEMORY_EMBEDDING_BASE_URL?.trim();
+	if (explicit) return explicit;
+	return memoryVectorSettings(env)?.baseUrl ?? MEMORY_VECTOR_DEFAULTS.baseUrl;
 }
 
 export function memoryVectorModel(env: NodeJS.ProcessEnv = process.env): string {
-	const raw = (env.MEMORY_EMBEDDING_MODEL ?? "").trim();
-	return raw || MEMORY_VECTOR_DEFAULTS.model;
+	const explicit = env.MEMORY_EMBEDDING_MODEL?.trim();
+	if (explicit) return explicit;
+	return memoryVectorSettings(env)?.model ?? MEMORY_VECTOR_DEFAULTS.model;
 }
 
 export function memoryVectorDimensions(env: NodeJS.ProcessEnv = process.env): number {
-	return readInt(env.MEMORY_EMBEDDING_DIMENSIONS, MEMORY_VECTOR_DEFAULTS.dimensions, DIMENSIONS_BOUNDS);
+	const fromEnv = readInt(env.MEMORY_EMBEDDING_DIMENSIONS, Number.NaN, DIMENSIONS_BOUNDS);
+	if (Number.isFinite(fromEnv)) return fromEnv;
+	const settings = memoryVectorSettings(env)?.dimensions;
+	if (typeof settings === "number" && Number.isFinite(settings)) {
+		return Math.min(DIMENSIONS_BOUNDS.max, Math.max(DIMENSIONS_BOUNDS.min, Math.round(settings)));
+	}
+	return MEMORY_VECTOR_DEFAULTS.dimensions;
 }
 
-/** 语义相关阈值 cos。`MEMORY_SEMANTIC_THRESHOLD`，默认 0.5。 */
+/** 语义相关阈值 cos。`MEMORY_SEMANTIC_THRESHOLD` > 设置页 `threshold` > 0.5。 */
 export function memorySemanticThreshold(env: NodeJS.ProcessEnv = process.env): number {
-	return readFloat(env.MEMORY_SEMANTIC_THRESHOLD, MEMORY_VECTOR_DEFAULTS.threshold, THRESHOLD_BOUNDS);
+	const fromEnv = readFloat(env.MEMORY_SEMANTIC_THRESHOLD, Number.NaN, THRESHOLD_BOUNDS);
+	if (Number.isFinite(fromEnv)) return fromEnv;
+	const settings = memoryVectorSettings(env)?.threshold;
+	if (typeof settings === "number" && Number.isFinite(settings)) {
+		return Math.min(THRESHOLD_BOUNDS.max, Math.max(THRESHOLD_BOUNDS.min, settings));
+	}
+	return MEMORY_VECTOR_DEFAULTS.threshold;
 }
 
-/** 向量候选 TopN。`MEMORY_VECTOR_TOPN`，默认 40。 */
+/** 向量候选 TopN。`MEMORY_VECTOR_TOPN` > 设置页 `topN` > 40。 */
 export function memoryVectorTopN(env: NodeJS.ProcessEnv = process.env): number {
-	return readInt(env.MEMORY_VECTOR_TOPN, MEMORY_VECTOR_DEFAULTS.topN, TOP_N_BOUNDS);
+	const fromEnv = readInt(env.MEMORY_VECTOR_TOPN, Number.NaN, TOP_N_BOUNDS);
+	if (Number.isFinite(fromEnv)) return fromEnv;
+	const settings = memoryVectorSettings(env)?.topN;
+	if (typeof settings === "number" && Number.isFinite(settings)) {
+		return Math.min(TOP_N_BOUNDS.max, Math.max(TOP_N_BOUNDS.min, Math.round(settings)));
+	}
+	return MEMORY_VECTOR_DEFAULTS.topN;
 }
 
 export function memoryVectorTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
@@ -123,7 +184,7 @@ export function memoryVectorProvider(env: NodeJS.ProcessEnv = process.env): Embe
 		if (!warnedMissingKey) {
 			warnedMissingKey = true;
 			console.warn(
-				"[memory] 未配置向量密钥（DASHSCOPE_API_KEY / MEMORY_EMBEDDING_API_KEY），语义召回关闭，字面召回不受影响",
+				"[memory] 未配置向量密钥（DASHSCOPE_API_KEY / MEMORY_EMBEDDING_API_KEY / 设置页 keyEnv 指向的变量），语义召回关闭，字面召回不受影响",
 			);
 		}
 		return null;

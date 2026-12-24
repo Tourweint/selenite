@@ -18,10 +18,12 @@ import {
 	memoryVectorDimensions,
 	memoryVectorEnabled,
 	memoryVectorModel,
+	memoryVectorSettings,
 	memoryVectorTopN,
 	memoryVectorWarmTimeoutMs,
 	warmMemoryQueryVector,
 } from "@lifediary/agent/memory-vector.ts";
+import { SqliteMemoryStore } from "@lifediary/memory";
 import {
 	applyAllProposals,
 	applyProposal,
@@ -1074,6 +1076,7 @@ export function mountMemoryApi(app: Hono, deps: MemoryApiDeps): void {
 	// 这个端点让页面 / 排查能直接问活着的进程。密钥只报"有没有"，绝不回显。
 	// `?probe=一句话` 会真打一次上游（带 warm 超时，failopen），用完即弃。
 	app.get("/api/v1/agent/memory/vector-status", async (c) => {
+		const settings = memoryVectorSettings();
 		const config = {
 			enabled: memoryVectorEnabled(),
 			hasKey: memoryVectorApiKey().length > 0,
@@ -1082,15 +1085,33 @@ export function mountMemoryApi(app: Hono, deps: MemoryApiDeps): void {
 			threshold: memorySemanticThreshold(),
 			topN: memoryVectorTopN(),
 			warmTimeoutMs: memoryVectorWarmTimeoutMs(),
+			settingsFile: settings !== null,
+			settingsEnabled: settings?.enabled ?? null,
 		};
+		// 库里按**当前模型**存了多少条向量：模型换了而没回填时，这一路会静默退化回字面，
+		// 这里把它变成一个能看见的数。
+		let vectors: { model: string; count: number } | null = null;
+		try {
+			const store = new SqliteMemoryStore(process.env.MEMORY_DB_PATH?.trim() || ".data/memory.db", {
+				fts: false,
+			});
+			try {
+				vectors = { model: config.model, count: store.countEmbeddings(config.model) };
+			} finally {
+				store.close();
+			}
+		} catch {
+			vectors = null;
+		}
 		const engine = memoryEngine;
-		if (!engine) return c.json({ ok: true, engine: false, config, probe: null });
+		if (!engine) return c.json({ ok: true, engine: false, config, vectors, probe: null });
 		const probe = (c.req.query("probe") ?? "").trim();
 		const vectorReady = probe ? await warmMemoryQueryVector(engine, probe) : null;
 		return c.json({
 			ok: true,
 			engine: true,
 			config,
+			vectors,
 			probe: probe ? { queryChars: probe.length, vectorReady } : null,
 		});
 	});
