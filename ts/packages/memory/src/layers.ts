@@ -18,6 +18,11 @@ import type {
 } from "./types.ts";
 
 export const INJECT_SECTIONS: InjectSection[] = ["memory", "user", "alignment", "people", "groups"];
+/**
+ * 画像类别（2026-12-24 口径）：`people` / `groups` 由派生产出；
+ * `topics` / `shopping` / `travel` **刻意没有生成逻辑**——只预留表与只读端点，
+ * 返回空列表，不删表。等有明确的派生规则再补。
+ */
 export const PROFILE_CATEGORIES: ProfileCategory[] = ["people", "groups", "topics", "shopping", "travel"];
 
 export function localDateKey(value: string | Date): string {
@@ -32,6 +37,14 @@ export function sha256Hex(text: string): string {
 
 export function shortHash(text: string): string {
 	return sha256Hex(text).slice(0, 16);
+}
+
+/**
+ * 快照正文 hash（2026-12-24）：统一按去首尾空白的正文算，与只读派生 md 落盘时的
+ * `body.trim()` 对齐——否则尾部换行就会让磁盘校验误报 hash 不一致。
+ */
+export function contentHash(text: string): string {
+	return shortHash(text.trim());
 }
 
 function oneLine(text: string): string {
@@ -104,23 +117,23 @@ function memorySnapshot(scope: string, active: MemoryRecord[], now: Date): Memor
 	const included = active.filter((record) => record.kind !== "work" && record.kind !== "impression");
 	const contracts = included.filter((record) => record.kind === "contract").sort(byNewest);
 	const facts = included.filter((record) => record.kind === "fact").sort(byNewest);
-	const preferences = included.filter((record) => record.kind === "preference").sort(byNewest);
 	const relations = included.filter((record) => record.kind === "entity").sort(byNewest);
 	const recentCutoff = now.getTime() - 14 * 24 * 60 * 60 * 1000;
 	const recent = included
 		.filter((record) => record.kind === "episode" && Date.parse(record.createdAt) >= recentCutoff)
 		.sort(byNewest)
 		.slice(0, 20);
+	// 偏好段刻意不在 MEMORY 快照单列（2026-12-24）：偏好统一由 alignment 快照承载，
+	// 避免同一批偏好正文在两份 md 里重复出现。
 	const sections = [
 		section("定下的规矩", contracts.map(bullet)),
 		section("长期事实", facts.map(bullet)),
-		section("偏好", preferences.map(bullet)),
 		section("人物关系", relations.map(bullet)),
 		section("近期", recent.map(bullet)),
 	].filter(Boolean);
 	const body = `# MEMORY\n\n${sections.length ? sections.join("\n\n") : "（暂无）"}\n`;
 	const sourceClaimIds = included
-		.filter((record) => contracts.includes(record) || facts.includes(record) || preferences.includes(record) || relations.includes(record) || recent.includes(record))
+		.filter((record) => contracts.includes(record) || facts.includes(record) || relations.includes(record) || recent.includes(record))
 		.map((record) => record.id);
 	return {
 		ownerScope: scope,
@@ -128,7 +141,7 @@ function memorySnapshot(scope: string, active: MemoryRecord[], now: Date): Memor
 		contentMd: body,
 		sourceClaimIds,
 		generatedAt: now.toISOString(),
-		hash: shortHash(body),
+		hash: contentHash(body),
 	};
 }
 
@@ -141,7 +154,7 @@ function userSnapshot(scope: string, userProfile: string | undefined, now: Date)
 		contentMd,
 		sourceClaimIds: [],
 		generatedAt: now.toISOString(),
-		hash: shortHash(contentMd),
+		hash: contentHash(contentMd),
 	};
 }
 
@@ -157,7 +170,7 @@ function alignmentSnapshot(scope: string, active: MemoryRecord[], now: Date): Me
 		contentMd,
 		sourceClaimIds: prefs.map((record) => record.id),
 		generatedAt: now.toISOString(),
-		hash: shortHash(contentMd),
+		hash: contentHash(contentMd),
 	};
 }
 
@@ -174,24 +187,45 @@ function peopleIndex(active: MemoryRecord[], now: Date): { snapshot: MemoryInjec
 		bySubject.set(entry.subject, list);
 	}
 
+	// 已知主体名（2026-12-24）：除印象里出现过的主体外，把事实 / 情节里点名到已知主体的
+	// 记录也收进对应人物画像。纯规则、零模型：只按名字字面命中，不猜新人名。
+	const knownNames = new Set<string>(
+		impressions.map((entry) => entry.subject).filter((subject) => subject !== "owner" && subject.length >= 2),
+	);
+	const factMentions = new Map<string, MemoryRecord[]>();
+	for (const record of active) {
+		if (record.kind !== "fact" && record.kind !== "episode") continue;
+		const text = oneLine(record.content);
+		for (const name of knownNames) {
+			if (text.includes(name)) {
+				const list = factMentions.get(name) ?? [];
+				list.push(record);
+				factMentions.set(name, list);
+				break;
+			}
+		}
+	}
+
 	const profiles: MemoryProfile[] = [];
 	const indexLines: string[] = [];
 	const sourceIds: string[] = [];
 	for (const [subject, entries] of [...bySubject.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
 		entries.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id.localeCompare(b.id)));
-		const lines = entries.map((entry) => `- ${entry.text}`);
+		const factLines = (factMentions.get(subject) ?? []).map((record) => `- ${oneLine(record.content)}`);
+		const lines = [...entries.map((entry) => `- ${entry.text}`), ...factLines];
 		const contentMd = `# ${subjectLabel(subject)}\n\n${lines.join("\n")}\n`;
+		const derivedFrom = [...entries.map((entry) => entry.id), ...(factMentions.get(subject) ?? []).map((record) => record.id)];
 		profiles.push({
 			ownerScope: "",
 			category: "people",
 			subjectKey: subject,
 			contentMd,
-			derivedFrom: entries.map((entry) => entry.id),
+			derivedFrom,
 			generatedAt: now.toISOString(),
 			status: "active",
 		});
 		indexLines.push(`- ${subjectLabel(subject)}（${entries.length} 条印象）`);
-		sourceIds.push(...entries.map((entry) => entry.id));
+		sourceIds.push(...derivedFrom);
 	}
 	for (const record of [...entities].sort(byNewest)) {
 		const text = oneLine(record.content);
@@ -216,7 +250,7 @@ function peopleIndex(active: MemoryRecord[], now: Date): { snapshot: MemoryInjec
 			contentMd,
 			sourceClaimIds: [...new Set(sourceIds)],
 			generatedAt: now.toISOString(),
-			hash: shortHash(contentMd),
+			hash: contentHash(contentMd),
 		},
 		profiles,
 	};
@@ -249,7 +283,7 @@ function groupsLayer(active: MemoryRecord[], now: Date): { snapshot: MemoryInjec
 			contentMd,
 			sourceClaimIds: groupClaims.map((record) => record.id),
 			generatedAt: now.toISOString(),
-			hash: shortHash(contentMd),
+			hash: contentHash(contentMd),
 		},
 		profiles,
 	};
@@ -333,7 +367,7 @@ export function renderDailyMarkdown(scope: string, date: string, records: Memory
 	return renderReadonlyMarkdown({
 		body,
 		generatedAt,
-		hash: shortHash(body),
+		hash: contentHash(body),
 		sourceCount: records.length,
 		scope,
 	});

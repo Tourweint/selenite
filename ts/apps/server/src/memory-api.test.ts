@@ -612,18 +612,19 @@ test("巩固审计：pass 只出建议并落 diff；usage 排序 / 未用淘汰 
 	assert.equal(engine.getRecord(drop.id)!.supersededBy, null, "不自动 supersede");
 	assert.equal(engine.getRecord(stale.id)!.supersededBy, null);
 
-	// diff 文件形状：只 id / kind / ≤40 字摘要，不抄正文
+	// diff 文件形状：按 scope 分片，只 id / kind / ≤40 字摘要，不抄正文
 	const raw = readFileSync(process.env.MEMORY_CONSOLIDATE_DIFF_PATH as string, "utf8");
-	const file = JSON.parse(raw) as Record<string, unknown>;
+	const file = JSON.parse(raw) as Record<string, Record<string, unknown>>;
+	const scopeFile = file[scope]!;
 	assert.deepEqual(
-		Object.keys(file).sort(),
+		Object.keys(scopeFile).sort(),
 		["generatedAt", "kept", "merged", "retired", "scope"],
 		"diff 形状 = { merged, retired, kept }（加 scope / generatedAt）",
 	);
 	assert.ok(body.retired.every((entry) => entry.summary.length <= 40), "摘要 ≤40 字");
 
 	// 界面可查：GET 读回同一份
-	const read = await newApp().request("/api/v1/agent/memory/consolidate/diff");
+	const read = await newApp().request(`/api/v1/agent/memory/consolidate/diff?scope=${encodeURIComponent(scope)}`);
 	assert.equal(read.status, 200);
 	const readBody = (await read.json()) as { scope: string; retired: Array<{ id: string }> };
 	assert.equal(readBody.scope, scope);

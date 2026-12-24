@@ -339,6 +339,8 @@ const FILES = [
 	"src/task-template-api.test.ts",
 	"src/web-task-template.test.mjs",
 	"src/memory-promotion.test.ts",
+	"src/memory-proposal-closure.test.ts",
+	"src/memory-consistency.test.ts",
 	"src/web-memory-promotion.test.mjs",
 	"src/web-memory-correction.test.mjs",
 	"src/web-memory-layers.test.mjs",

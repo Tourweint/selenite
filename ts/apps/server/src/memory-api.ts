@@ -1453,7 +1453,7 @@ export function mountMemoryApi(app: Hono, deps: MemoryApiDeps): void {
 			return c.json({ error: "bad_request", message: "scope 只能是 global 或 partner:<id>" }, 400);
 		}
 		const state = reviewState(scope);
-		const diff = readConsolidateDiff();
+		const diff = readConsolidateDiff(process.env, scope);
 		const audit = diff && diff.scope === scope ? diff : null;
 		return c.json({ ok: true, ...state, audit });
 	});
@@ -1556,7 +1556,8 @@ export function mountMemoryApi(app: Hono, deps: MemoryApiDeps): void {
 		if (!enabled()) {
 			return c.json({ error: "memory_disabled", message: "记忆未启用（MEMORY_ENABLED=false）" }, 404);
 		}
-		const diff = readConsolidateDiff();
+		const scope = (c.req.query("scope") ?? "").trim();
+		const diff = readConsolidateDiff(process.env, scope || undefined);
 		if (!diff) return c.json({ error: "not_found", message: "还没跑过巩固审计" }, 404);
 		return c.json({ ok: true, ...diff });
 	});

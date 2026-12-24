@@ -86,8 +86,11 @@ test("四层 API：重算生成快照 / 画像 / 每日文件，并可只读浏�
 	assert.equal(inject.snapshots.length, 5);
 	assert.equal(inject.renderedDir, process.env.MEMORY_RENDERED_DIR);
 	const memorySnap = inject.snapshots.find((item) => item.section === "memory")!;
-	assert.ok(memorySnap.sourceCount >= 3 && memorySnap.estimatedTokens > 0);
-	assert.ok(memorySnap.contentMd.includes("一次只问一个问题"));
+	assert.ok(memorySnap.sourceCount >= 2 && memorySnap.estimatedTokens > 0);
+	// 2026-12-24：偏好归 alignment 快照承载，MEMORY 快照不再单列偏好。
+	const alignSnap = inject.snapshots.find((item) => item.section === "alignment")!;
+	assert.ok(alignSnap.contentMd.includes("一次只问一个问题"));
+	assert.ok(!memorySnap.contentMd.includes("一次只问一个问题"));
 
 	const dailyListRes = await app.request("/api/v1/agent/memory/daily?scope=global");
 	const dailyList = (await dailyListRes.json()) as { days: Array<{ date: string; count: number }> };

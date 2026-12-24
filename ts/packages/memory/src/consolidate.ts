@@ -78,6 +78,10 @@ export class BasicConsolidator implements Consolidator {
 				continue;
 			}
 
+			// 事务对接点（2026-12-24，待票1）：下面的「search-then-put」目前不在事务里；
+			// 票1 在 memory 包提供 `store.transaction(fn)` 后，把查重 + 写记录包进同一事务。
+			// 本票不改 store 文件，先按现有接口实现。
+
 			// 同 scope + 同 kind + 规范化全等才算"重复"（2026-11-08）：
 			// kind 不同意味着用途不同（一条是偏好、一条是经历），正文撞车也不该合并。
 			// work 是 append-only 履历（2026-11-08 刀二 E2）：正文撞车也是另一单，

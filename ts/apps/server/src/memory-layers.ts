@@ -24,6 +24,8 @@ const INJECT_FILE: Record<InjectSection, string> = {
 	groups: "groups.md",
 };
 
+export { INJECT_FILE };
+
 export function memoryRenderedRoot(env: NodeJS.ProcessEnv = process.env): string {
 	const override = env.MEMORY_RENDERED_DIR?.trim();
 	if (override) return override;
