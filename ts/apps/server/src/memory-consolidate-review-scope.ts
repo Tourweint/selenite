@@ -63,15 +63,45 @@ export async function reviewScope(
 
 	// 按清单复核 id：模型编造的 id 一律丢掉（宁可少建议，不可指向不存在的记录）。
 	const byId = new Map(records.map((record) => [record.id, record]));
+
+	// 落盘不覆盖（2026-12-24）：新一轮建议只替换已失效的旧 pending；两条记录都仍在 active 的
+	// 旧建议保留，避免模型这轮返回空就把上一轮还有效的建议清掉。其它 scope 的条目不动。
+	//
+	// 同一对记录只留一张卡（2026-12-24 修）：以前先解析新建议、后读旧建议，`seen` 里没有旧对，
+	// 于是每晚整理都会把同一对再追加一张——12-24 实测 global 28 条待决里只有 13 对。
+	// 现在先把上一轮仍然有效的读出来（两个方向算同一对，只留最后一条），再解析新建议。
+	const path = proposalsPath();
+	const pending = readPending(path);
+	const previous = pending[scope]?.proposals ?? [];
+	const pairKey = (keepId: string, dropId: string): string => `${keepId}\u0000${dropId}`;
+	const retained: ConsolidateProposal[] = [];
+	const retainedPairs = new Set<string>();
+	for (let index = previous.length - 1; index >= 0; index -= 1) {
+		const old = previous[index];
+		const keep = byId.get(old.keepId);
+		const drop = byId.get(old.dropId);
+		if (!keep || !drop || keep.id === drop.id) continue;
+		const unordered = [old.keepId, old.dropId].sort().join("\u0000");
+		if (retainedPairs.has(unordered)) continue;
+		retainedPairs.add(unordered);
+		retained.unshift(old);
+	}
 	const seen = new Set<string>();
+	for (const old of retained) {
+		seen.add(pairKey(old.keepId, old.dropId));
+		seen.add(pairKey(old.dropId, old.keepId));
+	}
+
 	const proposals: ConsolidateProposal[] = [];
 	for (const draft of drafts) {
 		const keep = byId.get(draft.keepId);
 		const drop = byId.get(draft.dropId);
 		if (!keep || !drop || keep.id === drop.id) continue;
-		const key = `${keep.id}\u0000${drop.id}`;
+		const key = pairKey(keep.id, drop.id);
+		// 已挂起的一对（哪怕方向相反）不再出第二张卡：人还没点，就不该又冒一张反过来的。
 		if (seen.has(key)) continue;
 		seen.add(key);
+		seen.add(pairKey(drop.id, keep.id));
 		proposals.push({
 			keepId: keep.id,
 			dropId: drop.id,
@@ -84,17 +114,6 @@ export async function reviewScope(
 	// 证据引文已退役（2026-11-17，方案 docs/设计方案/2026-11-17-整理建议证据引文退役.md）：
 	// 原子化后 drop 端正文与对话原话不再逐字对应，逐字反查条条落空；不再扫跨会话记录。
 
-	const path = proposalsPath();
-	const pending = readPending(path);
-	// 落盘不覆盖（2026-12-24）：新一轮建议只替换已失效的旧 pending；两条记录都仍在 active 的
-	// 旧建议保留，避免模型这轮返回空就把上一轮还有效的建议清掉。其它 scope 的条目不动。
-	const previous = pending[scope]?.proposals ?? [];
-	const retained = previous.filter((old) => {
-		const keep = byId.get(old.keepId);
-		const drop = byId.get(old.dropId);
-		return Boolean(keep && drop && keep.id !== drop.id);
-	});
-	for (const old of retained) seen.add(`${old.keepId}\u0000${old.dropId}`);
 	const mergedProposals = [...retained, ...proposals];
 	pending[scope] = {
 		generatedAt,

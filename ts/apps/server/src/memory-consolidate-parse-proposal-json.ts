@@ -18,7 +18,7 @@ import { currentModels, isFaux, readLlmConfig } from "@lifediary/llm";
 import { contentText } from "@earendil-works/pi-ai";
 import type { MemoryRecord, MemoryScope } from "@lifediary/memory";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { flagEnabled } from "@lifediary/core/flags";
 
 export function consolidateLlmEnabled(): boolean {
@@ -210,8 +210,18 @@ interface PendingEntry {
 
 type PendingFile = Record<string, PendingEntry>;
 
+/**
+ * 待决建议落点。显式 `MEMORY_PROPOSALS_PATH` 优先；否则跟着记忆库走（同目录）。
+ *
+ * 2026-12-24：以前这里写死 `.data/memory-proposals.json`，于是"在副本库上预演每晚整理"
+ * （只改 `MEMORY_DB_PATH`）会把预演产出的建议写进**真实**待决文件——预演不再干净。
+ * 跟着 `MEMORY_DB_PATH` 走之后，副本演练只写副本目录。默认部署下路径不变（`.data/`）。
+ */
 function proposalsPath(): string {
-	return process.env.MEMORY_PROPOSALS_PATH?.trim() || ".data/memory-proposals.json";
+	const override = process.env.MEMORY_PROPOSALS_PATH?.trim();
+	if (override) return override;
+	const dbPath = process.env.MEMORY_DB_PATH?.trim() || ".data/memory.db";
+	return join(dirname(dbPath), "memory-proposals.json");
 }
 
 function readPending(path: string): PendingFile {

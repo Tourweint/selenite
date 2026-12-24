@@ -20,9 +20,16 @@ export function memoryUsageRankingEnabled(env: NodeJS.ProcessEnv = process.env):
 	return raw !== "false" && raw !== "0";
 }
 
-/** diff 落点；探针用 env 与真实 `.data` 隔离。 */
+/**
+ * diff 落点；探针用 env 与真实 `.data` 隔离。
+ *
+ * 2026-12-24：显式 env 优先，否则跟记忆库同目录（以前写死 `.data/…`，副本演练会写进真实目录）。
+ */
 export function consolidateDiffPath(env: NodeJS.ProcessEnv = process.env): string {
-	return resolve(env.MEMORY_CONSOLIDATE_DIFF_PATH?.trim() || ".data/memory-consolidate-diff.json");
+	const override = env.MEMORY_CONSOLIDATE_DIFF_PATH?.trim();
+	if (override) return resolve(override);
+	const dbPath = env.MEMORY_DB_PATH?.trim() || ".data/memory.db";
+	return resolve(dirname(dbPath), "memory-consolidate-diff.json");
 }
 
 type DiffFile = Record<string, ConsolidateDiff>;
