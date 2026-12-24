@@ -79,6 +79,12 @@ export interface RecallOnceOptions {
   snapshotPath: string;
   query: string;
   scopes: string[];
+  /**
+   * 挂载 / 主题 scope（2026-12-24）：与产品同口径走 `gatedScopes`——
+   * 只有"聊到才浮出"（字面相关）才进候选，不整包搬进上下文。
+   * 12-23 归属拆分把一批记录从 global 迁到了 topic:* / project:*，评测集按新归属补这个字段。
+   */
+  gatedScopes?: string[];
   boostScopes?: string[];
   limit?: number;
   scoreProfile?: ScoreProfile;
@@ -105,6 +111,7 @@ export function recallOnce(options: RecallOnceOptions): { list: string[]; latenc
       {
         text: options.query,
         scopes: options.scopes,
+        ...(options.gatedScopes?.length ? { gatedScopes: options.gatedScopes } : {}),
         limit: options.limit ?? FULL_RANK_LIMIT,
       },
       options.boostScopes,

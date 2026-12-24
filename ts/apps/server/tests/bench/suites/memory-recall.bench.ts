@@ -91,11 +91,15 @@ const suite: BenchSuite = {
 
     const query = c.input?.query;
     const scopes = c.input?.scopes;
+    const gatedScopes = c.input?.gatedScopes;
     if (typeof query !== "string" || query.length === 0) {
       throw new Error(`case ${c.id}: input.query 必须是非空字符串`);
     }
     if (!Array.isArray(scopes) || scopes.length === 0) {
       throw new Error(`case ${c.id}: input.scopes 必须是非空数组`);
+    }
+    if (gatedScopes !== undefined && !Array.isArray(gatedScopes)) {
+      throw new Error(`case ${c.id}: input.gatedScopes 必须是数组`);
     }
 
     const boost = (process.env.BENCH_SCOPE_BOOST ?? "").trim() === "on";
@@ -105,6 +109,7 @@ const suite: BenchSuite = {
       snapshotPath: join(ctx.workDir, `${slug(c.id)}-${slug(ctx.condition)}-full.db`),
       query,
       scopes: scopes as string[],
+      ...(Array.isArray(gatedScopes) && gatedScopes.length > 0 ? { gatedScopes: gatedScopes as string[] } : {}),
       boostScopes: boost ? [targetScope] : undefined,
       limit: 200,
       scoreProfile: memoryScoreProfile(process.env),

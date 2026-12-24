@@ -8,6 +8,10 @@
  *   - global（总管 + 我的记忆）一次；
  *   - 每个在职执事各一次（他们的记忆互不可见，不能混在一个 scope 里整理）。
  *
+ * 2026-12-24 闭环：库里实际存在的 `project:*` / `topic:*` 也纳入整理（`MEMORY_NIGHTLY_ALL_SCOPES=false` 回滚）。
+ * 这些 scope 默认只跑不需要模型的机械几步（拆分 / 审计 / 收口 / 四层派生 / 派生校验），
+ * 语义对账要 `MEMORY_NIGHTLY_PROJECT_REVIEW=true` 才开——避免一晚上刷出几十条待人点击的建议。
+ *
  * 三个硬约束：
  * 1. 语义改动不自动应用、不自动删除。D18 不变：应用永远是人逐条点。
  * 2. 串行跑（一次一个 scope）。同时打 N 个模型请求既浪费、又容易触发上游限流。
@@ -31,6 +35,7 @@ import { readJsonCursor, writeJsonCursor } from "./memory-json-cursor.ts";
 import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
 import { CHIEF_MEMORY_SCOPE_KEY, chiefMemoryPrivateEnabled } from "@lifediary/agent/memory-ownership.ts";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
+import { projectsStore } from "@lifediary/agent/projects.ts";
 
 const DEFAULT_AT = "03:30";
 /** 启动补跑延迟：让服务先完成恢复（恢复扫描/会话自愈）再打模型。 */
@@ -199,27 +204,91 @@ function writeState(state: NightlyState): void {
 }
 
 /** 本次要整理的范围：共享 + 总管私有 + 每个在职执事（与 /memory/scopes 同一口径）。 */
-function nightlyScopes(): Array<{ scope: string; label: string }> {
+function nightlyScopes(): Array<{ scope: string; label: string; review: boolean }> {
 	// 2026-12-23 P0 归属正名：global 是共享的「关于我」，不是「我的记忆」。
-	const scopes = [{ scope: "global", label: "共享记忆（关于我）" }];
+	const scopes = [{ scope: "global", label: "共享记忆（关于我）", review: true }];
 	// 总管私有（2026-12-23 总管记忆拆分）：与执事同口径参与每晚整理；`CHIEF_MEMORY_PRIVATE=false` 不列。
 	// 放在 COMPANIONS_ENABLED 判断之前：总管私有不依赖执事功能开关。
-	if (chiefMemoryPrivateEnabled()) scopes.push({ scope: CHIEF_MEMORY_SCOPE_KEY, label: "总管" });
-	if (!COMPANIONS_ENABLED) return scopes;
-	try {
-		for (const partner of partnersStore().list()) {
-			if (!partner.id || partner.id === CHIEF_PARTNER_ID) continue;
-			if (partner.status === "archived") continue;
-			scopes.push({ scope: `partner:${partner.id}`, label: partner.name || partner.id });
+	if (chiefMemoryPrivateEnabled()) scopes.push({ scope: CHIEF_MEMORY_SCOPE_KEY, label: "总管", review: true });
+	if (COMPANIONS_ENABLED) {
+		try {
+			for (const partner of partnersStore().list()) {
+				if (!partner.id || partner.id === CHIEF_PARTNER_ID) continue;
+				if (partner.status === "archived") continue;
+				scopes.push({ scope: `partner:${partner.id}`, label: partner.name || partner.id, review: true });
+			}
+		} catch (error) {
+			console.warn(`[memory] 每晚整理读执事失败: ${error instanceof Error ? error.message : String(error)}`);
 		}
-	} catch (error) {
-		console.warn(`[memory] 每晚整理读执事失败: ${error instanceof Error ? error.message : String(error)}`);
 	}
+	// 2026-12-24 闭环：项目 / 主题 scope 以前完全不在整理范围内（库里 350 + 18 条长期没人管），
+	// 现在按库里实际存在的 scope 补进来；语义对账默认不做（见 memoryNightlyProjectReviewEnabled）。
+	for (const item of extraNightlyScopes()) scopes.push({ ...item, review: memoryNightlyProjectReviewEnabled() });
 	return scopes;
 }
 
+/** 主题 scope 的人话标签（与 memory-ownership 的 MEMORY_TOPIC_SCOPES 对齐）。 */
+const TOPIC_SCOPE_LABELS: Record<string, string> = {
+	"topic:local-env": "主题 · 本机环境",
+	"topic:unclassified-project": "主题 · 未归类项目",
+};
+
+/**
+ * 项目 / 主题 scope 也纳入每晚整理（2026-12-24）。
+ * 默认开；`MEMORY_NIGHTLY_ALL_SCOPES=false|0|off` 回到「只有 global + 总管 + 执事」的旧范围。
+ */
+export function memoryNightlyAllScopesEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.MEMORY_NIGHTLY_ALL_SCOPES ?? "").trim().toLowerCase();
+	if (!raw) return true;
+	return !["0", "false", "off", "no"].includes(raw);
+}
+
+/**
+ * 项目 / 主题 scope 要不要也跑语义对账（2026-12-24）。
+ *
+ * 默认**关**：这些 scope 只做不需要模型的那几步（机械拆分 / 确定性审计 / 建议收口 / 四层派生 / 派生校验），
+ * 不打模型、不出待人点击的建议——避免一晚上给十几个项目刷出几十条建议淹掉「早上人来点」。
+ * `MEMORY_NIGHTLY_PROJECT_REVIEW=true|1|on` 打开后与其它 scope 同口径。
+ */
+export function memoryNightlyProjectReviewEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = (env.MEMORY_NIGHTLY_PROJECT_REVIEW ?? "").trim().toLowerCase();
+	if (!raw) return false;
+	return ["1", "true", "on", "yes"].includes(raw);
+}
+
+/** 库里实际存在的项目 / 主题 scope（读不到就当没有，不影响原有范围）。 */
+function extraNightlyScopes(): Array<{ scope: string; label: string }> {
+	if (!memoryNightlyAllScopesEnabled()) return [];
+	const names = new Map<string, string>();
+	try {
+		for (const project of projectsStore().listProjects(true)) {
+			names.set(project.id, project.name || project.id);
+		}
+	} catch (error) {
+		console.warn(`[memory] 每晚整理读项目失败: ${error instanceof Error ? error.message : String(error)}`);
+	}
+	let scopes: string[] = [];
+	try {
+		scopes = memoryEngine?.listScopes() ?? [];
+	} catch (error) {
+		console.warn(`[memory] 每晚整理列 scope 失败: ${error instanceof Error ? error.message : String(error)}`);
+		return [];
+	}
+	const out: Array<{ scope: string; label: string }> = [];
+	for (const scope of scopes) {
+		if (scope.startsWith("project:")) {
+			const id = scope.slice("project:".length);
+			out.push({ scope, label: `项目 · ${names.get(id) ?? id.slice(0, 8)}` });
+		} else if (scope.startsWith("topic:")) {
+			out.push({ scope, label: TOPIC_SCOPE_LABELS[scope] ?? `主题 · ${scope.slice("topic:".length)}` });
+		}
+	}
+	out.sort((a, b) => a.label.localeCompare(b.label, "zh-Hans-CN"));
+	return out;
+}
+
 /** 供定时任务页展示：每晚整理会覆盖哪些人（只读，跳过已删除的）。 */
-export function memoryNightlyScopes(): Array<{ scope: string; label: string; enabled: boolean }> {
+export function memoryNightlyScopes(): Array<{ scope: string; label: string; enabled: boolean; review: boolean }> {
 	const overrides = readTaskOverrides();
 	return nightlyScopes()
 		.map((item) => ({ ...item, enabled: taskState(item.scope, overrides).enabled }))
@@ -341,7 +410,8 @@ export async function runMemoryNightlyReview(now = new Date()): Promise<void> {
 			}
 
 			// 3) 语义对账：只出建议，人逐条应用（D18）。
-			if (!canReview) {
+			//    项目 / 主题 scope 默认只做上面几步机械整理（review=false），不打模型、不出建议。
+			if (!canReview || !item.review) {
 				results.push({
 					scope: item.scope,
 					ok: auditOk,

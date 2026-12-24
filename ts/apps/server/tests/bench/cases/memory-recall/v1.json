@@ -369,7 +369,10 @@
         "scopes": [
           "global"
         ],
-        "question": "之前配好的那套能跑 GPU 的 OCR 环境放在哪个目录？里面装了哪个 OCR 框架和模型？"
+        "question": "之前配好的那套能跑 GPU 的 OCR 环境放在哪个目录？里面装了哪个 OCR 框架和模型？",
+        "gatedScopes": [
+          "topic:local-env"
+        ]
       },
       "expect": {
         "recordId": "c626269d-339d-4130-9b6d-3f1c77bed47f",
@@ -389,7 +392,10 @@
         "scopes": [
           "global"
         ],
-        "question": "博客现在是怎么上线的？是手动传服务器，还是推代码就自动部署？"
+        "question": "博客现在是怎么上线的？是手动传服务器，还是推代码就自动部署？",
+        "gatedScopes": [
+          "topic:unclassified-project"
+        ]
       },
       "expect": {
         "recordId": "8f2517c0-88b6-4e14-be46-9b224e36a4c2",
@@ -429,7 +435,10 @@
         "scopes": [
           "global"
         ],
-        "question": "阿里的那个 AI IDE（Qoder）装在哪块盘？"
+        "question": "阿里的那个 AI IDE（Qoder）装在哪块盘？",
+        "gatedScopes": [
+          "topic:local-env"
+        ]
       },
       "expect": {
         "recordId": "1b18e7a1-0588-4682-bc26-768ef01e9c09",
@@ -449,7 +458,10 @@
         "scopes": [
           "global"
         ],
-        "question": "本机环境使用说明那一批文档放在哪？写这类文档要跟什么风格对齐？"
+        "question": "本机环境使用说明那一批文档放在哪？写这类文档要跟什么风格对齐？",
+        "gatedScopes": [
+          "topic:local-env"
+        ]
       },
       "expect": {
         "recordId": "b0fba9c0-0d4e-46be-aae6-048e5dd1d590",
@@ -469,7 +481,10 @@
         "scopes": [
           "global"
         ],
-        "question": "这台机器上访问 GitHub 走什么代理？端口是多少？"
+        "question": "这台机器上访问 GitHub 走什么代理？端口是多少？",
+        "gatedScopes": [
+          "topic:local-env"
+        ]
       },
       "expect": {
         "recordId": "82020946-8f81-4935-a506-92b8d94fdf0c",
@@ -489,7 +504,10 @@
         "scopes": [
           "global"
         ],
-        "question": "博客从旧 HTML 版迁到 Astro 版之后，旧站怎么处理？新站还有什么遗留问题？"
+        "question": "博客从旧 HTML 版迁到 Astro 版之后，旧站怎么处理？新站还有什么遗留问题？",
+        "gatedScopes": [
+          "topic:unclassified-project"
+        ]
       },
       "expect": {
         "recordId": "fcae379f-3355-4cf3-9d3a-454bcfa5fb07",
@@ -509,7 +527,10 @@
         "scopes": [
           "global"
         ],
-        "question": "之前那个 Cloudflare 待办应用拆到哪一步了？现在卡在哪？"
+        "question": "之前那个 Cloudflare 待办应用拆到哪一步了？现在卡在哪？",
+        "gatedScopes": [
+          "topic:unclassified-project"
+        ]
       },
       "expect": {
         "recordId": "622ba188-1191-43b6-a185-6602c971335e",
@@ -529,7 +550,10 @@
         "scopes": [
           "global"
         ],
-        "question": "VoiceVault 的数据真正存在哪里？Markdown 文件是干什么用的？"
+        "question": "VoiceVault 的数据真正存在哪里？Markdown 文件是干什么用的？",
+        "gatedScopes": [
+          "project:a5179eb3-ed05-468d-952f-f1748d6c5ecc"
+        ]
       },
       "expect": {
         "recordId": "6bac7e19-937a-489c-88ce-3deb8dec254a",

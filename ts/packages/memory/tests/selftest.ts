@@ -2976,7 +2976,8 @@ CREATE TABLE memories (
 	});
 	assert((await offEngine.prepareRecallQuery("x")) === false, "开关关 = 不走语义路");
 
-	// 28.5 稳定类必进：preference 不受闸门 / 语义阈值拦截，也不吃 limit 竞争。
+	// 28.5 稳定类常驻（2026-12-24 修订）：召回层**不再**放行稳定类，"常驻"只剩注入层 top-up。
+	// 旧版在召回层放行，实测把无关问题各塞回 9 条偏好（bench50 检索层 0.9524 → 0.8571）。
 	const stableStore = new InMemoryStore();
 	const stableEngine = new MemoryEngine({
 		store: stableStore,
@@ -3001,8 +3002,8 @@ CREATE TABLE memories (
 		requireKeyword: true,
 	});
 	assert(
-		stableHits.some((hit) => hit.record.id === pref.id),
-		"稳定类不受关键词闸门拦截",
+		!stableHits.some((hit) => hit.record.id === pref.id),
+		"召回层不再放行稳定类：无关问题的偏好照样被闸门挡下",
 	);
 	assert(
 		!stableHits.some((hit) => hit.record.id === noise.id),
@@ -3020,12 +3021,12 @@ CREATE TABLE memories (
 	);
 	assert(
 		stableBuilt.records.filter((record) => record.kind === "preference").length === 2,
-		"召回只带回一条偏好时，按 stableLimit 从库里补足（必进）",
+		"注入层按 stableLimit 从库里补足偏好（常驻只留这一处）",
 	);
-	// 回滚位：stableKindsBypass=false 回到"稳定类也要命中"的旧口径。
+	// 回滚位：stableAlwaysInject=false（= 装配层传 stableLimit: 0 / env 关）回到 12-20 口径——无关问题注入为空。
 	const rollbackEngine = new MemoryEngine({
 		store: new InMemoryStore(),
-		stableKindsBypass: false,
+		stableAlwaysInject: false,
 	});
 	const rollbackPref = rollbackEngine.remember({
 		kind: "preference",
@@ -3033,14 +3034,15 @@ CREATE TABLE memories (
 		content: "回答先给结论再给理由",
 		importance: 0.6,
 	});
+	const rollbackBuilt = rollbackEngine.buildContextDetailed({
+		text: "量子计算",
+		scopes: ["session:sem"],
+		limit: 5,
+		requireKeyword: true,
+	});
 	assert(
-		rollbackEngine.recall({
-			text: "量子计算",
-			scopes: ["session:sem"],
-			limit: 5,
-			requireKeyword: true,
-		}).length === 0,
-		"stableKindsBypass=false 时稳定类照旧被闸门挡下（回滚位）",
+		rollbackBuilt.records.filter((record) => record.kind === "preference").length === 0,
+		"stableAlwaysInject=false 时不做注入层补足（回滚位）",
 	);
 	assert(Boolean(rollbackPref.id), "回滚用例记录已写入");
 
@@ -3155,7 +3157,7 @@ CREATE TABLE memories (
 	assert(backfillAgain.embedded === 1, "改完正文能重算");
 
 	console.log(
-		"✓ 语义召回：向量零件 / 上游分批 / 语义命中 / failopen / 稳定类必进 / 去重后写回 / 注入留痕 / 事务 / 回填",
+		"✓ 语义召回：向量零件 / 上游分批 / 语义命中 / failopen / 稳定类常驻（注入层）/ 去重后写回 / 注入留痕 / 事务 / 回填",
 	);
 }
 
