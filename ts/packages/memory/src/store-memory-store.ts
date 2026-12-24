@@ -8,12 +8,32 @@
 import {
 	MemoryDocument,
 	MemoryInjectSnapshot,
+	MemoryInjectTrace,
 	MemoryKind,
 	MemoryProfile,
 	MemoryRecord,
 	ProfileCategory,
 	InjectSection,
 } from "./types.ts";
+import type { StoredEmbedding } from "./embedding.ts";
+
+/** 向量表的查询条件（2026-12-24 语义召回）。 */
+export interface EmbeddingFilter {
+	/** 只看这些 scope 下的记录（JOIN memories；默认排除已取代 / 已归档）。 */
+	scopes?: string[];
+	/** 只看这个模型的向量（换模型 = 旧向量不该被用）。 */
+	model?: string;
+	/** 只看这些记录 id。 */
+	ids?: string[];
+}
+
+/** 向量行（不含向量本体；回填对账用，省得为了看 hash 把 2.7MB 全读出来）。 */
+export interface EmbeddingRow extends StoredEmbedding {}
+
+/** 向量行（含向量本体；召回算余弦用）。 */
+export interface EmbeddingVectorRow extends StoredEmbedding {
+	vector: Float32Array;
+}
 
 export interface SearchFilter {
 	/** 只在这些 scope 里找 */
@@ -48,6 +68,11 @@ export interface SearchFilter {
 	 */
 	contains?: string;
 	since?: string;
+	/**
+	 * 只取这些 id（2026-12-24 语义召回）：向量那一路捞回来的候选用它换成记录。
+	 * 与 scopes / kinds 等条件是"且"的关系；不传 = 不限。
+	 */
+	ids?: string[];
 	/** 是否返回已被取代的记录。默认 false —— 历史链要能查，但不该污染召回 */
 	includeSuperseded?: boolean;
 	/** 只返回已被取代的记录（2026-12-20 记忆页「已作废」折叠块）；优先于 includeSuperseded。 */
@@ -144,6 +169,42 @@ export interface MemoryStore {
 	listProfiles(scope: string, category?: ProfileCategory): MemoryProfile[];
 	/** 来源 claim 被作废 / 归档 / 删除时把引用它的画像标 stale；返回受影响条数。 */
 	markProfilesStaleByClaims(scope: string, claimIds: string[]): number;
+	// ── 语义向量（2026-12-24）────────────────────────────────
+	/**
+	 * 写入 / 覆盖一条记录的向量（按 memoryId upsert）。
+	 * `contentHash` 与正文对不上时由调用方重算——store 不做"正文变了就删向量"的判断，
+	 * 但 `put` / `patch(content)` 改了正文会**主动删掉**旧向量，避免拿过期向量算相似度。
+	 */
+	putEmbedding(row: {
+		memoryId: string;
+		model: string;
+		dim: number;
+		vector: ArrayLike<number>;
+		contentHash: string;
+		updatedAt: string;
+	}): void;
+	/** 读向量本体（召回算余弦；默认只给 active 记录）。 */
+	listEmbeddings(filter: EmbeddingFilter): EmbeddingVectorRow[];
+	/** 只读向量元信息（回填对账用，不加载向量本体）。 */
+	listEmbeddingHashes(filter: EmbeddingFilter): EmbeddingRow[];
+	deleteEmbedding(memoryId: string): void;
+	countEmbeddings(model?: string): number;
+	// ── L1 注入留痕（2026-12-24）─────────────────────────────
+	/** 追加一条注入留痕（每轮一行）。 */
+	appendInjectTrace(trace: MemoryInjectTrace): void;
+	/** 最近的注入留痕（按时间新→旧）。 */
+	listInjectTraces(options?: { scopes?: string[]; limit?: number }): MemoryInjectTrace[];
+	getInjectTrace(id: string): MemoryInjectTrace | undefined;
+	/** 只保留最近 `keep` 条留痕，返回删掉几条。 */
+	pruneInjectTraces(keep: number): number;
+	/**
+	 * 事务（2026-12-24）：把 `fn` 里的多次写入包成一个原子单元。
+	 *
+	 * sqlite 用 `BEGIN IMMEDIATE`（写者立刻拿锁，避免升级死锁），嵌套用 `SAVEPOINT`；
+	 * 内存实现没有并发语义，直接执行。本票只提供能力，巩固 / 晋升由票2 接入。
+	 * `fn` 抛错 → 回滚并把错误原样抛给调用方。
+	 */
+	transaction<T>(fn: () => T): T;
 	close(): void;
 }
 
@@ -262,6 +323,47 @@ function rowToProfile(row: Record<string, unknown>): MemoryProfile {
 	};
 }
 
+function rowToEmbeddingRow(row: Record<string, unknown>): EmbeddingRow {
+	return {
+		memoryId: String(row.memory_id),
+		model: String(row.model),
+		dim: Number(row.dim),
+		contentHash: String(row.content_hash),
+		updatedAt: String(row.updated_at),
+	};
+}
+
+/** 留痕的 entries / scopes 是 JSON 列；坏 JSON 一律当空数组（留痕不该让读库炸掉）。 */
+function parseJsonArray<T>(raw: unknown, guard: (item: unknown) => item is T): T[] {
+	try {
+		const parsed = JSON.parse(String(raw ?? "[]"));
+		return Array.isArray(parsed) ? parsed.filter(guard) : [];
+	} catch {
+		return [];
+	}
+}
+
+function isTraceEntry(item: unknown): item is MemoryInjectTrace["entries"][number] {
+	return Boolean(item) && typeof item === "object" && typeof (item as { id?: unknown }).id === "string";
+}
+
+function rowToInjectTrace(row: Record<string, unknown>): MemoryInjectTrace {
+	const gate = String(row.gate);
+	return {
+		id: String(row.id),
+		at: String(row.at),
+		scopes: parseJsonArray(row.scopes, (item): item is string => typeof item === "string"),
+		queryHash: String(row.query_hash),
+		queryChars: Number(row.query_chars ?? 0),
+		limit: Number(row.limit_n ?? 0),
+		maxChars: Number(row.max_chars ?? 0),
+		usedChars: Number(row.used_chars ?? 0),
+		gate: gate === "keyword" || gate === "semantic" ? gate : "none",
+		vectorUsed: Number(row.vector_used ?? 0) === 1,
+		entries: parseJsonArray(row.entries, isTraceEntry),
+	};
+}
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS memories (
 	id               TEXT PRIMARY KEY,
@@ -327,6 +429,33 @@ CREATE TABLE IF NOT EXISTS memory_profiles (
 	status       TEXT NOT NULL DEFAULT 'active',
 	PRIMARY KEY (owner_scope, category, subject_key)
 );
+
+-- 语义向量（2026-12-24）：Float32 BLOB，不引向量库；千级规模暴力余弦。
+CREATE TABLE IF NOT EXISTS memory_embeddings (
+	memory_id    TEXT PRIMARY KEY,
+	model        TEXT NOT NULL,
+	dim          INTEGER NOT NULL,
+	vector       BLOB NOT NULL,
+	content_hash TEXT NOT NULL,
+	updated_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memory_embeddings_model ON memory_embeddings(model);
+
+-- L1 注入留痕（2026-12-24）：每轮一行，只记 id / 预算 / 字数，不记用户原话。
+CREATE TABLE IF NOT EXISTS memory_inject_traces (
+	id          TEXT PRIMARY KEY,
+	at          TEXT NOT NULL,
+	scopes      TEXT NOT NULL DEFAULT '[]',
+	query_hash  TEXT NOT NULL,
+	query_chars INTEGER NOT NULL DEFAULT 0,
+	limit_n     INTEGER NOT NULL DEFAULT 0,
+	max_chars   INTEGER NOT NULL DEFAULT 0,
+	used_chars  INTEGER NOT NULL DEFAULT 0,
+	gate        TEXT NOT NULL DEFAULT 'none',
+	vector_used INTEGER NOT NULL DEFAULT 0,
+	entries     TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS idx_memory_inject_traces_at ON memory_inject_traces(at);
 `;
 
 const FTS_SCHEMA = `
@@ -373,4 +502,4 @@ export interface InMemoryStoreOptions {
 	redact?: boolean;
 }
 
-export { COLUMNS, FTS_SCHEMA, MAX_FTS_GRAMS, SCHEMA, buildFtsMatch, rowToDocument, rowToInjectSnapshot, rowToProfile, rowToRecord };
+export { COLUMNS, FTS_SCHEMA, MAX_FTS_GRAMS, SCHEMA, buildFtsMatch, rowToDocument, rowToEmbeddingRow, rowToInjectSnapshot, rowToInjectTrace, rowToProfile, rowToRecord };

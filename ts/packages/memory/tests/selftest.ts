@@ -38,6 +38,12 @@ import {
 	preferenceQuoteCheckEnabled,
 	normalizeContent,
 	consolidateScope,
+	cosineSimilarity,
+	vectorToBytes,
+	bytesToVector,
+	embeddingContentHash,
+	createOpenAiEmbeddingProvider,
+	type EmbeddingProvider,
 	locateEvidence,
 	normalizeForGroundingWithMap,
 	parseExtractionJson,
@@ -2839,6 +2845,318 @@ CREATE TABLE memories (
 	}
 
 	console.log("✓ 记忆四层派生：注入快照 / USER / alignment / 人物索引 / 画像 stale / 每日分桶 / 统计 / 提升共享 / SQLite 往返");
+}
+
+// ── 28. 语义召回 / 稳定类必进 / 强化顺序 / 注入留痕 / 事务（2026-12-24）──
+{
+	// 28.1 向量零件：余弦 / 字节往返 / 哈希。
+	assert(Math.abs(cosineSimilarity([1, 0], [1, 0]) - 1) < 1e-6, "余弦：同向 = 1");
+	assert(cosineSimilarity([1, 0], [0, 1]) === 0, "余弦：正交 = 0");
+	assert(cosineSimilarity([1, 0], [1, 0, 0]) === 0, "余弦：维度不等回 0（不当相关、不抛错）");
+	assert(cosineSimilarity([], [1]) === 0, "余弦：空向量回 0");
+	const roundTrip = bytesToVector(vectorToBytes([0.5, -0.25, 1]));
+	assert(roundTrip.length === 3 && Math.abs((roundTrip[0] as number) - 0.5) < 1e-6, "向量字节往返");
+	assert(bytesToVector(new Uint8Array(3)).length === 0, "坏字节（不是 4 的倍数）回空向量");
+	assert(
+		embeddingContentHash("同一句", "m1") !== embeddingContentHash("同一句", "m2"),
+		"换模型必须换哈希（否则旧向量会被当新的用）",
+	);
+	assert(
+		embeddingContentHash(" a  b ", "m1") === embeddingContentHash("a b", "m1"),
+		"规范化只压空白",
+	);
+
+	// 28.2 上游客户端：按 10 条一批切分；失败必须抛错（调用方负责 failopen）。
+	const batchSizes: number[] = [];
+	const okProvider = createOpenAiEmbeddingProvider({
+		baseUrl: "https://example.invalid/v1/",
+		apiKey: "test-key-not-real",
+		model: "fake-embed",
+		dimensions: 2,
+		fetchImpl: (async (_url: unknown, init?: { body?: unknown }) => {
+			const body = JSON.parse(String(init?.body ?? "{}")) as { input: string[] };
+			batchSizes.push(body.input.length);
+			return new Response(
+				JSON.stringify({ data: body.input.map((_, index) => ({ index, embedding: [1, 0] })) }),
+				{ status: 200, headers: { "Content-Type": "application/json" } },
+			);
+		}) as unknown as typeof fetch,
+	});
+	const batched = await okProvider.embed(Array.from({ length: 23 }, (_, index) => `t${index}`));
+	assert(batched.length === 23 && batchSizes.join(",") === "10,10,3", "上游按 10 条一批切分");
+	const failProvider = createOpenAiEmbeddingProvider({
+		baseUrl: "https://example.invalid/v1",
+		apiKey: "test-key-not-real",
+		model: "fake-embed",
+		fetchImpl: (async () =>
+			new Response("boom", { status: 500 })) as unknown as typeof fetch,
+	});
+	let upstreamThrew = false;
+	try {
+		await failProvider.embed(["x"]);
+	} catch {
+		upstreamThrew = true;
+	}
+	assert(upstreamThrew, "上游失败必须抛错（客户端不吞错，failopen 由调用方做）");
+
+	// 28.3 语义召回调回字面零命中的记录；语义无关的不带进来。
+	const VECTORS = new Map<string, number[]>([
+		["部署前要先跑探针", [1, 0, 0, 0]],
+		["上线之前的检查步骤", [0.98, 0.2, 0, 0]],
+		["周末喜欢去海边爬山", [0, 1, 0, 0]],
+	]);
+	const fakeProvider: EmbeddingProvider = {
+		model: "fake-embed-4",
+		dimensions: 4,
+		async embed(texts: string[]): Promise<number[][]> {
+			return texts.map((text) => VECTORS.get(text) ?? [0, 0, 1, 0]);
+		},
+	};
+	const semScope: MemoryScope = { type: "session", id: "sem" };
+	const semStore = new InMemoryStore();
+	const semEngine = new MemoryEngine({
+		store: semStore,
+		embedding: { enabled: true, provider: fakeProvider },
+	});
+	const probe = semEngine.remember({
+		kind: "fact",
+		scope: semScope,
+		content: "部署前要先跑探针",
+		importance: 0.5,
+	});
+	const beach = semEngine.remember({
+		kind: "fact",
+		scope: semScope,
+		content: "周末喜欢去海边爬山",
+		importance: 0.5,
+	});
+	const semQuery = {
+		text: "上线之前的检查步骤",
+		scopes: ["session:sem"],
+		limit: 5,
+		requireKeyword: true,
+	};
+	// 记录侧向量要先回填（写入路径不双写向量，见设计稿 §3.2）。
+	const semBackfill = await semEngine.backfillEmbeddings({});
+	assert(semBackfill.embedded === 2, "回填给两条记录都补上向量");
+	assert(semEngine.recall(semQuery).length === 0, "没准备 query 向量时走纯字面，闸门照旧挡住");
+	assert(await semEngine.prepareRecallQuery(semQuery.text), "prepareRecallQuery 应成功");
+	const semHits = semEngine.recall(semQuery);
+	assert(
+		semHits.some((hit) => hit.record.id === probe.id),
+		"语义相关应召回字面零命中的记录",
+	);
+	assert(
+		!semHits.some((hit) => hit.record.id === beach.id),
+		"语义无关不该被带进来",
+	);
+	assert((semHits[0]?.semantic ?? 0) > 0.5, "命中带语义余弦（留痕 / 诊断用）");
+
+	// 28.4 failopen：provider 抛错 / 开关关 → 纯字面，不抛给调用方。
+	const brokenEngine = new MemoryEngine({
+		store: new InMemoryStore(),
+		embedding: {
+			enabled: true,
+			provider: {
+				model: "broken",
+				dimensions: 4,
+				async embed(): Promise<number[][]> {
+					throw new Error("上游炸了");
+				},
+			},
+		},
+	});
+	assert(
+		(await brokenEngine.prepareRecallQuery("上线之前的检查步骤")) === false,
+		"provider 失败应静默回字面",
+	);
+	const offEngine = new MemoryEngine({
+		store: new InMemoryStore(),
+		embedding: { enabled: false, provider: fakeProvider },
+	});
+	assert((await offEngine.prepareRecallQuery("x")) === false, "开关关 = 不走语义路");
+
+	// 28.5 稳定类必进：preference 不受闸门 / 语义阈值拦截，也不吃 limit 竞争。
+	const stableStore = new InMemoryStore();
+	const stableEngine = new MemoryEngine({
+		store: stableStore,
+		embedding: { enabled: true, provider: fakeProvider },
+	});
+	const pref = stableEngine.remember({
+		kind: "preference",
+		scope: semScope,
+		content: "回答先给结论再给理由",
+		importance: 0.6,
+	});
+	const noise = stableEngine.remember({
+		kind: "fact",
+		scope: semScope,
+		content: "周末喜欢去海边爬山",
+		importance: 0.9,
+	});
+	const stableHits = stableEngine.recall({
+		text: "量子计算",
+		scopes: ["session:sem"],
+		limit: 1,
+		requireKeyword: true,
+	});
+	assert(
+		stableHits.some((hit) => hit.record.id === pref.id),
+		"稳定类不受关键词闸门拦截",
+	);
+	assert(
+		!stableHits.some((hit) => hit.record.id === noise.id),
+		"普通事实照旧被闸门挡下",
+	);
+	stableEngine.remember({
+		kind: "preference",
+		scope: semScope,
+		content: "不要用 emoji",
+		importance: 0.55,
+	});
+	const stableBuilt = stableEngine.buildContextDetailed(
+		{ text: "量子计算", scopes: ["session:sem"], limit: 1, requireKeyword: true },
+		{ stableLimit: 2 },
+	);
+	assert(
+		stableBuilt.records.filter((record) => record.kind === "preference").length === 2,
+		"召回只带回一条偏好时，按 stableLimit 从库里补足（必进）",
+	);
+	// 回滚位：stableKindsBypass=false 回到"稳定类也要命中"的旧口径。
+	const rollbackEngine = new MemoryEngine({
+		store: new InMemoryStore(),
+		stableKindsBypass: false,
+	});
+	const rollbackPref = rollbackEngine.remember({
+		kind: "preference",
+		scope: semScope,
+		content: "回答先给结论再给理由",
+		importance: 0.6,
+	});
+	assert(
+		rollbackEngine.recall({
+			text: "量子计算",
+			scopes: ["session:sem"],
+			limit: 5,
+			requireKeyword: true,
+		}).length === 0,
+		"stableKindsBypass=false 时稳定类照旧被闸门挡下（回滚位）",
+	);
+	assert(Boolean(rollbackPref.id), "回滚用例记录已写入");
+
+	// 28.6 强化顺序：召回 → 去重 → 只对真正注入的写回。
+	const orderStore = new InMemoryStore();
+	const orderEngine = new MemoryEngine({ store: orderStore });
+	const dupA = orderEngine.remember({
+		kind: "fact",
+		scope: semScope,
+		content: "豆豆是只三岁的橘猫",
+		importance: 0.9,
+	});
+	const dupB = orderEngine.remember({
+		kind: "fact",
+		scope: semScope,
+		content: "豆豆是只三岁的橘猫！",
+		importance: 0.8,
+	});
+	const orderBuilt = orderEngine.buildContextDetailed(
+		{ text: "豆豆 猫", scopes: ["session:sem"], limit: 5 },
+		{ dedupe: true },
+	);
+	assert(orderBuilt.records.length === 1, "去重后只注入一条");
+	assert(
+		orderStore.get(dupA.id)?.recallCount === 1 && orderStore.get(dupB.id)?.recallCount === 0,
+		"只强化真正注入的那条（被去重掉的不再被强化）",
+	);
+	orderEngine.recall({ text: "豆豆 猫", scopes: ["session:sem"], limit: 5 });
+	assert(
+		orderStore.get(dupB.id)?.recallCount === 1,
+		"recall 工具路径仍是「命中即写回」旧语义（touch 缺省 true）",
+	);
+
+	// 28.7 注入留痕：不存原话、可回放。
+	const traces = orderEngine.listInjectTraces();
+	assert(traces.length === 1, "注入留痕已落库（每轮一行）");
+	const trace = traces[0]!;
+	assert(
+		trace.queryHash.length === 64 && trace.queryChars === "豆豆 猫".length,
+		"留痕只存 query 哈希与字数，不存原话",
+	);
+	assert(trace.entries.length === 1 && trace.entries[0]?.id === dupA.id, "留痕记的是真正注入的条目");
+	const replay = orderEngine.replayInjectTrace(trace.id);
+	assert(
+		replay && replay.records.length === 1 && replay.missing.length === 0,
+		"留痕可回放",
+	);
+	orderStore.patch(dupA.id, { archivedAt: new Date().toISOString() });
+	const replayAfter = orderEngine.replayInjectTrace(trace.id);
+	assert(replayAfter && replayAfter.missing.length === 1, "回放时已下线条目进 missing");
+
+	// 28.8 事务：失败整体回滚；嵌套用 SAVEPOINT。
+	const txStore = new SqliteMemoryStore(":memory:");
+	try {
+		const base = orderStore.get(dupB.id)!;
+		let outerFailed = false;
+		try {
+			txStore.transaction(() => {
+				txStore.put({ ...base, id: "tx-1" });
+				txStore.put({ ...base, id: "tx-2" });
+				throw new Error("boom");
+			});
+		} catch {
+			outerFailed = true;
+		}
+		assert(
+			outerFailed && !txStore.get("tx-1") && !txStore.get("tx-2"),
+			"事务失败整体回滚",
+		);
+		txStore.transaction(() => {
+			txStore.put({ ...base, id: "tx-3" });
+		});
+		assert(Boolean(txStore.get("tx-3")), "事务提交");
+		let innerFailed = false;
+		txStore.transaction(() => {
+			txStore.put({ ...base, id: "tx-outer" });
+			try {
+				txStore.transaction(() => {
+					txStore.put({ ...base, id: "tx-inner" });
+					throw new Error("inner");
+				});
+			} catch {
+				innerFailed = true;
+			}
+		});
+		assert(
+			innerFailed && Boolean(txStore.get("tx-outer")) && !txStore.get("tx-inner"),
+			"嵌套事务：内层回滚不影响外层",
+		);
+	} finally {
+		txStore.close();
+	}
+
+	// 28.9 向量随正文作废 + 回填。
+	const vecStore = new InMemoryStore();
+	const vecEngine = new MemoryEngine({
+		store: vecStore,
+		embedding: { enabled: true, provider: fakeProvider },
+	});
+	const vecRecord = vecEngine.remember({
+		kind: "fact",
+		scope: semScope,
+		content: "部署前要先跑探针",
+		importance: 0.5,
+	});
+	const backfill = await vecEngine.backfillEmbeddings({});
+	assert(backfill.embedded === 1 && backfill.failed === 0, "回填给缺向量的记录补上");
+	assert(vecStore.countEmbeddings("fake-embed-4") === 1, "向量落库");
+	vecStore.patch(vecRecord.id, { content: "部署前要先跑探针（新口径）" });
+	assert(vecStore.countEmbeddings() === 0, "正文改了旧向量作废");
+	const backfillAgain = await vecEngine.backfillEmbeddings({});
+	assert(backfillAgain.embedded === 1, "改完正文能重算");
+
+	console.log(
+		"✓ 语义召回：向量零件 / 上游分批 / 语义命中 / failopen / 稳定类必进 / 去重后写回 / 注入留痕 / 事务 / 回填",
+	);
 }
 
 console.log("✓ 记忆框架自测通过");

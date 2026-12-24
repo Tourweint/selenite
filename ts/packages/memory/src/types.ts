@@ -222,6 +222,21 @@ export interface MemoryCandidate {
 	sourceRef?: string | null;
 }
 
+/**
+ * 语义召回上下文（2026-12-24）：query 向量由引擎在 `prepareRecallQuery` 里算好放单槽缓存，
+ * 同步 `recall()` 命中才用；没命中 = 纯字面（failopen，不报错）。
+ */
+export interface SemanticRecallContext {
+	/** query 的向量；缺省 = 没有语义路。 */
+	vector?: ArrayLike<number>;
+	/** 向量所属模型（与 `memory_embeddings.model` 对齐；不匹配就不用这一路）。 */
+	model?: string;
+	/** 向量候选 TopN；缺省 `VECTOR_TOP_N_DEFAULT`。 */
+	topN?: number;
+	/** 语义相关阈值（cos）；缺省 `SEMANTIC_THRESHOLD_DEFAULT`。 */
+	threshold?: number;
+}
+
 export interface RecallQuery {
 	/** 要召回给谁看：本次对话的上下文 */
 	text: string;
@@ -249,6 +264,13 @@ export interface RecallQuery {
 export interface RecallHit {
 	record: MemoryRecord;
 	score: number;
+	/**
+	 * 语义余弦（2026-12-24）：这一条与 query 的向量相似度；没有 query 向量 / 没过阈值 = 0。
+	 * 只给留痕与诊断看，不参与排序之外的任何判断。
+	 */
+	semantic?: number;
+	/** 字面关键词得分（0..1）；诊断 / 留痕用。 */
+	keyword?: number;
 }
 
 /**
@@ -271,6 +293,46 @@ export interface InjectedMemoryRecord {
 export interface BuiltMemoryContext {
 	text: string;
 	records: InjectedMemoryRecord[];
+	/** 本轮留痕（2026-12-24 L1 注入留痕快照）；开关关或调用方不要时为 undefined。 */
+	trace?: MemoryInjectTrace;
+}
+
+/** 这一轮是靠什么把候选放进来的（留痕用；`none` = 没开闸门）。 */
+export type InjectGate = "none" | "keyword" | "semantic";
+
+/** 留痕里的一条：真正进了 prompt 的记忆。 */
+export interface MemoryInjectTraceEntry {
+	id: string;
+	kind: MemoryKind;
+	scope: string;
+	/** 召回分数（契约置顶的那批没有分数，记 0）。 */
+	score: number;
+	/** 渲染进 prompt 的字数（含分组前缀与截断省略号）。 */
+	chars: number;
+	/** 是否被预算截断成半截（半截条目不算"真正注入"，不写回强化）。 */
+	clipped: boolean;
+}
+
+/**
+ * L1 注入留痕快照（2026-12-24）：**每轮实际注入**的账，可回放、可溯源。
+ *
+ * 刻意不存用户原话（AGENTS.md「日志不含对话内容」）：只存 query 的 sha256 与字数。
+ * 静态的 `memory_inject_snapshots` 不是模型输入，本轮注入照旧每轮实时召回。
+ */
+export interface MemoryInjectTrace {
+	id: string;
+	at: string;
+	scopes: string[];
+	/** query 文本的 sha256（不含原文）。 */
+	queryHash: string;
+	queryChars: number;
+	limit: number;
+	maxChars: number;
+	usedChars: number;
+	gate: InjectGate;
+	/** 这一轮语义路有没有真的参与（query 向量命中且候选里有用上的）。 */
+	vectorUsed: boolean;
+	entries: MemoryInjectTraceEntry[];
 }
 
 /** 注入结果的预算约束：prompt 里给记忆留多少字 */
@@ -312,6 +374,22 @@ export interface InjectOptions {
 	 * 注入层跳过 `kind="contract"`（库中记录保留）。不传 / true = 正常渲染契约。
 	 */
 	promotionEnabled?: boolean;
+	/**
+	 * 稳定类必进的独立配额（2026-12-24）：`preference` / `contract` 不吃普通 `limit`
+	 * 的竞争，也不受关键词闸门与语义阈值拦截，最多这么多条必进。
+	 * 不传 = 与 `limit` 同值；`0` / 负数 = 不启用必进（回到"稳定类也参与竞争"的旧行为）。
+	 */
+	stableLimit?: number;
+	/**
+	 * 是否生成本轮注入留痕（2026-12-24 L1）。默认 true；false = 不构造 `trace`。
+	 * 留痕只写库里的 `memory_inject_traces`，不进 prompt。
+	 */
+	trace?: boolean;
+	/**
+	 * 强化口径（2026-12-24）：默认 true = 召回阶段**不**写回，只对真正注入的条目写回
+	 * （去重掉的、预算截断的、闸门挡下的一律不强化）。false = 回到"召回即写回"旧口径。
+	 */
+	touchInjectedOnly?: boolean;
 }
 
 export interface RememberInput {

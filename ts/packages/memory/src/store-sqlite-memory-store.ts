@@ -6,15 +6,18 @@
  */
 
 import { memoryRedactEnabled, redactSecrets } from "./redact.ts";
-import { MemoryDocument, MemoryInjectSnapshot, MemoryProfile, MemoryRecord, ProfileCategory, InjectSection } from "./types.ts";
+import { MemoryDocument, MemoryInjectSnapshot, MemoryInjectTrace, MemoryProfile, MemoryRecord, ProfileCategory, InjectSection } from "./types.ts";
+import { bytesToVector, vectorToBytes } from "./embedding.ts";
 import { DatabaseSync } from "node:sqlite";
-import { COLUMNS, FTS_SCHEMA, SCHEMA, buildFtsMatch, rowToDocument, rowToInjectSnapshot, rowToProfile, rowToRecord } from "./store-memory-store.ts";
-import type { MemoryStore, PruneOptions, SearchFilter, SqliteMemoryStoreOptions } from "./store-memory-store.ts";
+import { COLUMNS, FTS_SCHEMA, SCHEMA, buildFtsMatch, rowToDocument, rowToEmbeddingRow, rowToInjectSnapshot, rowToInjectTrace, rowToProfile, rowToRecord } from "./store-memory-store.ts";
+import type { EmbeddingFilter, EmbeddingRow, EmbeddingVectorRow, MemoryStore, PruneOptions, SearchFilter, SqliteMemoryStoreOptions } from "./store-memory-store.ts";
 
 export class SqliteMemoryStore implements MemoryStore {
 	private readonly db: DatabaseSync;
 	private readonly ftsEnabled: boolean;
 	private readonly redact: boolean;
+	/** 事务嵌套深度（0 = 不在事务里；>0 = 当前在 SAVEPOINT 里）。 */
+	private txDepth = 0;
 
 	constructor(path: string, options: SqliteMemoryStoreOptions = {}) {
 		this.db = new DatabaseSync(path);
@@ -91,6 +94,10 @@ export class SqliteMemoryStore implements MemoryStore {
 		// 隐私收口点（2026-11-09 T4 §2）：所有写入方（remember / 抽取 / 导入 / 巩固 /
 		// 日记摄入）最终都走这里。只改 content，其余字段原样落库。
 		const content = this.redact ? redactSecrets(record.content) : record.content;
+		// 正文变了旧向量就作废（2026-12-24）：先看一眼旧正文，避免"没变也白删一次向量"。
+		const previous = this.db
+			.prepare("SELECT content FROM memories WHERE id = ?")
+			.get(record.id) as { content?: unknown } | undefined;
 		this.db
 			.prepare(
 				`INSERT INTO memories (${COLUMNS.join(", ")})
@@ -138,6 +145,8 @@ export class SqliteMemoryStore implements MemoryStore {
 			);
 		// 镜像维护：put 一律 delete+insert（upsert 可能换了 content）
 		if (this.ftsEnabled) this.replaceFtsRow(record.id, content);
+		// 向量维护（2026-12-24）：正文变了就删旧向量，等回填重算；没变则保留。
+		if (!previous || String(previous.content) !== content) this.deleteEmbedding(record.id);
 	}
 
 	private replaceFtsRow(id: string, content: string): void {
@@ -213,6 +222,10 @@ export class SqliteMemoryStore implements MemoryStore {
 		if (filter.since) {
 			where.push(`${p}created_at >= ?`);
 			params.push(filter.since);
+		}
+		if (filter.ids?.length) {
+			where.push(`${p}id IN (${filter.ids.map(() => "?").join(", ")})`);
+			params.push(...filter.ids);
 		}
 		if (filter.minChars !== undefined) {
 			where.push(`length(${p}content) >= ?`);
@@ -368,6 +381,8 @@ export class SqliteMemoryStore implements MemoryStore {
 			const row = this.get(id);
 			if (row) this.replaceFtsRow(id, row.content);
 		}
+		// 向量维护（2026-12-24）：正文变了旧向量作废。
+		if (patch.content !== undefined) this.deleteEmbedding(id);
 	}
 
 	count(scope?: string): number {
@@ -447,6 +462,10 @@ export class SqliteMemoryStore implements MemoryStore {
 				.prepare(`DELETE FROM memory_fts WHERE content_id IN (${subquery})`)
 				.run(...allParams);
 		}
+		// 向量同口径先删（子查询还指得到正表）。
+		this.db
+			.prepare(`DELETE FROM memory_embeddings WHERE memory_id IN (${subquery})`)
+			.run(...allParams);
 		const result = this.db
 			.prepare(`DELETE FROM memories WHERE id IN (${subquery})`)
 			.run(...allParams);
@@ -459,6 +478,7 @@ export class SqliteMemoryStore implements MemoryStore {
 		this.db.prepare("DELETE FROM memories WHERE id = ?").run(id);
 		// 镜像同步：不删的话下次 count 对账会把整表重灌（能自愈，但白做一次全表扫）
 		if (this.ftsEnabled) this.db.prepare("DELETE FROM memory_fts WHERE content_id = ?").run(id);
+		this.deleteEmbedding(id);
 		return true;
 	}
 
@@ -477,6 +497,10 @@ export class SqliteMemoryStore implements MemoryStore {
 				.prepare("DELETE FROM memory_fts WHERE content_id IN (SELECT id FROM memories WHERE scope = ?)")
 				.run(scope);
 		}
+		// 向量先删（子查询还指得到正表）；正表删完就查不到了（2026-12-24）。
+		this.db
+			.prepare("DELETE FROM memory_embeddings WHERE memory_id IN (SELECT id FROM memories WHERE scope = ?)")
+			.run(scope);
 		const records = Number(
 			(this.db.prepare("DELETE FROM memories WHERE scope = ?").run(scope) as { changes?: number })
 				.changes ?? 0,
@@ -663,6 +687,173 @@ export class SqliteMemoryStore implements MemoryStore {
 			changed += 1;
 		}
 		return changed;
+	}
+
+	// ── 语义向量（2026-12-24）────────────────────────────────
+
+	putEmbedding(row: {
+		memoryId: string;
+		model: string;
+		dim: number;
+		vector: ArrayLike<number>;
+		contentHash: string;
+		updatedAt: string;
+	}): void {
+		const bytes = vectorToBytes(Array.from(row.vector));
+		this.db
+			.prepare(
+				`INSERT INTO memory_embeddings (memory_id, model, dim, vector, content_hash, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?)
+				 ON CONFLICT(memory_id) DO UPDATE SET
+				   model=excluded.model, dim=excluded.dim, vector=excluded.vector,
+				   content_hash=excluded.content_hash, updated_at=excluded.updated_at`,
+			)
+			.run(row.memoryId, row.model, row.dim, bytes, row.contentHash, row.updatedAt);
+	}
+
+	/** 向量查询的 where 收口：默认只看 active 记录（被取代 / 已归档的不参与相似度）。 */
+	private embeddingWhere(filter: EmbeddingFilter): { sql: string; params: (string | number)[] } {
+		const where = ["m.superseded_by IS NULL", "m.archived_at IS NULL"];
+		const params: (string | number)[] = [];
+		if (filter.scopes?.length) {
+			where.push(`m.scope IN (${filter.scopes.map(() => "?").join(", ")})`);
+			params.push(...filter.scopes);
+		}
+		if (filter.model) {
+			where.push("e.model = ?");
+			params.push(filter.model);
+		}
+		if (filter.ids?.length) {
+			where.push(`e.memory_id IN (${filter.ids.map(() => "?").join(", ")})`);
+			params.push(...filter.ids);
+		}
+		return { sql: ` WHERE ${where.join(" AND ")}`, params };
+	}
+
+	listEmbeddings(filter: EmbeddingFilter): EmbeddingVectorRow[] {
+		const { sql, params } = this.embeddingWhere(filter);
+		const rows = this.db
+			.prepare(
+				`SELECT e.memory_id, e.model, e.dim, e.vector, e.content_hash, e.updated_at
+				 FROM memory_embeddings e JOIN memories m ON m.id = e.memory_id${sql}`,
+			)
+			.all(...params) as Record<string, unknown>[];
+		return rows.map((row) => ({
+			...rowToEmbeddingRow(row),
+			vector: bytesToVector(row.vector as Uint8Array),
+		}));
+	}
+
+	listEmbeddingHashes(filter: EmbeddingFilter): EmbeddingRow[] {
+		const { sql, params } = this.embeddingWhere(filter);
+		const rows = this.db
+			.prepare(
+				`SELECT e.memory_id, e.model, e.dim, e.content_hash, e.updated_at
+				 FROM memory_embeddings e JOIN memories m ON m.id = e.memory_id${sql}`,
+			)
+			.all(...params) as Record<string, unknown>[];
+		return rows.map(rowToEmbeddingRow);
+	}
+
+	deleteEmbedding(memoryId: string): void {
+		this.db.prepare("DELETE FROM memory_embeddings WHERE memory_id = ?").run(memoryId);
+	}
+
+	countEmbeddings(model?: string): number {
+		const row = model
+			? (this.db
+					.prepare("SELECT COUNT(*) AS n FROM memory_embeddings WHERE model = ?")
+					.get(model) as { n: number })
+			: (this.db.prepare("SELECT COUNT(*) AS n FROM memory_embeddings").get() as { n: number });
+		return Number(row.n);
+	}
+
+	// ── L1 注入留痕（2026-12-24）─────────────────────────────
+
+	appendInjectTrace(trace: MemoryInjectTrace): void {
+		this.db
+			.prepare(
+				`INSERT INTO memory_inject_traces
+				   (id, at, scopes, query_hash, query_chars, limit_n, max_chars, used_chars, gate, vector_used, entries)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				 ON CONFLICT(id) DO UPDATE SET
+				   at=excluded.at, scopes=excluded.scopes, query_hash=excluded.query_hash,
+				   query_chars=excluded.query_chars, limit_n=excluded.limit_n,
+				   max_chars=excluded.max_chars, used_chars=excluded.used_chars,
+				   gate=excluded.gate, vector_used=excluded.vector_used, entries=excluded.entries`,
+			)
+			.run(
+				trace.id,
+				trace.at,
+				JSON.stringify(trace.scopes),
+				trace.queryHash,
+				trace.queryChars,
+				trace.limit,
+				trace.maxChars,
+				trace.usedChars,
+				trace.gate,
+				trace.vectorUsed ? 1 : 0,
+				JSON.stringify(trace.entries),
+			);
+	}
+
+	listInjectTraces(options: { scopes?: string[]; limit?: number } = {}): MemoryInjectTrace[] {
+		// 留痕有上限（pruneInjectTraces），整表读出来在 JS 里过滤 scope 交集最省事：
+		// scopes 是 JSON 列，SQL 侧做交集要么 json_each 要么 LIKE，都不如这里直观。
+		const rows = this.db
+			.prepare("SELECT * FROM memory_inject_traces ORDER BY at DESC, rowid DESC LIMIT 2000")
+			.all() as Record<string, unknown>[];
+		const wanted = options.scopes?.length ? new Set(options.scopes) : null;
+		const traces = rows
+			.map(rowToInjectTrace)
+			.filter((trace) => !wanted || trace.scopes.some((scope) => wanted.has(scope)));
+		const limit = Math.max(1, Math.floor(options.limit ?? 50));
+		return traces.slice(0, limit);
+	}
+
+	getInjectTrace(id: string): MemoryInjectTrace | undefined {
+		const row = this.db
+			.prepare("SELECT * FROM memory_inject_traces WHERE id = ?")
+			.get(id) as Record<string, unknown> | undefined;
+		return row ? rowToInjectTrace(row) : undefined;
+	}
+
+	pruneInjectTraces(keep: number): number {
+		const cap = Math.max(0, Math.floor(keep));
+		const result = this.db
+			.prepare(
+				`DELETE FROM memory_inject_traces WHERE id NOT IN (
+				   SELECT id FROM memory_inject_traces ORDER BY at DESC, rowid DESC LIMIT ?
+				 )`,
+			)
+			.run(cap) as { changes?: number };
+		return Number(result.changes ?? 0);
+	}
+
+	// ── 事务（2026-12-24）───────────────────────────────────
+
+	transaction<T>(fn: () => T): T {
+		const depth = this.txDepth;
+		// 顶层用 IMMEDIATE：写者立刻拿锁，避免"先读后写"升级成死锁。
+		if (depth === 0) this.db.exec("BEGIN IMMEDIATE");
+		else this.db.exec(`SAVEPOINT sp_${depth}`);
+		this.txDepth = depth + 1;
+		try {
+			const result = fn();
+			this.txDepth = depth;
+			if (depth === 0) this.db.exec("COMMIT");
+			else this.db.exec(`RELEASE sp_${depth}`);
+			return result;
+		} catch (error) {
+			this.txDepth = depth;
+			try {
+				if (depth === 0) this.db.exec("ROLLBACK");
+				else this.db.exec(`ROLLBACK TO sp_${depth}`);
+			} catch {
+				// 回滚本身失败不掩盖原始错误：调用方要看到的是"为什么失败"。
+			}
+			throw error;
+		}
 	}
 
 	close(): void {
