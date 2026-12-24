@@ -86,11 +86,19 @@ export async function reviewScope(
 
 	const path = proposalsPath();
 	const pending = readPending(path);
-	// 待决文件只存 id / 理由 / 两端正文快照（接口文档 §2.15.1 口径）：evidence 只进响应，
-	// 落盘等于把对话片段多存一份（P1-2，验收 2026-11-10）——写之前剥掉。
+	// 落盘不覆盖（2026-12-24）：新一轮建议只替换已失效的旧 pending；两条记录都仍在 active 的
+	// 旧建议保留，避免模型这轮返回空就把上一轮还有效的建议清掉。其它 scope 的条目不动。
+	const previous = pending[scope]?.proposals ?? [];
+	const retained = previous.filter((old) => {
+		const keep = byId.get(old.keepId);
+		const drop = byId.get(old.dropId);
+		return Boolean(keep && drop && keep.id !== drop.id);
+	});
+	for (const old of retained) seen.add(`${old.keepId}\u0000${old.dropId}`);
+	const mergedProposals = [...retained, ...proposals];
 	pending[scope] = {
 		generatedAt,
-		proposals: proposals.map((proposal) => ({
+		proposals: mergedProposals.map((proposal) => ({
 			keepId: proposal.keepId,
 			dropId: proposal.dropId,
 			reason: proposal.reason,

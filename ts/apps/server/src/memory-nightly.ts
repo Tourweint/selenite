@@ -25,6 +25,9 @@ import { consolidateLlmEnabled, reviewModelAvailable, startReview } from "./memo
 import { runConsolidatePass } from "./memory-consolidate-pass.ts";
 import { applySplitPlan, buildSplitPlan, memorySplitEnabled } from "./memory-split.ts";
 import { rebuildMemoryLayers } from "./memory-layers.ts";
+import { applyAgingProposals, applyDeterministicMerges } from "./memory-proposal-closure.ts";
+import { checkPromotionOrphans, layerVerifyEnabled, promotionOrphanCleanupEnabled, verifyLayersOnDisk } from "./memory-consistency.ts";
+import { readJsonCursor, writeJsonCursor } from "./memory-json-cursor.ts";
 import { CHIEF_PARTNER_ID, COMPANIONS_ENABLED } from "@lifediary/agent/partner-contract.ts";
 import { CHIEF_MEMORY_SCOPE_KEY, chiefMemoryPrivateEnabled } from "@lifediary/agent/memory-ownership.ts";
 import { partnersStore } from "@lifediary/agent/partner-rows.ts";
@@ -51,7 +54,13 @@ interface NightlyState {
 		error?: string;
 		/** 2026-11-16：当晚这个 scope 的机械拆分结果（0 = 没有长记忆可拆）。 */
 		split?: NightlySplitResult;
+		/** 2026-12-24：确定性合并 / 超期收口结果。 */
+		closure?: { merged: number; aged: number };
 	}>;
+	/** 2026-12-24：跨库孤儿晋升建议与派生不一致计数。 */
+	orphans?: { source: number; result: number; cleaned: number };
+	layerMismatches?: number;
+	staleOverrides?: number;
 }
 
 interface TimerHandle {
@@ -142,33 +151,22 @@ function tasksPath(): string {
 }
 
 function readTaskOverrides(): NightlyTaskOverrides {
-	try {
-		const parsed = JSON.parse(readFileSync(tasksPath(), "utf8")) as Record<string, unknown>;
+	const fallback: NightlyTaskOverrides = {};
+	const { data } = readJsonCursor<NightlyTaskOverrides>(tasksPath(), fallback, (parsed) => {
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
 		const out: NightlyTaskOverrides = {};
-		for (const [scope, value] of Object.entries(parsed || {})) {
+		for (const [scope, value] of Object.entries(parsed as Record<string, unknown>)) {
 			if (!value || typeof value !== "object") continue;
 			const row = value as Partial<NightlyTaskOverride>;
-			out[scope] = {
-				enabled: row.enabled !== false,
-				deleted: row.deleted === true,
-			};
+			out[scope] = { enabled: row.enabled !== false, deleted: row.deleted === true };
 		}
 		return out;
-	} catch {
-		return {};
-	}
+	}, "nightly-tasks");
+	return data;
 }
 
 function writeTaskOverrides(value: NightlyTaskOverrides): void {
-	const path = tasksPath();
-	const tmp = `${path}.tmp`;
-	try {
-		mkdirSync(dirname(path), { recursive: true });
-		writeFileSync(tmp, JSON.stringify(value, null, 2), "utf8");
-		renameSync(tmp, path);
-	} catch (error) {
-		console.warn(`[memory] 每晚整理任务状态落盘失败: ${error instanceof Error ? error.message : String(error)}`);
-	}
+	writeJsonCursor(tasksPath(), value);
 }
 
 function taskState(scope: string, overrides = readTaskOverrides()): NightlyTaskOverride {
@@ -180,28 +178,24 @@ function localDayKey(date: Date): string {
 }
 
 function readState(): NightlyState {
-	try {
-		const parsed = JSON.parse(readFileSync(statePath(), "utf8")) as Partial<NightlyState>;
+	const fallback: NightlyState = { lastRunDay: "", lastFinishedAt: null, lastScopes: [] };
+	const { data } = readJsonCursor<NightlyState>(statePath(), fallback, (parsed) => {
+		if (!parsed || typeof parsed !== "object") return null;
+		const p = parsed as Partial<NightlyState>;
 		return {
-			lastRunDay: typeof parsed.lastRunDay === "string" ? parsed.lastRunDay : "",
-			lastFinishedAt: typeof parsed.lastFinishedAt === "string" ? parsed.lastFinishedAt : null,
-			lastScopes: Array.isArray(parsed.lastScopes) ? parsed.lastScopes : [],
+			lastRunDay: typeof p.lastRunDay === "string" ? p.lastRunDay : "",
+			lastFinishedAt: typeof p.lastFinishedAt === "string" ? p.lastFinishedAt : null,
+			lastScopes: Array.isArray(p.lastScopes) ? p.lastScopes : [],
+			...(p.orphans ? { orphans: p.orphans } : {}),
+			...(typeof p.layerMismatches === "number" ? { layerMismatches: p.layerMismatches } : {}),
+			...(typeof p.staleOverrides === "number" ? { staleOverrides: p.staleOverrides } : {}),
 		};
-	} catch {
-		return { lastRunDay: "", lastFinishedAt: null, lastScopes: [] };
-	}
+	}, "nightly-state");
+	return data;
 }
 
 function writeState(state: NightlyState): void {
-	const path = statePath();
-	const tmp = `${path}.tmp`;
-	try {
-		mkdirSync(dirname(path), { recursive: true });
-		writeFileSync(tmp, JSON.stringify(state, null, 2), "utf8");
-		renameSync(tmp, path);
-	} catch (error) {
-		console.warn(`[memory] 每晚整理状态落盘失败: ${error instanceof Error ? error.message : String(error)}`);
-	}
+	writeJsonCursor(statePath(), state);
 }
 
 /** 本次要整理的范围：共享 + 总管私有 + 每个在职执事（与 /memory/scopes 同一口径）。 */
@@ -273,8 +267,12 @@ export async function runMemoryNightlyReview(now = new Date()): Promise<void> {
 	running = true;
 	const started = Date.now();
 	const results: NightlyState["lastScopes"] = [];
+	const knownScopes = new Set(nightlyScopes().map((item) => item.scope));
+	const overrides = readTaskOverrides();
+	const staleOverrides = Object.keys(overrides).filter((scope) => !knownScopes.has(scope)).length;
+	let layerMismatches = 0;
+	let orphans: NightlyState["orphans"] = undefined;
 	try {
-		const overrides = readTaskOverrides();
 		for (const item of nightlyScopes()) {
 			const task = taskState(item.scope, overrides);
 			if (task.deleted || !task.enabled) continue;
@@ -306,7 +304,20 @@ export async function runMemoryNightlyReview(now = new Date()): Promise<void> {
 				console.warn(`[memory] 每晚审计 ${item.label} 失败: ${detail.slice(0, 200)}`);
 			}
 
-			// 2.5) 四层派生渲染（2026-12-23）：模板拼装快照 / 画像，并落只读 md 到 .data/memory/rendered/。
+			// 2.5) 建议收口（2026-12-24）：全等重复自动合并 + 超期 pending 收口；开关可回滚。
+			let merged = 0;
+			let aged = 0;
+			try {
+				const mergedResult = applyDeterministicMerges(memoryEngine, item.scope);
+				const agingResult = applyAgingProposals(memoryEngine, item.scope);
+				merged = mergedResult.archived.length;
+				aged = agingResult.archived.length;
+			} catch (error) {
+				const detail = error instanceof Error ? error.message : String(error);
+				console.warn(`[memory] 每晚收口 ${item.label} 失败: ${detail.slice(0, 200)}`);
+			}
+
+			// 2.6) 四层派生渲染（2026-12-23）：模板拼装快照 / 画像，并落只读 md 到 .data/memory/rendered/。
 			// 零模型、幂等；失败只记摘要，不影响后面的对账建议。
 			try {
 				const rebuilt = rebuildMemoryLayers(item.scope);
@@ -318,6 +329,17 @@ export async function runMemoryNightlyReview(now = new Date()): Promise<void> {
 				console.warn(`[memory] 每晚渲染 ${item.label} 失败: ${detail.slice(0, 200)}`);
 			}
 
+			// 2.7) 派生一致性校验（2026-12-24）：磁盘 md 与库内快照 hash 比对；不一致只计数登记，重算已在上一步。
+			if (layerVerifyEnabled()) {
+				try {
+					const verify = verifyLayersOnDisk(item.scope, memoryEngine);
+					layerMismatches += verify.mismatches.length;
+				} catch (error) {
+					const detail = error instanceof Error ? error.message : String(error);
+					console.warn(`[memory] 每晚派生校验 ${item.label} 失败: ${detail.slice(0, 200)}`);
+				}
+			}
+
 			// 3) 语义对账：只出建议，人逐条应用（D18）。
 			if (!canReview) {
 				results.push({
@@ -326,6 +348,7 @@ export async function runMemoryNightlyReview(now = new Date()): Promise<void> {
 					proposals: 0,
 					...(auditOk ? {} : { error: "audit_failed" }),
 					...(split ? { split } : {}),
+					...(merged || aged ? { closure: { merged, aged } } : {}),
 				});
 				continue;
 			}
@@ -337,6 +360,7 @@ export async function runMemoryNightlyReview(now = new Date()): Promise<void> {
 					proposals: 0,
 					error: "already_running",
 					...(split ? { split } : {}),
+					...(merged || aged ? { closure: { merged, aged } } : {}),
 				});
 				continue;
 			}
@@ -348,10 +372,24 @@ export async function runMemoryNightlyReview(now = new Date()): Promise<void> {
 				proposals,
 				...(result.ok ? {} : { error: result.error }),
 				...(split ? { split } : {}),
+				...(merged || aged ? { closure: { merged, aged } } : {}),
 			});
 			console.log(
 				`[memory] 每晚整理 ${item.label} ${result.ok ? `建议=${proposals}` : `失败=${result.error}`} ${Date.now() - started}ms`,
 			);
+		}
+
+		// 4) 跨库引用一致性（2026-12-24）：扫晋升建议孤儿引用；默认只报告，清理由开关打开。
+		try {
+			const orphanReport = checkPromotionOrphans(memoryEngine, { cleanup: promotionOrphanCleanupEnabled() });
+			orphans = {
+				source: orphanReport.orphanSource.length,
+				result: orphanReport.orphanResult.length,
+				cleaned: orphanReport.cleaned,
+			};
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : String(error);
+			console.warn(`[memory] 每晚跨库引用校验失败: ${detail.slice(0, 200)}`);
 		}
 	} finally {
 		running = false;
@@ -359,6 +397,9 @@ export async function runMemoryNightlyReview(now = new Date()): Promise<void> {
 			lastRunDay: day,
 			lastFinishedAt: new Date().toISOString(),
 			lastScopes: results,
+			...(orphans ? { orphans } : {}),
+			layerMismatches,
+			staleOverrides,
 		});
 		// 兜底：模型异常时 startReview 会自己记错误，这里只留一行总数
 		const total = results.reduce((sum, item) => sum + item.proposals, 0);

@@ -441,6 +441,32 @@ CREATE TABLE memories (
 		}
 		upgraded.close();
 		console.log("✓ 老库补列：11 个新列补齐，老行按默认值可读");
+
+		// mention_count SQLite 往返：patch 写入后重开存储，计数可读回。
+		{
+			const mentionAt = new Date("2026-12-24T00:00:00.000Z");
+			const sqliteDir = mkdtempSync(join(tmpdir(), "lifediary-mention-sqlite-"));
+			const sqliteDb = join(sqliteDir, "memory.db");
+			const sqlite = new SqliteMemoryStore(sqliteDb);
+			try {
+				const consolidator = new BasicConsolidator();
+				const first = consolidator.consolidate(
+					[{ kind: "preference", scope: "global", content: "重复提及的偏好", importance: 0.5, veracity: "stated", source: "user" }],
+					sqlite,
+					mentionAt,
+				);
+				sqlite.patch(first.added[0]!.id, { mentionCount: 2 });
+				const reopened = new SqliteMemoryStore(sqliteDb);
+				try {
+					assert(reopened.get(first.added[0]!.id)!.mentionCount === 2, "mention_count 重开 SQLite 后可读回");
+				} finally {
+					reopened.close();
+				}
+			} finally {
+				sqlite.close();
+				rmSync(sqliteDir, { recursive: true, force: true });
+			}
+		}
 	} finally {
 		rmSync(oldDir, { recursive: true, force: true });
 	}
@@ -2744,10 +2770,11 @@ CREATE TABLE memories (
 	const memorySnap = derived.snapshots.find((item) => item.section === "memory")!;
 	assert(memorySnap.contentMd.includes("## 定下的规矩") && memorySnap.contentMd.includes("先给结论再展开"), "MEMORY.md 含定下的规矩");
 	assert(memorySnap.contentMd.includes("## 长期事实") && memorySnap.contentMd.includes("住在呼和浩特"), "MEMORY.md 含长期事实");
-	assert(memorySnap.contentMd.includes("## 偏好") && memorySnap.contentMd.includes("一次只问一个问题"), "MEMORY.md 含偏好");
+	// 2026-12-24：偏好段统一由 alignment 快照承载，MEMORY 快照不再单列偏好（避免重复）。
+	assert(!memorySnap.contentMd.includes("## 偏好") && !memorySnap.contentMd.includes("一次只问一个问题"), "MEMORY.md 不再单列偏好");
 	assert(memorySnap.contentMd.includes("## 人物关系") && memorySnap.contentMd.includes("豆豆是一只猫"), "MEMORY.md 含人物关系");
 	assert(memorySnap.contentMd.includes("## 近期") && memorySnap.contentMd.includes("今天修好了记忆派生"), "MEMORY.md 含近期");
-	assert(memorySnap.sourceClaimIds.length >= 5 && memorySnap.hash.length === 16, "快照带来源 id 与 hash");
+	assert(memorySnap.sourceClaimIds.length >= 4 && memorySnap.hash.length === 16, "快照带来源 id 与 hash");
 	const userSnap = derived.snapshots.find((item) => item.section === "user")!;
 	assert(userSnap.contentMd.includes("我是测试用户"), "USER.md 用关于我原文");
 	const alignSnap = derived.snapshots.find((item) => item.section === "alignment")!;

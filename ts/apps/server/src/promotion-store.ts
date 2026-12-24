@@ -100,6 +100,14 @@ export function listPendingPromotions(scope: string): PromotionSuggestion[] {
 	return rows.map(rowToSuggestion);
 }
 
+/** 全量建议行（2026-12-24 跨库引用一致性检查用）：含终态，用于核对 source_id / result_id 孤儿引用。 */
+export function listAllPromotionSuggestions(): PromotionSuggestion[] {
+	const rows = getStorageDb()
+		.prepare(`SELECT ${SELECT_COLUMNS} FROM memory_promotion_suggestions ORDER BY created_at ASC, id ASC`)
+		.all() as unknown as PromotionRow[];
+	return rows.map(rowToSuggestion);
+}
+
 /** 同一源记录 / 目标 kind 是否已有 pending / rejected / confirmed 建议（stale 允许重新收集）。 */
 export function hasBlockingPromotion(sourceId: string, targetKind: string): boolean {
 	const row = getStorageDb()
