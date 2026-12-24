@@ -374,6 +374,8 @@ async function loadProviders() {
 function ensureProviderView() {
   const list = state.providers || [];
   const view = state.providerView || { mode: "empty" };
+  // 向量模型卡片是固定入口，不参与"默认落第一家"的逻辑（2026-12-24）。
+  if (view.mode === "embedding") return;
   if (view.mode === "templates" || view.mode === "new") return;
   if (view.mode === "form" && list.some((provider) => provider.id === view.providerId)) return;
   if (!list.length) {
@@ -419,11 +421,22 @@ function renderProviderNav() {
       </button>`;
     })
     .join("");
+  // 向量模型（2026-12-24 记忆语义召回）：与对话 / 决策模型并列的第三类模型，
+  // 固定挂在供应商列表末尾；点开在右栏渲染它自己的表单。
+  const embeddingRow = `<button class="svc-row" type="button" data-embedding-model="1"
+      aria-selected="${view.mode === "embedding"}" title="向量模型（记忆语义召回）">
+      <span class="svc-row-initial" aria-hidden="true">⌕</span>
+      <span class="svc-row-label">向量模型</span>
+      <span class="svc-row-count" aria-hidden="true"></span>
+    </button>`;
   // 分节标题已经写着「供应商」，列头不再重复一遍（2026-11-13）
-  nav.innerHTML = rows || `<div class="svc-nav-empty">还没有供应商</div>`;
+  nav.innerHTML = (rows || `<div class="svc-nav-empty">还没有供应商</div>`) + embeddingRow;
   for (const button of nav.querySelectorAll("[data-provider]")) {
     button.addEventListener("click", () => openProviderForm(button.dataset.provider));
   }
+  nav.querySelector("[data-embedding-model]")?.addEventListener("click", () => {
+    openEmbeddingModelCard();
+  });
 }
 
 /** 左栏选中态当场换（右栏要到不可见时才换）。 */
@@ -431,6 +444,10 @@ function markProviderNav(providerId) {
   for (const row of document.querySelectorAll("#provider-list [data-provider]")) {
     row.setAttribute("aria-selected", String(row.dataset.provider === providerId));
   }
+  // 选中某家供应商时，向量模型那一行要跟着灭掉（否则两行同时高亮）。
+  document
+    .querySelector("#provider-list [data-embedding-model]")
+    ?.setAttribute("aria-selected", "false");
 }
 
 /**
@@ -455,6 +472,14 @@ function renderProviderDetail({ animate = true, quiet = false } = {}) {
   const host = document.getElementById("provider-detail");
   if (!host) return;
   const view = state.providerView || { mode: "empty" };
+
+  // 向量模型卡片（2026-12-24）：自己的表单，不走供应商表单那套。
+  if (view.mode === "embedding") {
+    host.dataset.view = "embedding";
+    host.innerHTML = embeddingModelMarkup();
+    wireEmbeddingModelCard(host);
+    return;
+  }
 
   if (view.mode === "templates") {
     host.dataset.view = "templates";
@@ -603,4 +628,135 @@ function wireProviderTemplates(host) {
   }
 }
 
-export { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, PROVIDER_ERROR_TEXT, PROVIDER_ICONS, PROVIDER_SECRET_ERROR_TEXT, PROVIDER_TEMPLATES, currentProviderFormTarget, ensureProviderView, formatTokenCount, loadProviders, markProviderNav, providerBrandIcon, providerById, providerErrorText, providerSecretErrorText, providerTemplatesMarkup, renderProviderDetail, renderProviderEmpty, renderProviderNav, showProviderTemplates, swapProviderDetail, templateLabel, templatePlan, templatePlanByBaseUrl, templatePlans, wireProviderTemplates };
+/* ── 向量模型（2026-12-24 记忆语义召回）──────────────────────────────
+ * 与对话 / 决策模型并列的第三类模型：只配"用哪个向量模型 + 密钥变量名"。
+ * 密钥**只填变量名**，值放 .env（服务端只认变量名，不回显值）。
+ * 关闭 = 记忆召回走纯字面（旧行为）。 */
+const EMBEDDING_MODEL_FIELDS = [
+  { key: "baseUrl", label: "上游地址", type: "text", placeholder: "https://dashscope.aliyuncs.com/compatible-mode/v1" },
+  { key: "keyEnv", label: "密钥变量名", type: "text", placeholder: "DASHSCOPE_API_KEY" },
+  { key: "model", label: "向量模型", type: "text", placeholder: "text-embedding-v3" },
+  { key: "dimensions", label: "维度", type: "number", placeholder: "1024" },
+  { key: "topN", label: "候选条数", type: "number", placeholder: "40" },
+  { key: "threshold", label: "相关阈值", type: "number", placeholder: "0.5" },
+];
+
+function embeddingModelMarkup() {
+  const rows = EMBEDDING_MODEL_FIELDS.map(
+    (field) => `<label class="set-field">
+      <span class="set-field-label">${esc(field.label)}</span>
+      <input class="set-input" data-embedding-field="${field.key}" type="${field.type}"
+        placeholder="${attr(field.placeholder)}" />
+    </label>`,
+  ).join("");
+  return `<div class="svc-expand is-open"><div>
+    <div class="set-card-title">向量模型</div>
+    <div class="set-hint">记忆召回用：换一种说法也能想起来。密钥只填变量名，值放 .env。</div>
+    <label class="set-field">
+      <span class="set-field-label">启用</span>
+      <input type="checkbox" data-embedding-field="enabled" />
+    </label>
+    ${rows}
+    <div class="set-hint" data-embedding-status></div>
+    <div class="set-actions">
+      <button type="button" class="set-btn" data-embedding-test>测试连接</button>
+      <button type="button" class="set-btn is-primary" data-embedding-save>保存</button>
+    </div>
+  </div></div>`;
+}
+
+function readEmbeddingForm(host) {
+  const out = {};
+  for (const input of host.querySelectorAll("[data-embedding-field]")) {
+    const key = input.dataset.embeddingField;
+    if (input.type === "checkbox") out[key] = input.checked;
+    else if (input.type === "number") {
+      const raw = input.value.trim();
+      // 留空 = 不填（走服务端缺省），JSON.stringify 会把 undefined 丢掉
+      if (raw !== "") out[key] = Number(raw);
+    } else out[key] = input.value.trim();
+  }
+  return out;
+}
+
+function setEmbeddingStatus(host, text, isError = false) {
+  const status = host.querySelector("[data-embedding-status]");
+  if (!status) return;
+  status.textContent = text;
+  status.classList.toggle("is-error", isError);
+}
+
+async function loadEmbeddingModel(host) {
+  try {
+    const response = await request("/api/v1/agent/embedding-model", { cache: "no-store" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    const settings = data.settings || {};
+    for (const input of host.querySelectorAll("[data-embedding-field]")) {
+      const key = input.dataset.embeddingField;
+      if (input.type === "checkbox") input.checked = settings[key] === true;
+      else input.value = settings[key] ?? "";
+    }
+    setEmbeddingStatus(
+      host,
+      data.hasKey
+        ? `密钥变量 ${settings.keyEnv} 已配置`
+        : `环境变量 ${settings.keyEnv} 还没有值：先在 .env 里配好`,
+    );
+  } catch {
+    setEmbeddingStatus(host, "读不到向量模型设置", true);
+  }
+}
+
+function wireEmbeddingModelCard(host) {
+  loadEmbeddingModel(host);
+  host.querySelector("[data-embedding-save]")?.addEventListener("click", async () => {
+    setEmbeddingStatus(host, "保存中…");
+    try {
+      const response = await request("/api/v1/agent/embedding-model", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(readEmbeddingForm(host)),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        setEmbeddingStatus(host, data?.message || `保存失败：HTTP ${response.status}`, true);
+        return;
+      }
+      setEmbeddingStatus(host, "已保存");
+    } catch {
+      setEmbeddingStatus(host, "保存失败：网络错误", true);
+    }
+  });
+  host.querySelector("[data-embedding-test]")?.addEventListener("click", async () => {
+    setEmbeddingStatus(host, "测试中…");
+    try {
+      const response = await request("/api/v1/agent/embedding-model/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(readEmbeddingForm(host)),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        setEmbeddingStatus(host, data?.message || `测试失败：HTTP ${response.status}`, true);
+        return;
+      }
+      setEmbeddingStatus(host, `连通：${data.model} · ${data.dim} 维 · ${data.latencyMs}ms`);
+    } catch {
+      setEmbeddingStatus(host, "测试失败：网络错误", true);
+    }
+  });
+}
+
+/** 打开向量模型卡片（左栏固定入口）。 */
+function openEmbeddingModelCard() {
+  state.providerView = { mode: "embedding", providerId: "", templateId: "" };
+  renderProviderNav();
+  const host = document.getElementById("provider-detail");
+  if (!host) return;
+  host.dataset.view = "embedding";
+  host.innerHTML = embeddingModelMarkup();
+  wireEmbeddingModelCard(host);
+}
+
+export { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, PROVIDER_ERROR_TEXT, PROVIDER_ICONS, PROVIDER_SECRET_ERROR_TEXT, PROVIDER_TEMPLATES, currentProviderFormTarget, embeddingModelMarkup, ensureProviderView, formatTokenCount, loadProviders, markProviderNav, openEmbeddingModelCard, providerBrandIcon, providerById, providerErrorText, providerSecretErrorText, providerTemplatesMarkup, renderProviderDetail, renderProviderEmpty, renderProviderNav, showProviderTemplates, swapProviderDetail, templateLabel, templatePlan, templatePlanByBaseUrl, templatePlans, wireEmbeddingModelCard, wireProviderTemplates };

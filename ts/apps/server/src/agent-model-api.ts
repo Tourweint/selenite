@@ -11,14 +11,16 @@ import { hostname } from "node:os";
 import QRCode from "qrcode";
 import {
   ChatRequestSchema,
+  EmbeddingModelSettingsSchema,
   ThinkingLevelSchema,
   type ChatEvent,
   type DelegationPhase,
+  type EmbeddingModelSettings,
   type FinishReason,
   type ThinkingLevel,
   type TurnUsage,
 } from "@lifediary/shared";
-import { scopeKey } from "@lifediary/memory";
+import { createOpenAiEmbeddingProvider, scopeKey } from "@lifediary/memory";
 import { addReminder, applyChatMode, archiveChatGuarded, cancelReminder, chatKindOf, chatMetaSummary, chatWorkdirOf, pruneChatMetaOrphans, chatStream, chatTitles, configureTaskChat, contextUsageOf, externalChatIds, truncateForEdit, listArchivedChats, listChats, listReminders, missingChats, openChat, openOrCreateChat, pinChat, readTranscript, reminderTaskById, renameChat, rescheduleReminder, restoreArchivedChats, sessionModelInfo, startChatCompaction, unarchiveChat, waitChatCompaction, searchTranscripts, stopChat, usageSummary } from "@lifediary/agent/agent/session.ts";
 import { getHarness, lifediaryExt, rememberLevel, sayInChat, sayInConversation } from "@lifediary/agent/agent/lifecycle.ts";
 import { getPolicy, setPolicy } from "@lifediary/agent/agent/policy.ts";
@@ -721,6 +723,126 @@ app.post("/api/v1/agent/providers/:id/models/detect", async (c) => {
   const result = await detectProviderModel(c.req.param("id"), modelId);
   if (!result.ok) return c.json({ error: result.error, message: result.message }, result.status);
   return c.json(result);
+});
+
+// ── 向量模型（2026-12-24 记忆语义召回；接口文档 §2.10）──────────────
+/**
+ * 向量模型设置：与对话 / 决策模型并列的第三类模型。
+ *
+ * - 配置落 `.data/embedding-model.json`，**只存变量名不存密钥**（AGENTS.md）；
+ * - 响应与日志都不含密钥值；连通性测试失败只给脱敏短句，详情进服务端日志；
+ * - 装配层（`assist.ts` / `memory-inject.ts`）本票不改：这里只负责"配得上、测得通"，
+ *   真正的启用（建 provider、每轮 prepare、回填）由总管收口时接。
+ */
+const EMBEDDING_MODEL_CONFIG = ".data/embedding-model.json";
+const EMBEDDING_MODEL_DEFAULTS: EmbeddingModelSettings = {
+  enabled: false,
+  baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+  keyEnv: "DASHSCOPE_API_KEY",
+  model: "text-embedding-v3",
+  dimensions: 1024,
+  topN: 40,
+  threshold: 0.5,
+};
+
+function readEmbeddingModelSettings(): EmbeddingModelSettings {
+  try {
+    const parsed = EmbeddingModelSettingsSchema.safeParse(
+      JSON.parse(readFileSync(EMBEDDING_MODEL_CONFIG, "utf8")),
+    );
+    if (parsed.success) return parsed.data;
+    console.warn("[embedding-model] 配置不合法，回落到默认值");
+  } catch {
+    // 没配过 = 用默认值（首次打开设置页）
+  }
+  return { ...EMBEDDING_MODEL_DEFAULTS };
+}
+
+function embeddingModelView() {
+  const settings = readEmbeddingModelSettings();
+  return {
+    ok: true as const,
+    settings,
+    hasKey: Boolean(process.env[settings.keyEnv]?.trim()),
+    defaults: EMBEDDING_MODEL_DEFAULTS,
+  };
+}
+
+/** 读设置（设置页投影）：不含任何密钥值，只给 `hasKey`。 */
+app.get("/api/v1/agent/embedding-model", (c) => c.json(embeddingModelView()));
+
+/** 保存设置；显式拒收密钥字段（只收 keyEnv 变量名）。 */
+app.put("/api/v1/agent/embedding-model", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return c.json({ error: "bad_request", message: "需要 JSON 请求体" }, 400);
+  }
+  for (const field of ["apiKey", "key", "secret"]) {
+    if (field in body) {
+      return c.json(
+        {
+          error: "secret_field_forbidden",
+          message: `${field} 不允许出现：只填 keyEnv 变量名，值放 .env`,
+        },
+        400,
+      );
+    }
+  }
+  const parsed = EmbeddingModelSettingsSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: "bad_request", message: parsed.error.issues[0]?.message ?? "设置不合法" },
+      400,
+    );
+  }
+  mkdirSync(dirname(EMBEDDING_MODEL_CONFIG), { recursive: true });
+  writeFileSync(EMBEDDING_MODEL_CONFIG, `${JSON.stringify(parsed.data, null, 2)}\n`, "utf8");
+  console.log(
+    `[embedding-model] 已保存 model=${parsed.data.model} keyEnv=${parsed.data.keyEnv} enabled=${parsed.data.enabled}`,
+  );
+  return c.json(embeddingModelView());
+});
+
+/** 连通性测试：真调一次上游，返回维度与耗时；**不落盘、不回显密钥**。 */
+app.post("/api/v1/agent/embedding-model/test", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  // 带请求体 = 测未保存的设置（设置页"先测再存"）；不带 = 测已保存的。
+  const candidate =
+    body && typeof body === "object" && !Array.isArray(body)
+      ? EmbeddingModelSettingsSchema.safeParse(body)
+      : null;
+  const settings = candidate?.success ? candidate.data : readEmbeddingModelSettings();
+  const apiKey = process.env[settings.keyEnv]?.trim() ?? "";
+  if (!apiKey) {
+    return c.json(
+      { error: "missing_key", message: `环境变量 ${settings.keyEnv} 没有值：先在 .env 里配好` },
+      400,
+    );
+  }
+  const provider = createOpenAiEmbeddingProvider({
+    baseUrl: settings.baseUrl,
+    apiKey,
+    model: settings.model,
+    ...(settings.dimensions ? { dimensions: settings.dimensions } : {}),
+    timeoutMs: 15_000,
+  });
+  const started = Date.now();
+  try {
+    const [vector] = await provider.embed(["记忆召回连通性测试"]);
+    return c.json({
+      ok: true,
+      model: settings.model,
+      dim: vector?.length ?? 0,
+      latencyMs: Date.now() - started,
+    });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    console.warn(`[embedding-model] 连通性测试失败 model=${settings.model}：${reason}`);
+    return c.json(
+      { error: "upstream_failed", message: "上游调用失败（详情见服务端日志）" },
+      502,
+    );
+  }
 });
 
 }

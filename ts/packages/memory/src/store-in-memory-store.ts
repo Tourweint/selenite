@@ -6,14 +6,18 @@
  */
 
 import { memoryRedactEnabled, redactSecrets } from "./redact.ts";
-import { MemoryDocument, MemoryInjectSnapshot, MemoryProfile, MemoryRecord, ProfileCategory, InjectSection } from "./types.ts";
-import type { InMemoryStoreOptions, MemoryStore, PruneOptions, SearchFilter } from "./store-memory-store.ts";
+import { MemoryDocument, MemoryInjectSnapshot, MemoryInjectTrace, MemoryProfile, MemoryRecord, ProfileCategory, InjectSection } from "./types.ts";
+import type { EmbeddingFilter, EmbeddingRow, EmbeddingVectorRow, InMemoryStoreOptions, MemoryStore, PruneOptions, SearchFilter } from "./store-memory-store.ts";
 
 export class InMemoryStore implements MemoryStore {
 	private readonly rows = new Map<string, MemoryRecord>();
 	private readonly documents = new Map<string, MemoryDocument>();
 	private readonly snapshots = new Map<string, MemoryInjectSnapshot>();
 	private readonly profiles = new Map<string, MemoryProfile>();
+	/** 语义向量（2026-12-24）：与 sqlite 版同口径，存 Float32。 */
+	private readonly embeddings = new Map<string, EmbeddingVectorRow>();
+	/** L1 注入留痕（2026-12-24）。 */
+	private readonly traces = new Map<string, MemoryInjectTrace>();
 	private readonly redact: boolean;
 
 	constructor(options: InMemoryStoreOptions = {}) {
@@ -38,6 +42,7 @@ export class InMemoryStore implements MemoryStore {
 
 	put(record: MemoryRecord): void {
 		const content = this.redact ? redactSecrets(record.content) : record.content;
+		const previous = this.rows.get(record.id);
 		// 与 SQLite 版同口径：这两列有默认值，缺省按 0 / null 落，读出来形状一致。
 		this.rows.set(record.id, {
 			...record,
@@ -55,6 +60,8 @@ export class InMemoryStore implements MemoryStore {
 			sourceRef: record.sourceRef ?? null,
 			supersededAt: record.supersededAt ?? null,
 		});
+		// 正文变了旧向量作废（2026-12-24，与 sqlite 版同口径）。
+		if (!previous || previous.content !== content) this.embeddings.delete(record.id);
 	}
 
 	get(id: string): MemoryRecord | undefined {
@@ -71,6 +78,7 @@ export class InMemoryStore implements MemoryStore {
 			if (!record.content.toLowerCase().includes(needle)) return false;
 		}
 		if (filter.since && record.createdAt < filter.since) return false;
+		if (filter.ids?.length && !filter.ids.includes(record.id)) return false;
 		if (filter.minChars !== undefined && record.content.length < filter.minChars) return false;
 		if (filter.maxChars !== undefined && record.content.length > filter.maxChars) return false;
 		if (filter.supersededOnly) {
@@ -111,9 +119,11 @@ export class InMemoryStore implements MemoryStore {
 		const next = { ...row, ...patch };
 		if (this.redact && patch.content !== undefined) next.content = redactSecrets(next.content);
 		this.rows.set(id, next);
+		if (patch.content !== undefined) this.embeddings.delete(id);
 	}
 
 	remove(id: string): boolean {
+		this.embeddings.delete(id);
 		return this.rows.delete(id);
 	}
 
@@ -123,7 +133,10 @@ export class InMemoryStore implements MemoryStore {
 		for (const [id, row] of this.rows) {
 			if (row.scope === scope) memoryIds.push(id);
 		}
-		for (const id of memoryIds) this.rows.delete(id);
+		for (const id of memoryIds) {
+			this.rows.delete(id);
+			this.embeddings.delete(id);
+		}
 		let documents = 0;
 		for (const [id, document] of this.documents) {
 			if (document.scope !== scope) continue;
@@ -169,7 +182,10 @@ export class InMemoryStore implements MemoryStore {
 			.filter((r) => !protectKinds.has(r.kind) && !referenced.has(r.id))
 			.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
 		const victims = deletable.slice(0, excess);
-		for (const victim of victims) this.rows.delete(victim.id);
+		for (const victim of victims) {
+			this.rows.delete(victim.id);
+			this.embeddings.delete(victim.id);
+		}
 		return victims.length;
 	}
 
@@ -287,10 +303,120 @@ export class InMemoryStore implements MemoryStore {
 		return changed;
 	}
 
+	// ── 语义向量（2026-12-24）────────────────────────────────
+
+	putEmbedding(row: {
+		memoryId: string;
+		model: string;
+		dim: number;
+		vector: ArrayLike<number>;
+		contentHash: string;
+		updatedAt: string;
+	}): void {
+		const vector = new Float32Array(row.vector.length);
+		for (let index = 0; index < row.vector.length; index += 1) {
+			vector[index] = row.vector[index] as number;
+		}
+		this.embeddings.set(row.memoryId, {
+			memoryId: row.memoryId,
+			model: row.model,
+			dim: row.dim,
+			contentHash: row.contentHash,
+			updatedAt: row.updatedAt,
+			vector,
+		});
+	}
+
+	/** 与 sqlite 版同口径：默认只看 active 记录。 */
+	private embeddingRows(filter: EmbeddingFilter): EmbeddingVectorRow[] {
+		const out: EmbeddingVectorRow[] = [];
+		for (const row of this.embeddings.values()) {
+			const record = this.rows.get(row.memoryId);
+			if (!record || record.supersededBy !== null || record.archivedAt) continue;
+			if (filter.scopes?.length && !filter.scopes.includes(record.scope)) continue;
+			if (filter.model && row.model !== filter.model) continue;
+			if (filter.ids?.length && !filter.ids.includes(row.memoryId)) continue;
+			out.push(row);
+		}
+		return out;
+	}
+
+	listEmbeddings(filter: EmbeddingFilter): EmbeddingVectorRow[] {
+		return this.embeddingRows(filter).map((row) => ({ ...row, vector: new Float32Array(row.vector) }));
+	}
+
+	listEmbeddingHashes(filter: EmbeddingFilter): EmbeddingRow[] {
+		return this.embeddingRows(filter).map((row) => ({
+			memoryId: row.memoryId,
+			model: row.model,
+			dim: row.dim,
+			contentHash: row.contentHash,
+			updatedAt: row.updatedAt,
+		}));
+	}
+
+	deleteEmbedding(memoryId: string): void {
+		this.embeddings.delete(memoryId);
+	}
+
+	countEmbeddings(model?: string): number {
+		let count = 0;
+		for (const row of this.embeddings.values()) {
+			if (!model || row.model === model) count += 1;
+		}
+		return count;
+	}
+
+	// ── L1 注入留痕（2026-12-24）─────────────────────────────
+
+	appendInjectTrace(trace: MemoryInjectTrace): void {
+		this.traces.set(trace.id, {
+			...trace,
+			scopes: [...trace.scopes],
+			entries: trace.entries.map((entry) => ({ ...entry })),
+		});
+	}
+
+	listInjectTraces(options: { scopes?: string[]; limit?: number } = {}): MemoryInjectTrace[] {
+		const wanted = options.scopes?.length ? new Set(options.scopes) : null;
+		const limit = Math.max(1, Math.floor(options.limit ?? 50));
+		return [...this.traces.values()]
+			.filter((trace) => !wanted || trace.scopes.some((scope) => wanted.has(scope)))
+			.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
+			.slice(0, limit)
+			.map((trace) => ({
+				...trace,
+				scopes: [...trace.scopes],
+				entries: trace.entries.map((entry) => ({ ...entry })),
+			}));
+	}
+
+	getInjectTrace(id: string): MemoryInjectTrace | undefined {
+		const trace = this.traces.get(id);
+		return trace
+			? { ...trace, scopes: [...trace.scopes], entries: trace.entries.map((entry) => ({ ...entry })) }
+			: undefined;
+	}
+
+	pruneInjectTraces(keep: number): number {
+		const cap = Math.max(0, Math.floor(keep));
+		const ordered = [...this.traces.values()].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+		const victims = ordered.slice(cap);
+		for (const victim of victims) this.traces.delete(victim.id);
+		return victims.length;
+	}
+
+	/** 内存版没有并发语义：直接执行，失败照抛（与 sqlite 版"回滚"等价于"没落库"）。 */
+	transaction<T>(fn: () => T): T {
+		return fn();
+	}
+
 	close(): void {
 		this.rows.clear();
 		this.documents.clear();
 		this.snapshots.clear();
 		this.profiles.clear();
+		this.embeddings.clear();
+		this.traces.clear();
 	}
 }

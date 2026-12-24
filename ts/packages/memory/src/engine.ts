@@ -8,8 +8,15 @@ import {
 	type ImportEntry,
 	type ImportOutcome,
 } from "./consolidate.ts";
+import { createHash, randomUUID } from "node:crypto";
 import { RECALL_BOOST } from "./decay.ts";
 import { HeuristicExtractor, type ExtractMessage, type Extractor } from "./extract.ts";
+import {
+	EMBEDDING_MAX_BATCH,
+	embeddingContentHash,
+	normalizeForEmbedding,
+	type EmbeddingProvider,
+} from "./embedding.ts";
 import { dedupeRecallHits, directlyRelevant, touchRecall, WeightedRetriever, type Retriever, type ScoreProfile } from "./recall.ts";
 import { buildPromotionEvidencePayload, evaluatePromotionEvidence, type PromotionTargetKind } from "./promotion.ts";
 import { dailyBuckets, deriveLayers, groupByLocalDay, renderDailyMarkdown, type DerivedLayers } from "./layers.ts";
@@ -23,6 +30,8 @@ import {
 	type MemoryDailyBucket,
 	type MemoryDocument,
 	type MemoryInjectSnapshot,
+	type MemoryInjectTrace,
+	type MemoryInjectTraceEntry,
 	type MemoryKind,
 	type MemoryProfile,
 	type MemoryRecord,
@@ -31,6 +40,7 @@ import {
 	type RecallHit,
 	type RecallQuery,
 	type RememberInput,
+	type SemanticRecallContext,
 	type Veracity,
 } from "./types.ts";
 
@@ -68,7 +78,36 @@ export interface MemoryEngineOptions {
 	 * env `MEMORY_SCORE_PROFILE` 由装配层读一次后传入，这一层不碰环境变量。
 	 */
 	scoreProfile?: ScoreProfile;
+	/** 向量候选 TopN（2026-12-24 语义召回）。 */
+	vectorTopN?: number;
+	/** 语义相关阈值 cos（2026-12-24）；缺省 0.5。 */
+	semanticThreshold?: number;
+	/**
+	 * 稳定类必进（2026-12-24）：contract / preference 是否跳过闸门与语义阈值。
+	 * 缺省 true；false = 回到旧口径（env `MEMORY_STABLE_ALWAYS_INJECT=false`）。
+	 * 只对引擎自建的 `WeightedRetriever` 生效；自传 retriever 时由那个实现自己决定。
+	 */
+	stableKindsBypass?: boolean;
+	/** 语义召回配置（2026-12-24）：总开关 + provider。 */
+	embedding?: MemoryEngineEmbeddingOptions;
+	/** 注入留痕最多保留多少条（2026-12-24 L1）；缺省 500。 */
+	traceKeep?: number;
 	now?: () => Date;
+}
+
+/** 语义召回配置（2026-12-24）。 */
+export interface MemoryEngineEmbeddingOptions {
+	/**
+	 * 总开关（env `MEMORY_VECTOR_ENABLED`）。false = 纯字面，候选 / 打分 / 闸门
+	 * 逐字节回到本票之前。
+	 */
+	enabled?: boolean;
+	/** 向量提供者；不传 = 没有语义路（等同 enabled=false）。 */
+	provider?: EmbeddingProvider;
+	/** 向量候选 TopN；不传用 retriever 缺省。 */
+	vectorTopN?: number;
+	/** 语义相关阈值（cos）；不传用 retriever 缺省。 */
+	semanticThreshold?: number;
 }
 
 const DAY_MS = 86_400_000;
@@ -143,6 +182,18 @@ export class MemoryEngine {
 	private readonly retriever: Retriever;
 	private readonly decayDaily: number;
 	private readonly now: () => Date;
+	/** 语义召回（2026-12-24）：总开关 + provider + 阈值。 */
+	private readonly embedding: Required<Pick<MemoryEngineEmbeddingOptions, "enabled">> &
+		MemoryEngineEmbeddingOptions;
+	/** query 向量单槽缓存：按 `sha256(模型 + 规范化 query)` 命中，不命中就走纯字面。 */
+	private queryVector: { hash: string; vector: number[] } | null = null;
+	/** 向量这一路的失败只提示一次（不刷屏；AGENTS.md「不刷屏报错」）。 */
+	private embeddingWarned = false;
+	/** 留痕写入失败只提示一次。 */
+	private traceWarned = false;
+	private readonly traceKeep: number;
+	/** 稳定类必进开关（2026-12-24）；关掉时注入层也不做"按 stableLimit 补足"。 */
+	private readonly stableKindsBypass: boolean;
 
 	constructor(options: MemoryEngineOptions) {
 		this.store = options.store;
@@ -155,8 +206,31 @@ export class MemoryEngine {
 				candidateFloor: options.candidateFloor,
 				decayDaily: this.decayDaily,
 				...(options.scoreProfile === undefined ? {} : { scoreProfile: options.scoreProfile }),
+				...(options.vectorTopN === undefined ? {} : { vectorTopN: options.vectorTopN }),
+				...(options.semanticThreshold === undefined
+					? {}
+					: { semanticThreshold: options.semanticThreshold }),
+				...(options.stableKindsBypass === undefined
+					? {}
+					: { stableKindsBypass: options.stableKindsBypass }),
 			});
 		this.now = options.now ?? (() => new Date());
+		const embedding = options.embedding ?? {};
+		this.embedding = {
+			...embedding,
+			// 没 provider 就等于没开关：避免"以为开了其实没开"。
+			enabled: embedding.enabled !== false && Boolean(embedding.provider),
+		};
+		this.traceKeep = Math.max(0, Math.floor(options.traceKeep ?? 500));
+		this.stableKindsBypass = options.stableKindsBypass !== false;
+	}
+
+	/** 向量这一路失败时提示一次，之后静默（failopen 的可见性靠这一行，不靠刷屏）。 */
+	private warnEmbeddingOnce(error: unknown): void {
+		if (this.embeddingWarned) return;
+		this.embeddingWarned = true;
+		const reason = error instanceof Error ? error.message : String(error);
+		console.warn(`[memory] 语义召回不可用，已回退纯字面（只提示一次）：${reason}`);
 	}
 
 	/** 直接写入一条记忆（用户明确要求"记住"时走这里，不经过抽取） */
@@ -405,34 +479,164 @@ export class MemoryEngine {
 	}
 
 	/**
-	 * 每轮开头调用；命中即回写强化信息。
+	 * 每轮开头调用；命中即回写强化信息（`touch: false` 时不写回，见下）。
 	 *
 	 * `boostScopes`（2026-12-05 W4）：只点"会话绑定的项目" scope，命中记录分数 ×1.2；
 	 * 不传 = 旧行为（`recall` 工具与其它调用方不走这条）。
+	 *
+	 * 2026-12-24：
+	 * - `options.touch`（缺省 true）——注入路径传 false，改成渲染完只对真正注入的条目写回；
+	 *   直接调本方法（`recall` 工具）仍是"被想起过"的旧语义。
+	 * - `options.semantic`——不传就自动看 `prepareRecallQuery` 的单槽缓存；没缓存 = 纯字面。
 	 */
-	recall(query: RecallQuery, boostScopes?: string[]): RecallHit[] {
+	recall(
+		query: RecallQuery,
+		boostScopes?: string[],
+		options: { touch?: boolean; semantic?: SemanticRecallContext } = {},
+	): RecallHit[] {
 		const at = this.now();
 		// 意图过期降级（2026-11-09 T4 §3）：**读时惰性**，不建定时器。
 		// 选读时而不是巩固入口：巩固只在会话边界触发，跨天回来打开应用可能先读后巩固；
 		// 读时做，才能保证"看到的 kind 一定没过期"。降级 = 原地改 kind，不删记录。
 		this.demoteExpiredIntentions(query.scopes, at);
-		const hits = this.retriever.recall(query, this.store, at, boostScopes);
+		const hits = this.retriever.recall(
+			query,
+			this.store,
+			at,
+			boostScopes,
+			options.semantic ?? this.semanticContext(query),
+		);
+		if (options.touch === false) return hits;
 		for (const hit of hits) {
 			// 衰减 + 使用强化同点落地（2026-11-08 扫尾批 6）：写回时锚点也推到 now，
 			// 所以同一个值不会被反复衰减（见 decay.ts 头注）。
 			// intention 不参与时间衰减（2026-11-09 T4 §3，与 work 同待遇）：到期由 expiresAt 管，
 			// 不该再被 importance 衰减二次惩罚；命中强化照旧。
 			// experience 同样不衰减（2026-11-10 批 17 §一.3）：经验不该过期。
-			touchRecall(this.store, hit.record, at, {
-				...(this.decayDaily > 0 &&
-				hit.record.kind !== "intention" &&
-				hit.record.kind !== "experience" &&
-				hit.record.kind !== "contract"
-					? { decayDaily: this.decayDaily }
-					: {}),
-				reinforce: RECALL_BOOST,
-			});		}
+			this.touchRecord(hit.record, at);
+		}
 		return hits;
+	}
+
+	// ── 语义召回（2026-12-24）────────────────────────────────
+
+	/**
+	 * 把 query 向量算好放进单槽缓存（同步 `recall` 只能用算好的向量）。
+	 *
+	 * 返回 true = 这一轮有语义路；false = 走纯字面（没配 / 关了 / 失败 / 空文本）。
+	 * **任何失败都静默回字面**——不阻塞对话、不刷屏（只 `console.warn` 一次每进程）。
+	 */
+	async prepareRecallQuery(text: string): Promise<boolean> {
+		const provider = this.embedding.provider;
+		if (!this.embedding.enabled || !provider) return false;
+		const normalized = normalizeForEmbedding(text ?? "");
+		if (!normalized) return false;
+		const hash = embeddingContentHash(normalized, provider.model);
+		if (this.queryVector?.hash === hash) return true;
+		try {
+			const vectors = await provider.embed([normalized]);
+			const vector = vectors[0];
+			if (!vector || vector.length === 0) return false;
+			this.queryVector = { hash, vector };
+			return true;
+		} catch (error) {
+			this.warnEmbeddingOnce(error);
+			return false;
+		}
+	}
+
+	/** 单槽缓存命中才给语义上下文；query 文本 / 模型对不上就当没有（failopen）。 */
+	private semanticContext(query: RecallQuery): SemanticRecallContext | undefined {
+		const provider = this.embedding.provider;
+		if (!this.embedding.enabled || !provider || !this.queryVector) return undefined;
+		const normalized = normalizeForEmbedding(query.text ?? "");
+		if (!normalized) return undefined;
+		if (embeddingContentHash(normalized, provider.model) !== this.queryVector.hash) return undefined;
+		return {
+			vector: this.queryVector.vector,
+			model: provider.model,
+			...(this.embedding.vectorTopN === undefined
+				? {}
+				: { topN: this.embedding.vectorTopN }),
+			...(this.embedding.semanticThreshold === undefined
+				? {}
+				: { threshold: this.embedding.semanticThreshold }),
+		};
+	}
+
+	/**
+	 * 回填向量：给 active 记录补上（或重算）过期向量。
+	 *
+	 * - 只补 `content_hash` 对不上的（正文改了 / 换了模型 / 压根没有）；
+	 * - 按上游批量上限分批（dashscope 10 条/次），任一批失败只丢这一批并继续；
+	 * - `work` / `impression` 不进召回，不浪费额度。
+	 */
+	async backfillEmbeddings(
+		options: { scopes?: string[]; limit?: number } = {},
+	): Promise<{ embedded: number; skipped: number; failed: number }> {
+		const provider = this.embedding.provider;
+		if (!this.embedding.enabled || !provider) return { embedded: 0, skipped: 0, failed: 0 };
+		const limit = Math.max(1, Math.floor(options.limit ?? 500));
+		const records = this.store.search({
+			...(options.scopes?.length ? { scopes: options.scopes } : {}),
+			excludeKinds: ["work", "impression"],
+			limit,
+		});
+		const stored = new Map(
+			this.store
+				.listEmbeddingHashes({
+					model: provider.model,
+					ids: records.map((record) => record.id),
+				})
+				.map((row) => [row.memoryId, row.contentHash] as const),
+		);
+		const todo = records.filter(
+			(record) => stored.get(record.id) !== embeddingContentHash(record.content, provider.model),
+		);
+		let embedded = 0;
+		let failed = 0;
+		for (let start = 0; start < todo.length; start += EMBEDDING_MAX_BATCH) {
+			const chunk = todo.slice(start, start + EMBEDDING_MAX_BATCH);
+			try {
+				const vectors = await provider.embed(
+					chunk.map((record) => normalizeForEmbedding(record.content)),
+				);
+				const at = this.now().toISOString();
+				chunk.forEach((record, index) => {
+					const vector = vectors[index];
+					if (!vector || vector.length === 0) {
+						failed += 1;
+						return;
+					}
+					this.store.putEmbedding({
+						memoryId: record.id,
+						model: provider.model,
+						dim: vector.length,
+						vector,
+						contentHash: embeddingContentHash(record.content, provider.model),
+						updatedAt: at,
+					});
+					embedded += 1;
+				});
+			} catch (error) {
+				failed += chunk.length;
+				this.warnEmbeddingOnce(error);
+			}
+		}
+		return { embedded, skipped: records.length - todo.length, failed };
+	}
+
+	/**
+	 * `buildContextDetailed` 的异步版：先算 query 向量再注入。
+	 *
+	 * 装配层只要把调用换成这个就能拿到语义召回；同步版保留（没向量 = 纯字面）。
+	 */
+	async buildContextDetailedAsync(
+		query: RecallQuery,
+		options: InjectOptions = {},
+	): Promise<BuiltMemoryContext> {
+		await this.prepareRecallQuery(query.text);
+		return this.buildContextDetailed(query, options);
 	}
 
 	/**
@@ -482,8 +686,12 @@ export class MemoryEngine {
 	buildContextDetailed(query: RecallQuery, options: InjectOptions = {}): BuiltMemoryContext {
 		const maxChars = options.maxChars ?? 1200;
 		const at = this.now();
+		// 强化口径（2026-12-24）：默认召回阶段**不写回**，渲染完只对真正注入的条目写回。
+		// 旧口径是"命中即强化"，被去重掉的 / 被预算截断的 / 闸门挡下的也各 +1 次召回 +0.05 重要性，
+		// 噪声越查越重。`touchInjectedOnly: false` = 回到旧口径（回滚位）。
+		const touchInjectedOnly = options.touchInjectedOnly !== false;
 		// `boostScopes` 由装配层放进 InjectOptions（会话绑定项目 ×1.2），打分口径见 recall。
-		const recalled = this.recall(query, options.boostScopes);
+		const recalled = this.recall(query, options.boostScopes, { touch: !touchInjectedOnly });
 		// 召回后去重（2026-11-15 上下文预算批）：同一件事的多种说法只留分数最高的那条，
 		// 别让复读占掉名额。默认关（库层旧行为），server 装配处按开关传 true。
 		const dedupedHits = options.dedupe ? dedupeRecallHits(recalled) : recalled;
@@ -500,9 +708,39 @@ export class MemoryEngine {
 					});
 		// 契约只走置顶分组，不再按普通条目出现在「其它」里（避免同一轮出现两次）。
 		const hits = dedupedHits.filter((hit) => hit.record.kind !== "contract");
-		if (hits.length === 0 && contracts.length === 0) return { text: "", records: [] };
-
-		const preferences = hits.filter((hit) => hit.record.kind === "preference");
+		// 稳定类必进（2026-12-24）：preference 不受关键词闸门 / 语义阈值拦截（recall 层已放行），
+		// 这里再补一层"不受 limit 竞争"——召回没带回来的偏好按 importance 补足到 stableLimit。
+		// 契约本来就按 scope 直接取、全文置顶，天然必进，不走这一路。
+		const stableLimit = Math.floor(
+			options.stableLimit ?? (this.stableKindsBypass ? (query.limit ?? 8) : 0),
+		);
+		let preferences = hits.filter((hit) => hit.record.kind === "preference");
+		if (stableLimit > 0 && preferences.length < stableLimit) {
+			const have = new Set(preferences.map((hit) => hit.record.id));
+			const extra = this.store
+				.search({
+					...(query.scopes.length ? { scopes: query.scopes } : {}),
+					kinds: ["preference"],
+					limit: stableLimit * 4,
+				})
+				.filter((record) => !have.has(record.id))
+				.sort((a, b) =>
+					a.importance !== b.importance
+						? b.importance - a.importance
+						: a.createdAt < b.createdAt
+							? 1
+							: -1,
+				)
+				.slice(0, stableLimit - preferences.length);
+			preferences = [
+				...preferences,
+				// 补进来的没有召回分数：按 importance 当分数（只影响排序与留痕展示）。
+				...extra.map((record) => ({ record, score: record.importance })),
+			];
+		}
+		if (hits.length === 0 && contracts.length === 0 && preferences.length === 0) {
+			return { text: "", records: [] };
+		}
 		// 未过期的 intention 紧随偏好单独成组（2026-11-09 T4 §3）：
 		// 过期的那批已在 recall() 里降级为 fact，到不了这里。
 		const intentions = hits.filter((hit) => hit.record.kind === "intention");
@@ -533,6 +771,10 @@ export class MemoryEngine {
 
 		const lines: string[] = [];
 		const records: InjectedMemoryRecord[] = [];
+		/** 真正整条注入的记录（写回强化用；半截的不算）。 */
+		const injected: MemoryRecord[] = [];
+		/** 留痕条目（2026-12-24 L1）：整条与半截都记，半截标 clipped。 */
+		const traceEntries: MemoryInjectTraceEntry[] = [];
 		let used = 0;
 		/** 单条正文至少留这么多字才值得注入（低于它就停，别注入半截噪声）。 */
 		const MIN_ENTRY_CHARS = 40;
@@ -561,9 +803,10 @@ export class MemoryEngine {
 		 * - 后面还有条目时，截断预留 `MIN_ENTRY_CHARS`，保证超长那条不会把后面全挤没；
 		 * - 剩余预算已不足最小可读长度：停止（返回 false，调用方 break）。
 		 *
-		 * 只有「整条放得下」才记入 records；按预算截断的半截条目不算真正注入。
+		 * 只有「整条放得下」才记入 records 与 injected（真正注入 → 写回强化）；
+		 * 按预算截断的半截条目只进留痕（clipped=true），不算真正注入。
 		 */
-		const pushEntry = (line: string, record: MemoryRecord): boolean => {
+		const pushEntry = (line: string, record: MemoryRecord, score = 0): boolean => {
 			const remaining = maxChars - used;
 			entriesLeft -= 1;
 			// 剩余预算已不足一个最小可读长度：到此为止（不再注入半截条目）。
@@ -572,6 +815,15 @@ export class MemoryEngine {
 				lines.push(line);
 				used += line.length;
 				records.push(traceRecord(record));
+				injected.push(record);
+				traceEntries.push({
+					id: record.id,
+					kind: record.kind,
+					scope: record.scope,
+					score,
+					chars: line.length,
+					clipped: false,
+				});
 				return true;
 			}
 			const reserve = entriesLeft > 0 ? MIN_ENTRY_CHARS : 0;
@@ -579,6 +831,14 @@ export class MemoryEngine {
 			const clipped = `${line.slice(0, allowance - 1)}…`;
 			lines.push(clipped);
 			used += clipped.length;
+			traceEntries.push({
+				id: record.id,
+				kind: record.kind,
+				scope: record.scope,
+				score,
+				chars: clipped.length,
+				clipped: true,
+			});
 			return true;
 		};
 		// 偏好里可能带 Why/How 两行：注入时压成一行（预算按整条算，别让换行白占额度）
@@ -620,14 +880,14 @@ export class MemoryEngine {
 					index < fullPrefCount
 						? flat(hit.record.content)
 						: preferenceTitle(hit.record.content);
-				if (!pushEntry(labeled(hit.record, body) ?? `- ${body}`, hit.record)) break;
+				if (!pushEntry(labeled(hit.record, body) ?? `- ${body}`, hit.record, hit.score)) break;
 			}
 		}
 		if (intentions.length > 0) {
 			pushLine("【打算】");
 			for (const hit of intentions) {
 				const body = flat(hit.record.content);
-				if (!pushEntry(labeled(hit.record, body) ?? `- ${body}`, hit.record)) break;
+				if (!pushEntry(labeled(hit.record, body) ?? `- ${body}`, hit.record, hit.score)) break;
 			}
 		}
 		if (others.length > 0) {
@@ -635,7 +895,14 @@ export class MemoryEngine {
 			if (preferences.length > 0 || intentions.length > 0) pushLine("【其它】");
 			for (const hit of others) {
 				const body = flat(hit.record.content);
-				if (!pushEntry(labeled(hit.record, body) ?? `- [${hit.record.kind}] ${body}`, hit.record)) break;
+				if (
+					!pushEntry(
+						labeled(hit.record, body) ?? `- [${hit.record.kind}] ${body}`,
+						hit.record,
+						hit.score,
+					)
+				)
+					break;
 			}
 		}
 		// 固定放最后：主动提起是"顺带一句"，不该挤掉当轮真正相关的记忆。
@@ -643,18 +910,132 @@ export class MemoryEngine {
 			pushLine("【也许值得提起】");
 			for (const hit of proactive) {
 				const body = clipped(hit.record.content);
-				if (!pushEntry(labeled(hit.record, body) ?? `- [${hit.record.kind}] ${body}`, hit.record)) break;
+				if (
+					!pushEntry(
+						labeled(hit.record, body) ?? `- [${hit.record.kind}] ${body}`,
+						hit.record,
+						hit.score,
+					)
+				)
+					break;
 			}
 		}
 		if (lines.length === 0) return { text: "", records: [] };
 
-		return {
-			text: [
-				"以下是你记得的关于这个人的信息（按相关度排序）。自然使用，不要逐条复述，也不要提及「记忆」这个词。这一段是本轮已经自动想起来的，里面的条目不必再检索一遍：",
-				...lines,
-			].join("\n"),
-			records,
+		// 强化（2026-12-24）：只对**真正整条注入**的条目写回。被去重掉的、被预算截成半截的、
+		// 被闸门挡下的，一律不强化——旧口径下它们也各 +1 次召回 +0.05 重要性，噪声越查越重。
+		if (touchInjectedOnly) {
+			for (const record of injected) this.touchRecord(record, at);
+		}
+
+		const text = [
+			"以下是你记得的关于这个人的信息（按相关度排序）。自然使用，不要逐条复述，也不要提及「记忆」这个词。这一段是本轮已经自动想起来的，里面的条目不必再检索一遍：",
+			...lines,
+		].join("\n");
+		const trace =
+			options.trace === false
+				? undefined
+				: this.recordInjectTrace(query, recalled, {
+						maxChars,
+						usedChars: used,
+						entries: traceEntries,
+					});
+		return trace ? { text, records, trace } : { text, records };
+	}
+
+	/** 召回命中后写回（衰减到此刻再强化）；recall 工具路径与注入路径共用。 */
+	private touchRecord(record: MemoryRecord, at: Date): void {
+		touchRecall(this.store, record, at, {
+			...(this.decayDaily > 0 &&
+			record.kind !== "intention" &&
+			record.kind !== "experience" &&
+			record.kind !== "contract"
+				? { decayDaily: this.decayDaily }
+				: {}),
+			reinforce: RECALL_BOOST,
+		});
+	}
+
+	/**
+	 * L1 注入留痕（2026-12-24）：把这一轮**实际注入**的条目与预算落一行。
+	 *
+	 * 不存用户原话（AGENTS.md「日志不含对话内容」），只存 query 的 sha256 与字数；
+	 * 留痕写不进去也不影响对话（只提示一次）。
+	 */
+	private recordInjectTrace(
+		query: RecallQuery,
+		recalled: RecallHit[],
+		budget: { maxChars: number; usedChars: number; entries: MemoryInjectTraceEntry[] },
+	): MemoryInjectTrace {
+		const vectorUsed = recalled.some((hit) => (hit.semantic ?? 0) > 0);
+		const trace: MemoryInjectTrace = {
+			id: randomUUID(),
+			at: this.now().toISOString(),
+			scopes: [...query.scopes],
+			queryHash: createHash("sha256")
+				.update(query.text ?? "")
+				.digest("hex"),
+			queryChars: (query.text ?? "").length,
+			limit: query.limit ?? 8,
+			maxChars: budget.maxChars,
+			usedChars: budget.usedChars,
+			gate: query.requireKeyword === true ? (vectorUsed ? "semantic" : "keyword") : "none",
+			vectorUsed,
+			entries: budget.entries,
 		};
+		try {
+			this.store.appendInjectTrace(trace);
+			if (this.traceKeep > 0) this.store.pruneInjectTraces(this.traceKeep);
+		} catch (error) {
+			if (!this.traceWarned) {
+				this.traceWarned = true;
+				const reason = error instanceof Error ? error.message : String(error);
+				console.warn(`[memory] 注入留痕写入失败（只提示一次）：${reason}`);
+			}
+		}
+		return trace;
+	}
+
+	/** 最近的注入留痕（新→旧）。 */
+	listInjectTraces(options: { scopes?: string[]; limit?: number } = {}): MemoryInjectTrace[] {
+		return this.store.listInjectTraces(options);
+	}
+
+	/**
+	 * 回放一条留痕：按 id 回读条目**当前**状态并重渲染。
+	 *
+	 * 留痕不含用户原话（隐私），所以**不能重跑召回**——回放口径是"当时注入了哪些 id、
+	 * 它们现在还在不在、正文变没变"。记录已被取代 / 归档 / 删除的进 `missing`。
+	 */
+	replayInjectTrace(id: string): {
+		trace: MemoryInjectTrace;
+		text: string;
+		records: InjectedMemoryRecord[];
+		missing: string[];
+	} | undefined {
+		const trace = this.store.getInjectTrace(id);
+		if (!trace) return undefined;
+		const records: InjectedMemoryRecord[] = [];
+		const missing: string[] = [];
+		const lines: string[] = [];
+		for (const entry of trace.entries) {
+			const record = this.store.get(entry.id);
+			if (!record || record.supersededBy || record.archivedAt) {
+				missing.push(entry.id);
+				continue;
+			}
+			records.push({
+				id: record.id,
+				kind: record.kind,
+				source: record.source,
+				createdAt: record.createdAt,
+				scope: record.scope,
+				content: record.content,
+			});
+			const body = record.content.replace(/\s*\n\s*/g, " ").trim();
+			lines.push(`- [${record.kind}] ${body}`);
+		}
+		return { trace, text: lines.join("\n"), records, missing };
 	}
 
 	/**

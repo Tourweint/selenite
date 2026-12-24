@@ -5,12 +5,15 @@ export * from "./extract.ts";
 export * from "./consolidate.ts";
 export * from "./decay.ts";
 export * from "./recall.ts";
+export * from "./embedding.ts";
+export * from "./embedding-openai.ts";
 export * from "./engine.ts";
 export * from "./promotion.ts";
 export * from "./layers.ts";
 
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import type { EmbeddingProvider } from "./embedding.ts";
 import { MemoryEngine } from "./engine.ts";
 import type { Extractor } from "./extract.ts";
 import type { ScoreProfile } from "./recall.ts";
@@ -36,6 +39,25 @@ export function createMemoryEngine(options: {
 	decayDaily?: number;
 	/** 召回打分档（2026-12-05 W4）；不传 = `v2`；env 由调用方读取，这一层不碰。 */
 	scoreProfile?: ScoreProfile;
+	/** 向量候选 TopN（2026-12-24）。 */
+	vectorTopN?: number;
+	/** 语义相关阈值 cos（2026-12-24）。 */
+	semanticThreshold?: number;
+	/**
+	 * 语义召回总开关（2026-12-24，env `MEMORY_VECTOR_ENABLED`）；false = 纯字面。
+	 * 真正的 provider 由装配层用 `createOpenAiEmbeddingProvider` 建好传进来
+	 * （memory 包不读环境变量、不碰密钥）。
+	 */
+	vectorEnabled?: boolean;
+	/** 向量提供者（2026-12-24）；不传 = 没有语义路。 */
+	embeddingProvider?: EmbeddingProvider;
+	/** 注入留痕保留条数（2026-12-24 L1）；不传 = 500。 */
+	traceKeep?: number;
+	/**
+	 * 稳定类必进（2026-12-24）：contract / preference 是否跳过闸门与语义阈值。
+	 * 缺省 true；false = 回到旧口径（env `MEMORY_STABLE_ALWAYS_INJECT=false`）。
+	 */
+	stableKindsBypass?: boolean;
 }): MemoryEngine | null {
 	if (options.enabled === false) return null;
 
@@ -48,5 +70,25 @@ export function createMemoryEngine(options: {
 		...(options.extractor === undefined ? {} : { extractor: options.extractor }),
 		...(options.decayDaily === undefined ? {} : { decayDaily: options.decayDaily }),
 		...(options.scoreProfile === undefined ? {} : { scoreProfile: options.scoreProfile }),
+		...(options.vectorTopN === undefined ? {} : { vectorTopN: options.vectorTopN }),
+		...(options.semanticThreshold === undefined
+			? {}
+			: { semanticThreshold: options.semanticThreshold }),
+		...(options.traceKeep === undefined ? {} : { traceKeep: options.traceKeep }),
+		...(options.stableKindsBypass === undefined
+			? {}
+			: { stableKindsBypass: options.stableKindsBypass }),
+		...(options.embeddingProvider === undefined && options.vectorEnabled === undefined
+			? {}
+			: {
+					embedding: {
+						...(options.vectorEnabled === undefined
+							? {}
+							: { enabled: options.vectorEnabled }),
+						...(options.embeddingProvider === undefined
+							? {}
+							: { provider: options.embeddingProvider }),
+					},
+				}),
 	});
 }

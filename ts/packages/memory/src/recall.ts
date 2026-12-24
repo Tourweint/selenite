@@ -1,16 +1,24 @@
 import { decayedImportance, RECALL_BOOST, reinforcedImportance } from "./decay.ts";
 import { normalizeContent } from "./consolidate.ts";
-import type { MemoryRecord, RecallHit, RecallQuery } from "./types.ts";
+import {
+	cosineSimilarity,
+	SEMANTIC_THRESHOLD_DEFAULT,
+	VECTOR_TOP_N_DEFAULT,
+} from "./embedding.ts";
+import type { MemoryRecord, RecallHit, RecallQuery, SemanticRecallContext } from "./types.ts";
 import type { MemoryStore } from "./store.ts";
 
 /**
  * 召回层：给定"这次要聊什么"，挑出该被记起来的东西。
  *
- * 打分当前是三路的加权和（重要性 / 新近度 / 关键词），刻意保持可解释——
- * 以后加向量、加图召回，只要把新路数并进 score 即可，接口不变。
+ * 打分当前是四路的加权和（重要性 / 新近度 / 关键词 / 语义），刻意保持可解释——
+ * 以后加图召回，只要把新路数并进 score 即可，接口不变。
+ *
+ * 2026-12-24 语义召回落地：候选集 = 字面 FTS ∪ **向量 TopN** ∪ 最近窗口；
+ * 闸门从"字面关键词交集"改成"语义相关 **或** 字面命中"；`contract` / `preference`
+ * 不受闸门与语义阈值拦截（稳定类必进）。
  *
  * TODO(细节):
- *   - 语义召回（embedding；FTS5 trigram 已用于候选集，2026-11-04 批次三）
  *   - MMR 去冗余（mnemopi 有实现，召回 10 条里有 8 条说同一件事很浪费预算）
  *   - 时间感知（"上周说的"这类相对时间）
  */
@@ -21,28 +29,46 @@ export interface Retriever {
 		store: MemoryStore,
 		now?: Date,
 		boostScopes?: string[],
+		semantic?: SemanticRecallContext,
 	): RecallHit[];
 }
 
 /**
- * 召回打分档（2026-12-05 W4，方案 `docs/设计方案/2026-12-05-记忆召回打分权重.md`）：
+ * 召回打分档（2026-12-05 W4，方案 `docs/设计方案/2026-12-05-记忆召回打分权重.md`；
+ * 2026-12-24 加 `v3` 语义一路）：
  *
  *   - `v2`（缺省）：importance*0.30 + recency*0.15 + keyword*0.50 + timesRecalled*0.05
- *   - `legacy`：importance*0.45 + recency*0.30 + keyword*0.20 + timesRecalled*0.05（回滚位）
+ *   - `v3`（有 query 向量时自动升档）：importance*0.25 + recency*0.10 + keyword*0.35
+ *     + semantic*0.25 + timesRecalled*0.05
+ *   - `legacy`：importance*0.45 + recency*0.30 + keyword*0.20 + timesRecalled*0.05（完整回滚位）
  *
  * 为什么调比例：真实库上 project 记忆 importance 普遍 0.5、global 有一簇 9–10，
  * 旧比例里 importance + recency 合计 0.75，字面命中满分也只值 0.2——目标记录进了候选池
  * 也排不进前 5。env 由装配层读一次（`MEMORY_SCORE_PROFILE`），memory 包不碰环境变量。
+ *
+ * `v3` 的分法：把 keyword 的 0.15 与 importance 的 0.05 让给语义——字面命中仍然最重，
+ * 但"换说法"能靠语义进前排；没有 query 向量时 `semantic` 恒 0，等价于 v2 少 0.25 权重，
+ * 所以**只有真的有向量时才升 v3**。
  */
-export type ScoreProfile = "v2" | "legacy";
+export type ScoreProfile = "v2" | "v3" | "legacy";
 
 const SCORE_WEIGHTS: Record<
 	ScoreProfile,
-	{ importance: number; recency: number; keyword: number; timesRecalled: number }
+	{
+		importance: number;
+		recency: number;
+		keyword: number;
+		semantic: number;
+		timesRecalled: number;
+	}
 > = {
-	v2: { importance: 0.3, recency: 0.15, keyword: 0.5, timesRecalled: 0.05 },
-	legacy: { importance: 0.45, recency: 0.3, keyword: 0.2, timesRecalled: 0.05 },
+	v2: { importance: 0.3, recency: 0.15, keyword: 0.5, semantic: 0, timesRecalled: 0.05 },
+	v3: { importance: 0.25, recency: 0.1, keyword: 0.35, semantic: 0.25, timesRecalled: 0.05 },
+	legacy: { importance: 0.45, recency: 0.3, keyword: 0.2, semantic: 0, timesRecalled: 0.05 },
 };
+
+/** 稳定类（2026-12-24）：永远该在的东西，不受闸门与语义阈值拦截。 */
+const STABLE_KINDS = new Set(["contract", "preference"]);
 
 /**
  * scope boost（2026-12-05 W4）：只对调用方点名的 scope（会话绑定的项目）生效。
@@ -71,20 +97,41 @@ export interface WeightedRetrieverOptions {
 	 * 不传 / `0` = 不衰减（旧行为）。锚点 = `lastRecallAt ?? createdAt`。
 	 */
 	decayDaily?: number;
-	/** 打分档（2026-12-05 W4）：不传 = `v2`；`legacy` = 回滚到旧权重。 */
+	/** 打分档（2026-12-05 W4；2026-12-24 加 v3）：不传 = `v2`；`legacy` = 回滚到旧权重。 */
 	scoreProfile?: ScoreProfile;
+	/** 向量候选 TopN（2026-12-24）；不传 = `VECTOR_TOP_N_DEFAULT`。 */
+	vectorTopN?: number;
+	/** 语义相关阈值（cos，2026-12-24）；不传 = `SEMANTIC_THRESHOLD_DEFAULT`。 */
+	semanticThreshold?: number;
+	/**
+	 * 稳定类（contract / preference）是否跳过关键词闸门与语义阈值（2026-12-24）。
+	 * 缺省 true；false = 回到"稳定类也要字面 / 语义命中"的旧口径（回滚位，
+	 * 对应 env `MEMORY_STABLE_ALWAYS_INJECT=false`）。
+	 */
+	stableKindsBypass?: boolean;
 }
 
 export class WeightedRetriever implements Retriever {
 	private readonly candidateFloor: number;
 	private readonly decayDaily: number;
+	private readonly profile: ScoreProfile;
 	private readonly weights: (typeof SCORE_WEIGHTS)[ScoreProfile];
+	private readonly vectorTopN: number;
+	private readonly semanticThreshold: number;
+	private readonly stableKindsBypass: boolean;
 
 	constructor(options: WeightedRetrieverOptions = {}) {
 		this.candidateFloor = options.candidateFloor ?? DEFAULT_CANDIDATE_FLOOR;
 		this.decayDaily = options.decayDaily ?? 0;
 		// 非法 / 未知档一律回落 v2：坏 env 不该把打分卡死或退回旧口径。
-		this.weights = SCORE_WEIGHTS[options.scoreProfile === "legacy" ? "legacy" : "v2"];
+		const profile = options.scoreProfile;
+		this.profile = profile === "legacy" || profile === "v3" ? profile : "v2";
+		this.weights = SCORE_WEIGHTS[this.profile];
+		this.vectorTopN = Math.max(1, Math.floor(options.vectorTopN ?? VECTOR_TOP_N_DEFAULT));
+		this.semanticThreshold = Number.isFinite(options.semanticThreshold)
+			? (options.semanticThreshold as number)
+			: SEMANTIC_THRESHOLD_DEFAULT;
+		this.stableKindsBypass = options.stableKindsBypass !== false;
 	}
 
 	recall(
@@ -92,6 +139,7 @@ export class WeightedRetriever implements Retriever {
 		store: MemoryStore,
 		now: Date = new Date(),
 		boostScopes: string[] = [],
+		semantic?: SemanticRecallContext,
 	): RecallHit[] {
 		const limit = query.limit ?? 8;
 		// 多取一些再排序，避免 SQL 的 LIMIT 提前把高分项切掉
@@ -127,26 +175,70 @@ export class WeightedRetriever implements Retriever {
 				byId.set(record.id, record);
 		}
 		for (const record of store.search(baseSearch)) byId.set(record.id, record);
-		// work 是 append-only 履历台账（2026-11-08 刀二 E2）：**召回默认排除**，不污染日常记忆。
-		// 装配与盘点走 store.search({ kinds:["work"] }) 的结构化查询，不走语义召回。
-		// impression（2026-11-15 批2）同理：印象块由执事轮装配按 subject 结构化读取，
-		// 混进语义召回会让同一条印象既在【印象】块又在本轮召回里出现两遍。
-		// 排除在候选集这一层做，两者因此也不进 hits、不触发 touchRecall 的衰减 / 强化写回。
+
+		// ── 向量那一路（2026-12-24）：语义 TopN 候选 ──────────────
+		// query 向量由引擎 `prepareRecallQuery` 算好放单槽缓存；没有向量 = 纯字面（failopen）。
+		// 任何失败（表缺失 / 维度不符 / store 抛错）都静默清空这一路，绝不影响字面召回。
+		const semanticThreshold = Number.isFinite(semantic?.threshold)
+			? (semantic?.threshold as number)
+			: this.semanticThreshold;
+		const semanticActive = Boolean(semantic?.vector && semantic.vector.length > 0);
+		const semanticScores = new Map<string, number>();
+		if (semanticActive) {
+			try {
+				const rows = store.listEmbeddings({
+					...(allScopes.length ? { scopes: allScopes } : {}),
+					...(semantic?.model ? { model: semantic.model } : {}),
+				});
+				const scored: Array<{ id: string; cos: number }> = [];
+				for (const row of rows) {
+					const cos = cosineSimilarity(semantic?.vector as ArrayLike<number>, row.vector);
+					if (cos >= semanticThreshold) scored.push({ id: row.memoryId, cos });
+				}
+				// 同分按 id 升序：向量这一路必须确定性，否则同一轮重跑结果会飘。
+				scored.sort((a, b) => (b.cos !== a.cos ? b.cos - a.cos : a.id < b.id ? -1 : 1));
+				const topN = Math.max(1, Math.floor(semantic?.topN ?? this.vectorTopN));
+				const picked = scored.slice(0, topN);
+				if (picked.length > 0) {
+					for (const item of picked) semanticScores.set(item.id, item.cos);
+					for (const record of store.search({
+						ids: picked.map((item) => item.id),
+						...(allScopes.length ? { scopes: allScopes } : {}),
+						limit: picked.length,
+					}))
+						byId.set(record.id, record);
+				}
+			} catch {
+				semanticScores.clear();
+			}
+		}
+		// 有 query 向量且不是 legacy 回滚位 → 升 v3（多一路语义权重）。
+		const weights =
+			semanticActive && this.profile !== "legacy" ? SCORE_WEIGHTS.v3 : this.weights;
 
 		const keywords = extractKeywords(query.text);
 		// 关键词闸门（2026-11-26）：候选集里「最近窗口」那一路与 query 无关，只要库里有
 		// 记忆就一定回满 limit 条——模型会把无关旧事当成"想起来的答案"，而且返回即
 		// touchRecall（召回次数 +1、重要性 +0.05），噪声被越查越重。
-		// requireKeyword = 只留与 text 有字面关键词交集的候选；text 切不出词（单个汉字 /
-		// 两字母英文）时不过滤：没证据就维持旧行为，不造新的假阴性。
+		// requireKeyword = 只留与 text 有字面关键词交集**或语义相关**的候选；
+		// text 切不出词（单个汉字 / 两字母英文）且没有 query 向量时不过滤：
+		// 没证据就维持旧行为，不造新的假阴性。
 		// 放在候选集这一层、打分与写回之前：被挡下的不占名额，也不被反向强化。
 		const keywordGate = query.requireKeyword === true && keywords.length > 0;
-		// gated 来源的候选再过一道字面相关过滤：FTS 不可用时 store 会静默回落窗口
+		const semanticGate = query.requireKeyword === true && semanticActive;
+		// gated 来源的候选再过一道相关过滤：FTS 不可用时 store 会静默回落窗口
 		// SQL（text 变提示），gated 记录可能经那条路进来——这里兜住，闸门不留缝。
+		// 2026-12-24：语义相关也算"聊到了"（gated 仍然拦无关项目记忆，稳定类也不豁免这一道）。
 		const candidates = [...byId.values()].filter((record) => {
 			if (record.kind === "work" || record.kind === "impression") return false;
-			if (keywordGate && keywordScore(record.content, keywords) === 0) return false;
-			if (gatedKeys.has(record.scope) && !directlyRelevant(record.content, query.text))
+			const semanticHit = (semanticScores.get(record.id) ?? 0) > 0;
+			// 稳定类必进（2026-12-24）：contract / preference 不受关键词闸门与语义阈值拦截。
+			// `stableKindsBypass: false` = 回滚位（回到"稳定类也要命中"的旧口径）。
+			const stable = this.stableKindsBypass && STABLE_KINDS.has(record.kind);
+			if (!stable && (keywordGate || semanticGate)) {
+				if (keywordScore(record.content, keywords) === 0 && !semanticHit) return false;
+			}
+			if (gatedKeys.has(record.scope) && !directlyRelevant(record.content, query.text) && !semanticHit)
 				return false;
 			return true;
 		});
@@ -160,6 +252,12 @@ export class WeightedRetriever implements Retriever {
 			const recency = recencyScore(record.createdAt, now);
 			const keyword = keywordScore(record.content, keywords);
 			const timesRecalled = Math.min(1, record.recallCount / 10);
+			// 语义分（2026-12-24）：刚过阈值的不占满分，按 (cos - 阈值) / (1 - 阈值) 拉开。
+			const rawSemantic = semanticScores.get(record.id) ?? 0;
+			const semanticScore =
+				rawSemantic > 0
+					? Math.min(1, Math.max(0, (rawSemantic - semanticThreshold) / Math.max(1e-6, 1 - semanticThreshold)))
+					: 0;
 			// 衰减后的重要性参与打分（2026-11-08）：久未想起的旧事自然排后。
 			// 打分按 0..1 归一一档——重要性可以涨过 1（使用强化），但那一维最多记满分。
 			// intention 不参与时间衰减（2026-11-09 T4 §3）：它有自己的 expiresAt，
@@ -186,17 +284,26 @@ export class WeightedRetriever implements Retriever {
 			// global / session / 其余挂载项目不传就不加成。
 			const scopeBoost = boostedScopes.has(record.scope) ? SCOPE_BOOST : 1;
 			const score =
-				(importance * this.weights.importance +
-					recency * this.weights.recency +
-					keyword * this.weights.keyword +
-					timesRecalled * this.weights.timesRecalled) *
+				(importance * weights.importance +
+					recency * weights.recency +
+					keyword * weights.keyword +
+					semanticScore * weights.semantic +
+					timesRecalled * weights.timesRecalled) *
 				kindBoost *
 				scopeBoost;
 
-			hits.push({ record, score });
+			hits.push({ record, score, semantic: rawSemantic, keyword });
 		}
 
-		hits.sort((a, b) => b.score - a.score);
+		// 同分兜底（2026-12-24）：分数一样时新的在前、再按 id 升序——否则两路候选的
+		// Map 插入顺序会决定并列名次，同一轮重跑 / 留痕回放对不上。
+		hits.sort((a, b) => {
+			if (b.score !== a.score) return b.score - a.score;
+			if (a.record.createdAt !== b.record.createdAt) {
+				return a.record.createdAt < b.record.createdAt ? 1 : -1;
+			}
+			return a.record.id < b.record.id ? -1 : a.record.id > b.record.id ? 1 : 0;
+		});
 		return hits.slice(0, limit);
 	}
 }
@@ -319,10 +426,11 @@ function sameish(left: MemoryRecord, right: MemoryRecord, threshold: number): bo
 /**
  * 召回结果去重：保留分数更高的那条（`hits` 已按 score 降序）。
  *
- * 只影响本轮注入的那一批，**不改库、不删记录**。注意一个已知副作用：
- * `recall()` 在返回前已经对每条命中做过 touchRecall（+1 次召回、重要性 +0.05），
- * 被这里去掉的那条也算"被想起过"——轻微的强化失真，换来的是不动召回主链路
- * （去重要发生在候选集阶段的话得改 WeightedRetriever 的候选预算，代价大得多）。
+ * 只影响本轮注入的那一批，**不改库、不删记录**。
+ *
+ * 2026-12-24：注入路径的强化顺序已修——`buildContextDetailed` 用 `touch:false` 召回，
+ * 渲染完只对真正注入的条目写回，所以**被这里去掉的那条不再被强化**。
+ * 直接调 `engine.recall()`（`recall` 工具路径）仍是"命中即写回"，那是"被想起过"的旧语义。
  */
 export function dedupeRecallHits(hits: RecallHit[], options: DedupeOptions = {}): RecallHit[] {
 	const threshold = Number.isFinite(options.similarity)

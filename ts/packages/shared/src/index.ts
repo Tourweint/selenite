@@ -137,6 +137,40 @@ export const ChatModelSelectionSchema = z.object({
 export type ChatModelSelection = z.infer<typeof ChatModelSelectionSchema>;
 
 /**
+ * 向量模型设置（2026-12-24 记忆语义召回）：与对话 / 决策模型并列的第三类模型。
+ *
+ * 刻意**只存变量名不存密钥**（AGENTS.md「密钥只存变量名」）：`keyEnv` 指向环境变量，
+ * 服务端读进程环境；下发给客户端时只给 `hasKey` 布尔。
+ *
+ * 上游口径（2026-12-24 实测）：dashscope 兼容模式 `POST {baseUrl}/embeddings`，
+ * `text-embedding-v3`（缺省 1024 维，可指定 dimensions）/ `text-embedding-v4`（1024 维），
+ * **单次批量上限 10 条**。
+ */
+export const EmbeddingModelSettingsSchema = z.object({
+	/** 总开关；关 = 记忆召回走纯字面（`MEMORY_VECTOR_ENABLED` 的界面等价物）。 */
+	enabled: z.boolean(),
+	/** 上游 baseUrl，形如 `https://dashscope.aliyuncs.com/compatible-mode/v1`。 */
+	baseUrl: z.string().min(1).max(300),
+	/** 密钥所在的环境变量名（**不存密钥本身**）。 */
+	keyEnv: z.string().min(1).max(128),
+	/** 上游向量模型名（实测可用：`text-embedding-v3` / `text-embedding-v4`）。 */
+	model: z.string().min(1).max(128),
+	/** 期望维度；不填 = 用上游默认（v3 缺省 1024）。 */
+	dimensions: z.number().int().positive().max(8192).optional(),
+	/** 向量候选 TopN；不填 = 40。 */
+	topN: z.number().int().positive().max(200).optional(),
+	/** 语义相关阈值（cos）；不填 = 0.5。 */
+	threshold: z.number().min(0).max(1).optional(),
+});
+export type EmbeddingModelSettings = z.infer<typeof EmbeddingModelSettingsSchema>;
+
+/** 下发给客户端的形状：密钥只给"配没配"，不给值。 */
+export const EmbeddingModelSettingsViewSchema = EmbeddingModelSettingsSchema.extend({
+	hasKey: z.boolean(),
+});
+export type EmbeddingModelSettingsView = z.infer<typeof EmbeddingModelSettingsViewSchema>;
+
+/**
  * 上行请求。这里**故意**没有 userId：身份走鉴权头，不信任客户端自报。
  *
  * `conversationId` 的语义：**不带 = 新建会话**，服务端生成并在 `start` 事件里返回；
