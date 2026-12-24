@@ -13,6 +13,16 @@ import { memoryEngine } from "@lifediary/agent/agent/assist.ts";
 import { memoryExtractStats } from "@lifediary/agent/memory-extract-stats.ts";
 import { episodeExtractionEnabled, memoryExtractMode } from "@lifediary/agent/memory-extract.ts";
 import {
+	memorySemanticThreshold,
+	memoryVectorApiKey,
+	memoryVectorDimensions,
+	memoryVectorEnabled,
+	memoryVectorModel,
+	memoryVectorTopN,
+	memoryVectorWarmTimeoutMs,
+	warmMemoryQueryVector,
+} from "@lifediary/agent/memory-vector.ts";
+import {
 	applyAllProposals,
 	applyProposal,
 	consolidateLlmEnabled,
@@ -1056,6 +1066,32 @@ export function mountMemoryApi(app: Hono, deps: MemoryApiDeps): void {
 			mode: memoryExtractMode(),
 			episodeExtraction: episodeExtractionEnabled(),
 			stats: memoryExtractStats(),
+		});
+	});
+
+	// ── 语义召回体检（2026-12-24）：只读，报配置 + "现在能不能算出 query 向量"。
+	// 装配层在进程启动时读 env（早于 .env 载入），所以"文档里写了开关"不等于"进程里真的开了"——
+	// 这个端点让页面 / 排查能直接问活着的进程。密钥只报"有没有"，绝不回显。
+	// `?probe=一句话` 会真打一次上游（带 warm 超时，failopen），用完即弃。
+	app.get("/api/v1/agent/memory/vector-status", async (c) => {
+		const config = {
+			enabled: memoryVectorEnabled(),
+			hasKey: memoryVectorApiKey().length > 0,
+			model: memoryVectorModel(),
+			dimensions: memoryVectorDimensions(),
+			threshold: memorySemanticThreshold(),
+			topN: memoryVectorTopN(),
+			warmTimeoutMs: memoryVectorWarmTimeoutMs(),
+		};
+		const engine = memoryEngine;
+		if (!engine) return c.json({ ok: true, engine: false, config, probe: null });
+		const probe = (c.req.query("probe") ?? "").trim();
+		const vectorReady = probe ? await warmMemoryQueryVector(engine, probe) : null;
+		return c.json({
+			ok: true,
+			engine: true,
+			config,
+			probe: probe ? { queryChars: probe.length, vectorReady } : null,
 		});
 	});
 
