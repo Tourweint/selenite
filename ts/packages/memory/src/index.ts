@@ -54,10 +54,12 @@ export function createMemoryEngine(options: {
 	/** 注入留痕保留条数（2026-12-24 L1）；不传 = 500。 */
 	traceKeep?: number;
 	/**
-	 * 稳定类必进（2026-12-24）：contract / preference 是否跳过闸门与语义阈值。
-	 * 缺省 true；false = 回到旧口径（env `MEMORY_STABLE_ALWAYS_INJECT=false`）。
+	 * 稳定类常驻（2026-12-24 修订）：只管**注入层** top-up——contract / preference 不再在召回层跳过闸门与语义阈值（那一版实测把无关问题各塞回 9 条偏好，已撤）。
+	 * 缺省 true；false = 不做注入层补足（env `MEMORY_STABLE_ALWAYS_INJECT=false`，装配层传 `stableLimit: 0`）。旧名已 @deprecated，正式名是 `stableAlwaysInject`。
 	 */
 	stableKindsBypass?: boolean;
+	/** 稳定类常驻（注入层 top-up）的正式名；不传 = 缺省开。 */
+	stableAlwaysInject?: boolean;
 }): MemoryEngine | null {
 	if (options.enabled === false) return null;
 
@@ -78,6 +80,9 @@ export function createMemoryEngine(options: {
 		...(options.stableKindsBypass === undefined
 			? {}
 			: { stableKindsBypass: options.stableKindsBypass }),
+		...(options.stableAlwaysInject === undefined
+			? {}
+			: { stableAlwaysInject: options.stableAlwaysInject }),
 		...(options.embeddingProvider === undefined && options.vectorEnabled === undefined
 			? {}
 			: {

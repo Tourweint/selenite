@@ -375,9 +375,9 @@ export interface InjectOptions {
 	 */
 	promotionEnabled?: boolean;
 	/**
-	 * 稳定类必进的独立配额（2026-12-24）：`preference` / `contract` 不吃普通 `limit`
-	 * 的竞争，也不受关键词闸门与语义阈值拦截，最多这么多条必进。
-	 * 不传 = 与 `limit` 同值；`0` / 负数 = 不启用必进（回到"稳定类也参与竞争"的旧行为）。
+	 * 稳定类常驻的独立配额（2026-12-24 修订）：`preference` / `contract` 不吃普通 `limit`
+	 * 的竞争；召回层不再放行稳定类（那一版实测污染无关问题，已撤），只有注入层按这个数补足 preference。
+	 * 不传 = 与 `limit` 同值；`0` / 负数 = 不启用常驻（回到"稳定类也参与竞争"的旧行为）。
 	 */
 	stableLimit?: number;
 	/**
