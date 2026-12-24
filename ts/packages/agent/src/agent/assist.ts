@@ -18,7 +18,8 @@ import { createSkillStore, resolveSkillsDir, skillsIndexSummaryChars, type Skill
 import { isCoreSkill } from "@lifediary/skills";
 import { getSkillState, skillStateEnabled } from "@lifediary/skills";
 import { proactiveForTurn } from "../memory-proactive.ts";
-import { appendMemoryRelevanceHint, memoryInjectDedupeEnabled, memoryInjectKeywordGateEnabled, memoryInjectLimit, memoryInjectMaxChars, memoryInjectPrefMax, memoryInjectTraceEnabled } from "../memory-inject.ts";
+import { appendMemoryRelevanceHint, memoryInjectDedupeEnabled, memoryInjectKeywordGateEnabled, memoryInjectLimit, memoryInjectMaxChars, memoryInjectPrefMax, memoryInjectTraceEnabled, memoryStableAlwaysInjectEnabled } from "../memory-inject.ts";
+import { memoryVectorOptions, warmMemoryQueryVector } from "../memory-vector.ts";
 import { memoryScoreProfile } from "../memory-score.ts";
 import { clearInjectedMemoryText, noteInjectedMemoryText } from "../memory-injected.ts";
 import { isExternalBankActive } from "../agent-memory-bank-port.ts";
@@ -131,6 +132,9 @@ export const memoryEngine: MemoryEngine | null = (() => {
 			// 用带噪声过滤的规则抽取器；关掉 = 不传 = 旧行为。
 			// 2026-11-18：`off` 档显式传 no-op 抽取器，不写新记忆；不能靠不传（那会回落旧引擎继续抽）。
 			...(extractor ? { extractor } : {}),
+			// 语义召回（2026-12-24 接线）：provider / 阈值 / TopN 都由 memory-vector.ts 读 env 给出；
+			// 没配密钥时它自己降级成纯字面并只 warn 一次，这里不需要再判一次。
+			...memoryVectorOptions(),
 		});
 	} catch (error) {
 		const detail = error instanceof Error ? error.message : String(error);
@@ -405,6 +409,12 @@ export function recallContextDetailed(conversationId: number, text: string): Bui
 				// 召回后去重（2026-11-15）：同一件事的多种说法只留分数最高的一条，
 				// 别让复读占名额。MEMORY_INJECT_DEDUPE=false 一行回滚。
 				dedupe: memoryInjectDedupeEnabled(),
+				// 注入留痕（2026-12-24 L1）：默认写；`MEMORY_INJECT_TRACE=false` 一行关掉。
+				// 留痕只存 query 的 sha256 与字数，不存用户原话。
+				trace: memoryInjectTraceEnabled(),
+				// 稳定类常驻（2026-12-24）：召回没带回来的偏好按 importance 补足到 stableLimit，
+				// 不吃普通 limit 的竞争；`MEMORY_STABLE_ALWAYS_INJECT=false` 一行回到 12-20 口径。
+				stableLimit: memoryStableAlwaysInjectEnabled() ? memoryInjectLimit() : 0,
 				// 契约级记忆注入（2026-12-20 3.1）：MEMORY_PROMOTION_ENABLED 关时跳过 contract，
 				// 文本退回不含【定下的规矩】的旧形态（库里记录保留）。
 				promotionEnabled: flagEnabled("MEMORY_PROMOTION_ENABLED"),
@@ -423,6 +433,17 @@ export function recallContextDetailed(conversationId: number, text: string): Bui
 		console.warn(`记忆召回失败，本轮不使用记忆: ${detail}`);
 		return { text: "", records: [] };
 	}
+}
+
+/**
+ * 每轮注入前预热语义 query 向量（2026-12-24 语义召回接线）。
+ *
+ * 注入 provider 的契约是**同步**的（`collectInjections` 不 await），而向量要走上游 HTTP；
+ * 所以由框架在收集注入前先 await 一次，引擎把向量放进单槽缓存，同步注入路径按缓存命中取用。
+ * 没配密钥 / 开关关 / 超时 / 上游报错都当没有向量：这一轮照旧走字面，绝不抛错、绝不拖住对话。
+ */
+export async function warmMemoryRecallQuery(text: string): Promise<boolean> {
+	return warmMemoryQueryVector(memoryEngine, text);
 }
 
 // ── 注入 provider（2026-11-10 批 27 §二）────────────────────

@@ -10,6 +10,8 @@ import {
 } from "@lifediary/memory";
 import { forgetMemory, memoryOverview, restoreMemory, supersedeMemory } from "@lifediary/agent/agent/session.ts";
 import { memoryEngine } from "@lifediary/agent/agent/assist.ts";
+import { memoryExtractStats } from "@lifediary/agent/memory-extract-stats.ts";
+import { episodeExtractionEnabled, memoryExtractMode } from "@lifediary/agent/memory-extract.ts";
 import {
 	applyAllProposals,
 	applyProposal,
@@ -1014,6 +1016,46 @@ export function mountMemoryApi(app: Hono, deps: MemoryApiDeps): void {
 				sourceCount: snapshot.sourceClaimIds.length,
 				estimatedTokens: Math.ceil(snapshot.contentMd.length / 4),
 			})),
+		});
+	});
+
+	// ── L1 注入留痕（2026-12-24 接线）：只读。留痕不含用户原话（只有 query 的 sha256 与字数）。
+	app.get("/api/v1/agent/memory/inject-traces", (c) => {
+		if (!enabled()) return c.json({ error: "memory_disabled", message: "记忆未启用（MEMORY_ENABLED=false）" }, 404);
+		if (!memoryEngine) return c.json({ error: "memory_disabled", message: "记忆未启用（MEMORY_ENABLED=false）" }, 404);
+		const rawLimit = Number(c.req.query("limit") ?? 20);
+		const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, Math.floor(rawLimit))) : 20;
+		const scope = (c.req.query("scope") ?? "").trim();
+		const traces = memoryEngine.listInjectTraces({ limit });
+		const filtered = scope ? traces.filter((trace) => trace.scopes.includes(scope)) : traces;
+		return c.json({
+			ok: true,
+			count: filtered.length,
+			traces: filtered.map((trace) => ({
+				id: trace.id,
+				at: trace.at,
+				scopes: trace.scopes,
+				queryHash: trace.queryHash.slice(0, 16),
+				queryChars: trace.queryChars,
+				limit: trace.limit,
+				maxChars: trace.maxChars,
+				usedChars: trace.usedChars,
+				gate: trace.gate,
+				vectorUsed: trace.vectorUsed,
+				entries: trace.entries,
+			})),
+		});
+	});
+
+	// ── 抽取链路体检（2026-12-24）：只读计数，不含对话内容。
+	// 回答"抽取器到底被调用过没有、模型答没答、出过几条、最后一次出条是什么时候"——
+	// 以前这些问题只能靠猜（12-01~12-13 有 65 个回合、之后 11 天没有对话，extract:* 却是 0 条）。
+	app.get("/api/v1/agent/memory/extract-stats", (c) => {
+		return c.json({
+			ok: true,
+			mode: memoryExtractMode(),
+			episodeExtraction: episodeExtractionEnabled(),
+			stats: memoryExtractStats(),
 		});
 	});
 

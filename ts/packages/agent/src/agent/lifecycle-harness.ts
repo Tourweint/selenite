@@ -64,7 +64,7 @@ import { UNATTENDED_SKIP_MESSAGE, isUnattended, noteTurnToolError, noteUnattende
 import { WORLD_STATE_TOOLS, confirmWorldStateEnabled, verifyWorldState, worldStateTarget } from "@lifediary/core/world-state";
 import { approvalArgsHash } from "./approval-key.ts";
 import { firstStackFrame } from "./error-log.ts";
-import { chancellorEnabled, memoryEngine, memoryOwnerScopeOf, scopeOf, skillStore } from "./assist.ts";
+import { chancellorEnabled, memoryEngine, memoryOwnerScopeOf, scopeOf, skillStore, warmMemoryRecallQuery } from "./assist.ts";
 import { acquireSessionDbLock } from "./db-single-writer-lock.ts";
 import { setChatKindsSource, setProjectBindingsSource, setProjectLabelResolver, setProjectStateResolver } from "./project-scope.ts";
 import { guardRelayDelivery } from "./injection-guard.ts";
@@ -1744,6 +1744,11 @@ async function openHarness(): Promise<Harness> {
 							deferred,
 						} as const;
 						const bankExternal = isExternalBankActive();
+						// 语义召回预热（2026-12-24）：注入 provider 是同步契约，向量要先算好。
+						// 内置槽位才需要（外部槽位的个人记忆由 bank 轻召回承担）；失败 / 超时都 failopen。
+						if (!bankExternal) {
+							await warmMemoryRecallQuery(injectionCtx.userText ?? "");
+						}
 						const collected = collectInjections(
 							// 外部槽位跳过内置 memoryRecallProvider（个人记忆由 bank 的轻召回承担）。
 							lifecycleMessageProviders({ skipInternalMemory: bankExternal }),

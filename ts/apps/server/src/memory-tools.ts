@@ -479,6 +479,9 @@ export function createRecallTool(deps: MemoryToolDeps): ToolRegistration {
 					...(boundKey ? [boundKey] : []),
 					...liveMountedIds.map((id) => scopeKey({ type: "project", id })),
 				];
+				// 语义召回预热（2026-12-24 接线）：工具路径本来就是异步的，直接先算 query 向量；
+				// 没配密钥 / 上游失败都 failopen（prepareRecallQuery 自己吞错回 false），不影响这次查询。
+				await engine.prepareRecallQuery(args.query);
 				const hits = engine.recall({
 					text: args.query,
 					// 归属（2026-12-23 总管记忆拆分）：真执事 = global + partner:<id>（不变）；
