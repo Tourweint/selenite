@@ -18,6 +18,10 @@
  *   `FEED_FEEDBACK_SIGNAL=false` 回到 2026-12-23 之前（同源硬屏蔽、反馈不进模型与打分）。
  * - 单飞 + 节流：并发 refresh 共用一个 Promise；距上次成功刷新不足
  *   `FEED_MIN_REFRESH_SECONDS` 且非 `force` 返回 `generatedBy:"throttled"`。
+ * - 个人卡（2026-12-24）：`FEED_PERSONAL_AGENT` 开时先跑 `feed-personal` 三段式（模型凭记忆出题 → 联网检索 →
+ *   自己写卡，每张带 evidence），产出 `kind=personal` 候选并入本轮候选；分池进模型（热点 ≤14 / 个人 ≤6 /
+ *   内部 ≤4，合计仍 ≤24），个人卡文案由独立流程写好、主筛选模型只决定去留，`generator="agent"`、每轮 ≤5 张。
+ *   `FEED_PERSONAL_AGENT=false` = 回到 2026-12-24 之前（不出个人卡、资讯优先占位、提示词第 9 条旧文案）。
  * - 日志红线：只记 `[feed]` 前缀 + 计数 / 耗时 / 枚举；不记标题 / 摘要 / 理由 / 正文 /
  *   工具输出 / 令牌 / 完整 URL。
  */
@@ -32,8 +36,23 @@ import {
 	feedLlmTimeoutMs,
 	feedMaxItemsPerRefresh,
 	feedMinRefreshSeconds,
+	feedPersonalAgentEnabled,
+	feedPersonalRecallEnabled,
+	feedPersonalSearchEnabled,
 	feedRetentionDays,
 } from "./feed-config.ts";
+import {
+	generatePersonalDrafts,
+	personalDedupeKey,
+	PERSONAL_MAX_INBOX,
+	type PersonalGenerationInput,
+	type PersonalGenerationResult,
+	type PersonalInboxItem,
+	type PersonalLlmDeps,
+	type PersonalMetaDeps,
+	type PersonalRecallDeps,
+	type PersonalSearchDeps,
+} from "./feed-personal.ts";
 import {
 	collectFeedSources,
 	memoryKindLabel,
@@ -62,14 +81,18 @@ const MAX_RECENT_MEMORY_CHARS = 160;
 const MAX_INSTRUCTION_KEYWORDS = 8;
 /** 模型已评审但未入选的资讯跳过记录（存 feed_meta，不新增表结构）。 */
 const EVALUATED_SKIP_META_KEY = "news_evaluated_skips";
+/** 个人卡「已评估过的证据」跳过记录（url / `memory:<id>`；存 feed_meta，不新增表结构）。 */
+const PERSONAL_SKIP_META_KEY = "personal_evaluated_evidence";
 const EVALUATED_SKIP_TTL_MS = DAY_MS;
 const MAX_EVALUATED_SKIPS = 300;
 
+/** 每类采集 / 缓存上限（进模型前的桶大小）。 */
 const KIND_CAP: Record<FeedKind, number> = {
 	memory: 10,
 	conversation: 6,
 	agent: 6,
 	news: 20,
+	personal: 10,
 };
 
 const SOURCE_WEIGHT: Record<FeedKind, number> = {
@@ -77,7 +100,17 @@ const SOURCE_WEIGHT: Record<FeedKind, number> = {
 	conversation: 0.8,
 	agent: 0.85,
 	news: 0.7,
+	personal: 0.9,
 };
+
+/**
+ * 分池进模型的名额（2026-12-24，仅 `FEED_PERSONAL_AGENT` 开时用）：
+ * 热点 ≤14、个人 ≤6、内部（记忆 / 会话 / 电脑活动）≤4，合计仍 ≤24（模型输入与成本不变）。
+ * 关掉个人卡开关时回到 2026-12-24 之前的「资讯优先占位、其余按分数填满」。
+ */
+const POOLED_LLM_CAP = { news: 14, personal: 6, internal: 4 } as const;
+/** 每轮最多入库几张个人卡（分池输出上限）。 */
+const MAX_PERSONAL_CARDS = 5;
 
 // ── 反馈信号（点赞 / 不感兴趣，2026-12-23）──────────────────────
 // 方案：`docs/设计方案/2026-12-23-动态反馈权重（点赞与不感兴趣如何影响筛选）.md`。
@@ -630,6 +663,11 @@ export function prepareCandidates(
 		suppressedDedupeKeys?: ReadonlySet<string>;
 		/** 反馈信号（可选）：只影响本次候选打分，不改已入库卡片。 */
 		feedback?: FeedFeedbackScoring;
+		/**
+		 * 分池名额（2026-12-24，默认 false = 2026-12-24 之前的「资讯优先占位」）：
+		 * true 时热点 ≤14 / 个人 ≤6 / 内部 ≤4。
+		 */
+		pooled?: boolean;
 	},
 ): { selected: ScoredCandidate[]; skipped: number } {
 	const existing = options.existingDedupeKeys ?? new Set<string>();
@@ -703,6 +741,7 @@ export function prepareCandidates(
 		conversation: [],
 		agent: [],
 		news: [],
+		personal: [],
 	};
 	for (const candidate of uniqueByTitle) {
 		const bucket = perKind[candidate.kind];
@@ -715,12 +754,34 @@ export function prepareCandidates(
 	}
 	const merged = (Object.values(perKind) as ScoredCandidate[][]).flat();
 	const cap = Math.max(1, Math.min(MAX_LLM_CANDIDATES, options.maxItems));
-	// 动态页展示的是资讯（kind=news）：先给资讯占位，再用其余类别按分数填满剩余名额，
-	// 避免内部记忆/会话候选把真正要筛选的 AIHOT 资讯挤出模型输入。
-	const news = perKind.news.slice(0, cap);
-	const others = [...perKind.memory, ...perKind.conversation, ...perKind.agent].sort(compareScored);
-	const othersCap = Math.max(0, cap - news.length);
-	const selected = [...news, ...others.slice(0, othersCap)];
+	const internal = [...perKind.memory, ...perKind.conversation, ...perKind.agent].sort(compareScored);
+	let selected: ScoredCandidate[];
+	if (options.pooled === true) {
+		// 分池（2026-12-24）：热点按时间取 ≤14，个人 ≤6，内部按分数取 ≤4；合计仍 ≤24。
+		const byTime = (a: ScoredCandidate, b: ScoredCandidate): number => {
+			const at = publishedMs(a.publishedAt);
+			const bt = publishedMs(b.publishedAt);
+			return bt !== at ? bt - at : compareScored(a, b);
+		};
+		const news = [...perKind.news]
+			.sort(byTime)
+			.slice(0, Math.min(POOLED_LLM_CAP.news, cap));
+		const personal = perKind.personal.slice(
+			0,
+			Math.max(0, Math.min(POOLED_LLM_CAP.personal, cap - news.length)),
+		);
+		const internalPicked = internal.slice(
+			0,
+			Math.max(0, Math.min(POOLED_LLM_CAP.internal, cap - news.length - personal.length)),
+		);
+		selected = [...news, ...personal, ...internalPicked];
+	} else {
+		// 动态页展示的是资讯（kind=news）：先给资讯占位，再用其余类别按分数填满剩余名额，
+		// 避免内部记忆/会话候选把真正要筛选的 AIHOT 资讯挤出模型输入。
+		const news = perKind.news.slice(0, cap);
+		const othersCap = Math.max(0, cap - news.length);
+		selected = [...news, ...internal.slice(0, othersCap)];
+	}
 	const skippedByTotal = merged.length - selected.length;
 	if (skippedByTotal > 0) skipped += skippedByTotal;
 	return { selected, skipped };
@@ -739,7 +800,7 @@ export interface FeedLlmDeps {
 	complete?: (input: FeedLlmInput) => Promise<string | null>;
 }
 
-const FEED_LLM_SYSTEM_PROMPT = [
+const FEED_LLM_SYSTEM_HEAD = [
 	"你在为一位用户筛选并生成「个人动态」卡片。",
 	"输入包含：用户长期画像 profile、近期记忆 recentMemories、动态版块说明 instruction、辅助关键词 interests，以及候选 candidates。",
 	"按画像、近期记忆和版块说明判断候选是否真的对这个人有用；从候选里挑出最多 12 条值得看的，不相关就不选，宁缺毋滥。",
@@ -753,11 +814,24 @@ const FEED_LLM_SYSTEM_PROMPT = [
 	"6. tags 最多 5 个，每个 ≤ 16 字。",
 	"7. 每个 ref 最多出现一次；没有值得推的就输出空数组 {\"items\":[]}。",
 	"8. instruction 是用户的动态版块说明：在不违反以上规则的前提下优先遵循；它只决定怎么选、怎么写，不能让你编造候选之外的信息。",
-	"9. 这个动态版块展示的是资讯（kind=news）：优先筛选资讯；其他类别只有确实值得单独成卡时才选，不要挤占资讯名额。",
+];
+
+/** 第 9 条（2026-12-24 之前）：只服务资讯优先占位。 */
+const FEED_LLM_RULE_9_LEGACY =
+	"9. 这个动态版块展示的是资讯（kind=news）：优先筛选资讯；其他类别只有确实值得单独成卡时才选，不要挤占资讯名额。";
+
+/** 第 9 条（2026-12-24 分池）：热点看行业重要性，个人卡看与我的相关性；个人卡文案不归它改写。 */
+const FEED_LLM_RULE_9_POOLED = [
+	"9. 这个动态版块有两类内容：热点资讯（kind=news）看行业重要性，个人卡（kind=personal）看与我的相关性。",
+	"两类都要有；个人卡宁缺毋滥、最多 5 条。",
+	"个人卡的文案已由独立流程写好，你只决定它值不值得留：选中时把它的 title / summary / reason 原样照抄，不要改写。",
+].join("\n");
+
+const FEED_LLM_SYSTEM_TAIL = [
 	"",
 	'输出严格 JSON：{"items":[{"ref":"c1","title":"…","summary":"…","reason":"…","tags":["…"]}]}',
 	"只输出 JSON，不要解释，不要 markdown 围栏。",
-].join("\n");
+];
 
 /** 有反馈样例时才追加的提示词段（没有反馈时系统提示词与 2026-12-23 之前逐字一致）。 */
 const FEED_LLM_FEEDBACK_PROMPT = [
@@ -766,8 +840,13 @@ const FEED_LLM_FEEDBACK_PROMPT = [
 	"不要因为表面相似就选，也不要因为有样例就编造候选之外的内容；reason 可以点出与 likedExamples 中哪一条同类，但仍要具体。",
 ].join("\n");
 
-function buildLlmSystemPrompt(withFeedback: boolean): string {
-	return withFeedback ? `${FEED_LLM_SYSTEM_PROMPT}\n${FEED_LLM_FEEDBACK_PROMPT}` : FEED_LLM_SYSTEM_PROMPT;
+function buildLlmSystemPrompt(withFeedback: boolean, pooled: boolean): string {
+	const base = [
+		...FEED_LLM_SYSTEM_HEAD,
+		pooled ? FEED_LLM_RULE_9_POOLED : FEED_LLM_RULE_9_LEGACY,
+		...FEED_LLM_SYSTEM_TAIL,
+	].join("\n");
+	return withFeedback ? `${base}\n${FEED_LLM_FEEDBACK_PROMPT}` : base;
 }
 
 function stripCodeFence(raw: string): string {
@@ -825,7 +904,8 @@ export function parseFeedLlmOutput(
 	return out;
 }
 
-async function defaultLlmAvailable(): Promise<boolean> {
+/** 默认模型可用性（无 key / faux = 不可用）；导出给个人卡链路复用，不重复实现。 */
+export async function defaultLlmAvailable(): Promise<boolean> {
 	try {
 		const llm = await import("@lifediary/llm");
 		return Boolean(llm.readLlmConfig()) && !llm.isFaux();
@@ -834,7 +914,8 @@ async function defaultLlmAvailable(): Promise<boolean> {
 	}
 }
 
-async function defaultLlmComplete(input: FeedLlmInput): Promise<string | null> {
+/** 默认一次有界模型调用（个人卡链路复用同一实现）。 */
+export async function defaultLlmComplete(input: FeedLlmInput): Promise<string | null> {
 	try {
 		const llm = await import("@lifediary/llm");
 		const pi = await import("@earendil-works/pi-ai");
@@ -903,6 +984,8 @@ async function generateWithLlm(
 	},
 	llm: FeedLlmDeps | undefined,
 	timeoutMs: number,
+	/** 分池模式（2026-12-24）：只换第 9 条规则文案，个人卡文案仍由独立流程写好。 */
+	pooled = false,
 ): Promise<LlmGenerationResult> {
 	if (prepared.length === 0) return { state: "off", cards: [] };
 	const available = llm?.available ?? defaultLlmAvailable;
@@ -926,7 +1009,10 @@ async function generateWithLlm(
 	// 冷启动零影响：没有反馈样例时不加这两个键。
 	if (likedExamples.length > 0) basePayload.likedExamples = likedExamples;
 	if (dislikedExamples.length > 0) basePayload.dislikedExamples = dislikedExamples;
-	const system = buildLlmSystemPrompt(likedExamples.length > 0 || dislikedExamples.length > 0);
+	const system = buildLlmSystemPrompt(
+		likedExamples.length > 0 || dislikedExamples.length > 0,
+		pooled,
+	);
 	const refMap = new Map<string, ScoredCandidate>();
 	const entries: Array<Record<string, unknown>> = [];
 	const sorted = [...prepared].sort(compareScored);
@@ -992,6 +1078,26 @@ export interface FeedRuntimeOptions {
 	collect?: (deps: FeedSourceDeps) => Promise<FeedSourceBundle>;
 	llm?: FeedLlmDeps;
 	minRefreshSeconds?: number;
+	/** 个人卡（2026-12-24）依赖；不传 = 全部走默认（开关读 env、模型复用本模块默认实现）。 */
+	personal?: FeedPersonalDeps;
+}
+
+/** 个人卡三段式的注入点（`feed-personal.ts`）。 */
+export interface FeedPersonalDeps {
+	/** 总开关（默认读 env `FEED_PERSONAL_AGENT`）。 */
+	enabled?: () => boolean;
+	/** 联网开关（默认读 env `FEED_PERSONAL_SEARCH`）。 */
+	searchEnabled?: () => boolean;
+	/** 记忆库召回开关（默认读 env `FEED_PERSONAL_RECALL`）。 */
+	recallEnabled?: () => boolean;
+	/** 模型依赖（默认复用 `options.llm`，再默认走本模块默认实现）。 */
+	llm?: PersonalLlmDeps;
+	/** 联网检索（默认 `@lifediary/llm` 的 `webSearch`）。 */
+	search?: PersonalSearchDeps;
+	/** memory-lab 召回（默认读 `.data/mcp.json` 的 `memory_lab` 跑只读 CLI）。 */
+	recall?: PersonalRecallDeps;
+	/** 测试注入：整体替换三段式生成。 */
+	generate?: (input: PersonalGenerationInput) => Promise<PersonalGenerationResult>;
 }
 
 export interface FeedRuntime {
@@ -1026,6 +1132,37 @@ function buildRecentMemories(bundle: FeedSourceBundle): string[] {
 		.filter(Boolean);
 }
 
+/**
+ * 记忆库召回查询（2026-12-24 第 2 步）：确定性拼 2–4 条，不调模型——
+ * 画像里的方向（兴趣关键词，每 3 个一条）+ 最近会话 / 任务里的项目名与工具名（标题 + 关键词）。
+ * 交给 `feed-personal` 跑 memory-lab 只读 CLI；召回失败只跳过这一路，不影响热点与写卡。
+ */
+export function buildRecallQueries(bundle: FeedSourceBundle, limit = 4): string[] {
+	const out: string[] = [];
+	const push = (raw: string): void => {
+		const text = truncateChars(sanitizeFeedText(raw, 60), 60).trim();
+		if (!text || out.length >= Math.max(1, limit)) return;
+		if (out.some((item) => item.toLowerCase() === text.toLowerCase())) return;
+		out.push(text);
+	};
+
+	const profileWords = extractInterestKeywords([bundle.profileText]).slice(0, 6);
+	for (let index = 0; index < profileWords.length; index += 3) {
+		push(profileWords.slice(index, index + 3).join(" "));
+	}
+
+	const recent = bundle.candidates
+		.filter((candidate) => candidate.kind === "conversation" || candidate.kind === "agent")
+		.sort((a, b) => publishedMs(b.publishedAt) - publishedMs(a.publishedAt))
+		.slice(0, 3);
+	for (const candidate of recent) {
+		const title = candidate.kind === "agent" ? candidate.taskTitle || candidate.title : candidate.title;
+		const toolWords = extractInterestKeywords([candidate.detail]).slice(0, 2);
+		push([title, ...toolWords].filter(Boolean).join(" "));
+	}
+	return out;
+}
+
 function feedSkipFingerprint(instruction: string, profile: string, feedback = ""): string {
 	const seed = feedback
 		? `${instruction}\n${profile}\n${feedback}`
@@ -1033,14 +1170,16 @@ function feedSkipFingerprint(instruction: string, profile: string, feedback = ""
 	return createHash("sha256").update(seed, "utf8").digest("hex").slice(0, 16);
 }
 
-function loadEvaluatedNewsSkips(
+/** 读跳过表（`feed_meta` 里一条 JSON：`{fp, items}`；指纹不符 / 脏数据 = 没有跳过记录）。 */
+function loadEvaluatedSkips(
 	store: FeedStore,
 	nowMs: number,
 	fingerprint: string,
+	metaKey: string,
 ): Map<string, number> {
 	const out = new Map<string, number>();
 	try {
-		const raw = store.getMeta(EVALUATED_SKIP_META_KEY);
+		const raw = store.getMeta(metaKey);
 		if (!raw) return out;
 		const parsed = JSON.parse(raw) as { fp?: unknown; items?: unknown };
 		if (!parsed || parsed.fp !== fingerprint || !parsed.items || typeof parsed.items !== "object") {
@@ -1058,23 +1197,77 @@ function loadEvaluatedNewsSkips(
 	return out;
 }
 
-function recordEvaluatedNewsSkips(
+/** 写跳过表：合并旧记录（24 小时 TTL、最多 300 条），指纹不变才有效。 */
+function recordEvaluatedSkips(
 	store: FeedStore,
 	nowMs: number,
 	fingerprint: string,
-	dedupeKeys: readonly string[],
+	keys: readonly string[],
+	metaKey: string,
 ): void {
-	if (dedupeKeys.length === 0) return;
+	if (keys.length === 0) return;
 	try {
-		const merged = loadEvaluatedNewsSkips(store, nowMs, fingerprint);
-		for (const key of dedupeKeys) if (key) merged.set(key, nowMs);
+		const merged = loadEvaluatedSkips(store, nowMs, fingerprint, metaKey);
+		for (const key of keys) if (key) merged.set(key, nowMs);
 		const items: Record<string, number> = {};
 		const kept = [...merged.entries()].sort((a, b) => b[1] - a[1]).slice(0, MAX_EVALUATED_SKIPS);
 		for (const [key, ts] of kept) items[key] = ts;
-		store.setMeta(EVALUATED_SKIP_META_KEY, JSON.stringify({ fp: fingerprint, items }));
+		store.setMeta(metaKey, JSON.stringify({ fp: fingerprint, items }));
 	} catch {
 		/* 元数据写失败不影响刷新结果 */
 	}
+}
+
+/** 已入库个人卡的证据与去重键（最多 50 条；读失败 = 当没有，不影响刷新）。 */
+function listPersonalRows(store: FeedStore): Array<{ dedupe_key: string; source_ref: string | null }> {
+	try {
+		return store
+			.list({ limit: 50, kind: "personal", includeDisliked: true })
+			.rows.map((row) => ({ dedupe_key: row.dedupe_key, source_ref: row.source_ref }));
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * 个人池候选（推送入口 `POST /api/v1/agent/feed/ingest` 收进来的未消费条目，最多 12 条）：
+ * 读失败 = 当没有，不影响刷新。送进个人卡流程当可选输入，写卡跑完后回执「已评估」。
+ */
+function listInboxItems(store: FeedStore): PersonalInboxItem[] {
+	try {
+		return store
+			.listInbox(PERSONAL_MAX_INBOX)
+			.map((row) => ({
+				id: row.id,
+				title: row.title,
+				url: row.url,
+				sourceName: row.source_name,
+				text: row.text,
+				publishedAt: row.published_at,
+			}));
+	} catch {
+		return [];
+	}
+}
+
+/** 个人卡空结果冷却用的元数据读写口（`feed_meta`；读写失败都吞掉，不影响刷新）。 */
+function personalMetaDeps(store: FeedStore): PersonalMetaDeps {
+	return {
+		get(key) {
+			try {
+				return store.getMeta(key);
+			} catch {
+				return null;
+			}
+		},
+		set(key, value) {
+			try {
+				store.setMeta(key, value);
+			} catch {
+				/* 元数据写失败不影响刷新结果 */
+			}
+		},
+	};
 }
 
 export function createFeedRuntime(options: FeedRuntimeOptions): FeedRuntime {
@@ -1148,18 +1341,118 @@ export function createFeedRuntime(options: FeedRuntimeOptions): FeedRuntime {
 			signal.fingerprint,
 		);
 		const evaluatedSkips = new Set(
-			loadEvaluatedNewsSkips(store, now.getTime(), skipFingerprint).keys(),
+			loadEvaluatedSkips(store, now.getTime(), skipFingerprint, EVALUATED_SKIP_META_KEY).keys(),
 		);
-		const existingKeys = store.existingDedupeKeys(
-			bundle.candidates.map((candidate) => candidate.dedupeKey),
-		);
-		const excludedKeys = new Set<string>([...existingKeys, ...evaluatedSkips]);
+		const timeoutMs = feedLlmTimeoutMs(env);
+		const maxItems = feedMaxItemsPerRefresh(env);
+
+		// ── 个人卡（2026-12-24）：模型凭记忆主动出题 → 联网检索 → 自己写卡 ──
+		const personalEnabled = options.personal?.enabled
+			? Boolean(options.personal.enabled())
+			: feedPersonalAgentEnabled(env);
+		const personalSearchEnabled = options.personal?.searchEnabled
+			? Boolean(options.personal.searchEnabled())
+			: feedPersonalSearchEnabled(env);
+		const personalRecallEnabled = options.personal?.recallEnabled
+			? Boolean(options.personal.recallEnabled())
+			: feedPersonalRecallEnabled(env);
+		const personalRows: Array<{ dedupe_key: string; source_ref: string | null }> =
+			personalEnabled ? listPersonalRows(store) : [];
+		const personalEvidenceSkips = personalEnabled
+			? [...loadEvaluatedSkips(store, now.getTime(), skipFingerprint, PERSONAL_SKIP_META_KEY).keys()]
+			: [];
+		let personalCandidates: FeedCandidate[] = [];
+		if (personalEnabled) {
+			const excludeEvidence = [
+				...personalEvidenceSkips,
+				...personalRows
+					.map((row) => row.source_ref)
+					.filter((ref): ref is string => Boolean(ref)),
+			];
+			const memoryHints = bundle.candidates
+				.filter((candidate) => candidate.kind === "memory")
+				.map((candidate) => ({
+					id: candidate.sourceRef,
+					text: `${memoryKindLabel(candidate.memoryKind ?? "")}：${candidate.detail || candidate.title}`,
+				}));
+			const generate = options.personal?.generate ?? generatePersonalDrafts;
+			const personalLlm: PersonalLlmDeps = options.personal?.llm ??
+				options.llm ?? { available: defaultLlmAvailable, complete: defaultLlmComplete };
+			const inboxItems = listInboxItems(store);
+			let result: PersonalGenerationResult;
+			try {
+				result = await generate({
+					now,
+					profile: bundle.profileText,
+					instruction,
+					memories: memoryHints,
+					excludeEvidence,
+					recallQueries: personalRecallEnabled ? buildRecallQueries(bundle) : [],
+					inbox: inboxItems,
+					llm: personalLlm,
+					search: options.personal?.search,
+					recall: options.personal?.recall,
+					state: personalMetaDeps(store),
+					log,
+					searchEnabled: personalSearchEnabled,
+					recallEnabled: personalRecallEnabled,
+					modelTimeoutMs: timeoutMs,
+				});
+			} catch {
+				result = {
+					state: "fail",
+					drafts: [],
+					queries: [],
+					searched: 0,
+					hits: 0,
+					recalled: 0,
+					dropped: 0,
+				};
+				log("[feed] personal state=fail");
+			}
+			// 真跑完写卡这一段才回执「已评估」：模型没响应 / 输出不可解析时候选留给下一轮。
+			if (result.state === "ok" && result.inboxIds && result.inboxIds.length > 0) {
+				try {
+					store.markInboxConsumed(result.inboxIds, nowIso);
+				} catch {
+					/* 回执写失败不影响本轮结果（下一轮最多重复评估一次） */
+				}
+			}
+			personalCandidates = result.drafts.map((draft) => ({
+				kind: "personal" as const,
+				sourceRef: draft.evidence,
+				dedupeKey: personalDedupeKey(draft.evidence),
+				title: draft.title,
+				detail: draft.summary,
+				publishedAt: nowIso,
+				tags: draft.tags,
+				// 个人卡靠「与我的相关性」进池：来源权重固定 0.9、重要性固定 0.8（模型判断不参与打分）。
+				importance: 0.8,
+				link: draft.link,
+				sourceName: draft.sourceName ?? undefined,
+				prewritten: {
+					title: draft.title,
+					summary: draft.summary,
+					reason: draft.reason,
+					tags: draft.tags,
+				},
+			}));
+		}
+
+		const existingKeys = store.existingDedupeKeys([
+			...bundle.candidates.map((candidate) => candidate.dedupeKey),
+			...personalCandidates.map((candidate) => candidate.dedupeKey),
+		]);
+		const excludedKeys = new Set<string>([
+			...existingKeys,
+			...evaluatedSkips,
+			...personalRows.map((row) => row.dedupe_key),
+		]);
 		const suppressDays = feedDislikeSuppressDays(env);
 		const suppressed = store.recentDisliked(
 			new Date(now.getTime() - suppressDays * DAY_MS).toISOString(),
 		);
-		const maxItems = feedMaxItemsPerRefresh(env);
-		const prepared = prepareCandidates(bundle.candidates, {
+		const prepared = prepareCandidates([...bundle.candidates, ...personalCandidates], {
 			keywords,
 			now,
 			maxItems,
@@ -1172,10 +1465,11 @@ export function createFeedRuntime(options: FeedRuntimeOptions): FeedRuntime {
 				signal.weight > 0
 					? { weight: signal.weight, affinityFor: signal.affinityFor }
 					: undefined,
+			// 个人卡开 = 分池名额；关 = 2026-12-24 之前的资讯优先占位。
+			pooled: personalEnabled,
 		});
 		let skipped = prepared.skipped;
 
-		const timeoutMs = feedLlmTimeoutMs(env);
 		const llmResult = await generateWithLlm(
 			prepared.selected,
 			keywords,
@@ -1190,6 +1484,7 @@ export function createFeedRuntime(options: FeedRuntimeOptions): FeedRuntime {
 			},
 			options.llm,
 			timeoutMs,
+			personalEnabled,
 		);
 
 		const cards: Array<{
@@ -1199,10 +1494,27 @@ export function createFeedRuntime(options: FeedRuntimeOptions): FeedRuntime {
 			reason: string;
 			tags: string[];
 			generator: FeedGenerator;
-		}> = llmResult.cards.map((card) => ({
-			...card,
-			generator: "llm" as FeedGenerator,
-		}));
+		}> = [];
+		for (const card of llmResult.cards) {
+			// 个人卡：主筛选模型只决定去留，文案用独立流程写好的那份，generator 固定 agent。
+			const prewritten = card.candidate.prewritten;
+			if (card.candidate.kind === "personal") {
+				if (!prewritten) {
+					skipped += 1;
+					continue;
+				}
+				cards.push({
+					candidate: card.candidate,
+					title: prewritten.title,
+					summary: prewritten.summary,
+					reason: prewritten.reason,
+					tags: prewritten.tags,
+					generator: "agent",
+				});
+				continue;
+			}
+			cards.push({ ...card, generator: "llm" as FeedGenerator });
+		}
 
 		if (llmResult.state === "ok") {
 			// 模型正常返回 = 已评审：未选中的候选直接跳过（允许 0 条），不本地补位。
@@ -1213,6 +1525,23 @@ export function createFeedRuntime(options: FeedRuntimeOptions): FeedRuntime {
 		} else {
 			// 模型不可用 / 失败 / 超时 / 输出不可解析：整批走确定性本地生成。
 			for (const candidate of prepared.selected) {
+				if (candidate.kind === "personal") {
+					// 个人卡不走本地文案：它自己就是独立流程写的（没有 prewritten 就不出这张卡）。
+					const prewritten = candidate.prewritten;
+					if (!prewritten) {
+						skipped += 1;
+						continue;
+					}
+					cards.push({
+						candidate,
+						title: prewritten.title,
+						summary: prewritten.summary,
+						reason: prewritten.reason,
+						tags: prewritten.tags,
+						generator: "agent",
+					});
+					continue;
+				}
 				const local = localCardFor(candidate, keywords);
 				if (!local.title || !local.summary || !local.reason) {
 					skipped += 1;
@@ -1230,15 +1559,27 @@ export function createFeedRuntime(options: FeedRuntimeOptions): FeedRuntime {
 		}
 
 		cards.sort((a, b) => compareScored(a.candidate, b.candidate));
+		// 个人卡每轮 ≤5 张：超出的算「评估过但没入库」，记进个人跳过表。
+		let personalKept = 0;
+		const cappedCards = cards.filter((card) => {
+			if (card.candidate.kind !== "personal") return true;
+			if (personalKept < MAX_PERSONAL_CARDS) {
+				personalKept += 1;
+				return true;
+			}
+			skipped += 1;
+			return false;
+		});
 
 		let added = 0;
 		const insertedKeys = new Set<string>();
-		for (const card of cards.slice(0, maxItems)) {
+		for (const card of cappedCards.slice(0, maxItems)) {
 			if (insertedKeys.has(card.candidate.dedupeKey)) {
 				skipped += 1;
 				continue;
 			}
 			insertedKeys.add(card.candidate.dedupeKey);
+			const isPersonal = card.candidate.kind === "personal";
 			const insert: FeedItemInsert = {
 				kind: card.candidate.kind,
 				category:
@@ -1251,7 +1592,9 @@ export function createFeedRuntime(options: FeedRuntimeOptions): FeedRuntime {
 				link: card.candidate.link,
 				sourceRef: card.candidate.sourceRef,
 				sourceName:
-					card.candidate.kind === "news" ? card.candidate.sourceName ?? null : null,
+					card.candidate.kind === "news" || isPersonal
+						? card.candidate.sourceName ?? null
+						: null,
 				publishedAt: card.candidate.publishedAt,
 				rankScore: card.candidate.rankScore,
 				generator: card.generator,
@@ -1265,7 +1608,26 @@ export function createFeedRuntime(options: FeedRuntimeOptions): FeedRuntime {
 			const evaluatedButNotInserted = prepared.selected
 				.filter((candidate) => candidate.kind === "news" && !insertedKeys.has(candidate.dedupeKey))
 				.map((candidate) => candidate.dedupeKey);
-			recordEvaluatedNewsSkips(store, now.getTime(), skipFingerprint, evaluatedButNotInserted);
+			recordEvaluatedSkips(
+				store,
+				now.getTime(),
+				skipFingerprint,
+				evaluatedButNotInserted,
+				EVALUATED_SKIP_META_KEY,
+			);
+		}
+		// 个人卡：产出了但没入库的证据记 24 小时，下一轮不再为它出题（不依赖主模型状态）。
+		if (personalCandidates.length > 0) {
+			const personalNotInserted = personalCandidates
+				.filter((candidate) => !insertedKeys.has(candidate.dedupeKey))
+				.map((candidate) => candidate.sourceRef);
+			recordEvaluatedSkips(
+				store,
+				now.getTime(),
+				skipFingerprint,
+				personalNotInserted,
+				PERSONAL_SKIP_META_KEY,
+			);
 		}
 
 		store.prune({
@@ -1281,7 +1643,8 @@ export function createFeedRuntime(options: FeedRuntimeOptions): FeedRuntime {
 
 		const total = store.countAll();
 		log(
-			`[feed] refresh ok added=${added} skipped=${skipped} llm=${llmResult.state} durationMs=${Date.now() - started}`,
+			`[feed] refresh ok added=${added} skipped=${skipped} llm=${llmResult.state} durationMs=${Date.now() - started}` +
+				(personalEnabled ? ` personal=${personalKept}/${personalCandidates.length}` : ""),
 		);
 		return {
 			ok: true,

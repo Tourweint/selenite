@@ -2189,8 +2189,8 @@ export type CreateDirectTask = z.infer<typeof CreateDirectTaskSchema>;
  * 服务端生成并持久化的卡片；客户端只展示、反馈、打开来源。
  * 所有字段名与 `docs/基线文档/接口-端点8-个人动态.md` 一致；契约只有这一份。 */
 
-/** 卡片类别（由候选来源决定，模型不能改） */
-export const FeedKindSchema = z.enum(["memory", "conversation", "agent", "news"]);
+/** 卡片类别（由候选来源决定，模型不能改）。`personal` = 2026-12-24 新增的「与我有关」个人卡（模型凭记忆主动出题 + 联网检索后自己写）。 */
+export const FeedKindSchema = z.enum(["memory", "conversation", "agent", "news", "personal"]);
 export type FeedKind = z.infer<typeof FeedKindSchema>;
 
 /** 持久化的用户反馈（null = 无反馈；清空反馈不在枚举里，由动作 clear 表达） */
@@ -2219,7 +2219,8 @@ export const FeedItemSchema = z.object({
 	createdAt: z.string(),
 	feedback: FeedFeedbackSchema.nullable(),
 	read: z.boolean(),
-	generator: z.enum(["llm", "local"]),
+	/** 生成方式：`llm` = 主筛选模型写文案；`local` = 确定性本地规则；`agent` = 个人卡独立流程（2026-12-24，模型主动出题 + 联网检索后自己写，带 evidence）。 */
+	generator: z.enum(["llm", "local", "agent"]),
 });
 export type FeedItem = z.infer<typeof FeedItemSchema>;
 

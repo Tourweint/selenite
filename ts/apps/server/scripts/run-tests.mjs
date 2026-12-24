@@ -316,6 +316,8 @@ const FILES = [
 	"src/scheduled-task-session.integration.test.ts",
 	"src/feed-store.test.ts",
 	"src/feed-sources.test.ts",
+	"src/feed-personal.test.ts",
+	"src/feed-ingest.test.ts",
 	"src/feed-generate.test.ts",
 	"src/feed-api.test.ts",
 	"src/feed-scheduler.test.ts",

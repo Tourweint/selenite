@@ -74,7 +74,7 @@ const AGENT_EXCLUDED_TOOLS = new Set([
 
 export interface FeedCandidate {
 	kind: FeedKind;
-	/** 可追溯来源引用（`memory:<id>` / `conversation:<id>` / `ticket:<id>#step:…` / `aihot:<id>`）。 */
+	/** 可追溯来源引用（`memory:<id>` / `conversation:<id>` / `ticket:<id>#step:…` / `aihot:<id>`；个人卡 = evidence：本轮检索命中的 url 或 `memory:<id>`）。 */
 	sourceRef: string;
 	/** 稳定去重键（入库唯一约束）。 */
 	dedupeKey: string;
@@ -95,6 +95,11 @@ export interface FeedCandidate {
 	/** 资讯分类 / 来源名（本地 tags 与展示用）。 */
 	category?: string;
 	sourceName?: string;
+	/**
+	 * 个人卡（`kind=personal`，2026-12-24）由独立三段式流程已经写好的文案：
+	 * 主筛选模型只决定它去留，不改写；本地降级也直接用它，不走 `localCardFor`。
+	 */
+	prewritten?: { title: string; summary: string; reason: string; tags: string[] };
 }
 
 export interface FeedSourceStats {

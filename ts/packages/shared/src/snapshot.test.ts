@@ -396,7 +396,7 @@ const MESSAGE_SHAPE = {
 };
 
 /** 个人动态（2026-12-17 E-2）：卡片与四个端点的契约形状。 */
-const FEED_KIND_SHAPE = { kind: "enum", values: ["memory", "conversation", "agent", "news"] };
+const FEED_KIND_SHAPE = { kind: "enum", values: ["memory", "conversation", "agent", "news", "personal"] };
 const FEED_FEEDBACK_SHAPE = { kind: "enum", values: ["like", "dislike"] };
 const FEED_FEEDBACK_ACTION_SHAPE = { kind: "enum", values: ["like", "dislike", "clear"] };
 const FEED_ITEM_SHAPE = {
@@ -405,7 +405,7 @@ const FEED_ITEM_SHAPE = {
 		category: { kind: "nullable", of: { kind: "string" } },
 		createdAt: { kind: "string" },
 		feedback: { kind: "nullable", of: FEED_FEEDBACK_SHAPE },
-		generator: { kind: "enum", values: ["llm", "local"] },
+		generator: { kind: "enum", values: ["llm", "local", "agent"] },
 		id: { kind: "string" },
 		kind: FEED_KIND_SHAPE,
 		link: { kind: "nullable", of: { kind: "string" } },

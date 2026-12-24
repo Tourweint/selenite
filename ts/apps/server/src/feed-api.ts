@@ -2,15 +2,16 @@
  * 个人动态（推荐流）HTTP 端点（2026-12-17 E-2）。
  *
  * 方案：`docs/设计方案/2026-12-17-Muse式个人动态（推荐流）方案.md` §7。
- * 六个端点（全部挂在 `/api/v1/*` 既有鉴权中间件之后，鉴权失败 403 空体由中间件负责）：
+ * 七个端点（全部挂在 `/api/v1/*` 既有鉴权中间件之后，鉴权失败 403 空体由中间件负责）：
  *   GET  /api/v1/agent/feed                     分页读取已持久化卡片
  *   POST /api/v1/agent/feed/refresh             采集 + 生成 + 入库（单飞 + 节流）
+ *   POST /api/v1/agent/feed/ingest              推送入口：把个人源条目收进个人池当候选（≤50 条 / 正文 ≤2000 字）
  *   GET  /api/v1/agent/feed/instruction         读取「动态版块说明」（未保存过返回默认说明）
  *   POST /api/v1/agent/feed/instruction         保存「动态版块说明」（trim 后 1–1000 字符）
  *   POST /api/v1/agent/feed/:id/feedback        喜欢 / 不感兴趣 / 清除反馈
  *   POST /api/v1/agent/feed/:id/read            标记已读（幂等）
  * 所有响应带 `Cache-Control: no-store`（私人动态）。
- * `FEED_ENABLED=false`：六个端点均 404 `feed_disabled`，不读任何数据源、不打开 feed SQLite。
+ * `FEED_ENABLED=false`：七个端点均 404 `feed_disabled`，不读任何数据源、不打开 feed SQLite。
  */
 
 import type { Context, Hono } from "hono";
@@ -23,8 +24,9 @@ import {
 import { DEFAULT_FEED_INSTRUCTION, feedDbPath, feedEnabled } from "./feed-config.ts";
 import { decodeFeedCursor, encodeFeedCursor, feedItemView, FeedStore } from "./feed-store.ts";
 import { createFeedRuntime, type FeedRuntime } from "./feed-generate.ts";
+import { parseIngestBody } from "./feed-ingest.ts";
 
-const FEED_KINDS: readonly FeedKind[] = ["memory", "conversation", "agent", "news"];
+const FEED_KINDS: readonly FeedKind[] = ["memory", "conversation", "agent", "news", "personal"];
 
 export interface FeedApiDeps {
 	/** 总开关（默认活读 env `FEED_ENABLED`）。 */
@@ -99,7 +101,7 @@ export function mountFeedApi(app: Hono, deps: FeedApiDeps = {}): void {
 		if (kind === "invalid") {
 			return sendFeedJson(
 				c,
-				{ error: "bad_request", message: "kind 需要 memory / conversation / agent / news" },
+				{ error: "bad_request", message: "kind 需要 memory / conversation / agent / news / personal" },
 				400,
 			);
 		}
@@ -166,6 +168,41 @@ export function mountFeedApi(app: Hono, deps: FeedApiDeps = {}): void {
 			return sendFeedJson(c, result, 200);
 		} catch {
 			return sendFeedJson(c, { error: "refresh_failed", message: "动态刷新失败" }, 500);
+		}
+	});
+
+	// ── 推送入口（个人池候选，2026-12-24）────────────────────────
+	app.post("/api/v1/agent/feed/ingest", async (c) => {
+		if (!enabled()) return sendFeedJson(c, DISABLED_BODY, 404);
+
+		let parsedBody: unknown;
+		try {
+			parsedBody = await c.req.json();
+		} catch {
+			return sendFeedJson(c, { error: "bad_request", message: "请求体不是合法 JSON" }, 400);
+		}
+		const at = now().toISOString();
+		const checked = parseIngestBody(parsedBody, at);
+		if (!checked.ok) {
+			return sendFeedJson(c, { error: checked.error, message: checked.message }, 400);
+		}
+		try {
+			const store = getStore();
+			const result = store.insertInbox(checked.items, at);
+			return sendFeedJson(
+				c,
+				{
+					ok: true,
+					received: checked.received,
+					accepted: result.accepted,
+					duplicates: result.duplicates,
+					rejected: checked.rejected,
+					pending: store.countInboxPending(),
+				},
+				200,
+			);
+		} catch {
+			return sendFeedJson(c, { error: "internal_error", message: "候选入库失败" }, 500);
 		}
 	});
 

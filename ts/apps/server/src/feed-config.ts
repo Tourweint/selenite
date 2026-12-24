@@ -152,6 +152,33 @@ export function feedFeedbackSignalEnabled(env: NodeJS.ProcessEnv = process.env):
 	return !isOff(env.FEED_FEEDBACK_SIGNAL);
 }
 
+/**
+ * 个人卡主动生成总开关（2026-12-24）：默认开；仅 false / 0 / off 关。
+ * 关 = 回到 2026-12-24 之前：不出 `kind=personal` 卡、候选预排回到「资讯优先占位」、
+ * 主筛选提示词第 9 条回到旧文案、跳过表只记资讯。
+ */
+export function feedPersonalAgentEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return !isOff(env.FEED_PERSONAL_AGENT);
+}
+
+/**
+ * 个人卡联网检索开关（2026-12-24）：默认开；仅 false / 0 / off 关。
+ * 关 = 个人卡拿不到外部证据（证据必须是本轮检索命中的 url 或本轮召回的记忆 id），
+ * 等于关掉主动生成：不做任何模型调用与搜索。
+ */
+export function feedPersonalSearchEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return !isOff(env.FEED_PERSONAL_SEARCH);
+}
+
+/**
+ * 个人卡记忆库召回开关（2026-12-24 第 2 步）：默认开；仅 false / 0 / off 关。
+ * 关 = 不跑 memory-lab 召回，证据只剩本轮检索命中的 url（记忆只当判断依据这一路也停）。
+ * 召回本身失败（python 不在 / memory-lab 目录不在 / 超时）只跳过这一路，不影响热点与写卡。
+ */
+export function feedPersonalRecallEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return !isOff(env.FEED_PERSONAL_RECALL);
+}
+
 /** 「动态版块说明」默认值（未保存过时返回 / 使用）。 */
 export const DEFAULT_FEED_INSTRUCTION =
 	"为我打造一个关于我兴趣的动态版块。保持内容简洁直接。确保可快速浏览。尽量避免点击诱饵。";

@@ -98,6 +98,7 @@ test("鉴权：全部端点无令牌 / 错令牌均 403 且响应体为空", asy
 	const cases: Array<{ method: "GET" | "POST"; path: string; body?: string }> = [
 		{ method: "GET", path: "/api/v1/agent/feed" },
 		{ method: "POST", path: "/api/v1/agent/feed/refresh", body: "{}" },
+		{ method: "POST", path: "/api/v1/agent/feed/ingest", body: "[]" },
 		{ method: "GET", path: "/api/v1/agent/feed/instruction" },
 		{ method: "POST", path: "/api/v1/agent/feed/instruction", body: JSON.stringify({ instruction: "x" }) },
 		{ method: "POST", path: `/api/v1/agent/feed/${id}/feedback`, body: JSON.stringify({ action: "like" }) },
@@ -142,6 +143,7 @@ test("回滚开关：FEED_ENABLED=false（deps 与 env 两路）全部端点 404
 		{ method: "GET", path: "/api/v1/agent/feed" },
 		{ method: "GET", path: "/api/v1/agent/feed?limit=999&kind=bogus&cursor=bad" },
 		{ method: "POST", path: "/api/v1/agent/feed/refresh", body: "{}" },
+		{ method: "POST", path: "/api/v1/agent/feed/ingest", body: "[]" },
 		{ method: "GET", path: "/api/v1/agent/feed/instruction" },
 		{ method: "POST", path: "/api/v1/agent/feed/instruction", body: JSON.stringify({ instruction: "x" }) },
 		{ method: "POST", path: `/api/v1/agent/feed/${id}/feedback`, body: JSON.stringify({ action: "like" }) },
@@ -565,4 +567,120 @@ test("反馈 / 已读端点：持久化、幂等、400 / 404 契约与 no-store"
 	assert.equal(missingRead.status, 404);
 	assert.equal(missingRead.headers.get("cache-control"), "no-store");
 	assert.equal(((await missingRead.json()) as { error: string }).error, "not_found");
+});
+
+test("列表（2026-12-24）：kind=personal 可筛、generator=agent 出参、未知 kind 仍 400", async () => {
+	const store = tempStore();
+	insert(store, "personal:url:1", {
+		kind: "personal",
+		title: "个人卡",
+		rankScore: 0.9,
+		generator: "agent",
+		link: "https://example.com/p/1",
+		sourceName: "example.com",
+	});
+	insert(store, "news:b", { kind: "news", rankScore: 0.5 });
+	const app = makeApp({
+		enabled: () => true,
+		getStore: () => store,
+		refresh: async () => {
+			throw new Error("列表不触发刷新");
+		},
+		now: () => NOW,
+	});
+
+	const filtered = await app.request("/api/v1/agent/feed?kind=personal", { headers: auth() });
+	assert.equal(filtered.status, 200);
+	const json = FeedListResponseSchema.parse(await filtered.json());
+	assert.equal(json.total, 1);
+	assert.equal(json.items[0]!.kind, "personal");
+	assert.equal(json.items[0]!.generator, "agent");
+	assert.equal(json.items[0]!.sourceName, "example.com");
+	assert.equal(json.items[0]!.category, null, "个人卡不占资讯分类");
+
+	const bad = await app.request("/api/v1/agent/feed?kind=social", { headers: auth() });
+	assert.equal(bad.status, 400);
+});
+
+test("推送入口（2026-12-24）：数组 body 收进个人池当候选；去重 / 拒收 / 超量 400；不写卡片", async () => {
+	const store = tempStore();
+	const app = makeApp({
+		enabled: () => true,
+		getStore: () => store,
+		refresh: async () => {
+			throw new Error("推送不触发刷新");
+		},
+		now: () => NOW,
+	});
+	const post = (body: unknown) =>
+		app.request("/api/v1/agent/feed/ingest", {
+			method: "POST",
+			headers: { ...auth(), "Content-Type": "application/json" },
+			body: typeof body === "string" ? body : JSON.stringify(body),
+		});
+
+	const good = {
+		sourceKey: "x-feed",
+		sourceName: "X / @someone",
+		externalId: "tweet-1",
+		title: "一条推文",
+		text: "推文正文",
+		url: "https://x.com/someone/status/1",
+		publishedAt: "2026-12-17T11:00:00.000Z",
+	};
+
+	const first = await post([good, { sourceKey: "x-feed", title: "缺正文类型", text: 1 }]);
+	assert.equal(first.status, 200);
+	assert.equal(first.headers.get("cache-control"), "no-store");
+	const firstJson = (await first.json()) as {
+		ok: boolean;
+		received: number;
+		accepted: number;
+		duplicates: number;
+		rejected: Array<{ index: number; reason: string }>;
+		pending: number;
+	};
+	assert.equal(firstJson.ok, true);
+	assert.equal(firstJson.received, 2);
+	assert.equal(firstJson.accepted, 1);
+	assert.equal(firstJson.duplicates, 0);
+	assert.equal(firstJson.rejected.length, 1);
+	assert.equal(firstJson.rejected[0]!.index, 1);
+	assert.equal(firstJson.pending, 1);
+
+	// 候选进了个人池（带正文），且没有变成卡片
+	const pending = store.listInbox(10);
+	assert.equal(pending.length, 1);
+	assert.equal(pending[0]!.source_key, "x-feed");
+	assert.equal(pending[0]!.title, "一条推文");
+	assert.equal(pending[0]!.text, "推文正文");
+	assert.equal(pending[0]!.url, "https://x.com/someone/status/1");
+	assert.equal(pending[0]!.dedupe_key, "personal:x-feed:tweet-1");
+	assert.equal(store.countAll(), 0, "推送只进候选表，不写 feed_items");
+
+	// 重复推送同一 externalId → duplicates
+	const again = await post([good]);
+	const againJson = (await again.json()) as { accepted: number; duplicates: number; pending: number };
+	assert.equal(againJson.accepted, 0);
+	assert.equal(againJson.duplicates, 1);
+	assert.equal(againJson.pending, 1);
+
+	// 不是数组 / 超过 50 条 → 400
+	const notArray = await post({ items: [good] });
+	assert.equal(notArray.status, 400);
+	const tooMany = await post(
+		Array.from({ length: 51 }, (_, index) => ({ ...good, externalId: `tweet-${index}` })),
+	);
+	assert.equal(tooMany.status, 400);
+
+	// 空数组：合法但什么都不做
+	const empty = await post([]);
+	assert.equal(empty.status, 200);
+	assert.equal(((await empty.json()) as { accepted: number }).accepted, 0);
+
+	// 消费后不再出现在候选里
+	const consumed = store.markInboxConsumed([pending[0]!.id], NOW.toISOString());
+	assert.equal(consumed, 1);
+	assert.equal(store.listInbox(10).length, 0);
+	assert.equal(store.countInboxPending(), 0);
 });

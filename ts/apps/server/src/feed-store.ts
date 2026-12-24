@@ -17,7 +17,8 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { FeedFeedback, FeedItem, FeedKind } from "@lifediary/shared";
 import { feedDbPath } from "./feed-config.ts";
 
-export type FeedGenerator = "llm" | "local";
+/** 生成方式：`llm` = 主筛选模型写文案；`local` = 确定性本地规则；`agent` = 个人卡独立流程（2026-12-24）。 */
+export type FeedGenerator = "llm" | "local" | "agent";
 
 export interface FeedRow {
 	id: string;
@@ -118,7 +119,7 @@ export interface FeedNewsCacheInput {
 	publishedAt: string | null;
 }
 
-const FEED_KINDS: readonly FeedKind[] = ["memory", "conversation", "agent", "news"];
+const FEED_KINDS: readonly FeedKind[] = ["memory", "conversation", "agent", "news", "personal"];
 
 function asKind(value: unknown): FeedKind {
 	return typeof value === "string" && (FEED_KINDS as readonly string[]).includes(value)
@@ -131,7 +132,7 @@ function asFeedback(value: unknown): FeedFeedback | null {
 }
 
 function asGenerator(value: unknown): FeedGenerator {
-	return value === "llm" ? "llm" : "local";
+	return value === "llm" || value === "agent" ? value : "local";
 }
 
 function parseTags(raw: unknown): string[] {
@@ -249,6 +250,48 @@ CREATE TABLE IF NOT EXISTS feed_meta (
 );
 `;
 
+/** 个人池候选（推送入口收进来的条目，2026-12-24）：只当候选，不是卡片。 */
+const FEED_INBOX_DDL = `
+CREATE TABLE IF NOT EXISTS feed_personal_inbox (
+	id           TEXT PRIMARY KEY,
+	dedupe_key   TEXT NOT NULL UNIQUE,
+	source_key   TEXT NOT NULL,
+	source_name  TEXT,
+	external_id  TEXT,
+	title        TEXT NOT NULL,
+	text         TEXT NOT NULL DEFAULT '',
+	url          TEXT,
+	published_at TEXT NOT NULL,
+	received_at  TEXT NOT NULL,
+	consumed_at  TEXT
+);
+`;
+
+export interface FeedInboxInput {
+	sourceKey: string;
+	sourceName: string | null;
+	externalId: string | null;
+	title: string;
+	text: string;
+	url: string | null;
+	publishedAt: string;
+	dedupeKey: string;
+}
+
+export interface FeedInboxRow {
+	id: string;
+	dedupe_key: string;
+	source_key: string;
+	source_name: string | null;
+	external_id: string | null;
+	title: string;
+	text: string;
+	url: string | null;
+	published_at: string;
+	received_at: string;
+	consumed_at: string | null;
+}
+
 const FEED_ITEMS_COLUMNS: Array<[string, string]> = [
 	["kind", "TEXT NOT NULL DEFAULT 'memory'"],
 	["dedupe_key", "TEXT NOT NULL DEFAULT ''"],
@@ -297,6 +340,7 @@ export class FeedStore {
 		this.db.exec(FEED_ITEMS_DDL);
 		this.db.exec(FEED_NEWS_DDL);
 		this.db.exec(FEED_META_DDL);
+		this.db.exec(FEED_INBOX_DDL);
 		this.ensureColumns("feed_items", FEED_ITEMS_COLUMNS);
 		this.ensureColumns("feed_news_cache", FEED_NEWS_COLUMNS);
 		this.backfillNewsSourceNames();
@@ -307,6 +351,10 @@ export class FeedStore {
 		);
 		this.db.exec(
 			`CREATE INDEX IF NOT EXISTS idx_feed_items_kind ON feed_items (kind);`,
+		);
+		this.db.exec(
+			`CREATE INDEX IF NOT EXISTS idx_feed_inbox_pending
+			 ON feed_personal_inbox (consumed_at, received_at DESC);`,
 		);
 	}
 
@@ -645,6 +693,84 @@ export class FeedStore {
 			.prepare(`DELETE FROM feed_news_cache WHERE fetched_at < ?`)
 			.run(beforeIso);
 		return Number(result.changes) || 0;
+	}
+
+	// ── 个人池候选（推送入口，2026-12-24）──────────────────────────
+
+	/** 收候选：`dedupe_key` 冲突直接跳过（不覆盖、不复活已消费条目）。 */
+	insertInbox(
+		items: readonly FeedInboxInput[],
+		nowIso: string = new Date().toISOString(),
+	): { accepted: number; duplicates: number } {
+		if (items.length === 0) return { accepted: 0, duplicates: 0 };
+		const stmt = this.db.prepare(
+			`INSERT INTO feed_personal_inbox (
+				id, dedupe_key, source_key, source_name, external_id, title, text, url,
+				published_at, received_at, consumed_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+			ON CONFLICT(dedupe_key) DO NOTHING`,
+		);
+		let accepted = 0;
+		let duplicates = 0;
+		this.db.exec("BEGIN");
+		try {
+			for (const item of items) {
+				const result = stmt.run(
+					randomUUID(),
+					item.dedupeKey,
+					item.sourceKey,
+					item.sourceName,
+					item.externalId,
+					item.title,
+					item.text,
+					item.url,
+					item.publishedAt,
+					nowIso,
+				);
+				if (Number(result.changes) > 0) accepted += 1;
+				else duplicates += 1;
+			}
+			this.db.exec("COMMIT");
+		} catch (error) {
+			this.db.exec("ROLLBACK");
+			throw error;
+		}
+		return { accepted, duplicates };
+	}
+
+	/** 未消费候选（最新收的在前），最多 `limit` 条。 */
+	listInbox(limit: number): FeedInboxRow[] {
+		const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+		const rows = this.db
+			.prepare(
+				`SELECT * FROM feed_personal_inbox
+				 WHERE consumed_at IS NULL
+				 ORDER BY received_at DESC, id DESC
+				 LIMIT ?`,
+			)
+			.all(safeLimit) as unknown as FeedInboxRow[];
+		return rows;
+	}
+
+	/** 标记已消费（送进模型评估过一次）；返回真正被标记的条数。 */
+	markInboxConsumed(ids: readonly string[], nowIso: string = new Date().toISOString()): number {
+		if (ids.length === 0) return 0;
+		const stmt = this.db.prepare(
+			`UPDATE feed_personal_inbox SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL`,
+		);
+		let changed = 0;
+		for (const id of ids) {
+			if (typeof id !== "string" || !id) continue;
+			changed += Number(stmt.run(nowIso, id).changes) || 0;
+		}
+		return changed;
+	}
+
+	countInboxPending(): number {
+		const row = this.db
+			.prepare(`SELECT COUNT(*) AS n FROM feed_personal_inbox WHERE consumed_at IS NULL`)
+			.get() as { n?: number | bigint } | undefined;
+		return Number(row?.n ?? 0);
 	}
 
 	// ── meta ──────────────────────────────────────────────────────

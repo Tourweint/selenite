@@ -11,6 +11,7 @@ import type { TranscriptMessage } from "@lifediary/shared";
 import { FeedStore, feedItemView } from "./feed-store.ts";
 import type { FeedFeedbackRow } from "./feed-store.ts";
 import { DEFAULT_FEED_INSTRUCTION } from "./feed-config.ts";
+import type { PersonalGenerationInput, PersonalGenerationResult } from "./feed-personal.ts";
 import type { FeedCandidate, FeedSourceBundle, FeedSourceDeps } from "./feed-sources.ts";
 import {
 	buildFeedbackSignal,
@@ -78,7 +79,11 @@ function candidate(kind: FeedCandidate["kind"], overrides: Partial<FeedCandidate
 
 function bundleOf(candidates: FeedCandidate[], profileText = "咖啡 周报"): FeedSourceBundle {
 	const stats = { memory: 0, conversation: 0, agent: 0, news: 0 };
-	for (const c of candidates) stats[c.kind] += 1;
+	for (const c of candidates) {
+		// 个人卡（kind=personal）由 feed-personal 独立生成，不走四路采集统计。
+		if (c.kind === "personal") continue;
+		stats[c.kind] += 1;
+	}
 	return { candidates, profileText, stats };
 }
 
@@ -89,6 +94,9 @@ const DEFAULT_ENV: NodeJS.ProcessEnv = {
 	FEED_RETENTION_DAYS: "30",
 	FEED_DISLIKE_SUPPRESS_DAYS: "14",
 	FEED_LLM_TIMEOUT_MS: "200",
+	// 2026-12-24：既有用例验证的是 2026-12-24 之前的行为，默认关掉个人卡；
+	// 个人卡 / 分池 / 回滚用例各自显式打开。
+	FEED_PERSONAL_AGENT: "false",
 };
 
 function makeRuntime(
@@ -1397,4 +1405,293 @@ test("反馈信号：点赞后此前未入选的资讯重新评估（跳过表�
 	assert.equal(calls, 2, "点赞后跳过表失效，未入选资讯重新评估");
 	assert.equal(third.added, 1);
 	assert.equal(store.getByDedupeKey("news:aihot:b")?.title, "消费品牌融资消息");
+});
+
+// ── 个人卡（2026-12-24）───────────────────────────────────────
+
+function personalCandidate(index: number): FeedCandidate {
+	const url = `https://example.com/p/${index}`;
+	return candidate("personal", {
+		sourceRef: url,
+		dedupeKey: `personal:url:${index}`,
+		title: `个人卡标题 ${index}`,
+		detail: `个人卡摘要 ${index}`,
+		publishedAt: NOW.toISOString(),
+		tags: ["个人"],
+		importance: 0.8,
+		link: url,
+		sourceName: "example.com",
+		prewritten: {
+			title: `个人卡标题 ${index}`,
+			summary: `个人卡摘要 ${index}`,
+			reason: `个人卡理由 ${index}`,
+			tags: ["个人"],
+		},
+	});
+}
+
+function personalResult(
+	drafts: PersonalGenerationResult["drafts"],
+): PersonalGenerationResult {
+	return {
+		state: "ok",
+		drafts,
+		queries: ["检索式"],
+		searched: 1,
+		hits: drafts.length,
+		recalled: 0,
+		dropped: 0,
+	};
+}
+
+function personalDraft(index: number): PersonalGenerationResult["drafts"][number] {
+	const url = `https://example.com/p/${index}`;
+	return {
+		title: `个人卡标题 ${index}`,
+		summary: `个人卡摘要 ${index}`,
+		reason: `个人卡理由 ${index}`,
+		tags: ["个人"],
+		evidence: url,
+		link: url,
+		sourceName: "example.com",
+	};
+}
+
+test("分池名额：热点 ≤14 / 个人 ≤6 / 内部 ≤4；未开分池 = 资讯优先占满", () => {
+	const news = Array.from({ length: 20 }, (_, i) =>
+		candidate("news", {
+			sourceRef: `aihot:n${i}`,
+			dedupeKey: `news:aihot:n${i}`,
+			title: `资讯标题 ${i}`,
+			detail: `资讯摘要 ${i}`,
+			publishedAt: new Date(NOW.getTime() - i * 60_000).toISOString(),
+		}),
+	);
+	const personal = Array.from({ length: 8 }, (_, i) => personalCandidate(i));
+	const memory = Array.from({ length: 8 }, (_, i) =>
+		candidate("memory", {
+			sourceRef: `memory:m${i}`,
+			dedupeKey: `memory:m${i}`,
+			title: `记忆标题 ${i}`,
+			detail: `记忆内容 ${i}`,
+		}),
+	);
+
+	const pooled = prepareCandidates([...news, ...personal, ...memory], {
+		keywords: [],
+		now: NOW,
+		maxItems: 24,
+		pooled: true,
+	});
+	const count = (kind: string) => pooled.selected.filter((c) => c.kind === kind).length;
+	assert.equal(count("news"), 14);
+	assert.equal(count("personal"), 6);
+	assert.equal(count("memory"), 4);
+	assert.ok(pooled.selected.length <= 24);
+	const newsTimes = pooled.selected
+		.filter((c) => c.kind === "news")
+		.map((c) => Date.parse(c.publishedAt));
+	assert.deepEqual(newsTimes, [...newsTimes].sort((a, b) => b - a), "热点按时间取");
+
+	const legacy = prepareCandidates([...news, ...personal, ...memory], {
+		keywords: [],
+		now: NOW,
+		maxItems: 24,
+	});
+	assert.equal(legacy.selected.filter((c) => c.kind === "news").length, 20);
+	assert.equal(legacy.selected.filter((c) => c.kind === "personal").length, 0);
+	assert.equal(legacy.selected.filter((c) => c.kind === "memory").length, 4);
+});
+
+test("刷新：个人卡走独立文案（generator=agent），主筛选模型不改写，证据落库", async () => {
+	const news = candidate("news", { sourceRef: "aihot:n1", dedupeKey: "news:aihot:n1" });
+	let capturedSystem = "";
+	let sawPersonalCandidate = false;
+	const llm: FeedLlmDeps = {
+		available: async () => true,
+		complete: async (input) => {
+			capturedSystem = input.system;
+			const parsed = JSON.parse(input.user) as {
+				candidates: Array<{ ref: string; kind: string }>;
+			};
+			sawPersonalCandidate = parsed.candidates.some((c) => c.kind === "personal");
+			return JSON.stringify({
+				items: parsed.candidates.map((c) => ({
+					ref: c.ref,
+					title: "模型改写的标题",
+					summary: "模型改写的摘要",
+					reason: "模型改写的理由",
+					tags: ["模型"],
+				})),
+			});
+		},
+	};
+	const store = tempStore();
+	const logs: string[] = [];
+	const runtime = createFeedRuntime({
+		store,
+		env: { ...DEFAULT_ENV, FEED_PERSONAL_AGENT: "true" },
+		now: () => NOW,
+		log: (line) => logs.push(line),
+		collect: async () => bundleOf([news], "咖啡"),
+		llm,
+		personal: { generate: async () => personalResult([personalDraft(0)]) },
+	});
+	const result = await runtime.refresh(true);
+	assert.equal(result.added, 2);
+	assert.ok(sawPersonalCandidate, "个人卡进模型候选池");
+	assert.ok(capturedSystem.includes("个人卡"), "开关开时第 9 条换成两类内容");
+	assert.ok(capturedSystem.includes("原样照抄"), "明确个人卡文案不归主模型改写");
+
+	const row = store.list({ limit: 20, kind: "personal" }).rows[0]!;
+	assert.equal(row.generator, "agent");
+	assert.equal(row.title, "个人卡标题 0", "主模型改写的文案被丢弃");
+	assert.equal(row.summary, "个人卡摘要 0");
+	assert.equal(row.reason, "个人卡理由 0");
+	assert.equal(row.source_ref, "https://example.com/p/0", "证据 = 本轮检索命中的 url");
+	assert.equal(row.link, "https://example.com/p/0");
+	assert.equal(row.source_name, "example.com");
+	assert.equal(row.category, null);
+	const view = feedItemView(row);
+	assert.equal(view.kind, "personal");
+	assert.equal(view.generator, "agent");
+	assert.match(logs.join("\n"), /personal=1\/1/);
+});
+
+test("刷新：主模型不可用时个人卡仍按独立文案出卡（generator=agent）", async () => {
+	const store = tempStore();
+	const runtime = createFeedRuntime({
+		store,
+		env: { ...DEFAULT_ENV, FEED_PERSONAL_AGENT: "true" },
+		now: () => NOW,
+		log: () => undefined,
+		collect: async () => bundleOf([candidate("news")], "咖啡"),
+		llm: NO_LLM,
+		personal: { generate: async () => personalResult([personalDraft(0)]) },
+	});
+	const result = await runtime.refresh(true);
+	assert.equal(result.generatedBy, "local");
+	const row = store.list({ limit: 20, kind: "personal" }).rows[0]!;
+	assert.equal(row.generator, "agent");
+	assert.equal(row.title, "个人卡标题 0");
+	assert.equal(row.reason, "个人卡理由 0", "个人卡不走本地文案模板");
+});
+
+test("刷新：个人卡每轮 ≤5 张，超出与未入选的证据记进个人跳过表，下一轮不再出题", async () => {
+	const seenExclude: string[][] = [];
+	let llmCalls = 0;
+	const llm: FeedLlmDeps = {
+		available: async () => true,
+		complete: async (input) => {
+			llmCalls += 1;
+			const parsed = JSON.parse(input.user) as { candidates: Array<{ ref: string }> };
+			return JSON.stringify({
+				items: parsed.candidates.map((c) => ({
+					ref: c.ref,
+					title: "t",
+					summary: "s",
+					reason: "r",
+					tags: [],
+				})),
+			});
+		},
+	};
+	const store = tempStore();
+	const runtime = createFeedRuntime({
+		store,
+		env: { ...DEFAULT_ENV, FEED_PERSONAL_AGENT: "true" },
+		now: () => NOW,
+		log: () => undefined,
+		collect: async () => bundleOf([], "咖啡"),
+		llm,
+		personal: {
+			generate: async (input: PersonalGenerationInput) => {
+				seenExclude.push([...(input.excludeEvidence ?? [])]);
+				return personalResult(
+					Array.from({ length: 7 }, (_, i) => personalDraft(i)),
+				);
+			},
+		},
+	});
+	await runtime.refresh(true);
+	const rows = store.list({ limit: 20, kind: "personal" }).rows;
+	assert.equal(rows.length, 5, "每轮最多 5 张个人卡");
+	assert.equal(llmCalls, 1);
+
+	const skipMeta = JSON.parse(store.getMeta("personal_evaluated_evidence") ?? "{}") as {
+		items?: Record<string, number>;
+	};
+	const skippedEvidence = Object.keys(skipMeta.items ?? {});
+	assert.equal(skippedEvidence.length, 2, "产出 7 张、入库 5 张 → 2 条证据记入跳过表");
+	for (const evidence of skippedEvidence) {
+		assert.match(evidence, /^https:\/\/example\.com\/p\/\d$/);
+	}
+
+	await runtime.refresh(true);
+	assert.equal(llmCalls, 2);
+	for (const evidence of skippedEvidence) {
+		assert.ok(seenExclude[1]!.includes(evidence), "下一轮出题前就排除已评估过的证据");
+	}
+});
+
+test("回滚：FEED_PERSONAL_AGENT=false 时不出个人卡、第 9 条回到旧文案、不跑三段式", async () => {
+	let generated = 0;
+	let capturedSystem = "";
+	const llm: FeedLlmDeps = {
+		available: async () => true,
+		complete: async (input) => {
+			capturedSystem = input.system;
+			const parsed = JSON.parse(input.user) as { candidates: Array<{ ref: string }> };
+			return JSON.stringify({
+				items: parsed.candidates.map((c) => ({
+					ref: c.ref,
+					title: "t",
+					summary: "s",
+					reason: "r",
+					tags: [],
+				})),
+			});
+		},
+	};
+	const store = tempStore();
+	const runtime = createFeedRuntime({
+		store,
+		env: { ...DEFAULT_ENV, FEED_PERSONAL_AGENT: "false" },
+		now: () => NOW,
+		log: () => undefined,
+		collect: async () => bundleOf([candidate("news")], "咖啡"),
+		llm,
+		personal: {
+			generate: async () => {
+				generated += 1;
+				return personalResult([personalDraft(0)]);
+			},
+		},
+	});
+	await runtime.refresh(true);
+	assert.equal(generated, 0, "开关关 = 不跑三段式");
+	assert.equal(store.list({ limit: 20, kind: "personal" }).rows.length, 0);
+	assert.ok(capturedSystem.includes("优先筛选资讯"), "第 9 条回到 2026-12-24 之前的文案");
+	assert.ok(!capturedSystem.includes("个人卡"));
+});
+
+test("刷新：开关开但三段式抛错 / 产出 0 张，都只影响个人卡这一池", async () => {
+	const store = tempStore();
+	const runtime = createFeedRuntime({
+		store,
+		env: { ...DEFAULT_ENV, FEED_PERSONAL_AGENT: "true" },
+		now: () => NOW,
+		log: () => undefined,
+		collect: async () => bundleOf([candidate("news")], "咖啡"),
+		llm: NO_LLM,
+		personal: {
+			generate: async () => {
+				throw new Error("三段式坏了");
+			},
+		},
+	});
+	const thrown = await runtime.refresh(true);
+	assert.equal(thrown.ok, true);
+	assert.equal(store.list({ limit: 20, kind: "news" }).rows.length, 1);
+	assert.equal(store.list({ limit: 20, kind: "personal" }).rows.length, 0);
 });

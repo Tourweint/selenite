@@ -632,3 +632,34 @@ test("存储：坏行视图永不抛错（tags/feedback/generator/kind 回落安
 	assert.equal(view.generator, "local");
 	assert.equal(view.read, false);
 });
+
+test("存储（2026-12-24）：个人卡 kind=personal / generator=agent 往返，坏行仍回落安全值", () => {
+	const { store } = newStore();
+	const id = store.insertItem(
+		{
+			kind: "personal",
+			category: null,
+			dedupeKey: "personal:url:abc",
+			title: "个人卡标题",
+			summary: "个人卡摘要",
+			reason: "个人卡理由",
+			tags: ["个人"],
+			link: "https://example.com/p/1",
+			sourceRef: "https://example.com/p/1",
+			sourceName: "example.com",
+			publishedAt: "2026-12-24T00:00:00.000Z",
+			rankScore: 0.8,
+			generator: "agent",
+		},
+		"2026-12-24T00:00:00.000Z",
+	);
+	assert.ok(id);
+	const row = store.getByDedupeKey("personal:url:abc")!;
+	assert.equal(row.kind, "personal");
+	assert.equal(row.generator, "agent");
+	const view = feedItemView(row);
+	assert.equal(view.kind, "personal");
+	assert.equal(view.generator, "agent");
+	assert.equal(view.sourceName, "example.com");
+	assert.equal(view.category, null);
+});
