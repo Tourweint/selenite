@@ -382,6 +382,43 @@
   overflow-wrap: anywhere;
 }
 
+/* ── 「我关注的」区（2026-12-24）：跨满两列，内部再排两列，与资讯卡同一栅格 ── */
+.feed-personal {
+  grid-column: 1 / -1;
+  display: flex; flex-direction: column; gap: 10px;
+  min-width: 0;
+}
+.feed-personal-head {
+  margin: 0;
+  display: flex; align-items: baseline; gap: 6px;
+  font-size: 12px; font-weight: var(--fw-medium); color: var(--text-3);
+  letter-spacing: .02em;
+}
+.feed-personal-head b {
+  color: var(--text-2); font-weight: var(--fw-emphasis); font-variant-numeric: tabular-nums;
+}
+.feed-personal-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+  min-width: 0;
+}
+.feed-card.is-personal { border-color: color-mix(in srgb, var(--accent) 32%, var(--card-border)); }
+.feed-card-kicker {
+  margin: 0;
+  display: flex; align-items: center; gap: 6px;
+  min-width: 0;
+}
+.feed-personal-chip {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: var(--r-full);
+  background: var(--accent-soft);
+  color: color-mix(in srgb, var(--accent) 78%, var(--text));
+  font-size: 10.5px; font-weight: var(--fw-medium); line-height: 1.5;
+}
+
 .feed-feedback {
   display: flex; align-items: center; gap: 2px;
   min-width: 0;
@@ -534,6 +571,7 @@
 /* ── 响应式 ───────────────────────────────────────────── */
 @media (max-width: 980px) {
   .feed-list { grid-template-columns: 1fr; }
+  .feed-personal-grid { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 800px) {

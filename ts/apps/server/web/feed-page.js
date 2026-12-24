@@ -2,13 +2,16 @@
  * 动态页（资讯流，2026-12-17；2026-12-17 J-1 重做；2026-12-17 两列紧凑重排；2026-12-18 展开动画与操作行；
  * 2026-12-18 去来源行与时间下移；2026-12-18 仅资讯与分类筛选）
  *
- * 独立视图 #/feed：只展示外部资讯（`kind=news`，AIHOT 公开只读 API），顶部按资讯分类
+ * 独立视图 #/feed：主列表只展示外部资讯（`kind=news`，AIHOT 公开只读 API），顶部按资讯分类
  * （AIHOT category 6 类中文映射）与来源地区（国内 / 海外，按原文域名粗分）筛选，两者同时生效。
+ * 2026-12-24 起列表顶部多一块「我关注的」（`kind=personal`，由后端主动生成、每张带来源引用）：
+ * 单独成区、不参与资讯分类 / 地区筛选与统计，卡片结构与资讯卡一致（展开区放理由 / 标签 / 来源引用）。
  * 页头「来源」打开弹层，短句说明数据出处、接口、鉴权、分类与地区口径。
  *
  * 约定：
  * - 只从 net.js 的 request() 出网络请求；鉴权失败 / FEED_ENABLED=false 都按端点的 403 / 404 处理；
  *   JSON 解析后再按 `kind === "news"` 兜底过滤，防止旧缓存 / 接口异常混入其它类别；
+ *   「我关注的」一路单独请求、单独兜底过滤（只认 `kind === "personal"`），这一路失败只少这一块，不影响资讯；
  * - 顶层只做声明 / 常量，不访问 DOM、不发请求（入口 wireFeedPage / openFeed 由 app.js / route.js 调）；
  * - 分类优先取独立 `category` 字段，旧数据缺位时从 tags 识别已知 slug，未知归 `other`；
  * - 国内 / 海外是按原文链接域名的「浏览筛选」，不是 AIHOT 官方分类（见 feedOriginOf）；
@@ -26,8 +29,13 @@ import { closeModal, openModal } from "./ui-atoms.js";
 
 /* ── 常量与纯函数（可单测）──────────────────────────────── */
 
-/** 页面只展示资讯：请求与兜底过滤都只认 `kind === "news"`。 */
+/** 主列表只展示资讯：请求与兜底过滤都只认 `kind === "news"`。 */
 const FEED_KINDS = ["news"];
+
+/** 「我关注的」区：单独一路请求、单独兜底过滤，不进资讯筛选 / 统计。 */
+const FEED_PERSONAL_KIND = "personal";
+const FEED_PERSONAL_ENDPOINT = "/api/v1/agent/feed?kind=personal&limit=20";
+const FEED_PERSONAL_LABEL = "我关注的";
 
 /** AIHOT 资讯分类 6 类中文映射；未识别 / 旧数据缺位归 `other`。 */
 const FEED_CATEGORY_LABELS = {
@@ -345,6 +353,17 @@ function feedFilterOf(items, { category = "all", origin = "all" } = {}) {
   });
 }
 
+/**
+ * 「我关注的」兜底过滤（纯函数）：只留 `kind === "personal"`，其余（资讯 / 其它类别 / 脏数据）一律丢弃。
+ * 不做分类 / 地区筛选——个人卡没有资讯分类，也不该被资讯筛选藏起来。
+ */
+function feedPersonalItemsOf(rawItems) {
+  const list = Array.isArray(rawItems) ? rawItems : [];
+  return list.filter(
+    (item) => item && typeof item === "object" && item.kind === FEED_PERSONAL_KIND,
+  );
+}
+
 /** 当前列表（含筛选）统计：只算资讯——按分类计数 + 去重来源名（国内 / 海外分组，带条数）。 */
 function feedStatsOf(items) {
   const byCategory = {};
@@ -446,15 +465,15 @@ const FEED_ICON_ERROR =
 const FEED_ICON_DISABLED =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg>';
 
-function feedCardHtml(item) {
-  if (!item || typeof item !== "object" || item.kind !== "news") return "";
-  const kind = "news";
-  const category = feedCategoryOf(item);
-  const categoryLabel = feedCategoryLabelOf(category);
+/**
+ * 卡片骨架（资讯卡与个人卡共用）：标题 / 摘要 / 底部操作行（赞 · 不感兴趣 · 时间 ｜ 原文 · 展开）/
+ * 展开区（理由 · 标签区 · 来源引用）。`headHtml` 插在标题之前（资讯卡为空串，保持标题顶到第一行），
+ * `tagsHtml` 与 `extraClass` 由调用方给。
+ */
+function feedCardShellHtml(item, { kind, extraClass = "", headHtml = "", tagsHtml }) {
   const title = String(item.title ?? "").trim();
   const summary = String(item.summary ?? "").trim();
   const reason = String(item.reason ?? "").trim();
-  const tags = feedTagsOf(item);
   const link = feedSafeHttpUrl(item.link);
   const time = feedTimeText(item.publishedAt || item.createdAt);
   const iso = String(item.publishedAt || item.createdAt || "");
@@ -474,10 +493,6 @@ function feedCardHtml(item) {
   const reasonHtml = reason
     ? `<p class="feed-card-reason">${FEED_ICON_REASON}<span class="feed-reason-label">推荐理由</span><span class="feed-reason-text">${esc(reason)}</span></p>`
     : "";
-  const tagsHtml = `<div class="feed-card-tags">
-          <span class="feed-category" data-category="${attr(category)}">${esc(categoryLabel)}</span>
-          ${tags.map((tag) => `<span class="feed-tag">${esc(tag)}</span>`).join("")}
-        </div>`;
   const refHtml = sourceRef
     ? `<span class="feed-card-ref"><span class="feed-ref-label">来源引用</span><code class="feed-ref-code">${esc(sourceRef)}</code></span>`
     : "";
@@ -489,8 +504,8 @@ function feedCardHtml(item) {
         </div>`;
   const extraAttrs = expanded ? "" : ' inert aria-hidden="true"';
   return `
-    <article class="feed-card${expanded ? " is-open" : ""}" data-feed-id="${attr(itemId)}" data-kind="${attr(kind)}">
-      <h2 class="feed-card-title">${esc(title)}</h2>
+    <article class="feed-card${extraClass}${expanded ? " is-open" : ""}" data-feed-id="${attr(itemId)}" data-kind="${attr(kind)}">
+      ${headHtml}<h2 class="feed-card-title">${esc(title)}</h2>
       ${summary ? `<p class="feed-card-summary">${esc(summary)}</p>` : ""}
       <div class="feed-card-more">
         <div class="feed-more-left">
@@ -516,6 +531,49 @@ function feedCardHtml(item) {
         </div>
       </div>
     </article>`;
+}
+
+function feedCardHtml(item) {
+  if (!item || typeof item !== "object" || item.kind !== "news") return "";
+  const category = feedCategoryOf(item);
+  const categoryLabel = feedCategoryLabelOf(category);
+  const tags = feedTagsOf(item);
+  const tagsHtml = `<div class="feed-card-tags">
+          <span class="feed-category" data-category="${attr(category)}">${esc(categoryLabel)}</span>
+          ${tags.map((tag) => `<span class="feed-tag">${esc(tag)}</span>`).join("")}
+        </div>`;
+  return feedCardShellHtml(item, { kind: "news", tagsHtml });
+}
+
+/**
+ * 「我关注的」卡片：只在 `kind === "personal"` 时渲染；标题上方常驻「我关注的」角标（收起态也看得见），
+ * 展开区标签区同样带这个角标 + 关键词标签，结构 / 反馈 / 展开交互与资讯卡完全一致。
+ */
+function feedPersonalCardHtml(item) {
+  if (!item || typeof item !== "object" || item.kind !== FEED_PERSONAL_KIND) return "";
+  const tags = feedTagsOf(item);
+  const tagsHtml = `<div class="feed-card-tags">
+          <span class="feed-personal-chip">${esc(FEED_PERSONAL_LABEL)}</span>
+          ${tags.map((tag) => `<span class="feed-tag">${esc(tag)}</span>`).join("")}
+        </div>`;
+  return feedCardShellHtml(item, {
+    kind: FEED_PERSONAL_KIND,
+    extraClass: " is-personal",
+    headHtml: `<p class="feed-card-kicker"><span class="feed-personal-chip">${esc(FEED_PERSONAL_LABEL)}</span></p>\n      `,
+    tagsHtml,
+  });
+}
+
+/** 「我关注的」整块：没有卡就不出这块（不占位、不留空标题）。 */
+function feedPersonalSectionHtml(items) {
+  const list = feedPersonalItemsOf(items);
+  const cards = list.map(feedPersonalCardHtml).filter(Boolean).join("");
+  if (!cards) return "";
+  return `
+    <section class="feed-personal" aria-label="${attr(FEED_PERSONAL_LABEL)}">
+      <h2 class="feed-personal-head"><span>${esc(FEED_PERSONAL_LABEL)}</span><b>${list.length}</b></h2>
+      <div class="feed-personal-grid">${cards}</div>
+    </section>`;
 }
 
 function feedSkeletonHtml(count = 3) {
@@ -628,6 +686,7 @@ const feedView = {
   instruction: FEED_DEFAULT_INSTRUCTION,
   instructionSeq: 0,
   items: [],
+  personal: [],
   seq: 0,
   feedbackBusy: new Set(),
   expanded: new Set(),
@@ -736,12 +795,15 @@ function renderFeed() {
   if (!el.viewFeed) return;
   ensureFeedFilters();
   const shown = currentFeedShown();
+  const personal = feedView.disabled ? [] : feedPersonalItemsOf(feedView.personal);
   const status = feedStateOf(shown.length);
   if (el.feedTitleSub) {
     el.feedTitleSub.textContent = feedView.disabled
       ? ""
       : feedView.loaded
-        ? `${shown.length} 条`
+        ? personal.length
+          ? `${FEED_PERSONAL_LABEL} ${personal.length} · 资讯 ${shown.length}`
+          : `${shown.length} 条`
         : feedView.loading
           ? "读取中…"
           : "";
@@ -757,10 +819,10 @@ function renderFeed() {
   if (el.feedList) {
     if (feedView.disabled) {
       el.feedList.innerHTML = "";
-    } else if (!feedView.items.length && (feedView.loading || feedView.refreshing)) {
+    } else if (!feedView.items.length && !feedView.personal.length && (feedView.loading || feedView.refreshing)) {
       el.feedList.innerHTML = feedSkeletonHtml(6);
     } else {
-      el.feedList.innerHTML = shown.map(feedCardHtml).join("");
+      el.feedList.innerHTML = `${feedPersonalSectionHtml(personal)}${shown.map(feedCardHtml).join("")}`;
     }
   }
 }
@@ -907,6 +969,23 @@ function openFeedSources() {
   );
 }
 
+/**
+ * 「我关注的」单独一路读取：非 2xx / 脏数据 / 网络失败都只少这一块（返回空数组），
+ * 不改资讯列表的错误态，也不触发自动刷新。
+ */
+async function loadFeedPersonal(seq) {
+  try {
+    const response = await request(FEED_PERSONAL_ENDPOINT, { cache: "no-store" });
+    if (seq !== feedView.seq) return [];
+    if (!response.ok) return [];
+    const data = await response.json().catch(() => null);
+    if (seq !== feedView.seq) return [];
+    return feedPersonalItemsOf(data && data.items);
+  } catch {
+    return [];
+  }
+}
+
 async function loadFeed() {
   if (!el.viewFeed || feedView.loading || feedView.refreshing) return;
   const seq = ++feedView.seq;
@@ -923,6 +1002,7 @@ async function loadFeed() {
         feedView.disabled = true;
         feedView.loaded = true;
         feedView.items = [];
+        feedView.personal = [];
         feedView.errorText = "";
         return;
       }
@@ -939,8 +1019,11 @@ async function loadFeed() {
     const items = rawItems.filter(
       (item) => item && typeof item === "object" && item.kind === "news",
     );
+    const personal = await loadFeedPersonal(seq);
+    if (seq !== feedView.seq) return;
     feedView.disabled = false;
     feedView.items = items;
+    feedView.personal = personal;
     feedView.loaded = true;
     feedView.errorText = "";
     if (!items.length && !feedView.autoRefreshTried) {
@@ -987,6 +1070,7 @@ async function refreshFeed() {
         feedView.disabled = true;
         feedView.loaded = true;
         feedView.items = [];
+        feedView.personal = [];
         feedView.errorText = "";
         return;
       }
@@ -1021,7 +1105,9 @@ async function refreshFeed() {
 async function applyFeedFeedback(itemId, target) {
   const id = String(itemId || "");
   if (!id || feedView.feedbackBusy.has(id)) return;
-  const item = feedView.items.find((row) => row && String(row.id) === id);
+  const item =
+    feedView.items.find((row) => row && String(row.id) === id) ||
+    feedView.personal.find((row) => row && String(row.id) === id);
   if (!item) return;
   const previous = item.feedback === "like" || item.feedback === "dislike" ? item.feedback : null;
   const action = feedFeedbackActionOf(previous, target);
@@ -1151,6 +1237,9 @@ export {
   FEED_INSTRUCTION_MAX_CHARS,
   FEED_KINDS,
   FEED_ORIGIN_FILTERS,
+  FEED_PERSONAL_ENDPOINT,
+  FEED_PERSONAL_KIND,
+  FEED_PERSONAL_LABEL,
   FEED_TAG_LABELS,
   closeFeed,
   feedApiRowsHtml,
@@ -1165,6 +1254,9 @@ export {
   feedInstructionTextOf,
   feedOriginLabel,
   feedOriginOf,
+  feedPersonalCardHtml,
+  feedPersonalItemsOf,
+  feedPersonalSectionHtml,
   feedSafeHttpUrl,
   feedSkeletonHtml,
   feedSourceNameOf,
