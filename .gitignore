@@ -56,3 +56,6 @@ ts/.tmp-live-repro/
 ts/apps/server/.tmp/
 /tmp-*.json
 /verify-*.png
+
+# 并行票工作树（AGENTS.md §并行派活与工作树）
+.worktrees/
