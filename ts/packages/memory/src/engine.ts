@@ -83,9 +83,19 @@ export interface MemoryEngineOptions {
 	/** 语义相关阈值 cos（2026-12-24）；缺省 0.5。 */
 	semanticThreshold?: number;
 	/**
-	 * 稳定类必进（2026-12-24）：contract / preference 是否跳过闸门与语义阈值。
-	 * 缺省 true；false = 回到旧口径（env `MEMORY_STABLE_ALWAYS_INJECT=false`）。
-	 * 只对引擎自建的 `WeightedRetriever` 生效；自传 retriever 时由那个实现自己决定。
+	 * 注入层「稳定类常驻」（2026-12-24 修订）：`preference` 按 `stableLimit` 从库里补足，
+	 * 不吃普通 `limit` 的竞争。缺省 true；false = 回到 12-20 口径（无关问题注入为空）。
+	 * env `MEMORY_STABLE_ALWAYS_INJECT` 由装配层读一次后传入（或直接传 `stableLimit`）。
+	 *
+	 * 2026-12-24（同日修订）：**召回层不再放行稳定类**——原先这个开关还让
+	 * `contract` / `preference` 跳过关键词闸门与语义阈值，实测把 6 道无关问题各塞回 9 条偏好
+	 * （bench50 检索层 0.9524 → 0.8571），已撤；现在它只管注入层这一处 top-up。
+	 */
+	stableAlwaysInject?: boolean;
+	/**
+	 * @deprecated `stableAlwaysInject` 的旧名（2026-12-24 之前它同时管召回层放行，那一道已撤）。
+	 * 仍接受只为不破已有调用方（`createMemoryEngine` / `packages/memory/tests/selftest.ts`）；
+	 * 两者都传时以 `stableAlwaysInject` 为准。
 	 */
 	stableKindsBypass?: boolean;
 	/** 语义召回配置（2026-12-24）：总开关 + provider。 */
@@ -192,8 +202,12 @@ export class MemoryEngine {
 	/** 留痕写入失败只提示一次。 */
 	private traceWarned = false;
 	private readonly traceKeep: number;
-	/** 稳定类必进开关（2026-12-24）；关掉时注入层也不做"按 stableLimit 补足"。 */
-	private readonly stableKindsBypass: boolean;
+	/**
+	 * 注入层「稳定类常驻」开关（2026-12-24 修订）：只管 `buildContextDetailed` 里
+	 * 按 `stableLimit` 补足偏好那一处；关掉 = 无关问题注入为空（12-20 口径）。
+	 * 召回层已不再放行稳定类，这个开关不再往 retriever 传。
+	 */
+	private readonly stableAlwaysInject: boolean;
 
 	constructor(options: MemoryEngineOptions) {
 		this.store = options.store;
@@ -210,9 +224,6 @@ export class MemoryEngine {
 				...(options.semanticThreshold === undefined
 					? {}
 					: { semanticThreshold: options.semanticThreshold }),
-				...(options.stableKindsBypass === undefined
-					? {}
-					: { stableKindsBypass: options.stableKindsBypass }),
 			});
 		this.now = options.now ?? (() => new Date());
 		const embedding = options.embedding ?? {};
@@ -222,7 +233,9 @@ export class MemoryEngine {
 			enabled: embedding.enabled !== false && Boolean(embedding.provider),
 		};
 		this.traceKeep = Math.max(0, Math.floor(options.traceKeep ?? 500));
-		this.stableKindsBypass = options.stableKindsBypass !== false;
+		// 新名优先；旧名（已 deprecated）仍生效；都没传 = 开。
+		const stable = options.stableAlwaysInject ?? options.stableKindsBypass;
+		this.stableAlwaysInject = stable !== false;
 	}
 
 	/** 向量这一路失败时提示一次，之后静默（failopen 的可见性靠这一行，不靠刷屏）。 */
@@ -708,11 +721,14 @@ export class MemoryEngine {
 					});
 		// 契约只走置顶分组，不再按普通条目出现在「其它」里（避免同一轮出现两次）。
 		const hits = dedupedHits.filter((hit) => hit.record.kind !== "contract");
-		// 稳定类必进（2026-12-24）：preference 不受关键词闸门 / 语义阈值拦截（recall 层已放行），
-		// 这里再补一层"不受 limit 竞争"——召回没带回来的偏好按 importance 补足到 stableLimit。
+		// 稳定类常驻（2026-12-24 修订）：召回层**不再**放行 preference / contract——
+		// 无关问题在召回那一层就已经是空的，"常驻"只剩这一处实现：
+		// 召回没带回来的偏好按 importance 从库里补足到 stableLimit，不吃普通 limit 的竞争。
 		// 契约本来就按 scope 直接取、全文置顶，天然必进，不走这一路。
+		// 开关：env `MEMORY_STABLE_ALWAYS_INJECT`（装配层读；false = 传 `stableLimit: 0`
+		// 或引擎 `stableAlwaysInject: false`），回到 12-20 口径——无关问题注入为空。
 		const stableLimit = Math.floor(
-			options.stableLimit ?? (this.stableKindsBypass ? (query.limit ?? 8) : 0),
+			options.stableLimit ?? (this.stableAlwaysInject ? (query.limit ?? 8) : 0),
 		);
 		let preferences = hits.filter((hit) => hit.record.kind === "preference");
 		if (stableLimit > 0 && preferences.length < stableLimit) {

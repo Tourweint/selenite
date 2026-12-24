@@ -113,6 +113,28 @@ export function memoryInjectKeywordGateEnabled(env: NodeJS.ProcessEnv = process.
 }
 
 /**
+ * 注入层「稳定类常驻」开关（2026-12-24）：`MEMORY_STABLE_ALWAYS_INJECT`。
+ *
+ * 默认**开**：注入时把召回没带回来的 `preference` 按 importance 从库里补足到 `stableLimit`
+ * （缺省 = 每轮注入条数上限），偏好不吃普通条数的竞争——偏好是稳定且高价值的东西，
+ * 攒满名额也不该把用户口味挤掉。
+ *
+ * `false` / `0` / `off` = 回到 12-20 口径：偏好与普通记忆同池竞争，无关问题注入为空。
+ *
+ * 边界（2026-12-24 修订）：**召回层不再放行稳定类**——`contract` / `preference` 在
+ * `recall` 里与其它 kind 同一口径（字面命中或语义相关才进）。召回层放行那一版实测把
+ * 6 道无关问题各塞回 9 条偏好（bench50 检索层 0.9524 → 0.8571），已撤；"常驻"只剩
+ * 注入层这一处，所以这个开关管的是 `stableLimit`，不是闸门。
+ *
+ * 装配层用法：`stableLimit: memoryStableAlwaysInjectEnabled() ? memoryInjectLimit() : 0`。
+ *
+ * 内部边界开关：直接读 env，不进 plugins.json（同 MEMORY_INJECT_TRACE）。
+ */
+export function memoryStableAlwaysInjectEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return envFlagOn(env.MEMORY_STABLE_ALWAYS_INJECT);
+}
+
+/**
  * 注入 / 召回块的相关性口径提示（2026-12-20 记忆无关问题兜底）：`MEMORY_RELEVANCE_HINT`。
  *
  * 默认**开**：在注入的记忆块与 `recall` 返回的非空结果末尾补一句「可能相关、无关就忽略、

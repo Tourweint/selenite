@@ -15,6 +15,12 @@
  *   `BENCH_RECALL_REQUIRE_KEYWORD=off` 即可。报告 `envSnapshot` 记录条件参数。
  * - 打分档 / 衰减 / 时钟与 `memory-recall` 同口径（v2 / 0.99 / PINNED_NOW）；会话绑定项目
  *   scope 走 ×1.2 boost（product 装配同款），其余挂载项目走 `gatedScopes`。
+ * - 2026-12-24（同日修订）：**召回层不再放行稳定类**——`contract` / `preference` 与其它 kind
+ *   同一口径（字面命中或语义相关才进候选）。本 suite 只测检索层（`engine.recall`），不经过
+ *   注入层的 `stableLimit` top-up，所以无关问题（`neg-irr-01..06`）重新回到 absent：
+ *   检索层准确率 0.9524（60/63）。撤之前（召回层放行稳定类）实测 0.8571（54/63），
+ *   6 道无关题每题被塞回 9 条偏好。"稳定类常驻"现在只在注入层实现
+ *   （`MEMORY_STABLE_ALWAYS_INJECT`，默认开），不在这套基准的测量范围内。
  */
 
 import { existsSync, unlinkSync } from "node:fs";

@@ -15,8 +15,12 @@ import type { MemoryStore } from "./store.ts";
  * 以后加图召回，只要把新路数并进 score 即可，接口不变。
  *
  * 2026-12-24 语义召回落地：候选集 = 字面 FTS ∪ **向量 TopN** ∪ 最近窗口；
- * 闸门从"字面关键词交集"改成"语义相关 **或** 字面命中"；`contract` / `preference`
- * 不受闸门与语义阈值拦截（稳定类必进）。
+ * 闸门从"字面关键词交集"改成"语义相关 **或** 字面命中"。
+ *
+ * 2026-12-24（同日修订）：**召回层不再放行稳定类**。此前 `contract` / `preference`
+ * 跳过闸门与语义阈值，实测把 6 道无关问题各塞回 9 条偏好（bench50 检索层 0.9524 → 0.8571），
+ * 已撤掉——这一层对任何 kind 一视同仁。"稳定类常驻"只剩**注入层**一处实现
+ * （`engine.buildContextDetailed` 的 `stableLimit` top-up，见 `MEMORY_STABLE_ALWAYS_INJECT`）。
  *
  * TODO(细节):
  *   - MMR 去冗余（mnemopi 有实现，召回 10 条里有 8 条说同一件事很浪费预算）
@@ -67,9 +71,6 @@ const SCORE_WEIGHTS: Record<
 	legacy: { importance: 0.45, recency: 0.3, keyword: 0.2, semantic: 0, timesRecalled: 0.05 },
 };
 
-/** 稳定类（2026-12-24）：永远该在的东西，不受闸门与语义阈值拦截。 */
-const STABLE_KINDS = new Set(["contract", "preference"]);
-
 /**
  * scope boost（2026-12-05 W4）：只对调用方点名的 scope（会话绑定的项目）生效。
  * 乘在 kindBoost 之后——全是乘法，顺序不影响数值，但写成"先 kind 再 scope"便于和实验口径对齐。
@@ -103,12 +104,6 @@ export interface WeightedRetrieverOptions {
 	vectorTopN?: number;
 	/** 语义相关阈值（cos，2026-12-24）；不传 = `SEMANTIC_THRESHOLD_DEFAULT`。 */
 	semanticThreshold?: number;
-	/**
-	 * 稳定类（contract / preference）是否跳过关键词闸门与语义阈值（2026-12-24）。
-	 * 缺省 true；false = 回到"稳定类也要字面 / 语义命中"的旧口径（回滚位，
-	 * 对应 env `MEMORY_STABLE_ALWAYS_INJECT=false`）。
-	 */
-	stableKindsBypass?: boolean;
 }
 
 export class WeightedRetriever implements Retriever {
@@ -118,7 +113,6 @@ export class WeightedRetriever implements Retriever {
 	private readonly weights: (typeof SCORE_WEIGHTS)[ScoreProfile];
 	private readonly vectorTopN: number;
 	private readonly semanticThreshold: number;
-	private readonly stableKindsBypass: boolean;
 
 	constructor(options: WeightedRetrieverOptions = {}) {
 		this.candidateFloor = options.candidateFloor ?? DEFAULT_CANDIDATE_FLOOR;
@@ -131,7 +125,6 @@ export class WeightedRetriever implements Retriever {
 		this.semanticThreshold = Number.isFinite(options.semanticThreshold)
 			? (options.semanticThreshold as number)
 			: SEMANTIC_THRESHOLD_DEFAULT;
-		this.stableKindsBypass = options.stableKindsBypass !== false;
 	}
 
 	recall(
@@ -228,14 +221,13 @@ export class WeightedRetriever implements Retriever {
 		const semanticGate = query.requireKeyword === true && semanticActive;
 		// gated 来源的候选再过一道相关过滤：FTS 不可用时 store 会静默回落窗口
 		// SQL（text 变提示），gated 记录可能经那条路进来——这里兜住，闸门不留缝。
-		// 2026-12-24：语义相关也算"聊到了"（gated 仍然拦无关项目记忆，稳定类也不豁免这一道）。
+		// 2026-12-24：语义相关也算"聊到了"（gated 仍然拦无关项目记忆）。
+		// 2026-12-24（同日修订）：稳定类不再豁免闸门——`contract` / `preference` 与其它 kind
+		// 同一口径（字面命中或语义相关才进）。"常驻"只在注入层做（`stableLimit` top-up）。
 		const candidates = [...byId.values()].filter((record) => {
 			if (record.kind === "work" || record.kind === "impression") return false;
 			const semanticHit = (semanticScores.get(record.id) ?? 0) > 0;
-			// 稳定类必进（2026-12-24）：contract / preference 不受关键词闸门与语义阈值拦截。
-			// `stableKindsBypass: false` = 回滚位（回到"稳定类也要命中"的旧口径）。
-			const stable = this.stableKindsBypass && STABLE_KINDS.has(record.kind);
-			if (!stable && (keywordGate || semanticGate)) {
+			if (keywordGate || semanticGate) {
 				if (keywordScore(record.content, keywords) === 0 && !semanticHit) return false;
 			}
 			if (gatedKeys.has(record.scope) && !directlyRelevant(record.content, query.text) && !semanticHit)

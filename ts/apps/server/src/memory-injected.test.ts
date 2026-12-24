@@ -21,6 +21,7 @@ delete process.env.MEMORY_RECALL_SKIP_INJECTED;
 delete process.env.MEMORY_RECALL_KEYWORD_GATE;
 delete process.env.MEMORY_INJECT_KEYWORD_GATE;
 delete process.env.MEMORY_RELEVANCE_HINT;
+delete process.env.MEMORY_STABLE_ALWAYS_INJECT;
 
 const { installRealAgentRuntimePorts } = await import("./agent-runtime-port.test-support.ts");
 installRealAgentRuntimePorts();
@@ -179,15 +180,53 @@ test("接线：注入过的条目 recall 不再返回；清掉后恢复；开关
 	}
 });
 
-test("自动注入：默认关键词闸门挡无关问题；相关性口径提示可回滚", async () => {
-	const { memoryRecallProvider, recallContext } = await import("@lifediary/agent/agent/assist.ts");
-	// 默认（闸门开）：无关问题不进注入；相关内容末尾带口径提示。
-	assert.equal(recallContext(1, "今天天气怎么样"), "", "无关问题不注入噪声记忆");
+test("自动注入：无关问题不注入非稳定类；稳定类常驻可回滚；相关性口径提示可回滚", async () => {
+	const { memoryEngine, memoryRecallProvider, recallContext } = await import(
+		"@lifediary/agent/agent/assist.ts"
+	);
+	const { memoryStableAlwaysInjectEnabled } = await import("@lifediary/agent/memory-inject.ts");
+	assert.ok(memoryEngine, "记忆总闸开着应建出引擎");
+
+	// 非稳定类噪声（fact）：与下面两个问题都无关，闸门必须挡下（2026-12-24 补的噪声断言）。
+	memoryEngine.remember({ kind: "fact", scope: { type: "global" }, content: "豆豆是只三岁的橘猫" });
+
+	// 1) 无关问题：非稳定类一条都不进；稳定类（偏好）走注入层 top-up 常驻。
+	//    召回层已不再放行稳定类（2026-12-24 撤掉），"常驻"只剩注入层这一处。
+	const unrelated = recallContext(1, "今天天气怎么样");
+	assert.doesNotMatch(unrelated, /橘猫/, "无关问题不注入非稳定类噪声");
+	assert.match(unrelated, /深夜写代码/, "稳定类（偏好）常驻注入，不吃关键词闸门");
+
+	// 相关问题：非稳定类照旧按关键词命中进注入。
+	assert.match(recallContext(1, "豆豆 猫"), /橘猫/, "相关问题照旧注入非稳定类");
+
 	const matched = recallContext(1, "深夜 写代码");
 	assert.match(matched, /深夜写代码/);
 	assert.match(matched, /可能相关的记忆.*无关就忽略.*不要用通识冒充记忆/s);
 
-	// 回滚关键词闸门：无关问题回到旧行为（最近窗口噪声会进来）。
+	// 2) 稳定类常驻可回滚（`MEMORY_STABLE_ALWAYS_INJECT`，缺省开）。
+	//    装配层口径：`stableLimit: memoryStableAlwaysInjectEnabled() ? memoryInjectLimit() : 0`
+	//    （assist.ts 的接线由总管在合并时落地；这里按同一口径直接验引擎这一处）。
+	assert.equal(memoryStableAlwaysInjectEnabled({}), true, "缺省开");
+	assert.equal(memoryStableAlwaysInjectEnabled({ MEMORY_STABLE_ALWAYS_INJECT: "false" }), false);
+	assert.equal(memoryStableAlwaysInjectEnabled({ MEMORY_STABLE_ALWAYS_INJECT: "0" }), false);
+	assert.equal(memoryStableAlwaysInjectEnabled({ MEMORY_STABLE_ALWAYS_INJECT: "off" }), false);
+	process.env.MEMORY_STABLE_ALWAYS_INJECT = "false";
+	try {
+		const built = memoryEngine.buildContextDetailed(
+			{
+				text: "今天天气怎么样",
+				scopes: ["global", "session:1"],
+				requireKeyword: true,
+				limit: 16,
+			},
+			{ stableLimit: memoryStableAlwaysInjectEnabled() ? 16 : 0, trace: false },
+		);
+		assert.equal(built.text, "", "关掉常驻后无关问题注入为空（回到 12-20 口径）");
+	} finally {
+		delete process.env.MEMORY_STABLE_ALWAYS_INJECT;
+	}
+
+	// 3) 回滚关键词闸门：无关问题回到旧行为（最近窗口噪声会进来）。
 	process.env.MEMORY_INJECT_KEYWORD_GATE = "false";
 	try {
 		assert.match(recallContext(1, "今天天气怎么样"), /深夜写代码/, "关掉闸门回到旧行为");
@@ -195,7 +234,7 @@ test("自动注入：默认关键词闸门挡无关问题；相关性口径提�
 		delete process.env.MEMORY_INJECT_KEYWORD_GATE;
 	}
 
-	// 回滚提示文案：正文照旧但不带口径提示。
+	// 4) 回滚提示文案：正文照旧但不带口径提示。
 	process.env.MEMORY_RELEVANCE_HINT = "false";
 	try {
 		const entry = memoryRecallProvider({ conversationId: 1, userText: "深夜 写代码" });
